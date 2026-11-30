@@ -43,112 +43,9 @@ impl CharsTracker {
     }*/
 }
 
-pub enum Value {
-    Text(String),
-    Float(String),
-    Int(String),
-}
-
-pub const TOKENS: [(&str, TokenKind); 64] = [
-    ("let", TokenKind::Let),
-    ("self", TokenKind::Self2),
-    ("\r", TokenKind::Lr),
-    ("\n", TokenKind::Lf),
-    ("mut", TokenKind::Mut),
-    ("=", TokenKind::Assign),
-    (";", TokenKind::Semicolon),
-    ("use", TokenKind::Use),
-    ("async", TokenKind::Async),
-    ("(", TokenKind::LeftParen),
-    (")", TokenKind::RightParen),
-    ("&", TokenKind::AmperSand),
-    (",", TokenKind::Comma),
-    (":", TokenKind::Colon),
-    ("u8", TokenKind::TypeU8),
-    ("u16", TokenKind::TypeU16),
-    ("u32", TokenKind::TypeU32),
-    ("u64", TokenKind::TypeU64),
-    ("i8", TokenKind::TypeI8),
-    ("i16", TokenKind::TypeI16),
-    ("i32", TokenKind::TypeI32),
-    ("i64", TokenKind::TypeI64),
-    ("isize", TokenKind::TypeISize),
-    ("usize", TokenKind::TypeUSize),
-    ("f32", TokenKind::TypeF32),
-    ("f64", TokenKind::TypeF64),
-    ("str", TokenKind::TypeSTR),
-    ("bool", TokenKind::TypeBool),
-    ("true", TokenKind::BoolTrue),
-    ("false", TokenKind::BoolFalse),
-    ("char", TokenKind::TypeChar),
-    ("struct", TokenKind::TypeStruct),
-    ("<", TokenKind::LessThan),
-    (">", TokenKind::MoreThan),
-    ("{", TokenKind::LeftBrace),
-    ("}", TokenKind::RightBrace),
-    (".", TokenKind::Dot),
-    ("_", TokenKind::Underscore),
-    ("+", TokenKind::Plus),
-    ("-", TokenKind::Minus),
-    ("*", TokenKind::Time),
-    ("/", TokenKind::Slash),
-    ("%", TokenKind::Slash),
-    ("[", TokenKind::LeftBracket),
-    ("]", TokenKind::RightBracket),
-    ("#", TokenKind::Sharp),
-    ("==", TokenKind::Equal),
-    ("!=", TokenKind::NotEqual),
-    (">=", TokenKind::GreaterEq),
-    ("<=", TokenKind::LowerEq),
-    ("&&", TokenKind::And),
-    ("||", TokenKind::Or),
-    ("+=", TokenKind::AssignAdd),
-    ("-=", TokenKind::AssignSubstract),
-    ("*=", TokenKind::AssignMultiply),
-    ("/=", TokenKind::AssignDivide),
-    ("%=", TokenKind::AssignRest),
-    ("*=", TokenKind::AssignPower),
-    ("**", TokenKind::Power),
-    ("::", TokenKind::DoubleColon),
-    ("@", TokenKind::At),
-    ("!", TokenKind::Not),
-    ("^", TokenKind::Caret),
-    ("|", TokenKind::Pipe),
-];
-
-pub const DOT: char = '.';
-pub const DOUBLE_QUOTE: char = '"';
-pub const SINGLE_QUOTE: char = '\''; 
-
-pub const BREAKING_CHARS: [char; 31] = [
-    // Whitespace
-    ' ', '\t', '\n', '\r', // Delimiters
-    '(', ')', '{', '}', '[', ']', // Punctuation
-    ',', ';', ':', '.', // Operators
-    '=', '+', '-', '*', '/', '%', '<', '>', '!', '&', '|', '^', // Special characters
-    '#', '@', '"', '\'', '\0'
-];
-
-pub const SPECIAL_SEQUENCE_START: [(char, char); 11] = [
-    ('=', '='),
-    ('!', '='),
-    ('&', '&'),
-    ('|', '|'),
-    ('+', '='),
-    ('-', '='),
-    ('*', '='),
-    ('/', '='),
-    ('%', '='),
-    ('*', '*'),
-    (':', ':'),
-];
-
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TokenKind {
     Let,
-    Lf,
-    Lr,
     Mut,
     Assign,
     Semicolon,
@@ -183,7 +80,6 @@ pub enum TokenKind {
     LeftBrace,
     RightBrace,
     Dot,
-    Underscore,
     Plus,
     Minus,
     Time,
@@ -193,8 +89,6 @@ pub enum TokenKind {
     Sharp,
     Equal,
     NotEqual,
-    GreaterEq,
-    LowerEq,
     And,
     Or,
     AssignAdd,
@@ -202,9 +96,7 @@ pub enum TokenKind {
     AssignMultiply,
     AssignDivide,
     AssignRest,
-    Power,
     DoubleColon,
-    AssignPower,
     Sequence,
     LitteralFloat,
     LitteralInt,
@@ -219,11 +111,116 @@ pub enum TokenKind {
     StructNameOrConst,
     SyntaxicalError,
     StructName,
-    At,
     Not,
     Caret,
-    Pipe
+    Pipe,
+    Percent,
+    Pub,
+    Fn,
+    ConstKeyword,
+    LitteralSize,
+    TypeSelf,
+    Tilde,
+    AssignBitwiseAnd,
+    AssignBitwiseOr,
+    AssignBitwiseXor
 }
+
+pub const TOKENS: [(&str, TokenKind); 64] = [
+    ("pub", TokenKind::Pub),
+    ("fn", TokenKind::Fn),
+    ("const", TokenKind::ConstKeyword),
+    ("let", TokenKind::Let),
+    ("self", TokenKind::Self2),
+    ("mut", TokenKind::Mut),
+    ("=", TokenKind::Assign),
+    (";", TokenKind::Semicolon),
+    ("use", TokenKind::Use),
+    ("async", TokenKind::Async),
+    ("(", TokenKind::LeftParen),
+    (")", TokenKind::RightParen),
+    ("&", TokenKind::AmperSand),
+    (",", TokenKind::Comma),
+    (":", TokenKind::Colon),
+    ("u8", TokenKind::TypeU8),
+    ("u16", TokenKind::TypeU16),
+    ("u32", TokenKind::TypeU32),
+    ("u64", TokenKind::TypeU64),
+    ("i8", TokenKind::TypeI8),
+    ("i16", TokenKind::TypeI16),
+    ("i32", TokenKind::TypeI32),
+    ("i64", TokenKind::TypeI64),
+    ("isize", TokenKind::TypeISize),
+    ("usize", TokenKind::TypeUSize),
+    ("f32", TokenKind::TypeF32),
+    ("f64", TokenKind::TypeF64),
+    ("str", TokenKind::TypeSTR),
+    ("bool", TokenKind::TypeBool),
+    ("true", TokenKind::BoolTrue),
+    ("false", TokenKind::BoolFalse),
+    ("char", TokenKind::TypeChar),
+    ("struct", TokenKind::TypeStruct),
+    ("<", TokenKind::LessThan),
+    (">", TokenKind::MoreThan),
+    ("{", TokenKind::LeftBrace),
+    ("}", TokenKind::RightBrace),
+    (".", TokenKind::Dot),
+    ("+", TokenKind::Plus),
+    ("-", TokenKind::Minus),
+    ("*", TokenKind::Time),
+    ("/", TokenKind::Slash),
+    ("%", TokenKind::Percent),
+    ("[", TokenKind::LeftBracket),
+    ("]", TokenKind::RightBracket),
+    ("#", TokenKind::Sharp),
+    ("==", TokenKind::Equal),
+    ("!=", TokenKind::NotEqual),
+    ("&&", TokenKind::And),
+    ("||", TokenKind::Or),
+    ("+=", TokenKind::AssignAdd),
+    ("-=", TokenKind::AssignSubstract),
+    ("*=", TokenKind::AssignMultiply),
+    ("/=", TokenKind::AssignDivide),
+    ("%=", TokenKind::AssignRest),
+    ("::", TokenKind::DoubleColon),
+    ("!", TokenKind::Not),
+    ("^", TokenKind::Caret),
+    ("|", TokenKind::Pipe),
+    ("Self", TokenKind::TypeSelf),
+    ("~", TokenKind::Tilde),
+    ("&=", TokenKind::AssignBitwiseAnd),
+    ("|=", TokenKind::AssignBitwiseOr),
+    ("^=", TokenKind::AssignBitwiseXor),
+];
+
+pub const BREAKING_CHARS: [char; 32] = [
+    // Whitespace
+    ' ', '\t', '\n', '\r', // Delimiters
+    '(', ')', '{', '}', '[', ']', // Punctuation
+    ',', ';', ':', '.', // Operators
+    '=', '+', '-', '*', '/', '%', '<', '>', '!', '&', '|', '^', // Special characters
+    '#', '@', '"', '\'', '\0', '~'
+];
+
+pub const SPECIAL_SEQUENCE_START: [(char, char); 13] = [
+    ('=', '='),
+    ('!', '='),
+    ('&', '&'),
+    ('|', '|'),
+    ('+', '='),
+    ('-', '='),
+    ('*', '='),
+    ('/', '='),
+    ('%', '='),
+    (':', ':'),
+    ('&', '='),
+    ('|', '='),
+    ('^', '=')
+];
+
+pub const DOT: char = '.';
+pub const DOUBLE_QUOTE: char = '"';
+pub const SINGLE_QUOTE: char = '\''; 
 
 impl TokenKind {
     pub fn to_str(&self) -> &'static str {
@@ -232,6 +229,7 @@ impl TokenKind {
             TokenKind::LitteralFloat => "float",
             TokenKind::LitteralText => "text",
             TokenKind::LitteralChar => "char",
+            TokenKind::LitteralSize => "size",
             TokenKind::StructName => "object",
             TokenKind::StructNameOrConst => "object|const",
             TokenKind::Name => "name",
@@ -343,6 +341,14 @@ impl Lexer {
     fn token_kind_from_sequence(&self, seq: &str) -> TokenKind {
         if seq.is_empty() {
             return TokenKind::SyntaxicalError;
+        }
+
+        if let Some(prefix) = seq.strip_suffix(['K', 'M', 'G']) {
+            if !prefix.is_empty()
+                && prefix.chars().all(|c| c.is_ascii_digit())
+            {
+                return TokenKind::LitteralSize;
+            }
         }
 
         let first_char = seq.chars().nth(0).unwrap();
@@ -480,7 +486,7 @@ impl Lexer {
         self.dropn(2);
         loop {
             let c = self.consume().unwrap_or('\n');
-            if c == '\n' {
+            if c == '\r' || c == '\n' {
                 return;
             }
         }
@@ -499,17 +505,6 @@ impl Lexer {
             };
             
             if c == tracker.delimiter {
-                if word.is_empty() {
-                    tracker.closed = true;
-                    break;
-                }
-
-                let previous_char = word.chars().last().unwrap();
-                if previous_char == '\\' && !tracker.last_escaped {
-                    word.push(c);
-                    continue;
-                }
-
                 tracker.closed = true;
                 break;
             }
@@ -646,7 +641,7 @@ impl Lexer {
                 continue;
             }
 
-            if c.is_ascii_whitespace() && word.is_empty() {
+            if matches!(c, ' ' | '\t' | '\n' | '\r') && word.is_empty()  {
                 self.consume().unwrap();
                 return None;
             }
@@ -769,7 +764,6 @@ mod tests {
         for s in ["a", "a_B2", "a__b", "bonjour", "let2", "trueValue"] { word(s, Name, s); }
         for s in ["_abc", "__abc", "abc_", "__", "MAX__", "MAX_", "Max_Size", "A_b", "bon$jour", "café", "My$Struct", "MAX_٢"] { check(s, &[(SyntaxicalError,s)]); }
         for s in ["MAX_SIZE", "MAX2_SIZE", "MAX__SIZE"] { word(s, Const, s); }
-        check("_", &[(Underscore,"_")]);
         // Use the classification labels for the two recently renamed variants.
         for (s, label) in [("A","object|const"),("AB","object|const"),("A2","object|const"),("MaxSize","object"),("Struct","object")] {
             let t = lex(s);
@@ -801,22 +795,42 @@ mod tests {
     fn operators() {
         check("a+++b a***b a&&&b a:::b a!==b", &[
             (Name,"a"),(Plus,"+"),(Plus,"+"),(Plus,"+"),(Name,"b"),
-            (Name,"a"),(Power,"**"),(Time,"*"),(Name,"b"),
+            (Name,"a"),(Time,"*"),(Time,"*"),(Time,"*"),(Name,"b"),
             (Name,"a"),(And,"&&"),(AmperSand,"&"),(Name,"b"),
             (Name,"a"),(DoubleColon,"::"),(Colon,":"),(Name,"b"),
-            (Name,"a"),(NotEqual,"!="),(Assign,"="),(Name,"b")]);
-        check("== != && || += -= *= /= %= ** :: **=", &[
-            (Equal,"=="),(NotEqual,"!="),(And,"&&"),(Or,"||"),(AssignAdd,"+="),(AssignSubstract,"-="),
-            (AssignMultiply,"*="),(AssignDivide,"/="),(AssignRest,"%="),(Power,"**"),(DoubleColon,"::"),(Power,"**"),(Assign,"=")]);
-        check("< > <= >= << >>", &[(LessThan,"<"),(MoreThan,">"),(LessThan,"<"),(Assign,"="),(MoreThan,">"),(Assign,"="),(LessThan,"<"),(LessThan,"<"),(MoreThan,">"),(MoreThan,">")]);
+            (Name,"a"),(NotEqual,"!="),(Assign,"="),(Name,"b")
+        ]);
+
+        check("== != && || += -= *= /= %= ::", &[
+            (Equal,"=="),(NotEqual,"!="),(And,"&&"),(Or,"||"),
+            (AssignAdd,"+="),(AssignSubstract,"-="),
+            (AssignMultiply,"*="),(AssignDivide,"/="),
+            (AssignRest,"%="),(DoubleColon,"::")
+        ]);
+
+        check("< > <= >= << >>", &[
+            (LessThan,"<"),(MoreThan,">"),
+            (LessThan,"<"),(Assign,"="),
+            (MoreThan,">"),(Assign,"="),
+            (LessThan,"<"),(LessThan,"<"),
+            (MoreThan,">"),(MoreThan,">")
+        ]);
+
+        check("& | ^ ~ &= |= ^= <<= >>=", &[
+            (AmperSand,"&"),(Pipe,"|"),(Caret,"^"),(Tilde,"~"),
+            (AssignBitwiseAnd,"&="),
+            (AssignBitwiseOr,"|="),
+            (AssignBitwiseXor,"^="),
+            (LessThan,"<"),(LessThan,"<"),(Assign,"="),
+            (MoreThan,">"),(MoreThan,">"),(Assign,"=")
+        ]);
     }
 
     #[test]
     fn fixed_tokens() {
         for (raw, kind) in TOKENS.iter() {
             // Deliberate exceptions: whitespace, split angle operators,
-            // and the historical duplicate entry for AssignPower.
-            if ["\r","\n",">=","<=","**="].contains(raw) || *kind == AssignPower { continue; }
+            if ["\r","\n",">=","<="].contains(raw) { continue; }
             check(raw, &[(kind.clone(), *raw)]);
         }
     }
@@ -850,4 +864,17 @@ mod tests {
 let a=42;"#,&[(LitteralText,"\"https://corbo.dev\""),(LitteralChar,"'/'"),(Let,"let"),(Name,"a"),(Assign,"="),(LitteralInt,"42"),(Semicolon,";")]);
         check("\n\t a!=b&&c==d;",&[(Name,"a"),(NotEqual,"!="),(Name,"b"),(And,"&&"),(Name,"c"),(Equal,"=="),(Name,"d"),(Semicolon,";")]);
     }
+
+    #[test]
+    fn literal_sizes() {
+        for s in ["4G", "100M", "64K", "0M", "1024G"] {
+            word(s, LitteralSize, s);
+        }
+
+        for s in ["4g", "4.5G", ".5M", "4.G", "4GB",
+                "4GG", "4T", "4G2", "4_G"] {
+            check(s, &[(SyntaxicalError, s)]);
+        }
+    }
+
 }
