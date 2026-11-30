@@ -111,8 +111,8 @@ pub const TOKENS: [(&str, TokenKind); 58] = [
 ];
 
 pub const CHAR_ZERO: char = '\0';
-
-pub const DOUBLE_QUOTE: char = '"'; 
+pub const DOT: char = '.';
+pub const DOUBLE_QUOTE: char = '"';
 pub const SINGLE_QUOTE: char = '\''; 
 
 pub const BREAKING_CHARS: [char; 30] = [
@@ -215,6 +215,28 @@ pub enum TokenKind {
     SyntaxicalError,
 }
 
+impl TokenKind {
+    pub fn to_str(&self) -> &'static str {
+        match self {
+            TokenKind::LitteralInt => "int",
+            TokenKind::LitteralFloat => "float",
+            TokenKind::LitteralText => "text",
+            TokenKind::LitteralChar => "char",
+            TokenKind::TypeStruct => "struct",
+            TokenKind::TypeStructOrConst => "struct|const",
+            TokenKind::Name => "name",
+            TokenKind::Const => "const",
+            TokenKind::SyntaxicalError => "Syntax Error!",
+            TokenKind::InvalidChar => "invalid char!",
+            TokenKind::UnterminatedStringLiteral => "unterminated!",
+            TokenKind::InvalidEscapeSequence => "escape!",
+            TokenKind::UnterminatedCharLiteral => "unterminated!",
+            TokenKind::Sequence => "seq",
+            _ => ""
+        }
+    }
+}
+
 impl Display for TokenKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self == &Self::UnterminatedCharLiteral {
@@ -266,41 +288,11 @@ impl Display for Token {
             Some(t) => t.as_str(),
             None => ""
         };
-        match self.kind {
-            TokenKind::LitteralInt => {
-                return write!(f, "{}'{}'", "int", text);
-            }
-            TokenKind::LitteralFloat => {
-                return write!(f, "{}'{}'", "float", text);
-            }
-            TokenKind::LitteralText => {
-                return write!(f, "{}'{}'", "text", text);
-            }
-            TokenKind::LitteralChar => {
-                return write!(f, "{}'{}'", "char", text);
-            }
-            TokenKind::TypeStruct => {
-                return write!(f, "{}'{}'", "struct", text);
-            }
-            TokenKind::TypeStructOrConst => {
-                return write!(f, "{}'{}'", "struct|const", text);
-            }
-            TokenKind::Name => {
-                return write!(f, "{}'{}'", "name", text);
-            }
-            TokenKind::Const => {
-                return write!(f, "{}'{}'", "const", text);
-            }
-            TokenKind::SyntaxicalError => {
-                return write!(f, "{}'{}'", "Syntax Error!", text);
-            }
-            TokenKind::Sequence => {
-                return write!(f, "{}'{}'", "seq", text);
-            }
-            _ => {
-                return write!(f, "{}", self.kind);
-            }
-        };
+        let clean_text = text.replace("\n", "\\\\n");
+        let kind_str = self.kind.to_str();
+        write!(f, "{:<15}{:<20}line={:<5} column={:<3} start={:<4} end={:<4}",
+            kind_str, clean_text, self.line, self.column, self.start, self.end
+        )
     }
 }
 
@@ -356,7 +348,7 @@ impl Lexer {
             match seq.chars().nth(cursor) {
                 Some(c) => {
                     all_alphanumeric = all_alphanumeric && c.is_ascii_alphanumeric();
-                    all_uppercase = all_uppercase && (c.is_ascii_uppercase() || c == '_');
+                    all_uppercase = all_uppercase && (c.is_ascii_uppercase() || c.is_numeric() || c == '_');
                     contains_underscore = contains_underscore || c == '_';
                     contains_lowercase = contains_lowercase || c.is_lowercase();
                     cursor += 1;
@@ -387,18 +379,18 @@ impl Lexer {
         self.source.chars().nth(self.cursor)
     }
 
-    fn peek_n(& mut self, n: usize) -> Option<char> {
+    fn peek_at(& mut self, n: usize) -> Option<char> {
         self.source.chars().nth(self.cursor + n)
     }
 
     fn consume(&mut self) -> Option<char> {
+        let val = self.source.chars().nth(self.cursor);
         if self.last_line_last_column == 0 && self.line == 0 && self.column == 0 {
             self.line = 1;
             self.column = 0;
             self.cursor = 0;
         }
 
-        let val = self.source.chars().nth(self.cursor);
         if let Some(c) = val {
             self.cursor += 1;
         
@@ -434,13 +426,12 @@ impl Lexer {
     }
 
     fn get_next_token(& mut self) -> Option<Token> {
-        self.token.start = self.cursor;
-        self.token.line = self.line;
+        self.set_token_start();
 
         loop {
             if let Some(c) = self.peek() {
                 
-                if c == '/' && self.peek_n(1).unwrap_or('\0') == '/' {
+                if c == '/' && self.peek_at(1).unwrap_or('\0') == '/' {
                     self.consume_comment_line();
                     continue;
                 }
@@ -449,8 +440,8 @@ impl Lexer {
                     return Some(self.consume_text_litteral());
                 }
 
-                if c.is_numeric() {
-                    return Some(self.consume_numeric_litteral());
+                if c.is_numeric() || c == DOT {
+                    return self.consume_numeric_litteral();
                 }
 
                 let token =  self.attempt_special_sequence();
@@ -501,6 +492,10 @@ impl Lexer {
             word.push(c);
             if c == '\\' {
                 let next = self.consume().unwrap_or('\0');
+                if c == CHAR_ZERO {
+                    tracker.invalid_espace = true;
+                    continue;
+                }
                 word.push(next);
 
                 if !tracker.is_escapable_char(&next) {
@@ -508,7 +503,6 @@ impl Lexer {
                     continue;
                 }
                 
-                word.push(next);
                 tracker.last_escaped = next == '\\';
             }     
         }
@@ -528,7 +522,7 @@ impl Lexer {
                 );
             }
 
-            if word.chars().count() != 1 {
+            if word.chars().count() != 1 && (!word.starts_with("\\") || word.len() != 2 ){
                 return self.token(
                     TokenKind::InvalidChar,
                     None,
@@ -563,16 +557,27 @@ impl Lexer {
         }
     }
 
-    fn consume_numeric_litteral(& mut self) -> Token {
+    fn consume_numeric_litteral(& mut self) -> Option<Token> {
+        let (first, second) = (
+            self.peek().unwrap_or(CHAR_ZERO), 
+            self.peek_at(1).unwrap_or(CHAR_ZERO));
+
+        if first == DOT && !second.is_numeric() {
+            return self.consume_generic_sequence();
+        }
+
         let mut dot_count = 0;
         let mut all_digits = true;
         let mut word= String::new();
+
+        self.set_token_start();
+
         word.push(self.consume().unwrap());
 
         loop {
             let c = self.peek().unwrap_or(CHAR_ZERO);
 
-            if BREAKING_CHARS.contains(&c) {
+            if BREAKING_CHARS.contains(&c) && c != DOT {
                 break;
             }
     
@@ -587,26 +592,27 @@ impl Lexer {
         }
  
         if !all_digits || dot_count > 1 {
-            return self.token(
+            return Some(self.token(
                 self.token_kind_from_sequence(&word), 
-                Some(word));
+                Some(word)));
         }
 
         if word.contains(".") {
-            return self.token(
+            return Some(self.token(
                 TokenKind::LitteralFloat,
-                Some(word)
+                Some(word))
             );
         }
 
-        self.token(
+        Some(self.token(
             TokenKind::LitteralInt,
             Some(word)
-        )
+        ))
     }
 
     fn consume_generic_sequence(& mut self) -> Option<Token> {
         let mut word= String::new();
+        self.set_token_start();
         loop {
             let c = self.peek().unwrap_or(CHAR_ZERO);
             if c == CHAR_ZERO {
@@ -645,7 +651,7 @@ impl Lexer {
     fn attempt_special_sequence(& mut self) -> Option<Token> {
         let c = self.peek().unwrap_or(CHAR_ZERO);
         for (start, next) in SPECIAL_SEQUENCE_START {
-            if start == c && next == self.peek_n(1).unwrap_or(CHAR_ZERO) {
+            if start == c && next == self.peek_at(1).unwrap_or(CHAR_ZERO) {
                 self.dropn(2);
                 let word: String = vec![start, next].into_iter().collect();
                 for (token_word, kind) in &TOKENS {
