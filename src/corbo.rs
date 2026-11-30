@@ -1,25 +1,30 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap},
     fmt::Display,
 };
 
 // todo: use source[x..y] for token content
 
-struct CharsTrack {
+struct CharsTracker {
     delimiter: char,
-    started: bool,
     closed: bool,
     last_escaped: bool,
     invalid_espace: bool,
 }
 
-impl CharsTrack {
-    fn is_char(&self) -> bool {
-        self.delimiter == '\''
+impl CharsTracker {
+
+    fn new(delimiter: char) -> Self {
+        CharsTracker {
+            delimiter,
+            closed: false,
+            last_escaped: false,
+            invalid_espace: false,
+        }
     }
 
-    fn is_starting_char(&self, c: &char) -> bool {
-        c == &'"' || c == &'\''
+    fn is_char(&self) -> bool {
+        self.delimiter == '\''
     }
 
     fn is_escapable_char(&self, c: &char) -> bool {
@@ -105,6 +110,11 @@ pub const TOKENS: [(&str, TokenKind); 58] = [
     ("::", TokenKind::DoubleColon),
 ];
 
+pub const CHAR_ZERO: char = '\0';
+
+pub const DOUBLE_QUOTE: char = '"'; 
+pub const SINGLE_QUOTE: char = '\''; 
+
 pub const BREAKING_CHARS: [char; 30] = [
     // Whitespace
     ' ', '\t', '\n', '\r', // Delimiters
@@ -127,6 +137,7 @@ pub const SPECIAL_SEQUENCE_START: [(char, char); 11] = [
     ('*', '*'),
     (':', ':'),
 ];
+
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TokenKind {
@@ -257,67 +268,57 @@ impl Display for Token {
         };
         match self.kind {
             TokenKind::LitteralInt => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "int", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "int", text);
             }
             TokenKind::LitteralFloat => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "float", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "float", text);
             }
             TokenKind::LitteralText => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "text", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "text", text);
             }
             TokenKind::LitteralChar => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "char", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "char", text);
             }
             TokenKind::TypeStruct => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "struct", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "struct", text);
             }
             TokenKind::TypeStructOrConst => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "struct|const", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "struct|const", text);
             }
             TokenKind::Name => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "name", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "name", text);
             }
             TokenKind::Const => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "const", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "const", text);
             }
             TokenKind::SyntaxicalError => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "Syntax Error!", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "Syntax Error!", text);
             }
             TokenKind::Sequence => {
-                return write!(f, "{}'{}'\nline={}, column={}, start={}, end={}", "seq", text, self.line, self.column, self.start, self.end);
+                return write!(f, "{}'{}'", "seq", text);
             }
             _ => {
-                return write!(f, "{}\nline={}, column={}, start={}, end={}", self.kind, self.line, self.column, self.start, self.end);
+                return write!(f, "{}", self.kind);
             }
         };
     }
 }
 
-pub struct Lexer<'a> {
-    breaking_chars: HashSet<&'a char>,
-    tokens: HashMap<&'a &'a str, &'a TokenKind>,
+pub struct Lexer {
     source: String,
     cursor: usize,
     line: usize,
     column: usize,
     last_line_last_column: usize,
-    last_sequence: Option<String>,
-    token: Token
+    token: Token,
 }
 
-impl<'a> Lexer<'a> {
+impl Lexer {
 
     pub fn new(source: &str) -> Self {
-        let breaking_chars: HashSet<&char> = BREAKING_CHARS.iter().collect();
-
-        let tokens = TOKENS.iter().map(|(word, token)| (word, token)).collect();
-
         Self {
             cursor: 0,
             source: source.into(),
-            breaking_chars,
-            tokens,
-            last_sequence: None,
             line: 0,
             column: 0,
             last_line_last_column: 0,
@@ -325,25 +326,11 @@ impl<'a> Lexer<'a> {
                 kind: TokenKind::Sequence, 
                 word: None, 
                 start: 0, end: 0, line: 0, column: 0 
-            }
+            },
         }
     }
 
-    pub fn last_sequence(&self) -> String {
-        if let Some(seq) = &self.last_sequence {
-            return seq.clone();
-        }
-        "".into()
-    }
-
-    fn is_char_at(&self, at: usize, c: &char) -> bool {
-        match self.source.chars().nth(at) {
-            Some(ch) => &ch == c,
-            None => false,
-        }
-    }
-
-    fn token_from_sequence(&self, seq: &str) -> TokenKind {
+    fn token_kind_from_sequence(&self, seq: &str) -> TokenKind {
         if seq.is_empty() {
             return TokenKind::SyntaxicalError;
         }
@@ -369,36 +356,42 @@ impl<'a> Lexer<'a> {
             match seq.chars().nth(cursor) {
                 Some(c) => {
                     all_alphanumeric = all_alphanumeric && c.is_ascii_alphanumeric();
-                    all_uppercase = all_uppercase && (c.is_uppercase() || c == '_');
+                    all_uppercase = all_uppercase && (c.is_ascii_uppercase() || c == '_');
                     contains_underscore = contains_underscore || c == '_';
                     contains_lowercase = contains_lowercase || c.is_lowercase();
-                    //print!("{c} | lowercase={}, underscore={}, alphanumeric={}, uppercase={}\n", c.is_lowercase(), c == '_', c.is_alphanumeric(), c.is_uppercase());
                     cursor += 1;
                 }
                 None => break,
             };
         }
 
-        //print!("! | lowercase={}, underscore={}, alphanumeric={}, uppercase={}\n", contains_lowercase, contains_underscore, all_alphanumeric, all_uppercase);
         if first_char.is_lowercase() {
             return TokenKind::Name;
         }
 
-        if all_alphanumeric && !contains_underscore {
-            if all_uppercase || last_char.is_numeric() {
-                return TokenKind::TypeStructOrConst;
+        if all_uppercase{
+            if contains_underscore {
+                return TokenKind::Const;
             }
-            return TokenKind::TypeStruct;
+            return TokenKind::TypeStructOrConst;
         }
 
-        if all_uppercase && contains_underscore || last_char.is_numeric() {
-            return TokenKind::Const;
+        if first_char.is_ascii_uppercase() && !all_uppercase && !contains_underscore {
+            return TokenKind::TypeStruct;
         }
 
         TokenKind::SyntaxicalError
     }
 
-    fn move_forward(&mut self) -> Option<char> {
+    fn peek(& mut self) -> Option<char> {
+        self.source.chars().nth(self.cursor)
+    }
+
+    fn peek_n(& mut self, n: usize) -> Option<char> {
+        self.source.chars().nth(self.cursor + n)
+    }
+
+    fn consume(&mut self) -> Option<char> {
         if self.last_line_last_column == 0 && self.line == 0 && self.column == 0 {
             self.line = 1;
             self.column = 0;
@@ -420,14 +413,12 @@ impl<'a> Lexer<'a> {
         val
     }
     
-    fn move_backward(&mut self) {
-        if self.column == 0 {
-            self.column = self.last_line_last_column;
-            self.line -= 1;
-        } else {
-            self.column -= 1;
+    fn dropn(& mut self, n: usize) {
+        let mut i = 0;
+        while i < n {
+            _ = self.consume();
+            i +=1;
         }
-        self.cursor -= 1;
     }
 
     fn token(&self, kind: TokenKind, word: Option<String>) -> Token {
@@ -442,236 +433,240 @@ impl<'a> Lexer<'a> {
         self.token.line = self.line;
     }
 
-    fn set_token_start_to_previous(& mut self) {
-        self.token.column = self.column - 1;
-        self.token.start = self.cursor -1;
+    fn get_next_token(& mut self) -> Option<Token> {
+        self.token.start = self.cursor;
+        self.token.line = self.line;
+
+        loop {
+            if let Some(c) = self.peek() {
+                
+                if c == '/' && self.peek_n(1).unwrap_or('\0') == '/' {
+                    self.consume_comment_line();
+                    continue;
+                }
+
+                if c == '"' || c == '\'' {
+                    return Some(self.consume_text_litteral());
+                }
+
+                if c.is_numeric() {
+                    return Some(self.consume_numeric_litteral());
+                }
+
+                let token =  self.attempt_special_sequence();
+                if token.is_some(){
+                     return token;
+                }
+
+                let token = self.consume_generic_sequence();
+                if token.is_some() {
+                    return token;
+                }
+                
+                continue;
+            } 
+
+            return None;   
+        }
+    }
+
+    fn consume_text_litteral(& mut self) -> Token {
+        let mut word = String::new();
+
+        self.set_token_start();
+        let mut tracker = CharsTracker::new(self.consume().unwrap());
+
+        loop {
+            let c = self.consume().unwrap_or(CHAR_ZERO);
+            if c == CHAR_ZERO {
+                break;
+            }
+
+            if c == tracker.delimiter {
+                if word.is_empty() {
+                    tracker.closed = true;
+                    break;
+                }
+
+                let previous_char = word.chars().last().unwrap();
+                if previous_char == '\\' && !tracker.last_escaped {
+                    word.push(c);
+                    continue;
+                }
+
+                tracker.closed = true;
+                break;
+            }
+
+            word.push(c);
+            if c == '\\' {
+                let next = self.consume().unwrap_or('\0');
+                word.push(next);
+
+                if !tracker.is_escapable_char(&next) {
+                    tracker.invalid_espace = true;
+                    continue;
+                }
+                
+                word.push(next);
+                tracker.last_escaped = next == '\\';
+            }     
+        }
+
+        if tracker.invalid_espace {
+            return self.token(
+                TokenKind::InvalidEscapeSequence,
+                None,
+            );
+        }
+
+        if tracker.is_char() {
+            if !tracker.closed {
+                return self.token(
+                    TokenKind::UnterminatedCharLiteral,
+                    None
+                );
+            }
+
+            if word.chars().count() != 1 {
+                return self.token(
+                    TokenKind::InvalidChar,
+                    None,
+                );
+            }
+            return self.token(
+                TokenKind::LitteralChar,
+                Some(word.clone()),
+            );
+        }
+
+        if tracker.closed {
+            return self.token(
+                TokenKind::LitteralText,
+                Some(word),
+            );
+        }
+
+        return self.token(
+            TokenKind::UnterminatedStringLiteral,
+            None,
+        );
+    }
+
+    fn consume_comment_line(& mut self) {
+        self.dropn(2);
+        loop {
+            let c = self.consume().unwrap_or('\n');
+            if c == '\n' {
+                return;
+            }
+        }
+    }
+
+    fn consume_numeric_litteral(& mut self) -> Token {
+        let mut dot_count = 0;
+        let mut all_digits = true;
+        let mut word= String::new();
+        word.push(self.consume().unwrap());
+
+        loop {
+            let c = self.peek().unwrap_or(CHAR_ZERO);
+
+            if BREAKING_CHARS.contains(&c) {
+                break;
+            }
+    
+            word.push(self.consume().unwrap());
+
+            let is_dot = c == '.';
+            if is_dot {
+                dot_count += 1;
+            }
+
+            all_digits = all_digits && (c.is_numeric() || is_dot);            
+        }
+ 
+        if !all_digits || dot_count > 1 {
+            return self.token(
+                self.token_kind_from_sequence(&word), 
+                Some(word));
+        }
+
+        if word.contains(".") {
+            return self.token(
+                TokenKind::LitteralFloat,
+                Some(word)
+            );
+        }
+
+        self.token(
+            TokenKind::LitteralInt,
+            Some(word)
+        )
+    }
+
+    fn consume_generic_sequence(& mut self) -> Option<Token> {
+        let mut word= String::new();
+        loop {
+            let c = self.peek().unwrap_or(CHAR_ZERO);
+            if c == CHAR_ZERO {
+                return None;
+            }
+            
+            if !BREAKING_CHARS.contains(&c) {
+                word.push(self.consume().unwrap());
+                continue;
+            }
+
+            if c.is_ascii_whitespace() && word.is_empty() {
+                self.consume().unwrap();
+                return None;
+            }
+
+            if word.is_empty() {
+                word.push(self.consume().unwrap());
+            }
+
+            break;
+        }
+
+        for (token_word, kind) in &TOKENS {
+            if word == *token_word {
+                return Some(self.token(kind.clone(),Some(word)));
+            }
+        }
+
+        Some(self.token(
+            self.token_kind_from_sequence(&word),
+            Some(word)
+        ))
+    }
+
+    fn attempt_special_sequence(& mut self) -> Option<Token> {
+        let c = self.peek().unwrap_or(CHAR_ZERO);
+        for (start, next) in SPECIAL_SEQUENCE_START {
+            if start == c && next == self.peek_n(1).unwrap_or(CHAR_ZERO) {
+                self.dropn(2);
+                let word: String = vec![start, next].into_iter().collect();
+                for (token_word, kind) in &TOKENS {
+                    if word == *token_word {
+                        return Some(self.token(kind.clone(),Some(word)));
+                    }
+                }
+                return Some(self.token(
+                    self.token_kind_from_sequence(&word), 
+                    Some(word)));   
+            }
+        }
+        None
     }
 
 }
 
-impl<'a> Iterator for &mut Lexer<'a> {
+impl Iterator for &mut Lexer {
     type Item = Token;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.last_sequence = None;
-        let mut all_digits: bool = true;
-        let mut dot_count: usize = 0;
-        self.token.start = self.cursor;
-        self.token.line = self.line;
-        
-        let mut track = CharsTrack {
-            delimiter: '\0',
-            started: false,
-            closed: false,
-            invalid_espace: false,
-            last_escaped: false,
-        };
-        let mut consuming_comment = false;
-        let mut word = String::new();
-
-        loop {
-            if let Some(c) = self.move_forward() {
-                
-                if consuming_comment && c != '\r' && c != '\n' {
-                    continue;
-                }
-
-                if consuming_comment && c == '\n' {
-                    consuming_comment = false;
-                    continue;
-                }
-
-                if c == '/' {
-                    if self.is_char_at(self.cursor, &'/') {
-                        consuming_comment = true;
-                        continue;
-                    }
-                }
-
-                if track.started {
-                    if c != track.delimiter {
-                        word.push(c);
-                        if c == '\\' {
-                            track.last_escaped = false;
-                            if let Some(next) = self.move_forward() {
-                                if !track.is_escapable_char(&next) {
-                                    self.move_backward();
-                                    track.invalid_espace = true;
-                                    continue;
-                                }
-
-                                word.push(next);
-                                track.last_escaped = next == '\\';
-                            }
-                        }
-                        continue;
-                    }
-
-                    // closing double quotes
-                    if word.is_empty() {
-                        track.closed = true;
-                        break;
-                    }
-
-                    let previous_char = word.chars().last().unwrap();
-                    if previous_char == '\\' && !track.last_escaped {
-                        self.move_backward();
-                        word.push(c);
-                        continue;
-                    }
-
-                    track.closed = true;
-                    break;
-                }
-
-                if track.is_starting_char(&c) {
-                    self.set_token_start_to_previous();
-                    track.started = true;
-                    track.delimiter = c;
-                    continue;
-                }
-
-                if !self.breaking_chars.contains(&c) {
-                    all_digits = all_digits && c.is_numeric();
-                    word.push(c);
-                    if word.is_empty() {
-                        self.set_token_start();
-                    }
-
-                    let mut found = false;
-                    for (start, next) in SPECIAL_SEQUENCE_START {
-                        if start == c {
-                            if let Some(source_after) = self.move_forward() {
-                                if next == source_after {
-                                    word.push(source_after);
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            self.move_backward()
-                        }
-                    }
-                    if found {
-                        break;
-                    }
-                    continue;
-                }
-
-                if c.is_whitespace() && word.is_empty() {
-                    self.set_token_start();
-                    continue;
-                }
-                
-                // from here we are dealing with breaking characters
-                // counting dots in case of litteral float
-                if c == '.' {
-                    dot_count += 1;
-                }
-
-                // dot can be part of litteral float, if digits are being consumed so far
-                if c == '.' && all_digits && !word.is_empty() {
-                    word.push(c);
-                    continue;
-                }
-
-                if word.is_empty() {
-                    self.set_token_start_to_previous();
-                    word.push(c);
-
-                    let mut found = false;
-                    for (start, next) in SPECIAL_SEQUENCE_START {
-                        if start == c {
-                            if let Some(source_after) = self.move_forward() {
-                                if next == source_after {
-                                    word.push(source_after);
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            self.move_backward();
-                        }
-                    }
-
-                    if found {
-                        break;
-                    }
-                } else {
-                    self.move_backward();
-                }
-
-                break;
-            } else {
-                if word.len() == 0 {
-                    return None;
-                }
-                break;
-            }
-        }
-
-        if track.started {
-            if track.invalid_espace {
-                return Some(self.token(
-                    TokenKind::InvalidEscapeSequence,
-                    None,
-                ));
-            }
-
-            if track.is_char() {
-                if !track.closed {
-                    return Some(self.token(
-                        TokenKind::UnterminatedCharLiteral,
-                        None
-                    ));
-                }
-
-                if word.chars().count() != 1 {
-                    return Some(self.token(
-                        TokenKind::InvalidChar,
-                        None,
-                    ));
-                }
-                return Some(self.token(
-                    TokenKind::LitteralChar,
-                    Some(word),
-                ));
-            }
-
-            if track.closed {
-                return Some(self.token(
-                    TokenKind::LitteralText,
-                    Some(word),
-                ));
-            }
-
-            return Some(self.token(
-                TokenKind::UnterminatedStringLiteral,
-                None,
-            ));
-        }
-
-        if let Some(kind) = self.tokens.get(&word.as_str()) {
-            return Some(self.token(
-                (*kind).clone(),
-                Some(word)
-            ));
-        }
-
-        if all_digits && dot_count < 2 {
-            if word.contains(".") {
-                return Some(self.token(
-                    TokenKind::LitteralFloat,
-                    Some(word)
-                ));
-            }
-            return Some(self.token(
-                TokenKind::LitteralInt,
-               Some(word)
-            ));
-        }
-
-        Some(self.token(
-            self.token_from_sequence(word.as_str()),
-            Some(word)
-        ))
+        self.get_next_token()
     }
 }

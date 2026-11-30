@@ -2,9 +2,9 @@ use corboc_rs::corbo;
 
 fn main() {
     let source = r#"
-let a="";
-let b=' ';
-print("été",42);
+let a = "Hello
+world";
+let b = 42;
 "#;
     
     let mut lexer = corbo::Lexer::new(source);
