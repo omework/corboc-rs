@@ -8,7 +8,6 @@ use std::{
 struct CharsTracker {
     delimiter: char,
     closed: bool,
-    last_escaped: bool,
     invalid_espace: bool,
 }
 
@@ -18,7 +17,6 @@ impl CharsTracker {
         CharsTracker {
             delimiter,
             closed: false,
-            last_escaped: false,
             invalid_espace: false,
         }
     }
@@ -193,13 +191,13 @@ pub const TOKENS: [(&str, TokenKind); 64] = [
     ("^=", TokenKind::AssignBitwiseXor),
 ];
 
-pub const BREAKING_CHARS: [char; 32] = [
+pub const BREAKING_CHARS: [char; 31] = [
     // Whitespace
     ' ', '\t', '\n', '\r', // Delimiters
     '(', ')', '{', '}', '[', ']', // Punctuation
     ',', ';', ':', '.', // Operators
     '=', '+', '-', '*', '/', '%', '<', '>', '!', '&', '|', '^', // Special characters
-    '#', '@', '"', '\'', '\0', '~'
+    '#', '"', '\'', '\0', '~'
 ];
 
 pub const SPECIAL_SEQUENCE_START: [(char, char); 13] = [
@@ -523,9 +521,7 @@ impl Lexer {
                 if !tracker.is_escapable_char(&next) {
                     tracker.invalid_espace = true;
                     continue;
-                }
-                
-                tracker.last_escaped = next == '\\';
+                }                
             }     
         }
 

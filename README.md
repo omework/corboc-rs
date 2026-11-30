@@ -11,7 +11,7 @@ The compiler is implemented in Rust and targets C++.
 - [x] Define the language grammar in EBNF.
 - [x] Implement the lexer.
 - [x] Audit grammar and lexer consistency.
-- [ ] Pass the complete lexer test suite.
+- [x] Pass the complete lexer test suite.
 - [ ] Validate the consolidated grammar and lexer.
 
 ### 2. Syntax analysis

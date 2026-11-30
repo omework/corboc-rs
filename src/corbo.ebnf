@@ -102,6 +102,12 @@ PIPE
 TILDE
     = "~";
 
+LEFT_BRACKET
+    = "[";
+
+RIGHT_BRACKET
+    = "]";
+
 DIVISION
     = SLASH;
 
@@ -241,7 +247,7 @@ TYPE
     | TYPE_BOOL
     | TYPE_STR
     | TYPE_SELF
-    | specialized_struct,
+    | specialized_struct
     | "(", TYPE, COMMA, TYPE, { COMMA, TYPE }, ")"
     | REMOTE_TYPE;
 
@@ -471,11 +477,14 @@ call_target
       | SELF ),
       { [ call_arguments ], DOT, NAME };
 
+index_access
+    = LEFT_BRACKET, expression, RIGHT_BRACKET;
+
 place_expression
     = ( NAME
     | SELF
     | "(", STAR, ( NAME | SELF ), { DOT, NAME }, ")" ),
-      { DOT, NAME };
+      { (DOT, NAME) | index_access };
 
 assignment_target
     = place_expression;
@@ -495,6 +504,7 @@ additive_expression
 
 unary_numeric_expression
     = MINUS, unary_numeric_expression
+    | TILDE, unary_numeric_expression
     | numeric_operand;
 
 multiplicative_expression
@@ -559,6 +569,7 @@ expression
     | boolean_operation
     | "(", expression, ")"
     | CONST_NAME
+    | SELF_CONST
     | REMOTE_CONST;
 
 system_bool_operand
@@ -587,31 +598,31 @@ DATASTACK_REGION_SPEC
     = ("size" | "region_stack_size" | "region_size" | "reclaim_threshold" | "region_reclaim_threshold"), EQUAL, LITERAL_SIZE;
 
 datastack_annotation
-    = "#(datastack:", DATASTACK_REGION_SPEC, {COMMA, DATASTACK_REGION_SPEC}, ")";
+    = "#", "(", "datastack", ":", DATASTACK_REGION_SPEC, {COMMA, DATASTACK_REGION_SPEC}, ")";
 
 ASYNC_POOL_CONF 
     = REMOTE_TYPE, EQUAL, LITERAL_INT;
 
 async_pool_annotation
-    = "#(async_pool:", ASYNC_POOL_CONF, {COMMA, ASYNC_POOL_CONF}, ")";
+    = "#", "(", "async_pool", ":", ASYNC_POOL_CONF, {COMMA, ASYNC_POOL_CONF}, ")";
 
 conditional_annotation
-    = "#(if:", system_boolean_operation, ")";
+    = "#", "(", "if", ":", system_boolean_operation, ")";
 
 conditional_section
     = conditional_annotation,
       { instruction },
-      "#(endif)";
+      "#", "(", "endif", ")";
 
 thread_annotation
-    = "#(thread:", "transfer", EQUAL, "false", ")";
+    = "#", "(", "thread", ":", "transfer", EQUAL, "false", ")";
 
 generic_type_declaration
     = STRUCT_NAME,
       [ "<", STRUCT_NAME, { COMMA, STRUCT_NAME }, ">" ];
 
 type_annotation
-    = "#(type:", generic_type_declaration, ")";
+    = "#", "(", "type", ":", generic_type_declaration, ")";
 
 feature_type_member
     = ( method_header_definition
@@ -622,38 +633,40 @@ feature_type_block
       { feature_type_member }, "}";
 
 feature_type_annotation
-    = "#(type:", generic_type_declaration, "with",
+    = "#", "(", "type", ":", generic_type_declaration, "with",
       feature_type_block, { "|", feature_type_block }, ")";
 
 branch_with_result_join_annotation
-    = "#(branch: join=result.", NAME, "())";
+    = "#", "(", "branch", COLON,
+      "join", EQUAL, call, ")";
 
 branch_with_await_join_annotation
-    = "#(branch: join=result.await)";
+    = "#", "(", "branch", COLON,
+      "join", EQUAL, "result", DOT, "await", ")";
 
 branch_annotation
-    = "#(branch)";
+    = "#", "(", "branch", ")";
 
 lock_annotation
-    = "#(lock)";
+    = "#", "(", "lock", ")";
 
 lock_on_annotation
-    = "#(lock:", "on", EQUAL, ( NAME | SELF ),
+    = "#", "(", "lock", ":", "on", EQUAL, ( NAME | SELF ),
       [ COMMA, "through_result", EQUAL, "true" ], ")";
 
 free_pages_annotation
-    = "#(free_pages)";
+    = "#", "(", "free_pages", ")";
 
 configurable_annotation
-    = "#(configurable)";
+    = "#", "(", "configurable", ")";
 
 override_annotation
-    = "#(override:", REMOTE_CONST, EQUAL, const_expression,
+    = "#", "(", "override", COLON, REMOTE_CONST, EQUAL, const_expression,
       { COMMA, REMOTE_CONST, EQUAL, const_expression }, ")";
 
 stack_region_annotation
-    = "#(stack_region:", "max_size", EQUAL,
-      LITERAL_SIZE,
+    = "#", "(", "stack_region", COLON,
+      "max_size", EQUAL, LITERAL_SIZE,
       [ COMMA, "count", EQUAL, LITERAL_INT ], ")";
 
 call
