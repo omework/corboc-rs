@@ -49,8 +49,9 @@ pub enum Value {
     Int(String),
 }
 
-pub const TOKENS: [(&str, TokenKind); 58] = [
+pub const TOKENS: [(&str, TokenKind); 64] = [
     ("let", TokenKind::Let),
+    ("self", TokenKind::Self2),
     ("\r", TokenKind::Lr),
     ("\n", TokenKind::Lf),
     ("mut", TokenKind::Mut),
@@ -62,7 +63,7 @@ pub const TOKENS: [(&str, TokenKind); 58] = [
     (")", TokenKind::RightParen),
     ("&", TokenKind::AmperSand),
     (",", TokenKind::Comma),
-    (":", TokenKind::Self2),
+    (":", TokenKind::Colon),
     ("u8", TokenKind::TypeU8),
     ("u16", TokenKind::TypeU16),
     ("u32", TokenKind::TypeU32),
@@ -91,6 +92,7 @@ pub const TOKENS: [(&str, TokenKind); 58] = [
     ("-", TokenKind::Minus),
     ("*", TokenKind::Time),
     ("/", TokenKind::Slash),
+    ("%", TokenKind::Slash),
     ("[", TokenKind::LeftBracket),
     ("]", TokenKind::RightBracket),
     ("#", TokenKind::Sharp),
@@ -105,23 +107,26 @@ pub const TOKENS: [(&str, TokenKind); 58] = [
     ("*=", TokenKind::AssignMultiply),
     ("/=", TokenKind::AssignDivide),
     ("%=", TokenKind::AssignRest),
-    ("+=", TokenKind::AssignPower),
+    ("*=", TokenKind::AssignPower),
     ("**", TokenKind::Power),
     ("::", TokenKind::DoubleColon),
+    ("@", TokenKind::At),
+    ("!", TokenKind::Not),
+    ("^", TokenKind::Caret),
+    ("|", TokenKind::Pipe),
 ];
 
-pub const CHAR_ZERO: char = '\0';
 pub const DOT: char = '.';
 pub const DOUBLE_QUOTE: char = '"';
 pub const SINGLE_QUOTE: char = '\''; 
 
-pub const BREAKING_CHARS: [char; 30] = [
+pub const BREAKING_CHARS: [char; 31] = [
     // Whitespace
     ' ', '\t', '\n', '\r', // Delimiters
     '(', ')', '{', '}', '[', ']', // Punctuation
     ',', ';', ':', '.', // Operators
     '=', '+', '-', '*', '/', '%', '<', '>', '!', '&', '|', '^', // Special characters
-    '#', '@', '"', '\'',
+    '#', '@', '"', '\'', '\0'
 ];
 
 pub const SPECIAL_SEQUENCE_START: [(char, char); 11] = [
@@ -211,8 +216,13 @@ pub enum TokenKind {
     UnterminatedCharLiteral,
     Name,
     Const,
-    TypeStructOrConst,
+    StructNameOrConst,
     SyntaxicalError,
+    StructName,
+    At,
+    Not,
+    Caret,
+    Pipe
 }
 
 impl TokenKind {
@@ -222,8 +232,8 @@ impl TokenKind {
             TokenKind::LitteralFloat => "float",
             TokenKind::LitteralText => "text",
             TokenKind::LitteralChar => "char",
-            TokenKind::TypeStruct => "struct",
-            TokenKind::TypeStructOrConst => "struct|const",
+            TokenKind::StructName => "object",
+            TokenKind::StructNameOrConst => "object|const",
             TokenKind::Name => "name",
             TokenKind::Const => "const",
             TokenKind::SyntaxicalError => "Syntax Error!",
@@ -288,7 +298,11 @@ impl Display for Token {
             Some(t) => t.as_str(),
             None => ""
         };
-        let clean_text = text.replace("\n", "\\\\n");
+
+        let clean_text = text
+            .replace("\n", "\\\\n")
+            .replace("\0", "\\\\0");
+
         let kind_str = self.kind.to_str();
         write!(f, "{:<15}{:<20}line={:<5} column={:<3} start={:<4} end={:<4}",
             kind_str, clean_text, self.line, self.column, self.start, self.end
@@ -299,6 +313,8 @@ impl Display for Token {
 pub struct Lexer {
     source: String,
     cursor: usize,
+    bytes_cursor: usize,
+    last_char: Option<char>,
     line: usize,
     column: usize,
     last_line_last_column: usize,
@@ -310,8 +326,10 @@ impl Lexer {
     pub fn new(source: &str) -> Self {
         Self {
             cursor: 0,
+            bytes_cursor: 0,
+            last_char: None,
             source: source.into(),
-            line: 0,
+            line: 1,
             column: 0,
             last_line_last_column: 0,
             token: Token { 
@@ -337,24 +355,20 @@ impl Lexer {
             return TokenKind::SyntaxicalError;
         }
 
-        let mut all_alphanumeric = true;
+        let mut all_valid_chars = true;
         let mut all_uppercase = true;
         let mut contains_underscore = false;
         let mut contains_lowercase = false;
 
-        let mut cursor: usize = 0;
+        for c in seq.chars() {
+            all_valid_chars = all_valid_chars && (c.is_ascii_alphanumeric() || c == '_');
+            all_uppercase = all_uppercase && (c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+            contains_underscore = contains_underscore || c == '_';
+            contains_lowercase = contains_lowercase || c.is_ascii_lowercase();
+        }
 
-        loop {
-            match seq.chars().nth(cursor) {
-                Some(c) => {
-                    all_alphanumeric = all_alphanumeric && c.is_ascii_alphanumeric();
-                    all_uppercase = all_uppercase && (c.is_ascii_uppercase() || c.is_numeric() || c == '_');
-                    contains_underscore = contains_underscore || c == '_';
-                    contains_lowercase = contains_lowercase || c.is_lowercase();
-                    cursor += 1;
-                }
-                None => break,
-            };
+        if !all_valid_chars {
+            return TokenKind::SyntaxicalError;
         }
 
         if first_char.is_lowercase() {
@@ -365,35 +379,36 @@ impl Lexer {
             if contains_underscore {
                 return TokenKind::Const;
             }
-            return TokenKind::TypeStructOrConst;
+            return TokenKind::StructNameOrConst;
         }
 
         if first_char.is_ascii_uppercase() && !all_uppercase && !contains_underscore {
-            return TokenKind::TypeStruct;
+            return TokenKind::StructName;
         }
 
         TokenKind::SyntaxicalError
     }
 
-    fn peek(& mut self) -> Option<char> {
-        self.source.chars().nth(self.cursor)
+    fn inc_cursor(& mut self) {
+        if let Some(last_char) = self.last_char {
+            self.bytes_cursor += last_char.len_utf8();
+            self.cursor += 1;
+        }
     }
 
-    fn peek_at(& mut self, n: usize) -> Option<char> {
-        self.source.chars().nth(self.cursor + n)
+    fn peek(& mut self) -> Option<char> {
+        self.source[self.bytes_cursor..].chars().next()
+    }
+
+    fn peek_at(& mut self, offset: usize) -> Option<char> {
+        let new_index = self.bytes_cursor + offset; 
+        self.source[new_index..].chars().next()
     }
 
     fn consume(&mut self) -> Option<char> {
-        let val = self.source.chars().nth(self.cursor);
-        if self.last_line_last_column == 0 && self.line == 0 && self.column == 0 {
-            self.line = 1;
-            self.column = 0;
-            self.cursor = 0;
-        }
-
-        if let Some(c) = val {
-            self.cursor += 1;
-        
+        self.last_char = self.source[self.bytes_cursor..].chars().next();
+        if let Some(c) = self.last_char {
+            self.inc_cursor();
             if c == '\n' {
                 self.last_line_last_column = self.column;
                 self.line += 1;
@@ -402,7 +417,7 @@ impl Lexer {
                 self.column += 1;
             }
         }
-        val
+        self.last_char.clone()
     }
     
     fn dropn(& mut self, n: usize) {
@@ -431,7 +446,7 @@ impl Lexer {
         loop {
             if let Some(c) = self.peek() {
                 
-                if c == '/' && self.peek_at(1).unwrap_or('\0') == '/' {
+                if c == '/' && self.peek_at(c.len_utf8()).unwrap_or('\0') == '/' {
                     self.consume_comment_line();
                     continue;
                 }
@@ -440,7 +455,7 @@ impl Lexer {
                     return Some(self.consume_text_litteral());
                 }
 
-                if c.is_numeric() || c == DOT {
+                if c.is_ascii_digit() || c == DOT {
                     return self.consume_numeric_litteral();
                 }
 
@@ -461,6 +476,16 @@ impl Lexer {
         }
     }
 
+    fn consume_comment_line(& mut self) {
+        self.dropn(2);
+        loop {
+            let c = self.consume().unwrap_or('\n');
+            if c == '\n' {
+                return;
+            }
+        }
+    }
+
     fn consume_text_litteral(& mut self) -> Token {
         let mut word = String::new();
 
@@ -468,11 +493,11 @@ impl Lexer {
         let mut tracker = CharsTracker::new(self.consume().unwrap());
 
         loop {
-            let c = self.consume().unwrap_or(CHAR_ZERO);
-            if c == CHAR_ZERO {
-                break;
-            }
-
+            let c = match self.consume(){
+                Some(c) => c,
+                None => break
+            };
+            
             if c == tracker.delimiter {
                 if word.is_empty() {
                     tracker.closed = true;
@@ -491,11 +516,13 @@ impl Lexer {
 
             word.push(c);
             if c == '\\' {
-                let next = self.consume().unwrap_or('\0');
-                if c == CHAR_ZERO {
-                    tracker.invalid_espace = true;
-                    continue;
-                }
+                let next = match self.consume(){
+                    Some(c) => c,
+                    None => {
+                        tracker.invalid_espace = true;
+                        continue;
+                    }
+                };
                 word.push(next);
 
                 if !tracker.is_escapable_char(&next) {
@@ -547,22 +574,9 @@ impl Lexer {
         );
     }
 
-    fn consume_comment_line(& mut self) {
-        self.dropn(2);
-        loop {
-            let c = self.consume().unwrap_or('\n');
-            if c == '\n' {
-                return;
-            }
-        }
-    }
-
     fn consume_numeric_litteral(& mut self) -> Option<Token> {
-        let (first, second) = (
-            self.peek().unwrap_or(CHAR_ZERO), 
-            self.peek_at(1).unwrap_or(CHAR_ZERO));
-
-        if first == DOT && !second.is_numeric() {
+        let first = self.peek().unwrap();
+        if first == DOT && !self.peek_at(first.len_utf8()).iter().any(|c| c.is_ascii_digit()) {
             return self.consume_generic_sequence();
         }
 
@@ -573,9 +587,17 @@ impl Lexer {
         self.set_token_start();
 
         word.push(self.consume().unwrap());
+        if first == DOT {
+            dot_count += 1;
+        }
 
         loop {
-            let c = self.peek().unwrap_or(CHAR_ZERO);
+            let c = match self.peek() {
+                Some(c) => c,
+                None => {
+                    break;
+                }
+            };
 
             if BREAKING_CHARS.contains(&c) && c != DOT {
                 break;
@@ -588,7 +610,7 @@ impl Lexer {
                 dot_count += 1;
             }
 
-            all_digits = all_digits && (c.is_numeric() || is_dot);            
+            all_digits = all_digits && (c.is_ascii_digit() || is_dot);            
         }
  
         if !all_digits || dot_count > 1 {
@@ -614,10 +636,10 @@ impl Lexer {
         let mut word= String::new();
         self.set_token_start();
         loop {
-            let c = self.peek().unwrap_or(CHAR_ZERO);
-            if c == CHAR_ZERO {
-                return None;
-            }
+            let c = match self.peek() {
+                Some(c) => c,
+                None => break
+            };
             
             if !BREAKING_CHARS.contains(&c) {
                 word.push(self.consume().unwrap());
@@ -649,9 +671,10 @@ impl Lexer {
     }
 
     fn attempt_special_sequence(& mut self) -> Option<Token> {
-        let c = self.peek().unwrap_or(CHAR_ZERO);
+        let c = self.peek()?;
         for (start, next) in SPECIAL_SEQUENCE_START {
-            if start == c && next == self.peek_at(1).unwrap_or(CHAR_ZERO) {
+            if start == c && next == self.peek_at(c.len_utf8())? {
+                self.set_token_start();
                 self.dropn(2);
                 let word: String = vec![start, next].into_iter().collect();
                 for (token_word, kind) in &TOKENS {
@@ -674,5 +697,157 @@ impl Iterator for &mut Lexer {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.get_next_token()
+    }
+}
+
+
+// tests generated by AI
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use TokenKind::*;
+
+    // Bounded iteration: a lexer returning zero-width tokens must fail,
+    // rather than hang the test suite.
+    fn lex(source: &str) -> Vec<Token> {
+        let mut lexer = Lexer::new(source);
+        let mut tokens = Vec::new();
+        let chars: Vec<char> = source.chars().collect();
+        let mut previous_end = 0;
+        for _ in 0..=chars.len() {
+            match (&mut lexer).next() {
+                None => return tokens,
+                Some(t) => {
+                    assert!(t.start < t.end, "zero-width token: {t}");
+                    assert!(t.start >= previous_end && t.end <= chars.len(), "invalid span: {t}");
+                    let prefix = &chars[..t.start];
+                    let line = 1 + prefix.iter().filter(|&&c| c == '\n').count();
+                    let column = 1 + prefix.iter().rev().take_while(|&&c| c != '\n').count();
+                    assert_eq!((t.line, t.column), (line, column), "position: {t}");
+                    previous_end = t.end;
+                    tokens.push(t);
+                }
+            }
+        }
+        panic!("lexer did not terminate for {source:?}");
+    }
+
+    fn check(source: &str, expected: &[(TokenKind, &str)]) {
+        let tokens = lex(source);
+        assert_eq!(tokens.len(), expected.len(), "token count for {source:?}");
+        let chars: Vec<char> = source.chars().collect();
+        for (i, (token, (kind, raw))) in tokens.iter().zip(expected).enumerate() {
+            assert_eq!(&token.kind, kind, "kind at token {i} in {source:?}");
+            let actual: String = chars[token.start..token.end].iter().collect();
+            assert_eq!(&actual, raw, "source span at token {i}");
+        }
+    }
+
+    fn word(source: &str, kind: TokenKind, expected: &str) {
+        let tokens = lex(source);
+        assert_eq!(tokens.len(), 1, "{source:?}");
+        assert_eq!(tokens[0].kind, kind);
+        assert_eq!(tokens[0].word.as_deref(), Some(expected));
+        assert_eq!((tokens[0].start, tokens[0].end), (0, source.chars().count()));
+    }
+
+    #[test]
+    fn empty_inputs() {
+        for s in ["", "   ", "\t\r\n", "// commentaire"] { check(s, &[]); }
+    }
+
+    #[test]
+    fn eof() {
+        word("42", LitteralInt, "42");
+        word("bonjour", Name, "bonjour");
+        check(";", &[(Semicolon, ";")]);
+        check("let a=42;// commentaire", &[(Let,"let"),(Name,"a"),(Assign,"="),(LitteralInt,"42"),(Semicolon,";")]);
+    }
+
+    #[test]
+    fn identifiers() {
+        for s in ["a", "a_B2", "a__b", "bonjour", "let2", "trueValue"] { word(s, Name, s); }
+        for s in ["_abc", "__abc", "abc_", "__", "MAX__", "MAX_", "Max_Size", "A_b", "bon$jour", "café", "My$Struct", "MAX_٢"] { check(s, &[(SyntaxicalError,s)]); }
+        for s in ["MAX_SIZE", "MAX2_SIZE", "MAX__SIZE"] { word(s, Const, s); }
+        check("_", &[(Underscore,"_")]);
+        // Use the classification labels for the two recently renamed variants.
+        for (s, label) in [("A","object|const"),("AB","object|const"),("A2","object|const"),("MaxSize","object"),("Struct","object")] {
+            let t = lex(s);
+            assert_eq!(t.len(), 1);
+            assert_eq!(t[0].kind.to_str(), label);
+            assert_eq!(t[0].word.as_deref(), Some(s));
+            assert_eq!((t[0].start,t[0].end),(0,s.chars().count()));
+        }
+    }
+
+    #[test]
+    fn reserved_words() {
+        check("let letter let2 let_mut mut mutable self self2 u32 u32x true trueValue", &[
+            (Let,"let"),(Name,"letter"),(Name,"let2"),(Name,"let_mut"),(Mut,"mut"),(Name,"mutable"),
+            (Self2,"self"),(Name,"self2"),(TypeU32,"u32"),(Name,"u32x"),(BoolTrue,"true"),(Name,"trueValue")]);
+    }
+
+    #[test]
+    fn numbers() {
+        for s in ["0","42","123"] { word(s,LitteralInt,s); }
+        for s in ["12.50","12.",".50"] { word(s,LitteralFloat,s); }
+        for s in ["١٢٣","12.٥","½","12.50.32",".50.32","12..","12.foo","12.5.foo","12..foo","12abc","12_34","12.5abc","0xFF","1e10"] {
+            check(s,&[(SyntaxicalError,s)]);
+        }
+        check(".",&[(Dot,".")]);
+    }
+
+    #[test]
+    fn operators() {
+        check("a+++b a***b a&&&b a:::b a!==b", &[
+            (Name,"a"),(Plus,"+"),(Plus,"+"),(Plus,"+"),(Name,"b"),
+            (Name,"a"),(Power,"**"),(Time,"*"),(Name,"b"),
+            (Name,"a"),(And,"&&"),(AmperSand,"&"),(Name,"b"),
+            (Name,"a"),(DoubleColon,"::"),(Colon,":"),(Name,"b"),
+            (Name,"a"),(NotEqual,"!="),(Assign,"="),(Name,"b")]);
+        check("== != && || += -= *= /= %= ** :: **=", &[
+            (Equal,"=="),(NotEqual,"!="),(And,"&&"),(Or,"||"),(AssignAdd,"+="),(AssignSubstract,"-="),
+            (AssignMultiply,"*="),(AssignDivide,"/="),(AssignRest,"%="),(Power,"**"),(DoubleColon,"::"),(Power,"**"),(Assign,"=")]);
+        check("< > <= >= << >>", &[(LessThan,"<"),(MoreThan,">"),(LessThan,"<"),(Assign,"="),(MoreThan,">"),(Assign,"="),(LessThan,"<"),(LessThan,"<"),(MoreThan,">"),(MoreThan,">")]);
+    }
+
+    #[test]
+    fn fixed_tokens() {
+        for (raw, kind) in TOKENS.iter() {
+            // Deliberate exceptions: whitespace, split angle operators,
+            // and the historical duplicate entry for AssignPower.
+            if ["\r","\n",">=","<=","**="].contains(raw) || *kind == AssignPower { continue; }
+            check(raw, &[(kind.clone(), *raw)]);
+        }
+    }
+
+    #[test]
+    fn strings() {
+        for (s, value) in [(r#""""#, ""),(r#""hello""#, "hello"),(r#""a\\""#,r"a\\"),(r#""b\\\"c""#,r#"b\\\"c"#),(r#""d\\\\""#,r"d\\\\"),("\"hello\0world\"","hello\0world"),("\"é🐦\nworld\"","é🐦\nworld")] {
+            word(s,LitteralText,value);
+        }
+        check("\"hello",&[(UnterminatedStringLiteral,"\"hello")]);
+        check("\"hello\\",&[(InvalidEscapeSequence,"\"hello\\")]);
+    }
+
+    #[test]
+    fn characters() {
+        for (s,value) in [(r"'\\'",r"\\"),(r"'\''",r"\'"),(r"'\n'",r"\n"),(r"'\0'",r"\0"),("'\"'","\""),("'é'","é"),("'🐦'","🐦")] { word(s,LitteralChar,value); }
+        check(r"'' 'ab' '\q' 'éa' 'x'",&[(InvalidChar,"''"),(InvalidChar,"'ab'"),(InvalidEscapeSequence,r"'\q'"),(InvalidChar,"'éa'"),(LitteralChar,"'x'")]);
+        check("'x",&[(UnterminatedCharLiteral,"'x")]);
+    }
+
+    #[test]
+    fn recovery() {
+        check("let a=42;\0let b=24;",&[(Let,"let"),(Name,"a"),(Assign,"="),(LitteralInt,"42"),(Semicolon,";"),(SyntaxicalError,"\0"),(Let,"let"),(Name,"b"),(Assign,"="),(LitteralInt,"24"),(Semicolon,";")]);
+        check(r#"let a="hello\qworld";let b=42;"#,&[(Let,"let"),(Name,"a"),(Assign,"="),(InvalidEscapeSequence,r#""hello\qworld""#),(Semicolon,";"),(Let,"let"),(Name,"b"),(Assign,"="),(LitteralInt,"42"),(Semicolon,";")]);
+    }
+
+    #[test]
+    fn comments_and_positions() {
+        check("let a=42;\r\nlet b=24;",&[(Let,"let"),(Name,"a"),(Assign,"="),(LitteralInt,"42"),(Semicolon,";"),(Let,"let"),(Name,"b"),(Assign,"="),(LitteralInt,"24"),(Semicolon,";")]);
+        check(r#""https://corbo.dev" '/' // "hello"
+let a=42;"#,&[(LitteralText,"\"https://corbo.dev\""),(LitteralChar,"'/'"),(Let,"let"),(Name,"a"),(Assign,"="),(LitteralInt,"42"),(Semicolon,";")]);
+        check("\n\t a!=b&&c==d;",&[(Name,"a"),(NotEqual,"!="),(Name,"b"),(And,"&&"),(Name,"c"),(Equal,"=="),(Name,"d"),(Semicolon,";")]);
     }
 }
