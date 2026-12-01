@@ -74,7 +74,7 @@ impl Parser {
         Some(c)
     }
 
-    fn peep(&self) -> Option<char> {
+    fn peek(&self) -> Option<char> {
         self.source[self.cursor..].chars().next()
     }
 
@@ -111,7 +111,7 @@ impl Parser {
 
     fn consume_production_name(&mut self) -> Result<String, Error> {
         let mut name = String::new();
-        while let Some(c) = self.peep() {
+        while let Some(c) = self.peek() {
             if !c.is_ascii_alphanumeric() && c != '_' {
                 return Err(Error::Malformed)
             }
@@ -131,7 +131,7 @@ impl Parser {
 
     fn consume_production_values(& mut self) -> Result<Vec<Node>, Error> {
         let mut values = vec![];
-        while let Some(c) = self.peep() {
+        while let Some(c) = self.peek() {
             if c.is_ascii_whitespace() {
                 _ = self.consume_next_char();
                 continue;
@@ -167,7 +167,7 @@ impl Parser {
             let terminal_opening = ['"', '\'', '?'];
             let wrap_opening = ['[', '(', '{'];
 
-            while let Some(c) = self.peep() {
+            while let Some(c) = self.peek() {
                 if c.is_ascii_whitespace() {
                     _ = self.consume_next_char();
                     continue;
