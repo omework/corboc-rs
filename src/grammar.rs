@@ -75,13 +75,28 @@ impl Parser {
         self.consume_source()
     }
 
-    fn skip_whitespaces(& mut self) {
-        while let Some(c) = self.peek() {
-            if !c.is_ascii_whitespace() {
+    fn skip_whitespaces(& mut self) -> Result<(), Error> {
+        loop {
+            while let Some(c) = self.peek() {
+                if !c.is_ascii_whitespace() {
+                    break;
+                }
+                _ = self.consume_next_char();
+            }
+
+            if !self.skip_comments()? {
                 break;
             }
-            _ = self.consume_next_char();
         }
+        Ok(())
+    }
+
+    fn skip_comments(& mut self) -> Result<bool, Error>{
+        let cursor = self.cursor;
+        while let (Some('('), Some('*')) = (self.peek_non_whitespace(), self.peek_at(1)) {
+            self.consume_comments()?;
+        }
+        Ok(cursor != self.cursor)
     }
 
     fn consume_next_char(& mut self) -> Option<char> {
@@ -98,6 +113,13 @@ impl Parser {
         }
         None
     }
+
+    fn peek_at(& mut self, offset: usize) -> Option<char> {
+        if let Some(c) = self.source[self.cursor+offset..].chars().next() {
+            return Some(c);
+        }
+        None
+    } 
 
     fn consume_next_non_whitespace(& mut self) -> Option<char> {
         while let Some(c) = self.consume_next_char() {
@@ -157,7 +179,7 @@ impl Parser {
     }  
 
     fn consume_production_name(&mut self) -> Result<String, Error> {
-        self.skip_whitespaces();
+        self.skip_whitespaces()?;
         let mut name = String::new();
 
         while self
@@ -261,6 +283,21 @@ impl Parser {
             }  
         }
         Err(Error::Malformed)
+    }
+
+    fn consume_comments(& mut self) -> Result<(), Error>{
+        _ = self.consume_next_char(); // '('
+        _ = self.consume_next_char(); // '*'
+        
+        while (Some('*'), Some(')')) != (self.peek(), self.peek_at(1)) {
+            if self.skip_comments()? {
+                continue;
+            }
+            self.consume_next_char().ok_or(Error::Malformed)?;
+        }
+        _ = self.consume_next_char(); // '*'
+        _ = self.consume_next_char(); // ')'
+        Ok(())
     }
 
 }

@@ -304,6 +304,7 @@ LITERAL_NUMERIC
 
 LITERAL_STR
     = '"', {
+        (**)
         UNICODE_CHAR - ( '"' | BACKSLASH )
         | BACKSLASH, ( '"' | BACKSLASH | "n" | "r" | "t" | "0" )
     }, '"';
