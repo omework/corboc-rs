@@ -6,18 +6,15 @@ pub struct ProductionRef {
     pub optional: bool
 }
 
-
 pub struct Production {
     pub name: String,
-    pub terminal: bool,
     pub children: Vec<Node>,
-    pub raw: String
 }
 
 impl Production {
     pub fn named(name: &str) -> Self {
         Self { name: String::from(name), 
-            terminal: false, children: vec![], raw: "".to_string()}
+            children: vec![]}
     }
 }
 
@@ -26,11 +23,13 @@ pub enum Node {
     Comma,
     Minus,
     Pipe,
+    Except(Vec<Node>, Vec<Node>),
     Terminal(String),
     ProductionName(String),
     Optional(Vec<Node>),
     Group(Vec<Node>),
     Repeated(Vec<Node>),
+    SpecialSequence(String),
     Sequence(Vec<Node>)
 }
 
@@ -39,11 +38,14 @@ pub struct Grammar {
 }
 
 impl Grammar {
-    fn add_production(&mut self, p: Production) {
+    fn add_production(&mut self, p: Production) -> Result<(), Error> {
+        if self.productions.contains_key(&p.name) {
+            return Err(Error::Malformed);
+        }
         self.productions.insert(p.name.clone(), p);
+        Ok(())
     }
 }
-
 
 pub enum Error {
     Malformed
@@ -57,73 +59,115 @@ pub struct Parser {
 
 impl Parser {
 
-    const WRAP_CHARS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+    const WRAP_CHARS: [(char, char); 3] = [
+        ('(', ')'), ('[', ']'), ('{', '}')
+    ];
 
-    pub fn parse(source: &str) -> Result<Self, Error> {
-        let parser = Self{
+    pub fn new(source: &str) -> Self {
+        Self{
             grammar: Grammar { productions: HashMap::new()},
             source: String::from(source),
             cursor: 0
-        };
-        parser.consume_source()
+        }
+    }
+
+    pub fn parse(& mut self) -> Result<(), Error> {
+        self.consume_source()
+    }
+
+    fn skip_whitespaces(& mut self) {
+        while let Some(c) = self.peek() {
+            if !c.is_ascii_whitespace() {
+                break;
+            }
+            _ = self.consume_next_char();
+        }
     }
 
     fn consume_next_char(& mut self) -> Option<char> {
-        let c = self.source[self.cursor..].chars().next()?;
-        self.cursor += c.len_utf8();
-        Some(c)
+        if let Some(c) = self.source[self.cursor..].chars().next() {
+            self.cursor += c.len_utf8();
+            return Some(c);
+        }
+        None
     }
 
-    fn peek(&self) -> Option<char> {
-        self.source[self.cursor..].chars().next()
+    fn peek(& mut self) -> Option<char> {
+        if let Some(c) = self.source[self.cursor..].chars().next() {
+            return Some(c);
+        }
+        None
     }
 
-    fn consume_opening(& mut self) -> Result<Option<char>, Error> {
-        if let Some(opening) = self.consume_next_char() {
+    fn consume_next_non_whitespace(& mut self) -> Option<char> {
+        while let Some(c) = self.consume_next_char() {
+            if c.is_ascii_whitespace() {
+                continue;
+            }
+            return Some(c);
+        }
+        None
+    }
+
+    fn peek_non_whitespace(& mut self) -> Option<char> {
+        while let Some(c) = self.peek() {
+            if !c.is_ascii_whitespace() {
+                return  Some(c);
+            }
+            _ = self.consume_next_char();
+        }
+        None
+    }
+
+    fn consume_opening(& mut self) -> Option<char> {
+        if let Some(opening) = self.peek_non_whitespace() {
             for (wrap_opening, wrap_closing) in Self::WRAP_CHARS {
                 if wrap_opening == opening {
-                    return Ok(Some(wrap_closing));
+                    self.consume_next_char();
+                    return Some(wrap_closing);
                 }
             }
         }
-        Err(Error::Malformed)
+        None
     }
 
-    fn consume_source(mut self) -> Result<Self, Error> {
+    fn consume_source(& mut self) -> Result<(), Error> {
         loop {
-            let name = self.consume_production_name()?;
-
-            let mut production = Production::named(&name);
-            while let Some(c) = self.consume_next_char() {
-                if c.is_ascii_whitespace() {
-                    continue;
-                }
-
-                if c != '=' {
-                    return Err(Error::Malformed)
-                }
-
-                production.children = self.consume_production_values()?;
-            }
-            self.grammar.add_production(production);
-        }
-    }  
-
-    fn consume_production_name(&mut self) -> Result<String, Error> {
-        let mut name = String::new();
-        while let Some(c) = self.peek() {
-            if !c.is_ascii_alphanumeric() && c != '_' {
-                return Err(Error::Malformed)
-            }
-
-            if c.is_ascii_whitespace() || c == ',' || c == ';'{
+            if self.peek_non_whitespace().is_none() {
                 break;
             }
             
+            let name = self.consume_production_name()?;
+            let mut production = Production::named(&name);
+
+            if self.consume_next_non_whitespace() != Some('=') {
+                return Err(Error::Malformed);
+            }
+
+            production.children = self.consume_production_values()?;
+
+            if !self.consume_next_char().map(|x| x == ';').unwrap_or(false) {
+                return Err(Error::Malformed);
+            };
+
+            self.grammar.add_production(production)?;
+        }
+
+        Ok(())
+    }  
+
+    fn consume_production_name(&mut self) -> Result<String, Error> {
+        self.skip_whitespaces();
+        let mut name = String::new();
+
+        while self
+            .peek()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
             name.push(self.consume_next_char().unwrap());
         }
 
-        if name.is_empty() && !name.chars().nth(0).unwrap().is_ascii_alphabetic()  {
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic())  {
             return Err(Error::Malformed);
         }
         Ok(name)
@@ -131,16 +175,7 @@ impl Parser {
 
     fn consume_production_values(& mut self) -> Result<Vec<Node>, Error> {
         let mut values = vec![];
-        while let Some(c) = self.peek() {
-            if c.is_ascii_whitespace() {
-                _ = self.consume_next_char();
-                continue;
-            }
-
-            if c == ';' {
-                break;
-            }
-
+        while let Some(c) = self.peek_non_whitespace().filter(|c| *c != ';') {
             let nodes = self.consume_production_value()?;
             let node = match c {
                 '(' => Node::Group(nodes),
@@ -156,68 +191,70 @@ impl Parser {
     }
 
     fn consume_production_value(&mut self) -> Result<Vec<Node>, Error> {
-        if let Some(termating_char) = self.consume_opening()? {
+        let termating_char = self.consume_opening();
+        let mut nodes: Vec<Node> = vec![];
 
-            let mut nodes: Vec<Node> = vec![];
+        let separators: HashMap<char, Node> = 
+            [(',', Node::Comma), ('|', Node::Pipe), ('-', Node::Minus) ]
+            .into_iter().collect();
 
-            let separators: HashMap<char, Node> = 
-                [(',', Node::Comma), ('|', Node::Pipe), ('-', Node::Minus) ]
-                .into_iter().collect();
+        let terminal_opening = ['"', '\'', '?'];
+        let wrap_opening = ['[', '(', '{'];
 
-            let terminal_opening = ['"', '\'', '?'];
-            let wrap_opening = ['[', '(', '{'];
+        while let Some(c) = self.peek_non_whitespace() {
 
-            while let Some(c) = self.peek() {
-                if c.is_ascii_whitespace() {
+            if let Some(term_char) = termating_char {
+                if c == term_char {
                     _ = self.consume_next_char();
-                    continue;
+                    return Ok(nodes);
                 }
-
-                if c == termating_char {
-                    _ = self.consume_next_char();
-                    break;
-                }
-
-                if c == ';' {
-                    break;
-                }
-
-                if let Some(node) = separators.get(&c) {
-                    _ = self.consume_next_char();
-                    nodes.push(node.clone());
-                    continue;
-                }
-
-                if terminal_opening.contains(&c) {
-                    let node = self.consume_text_terminal()?;
-                    nodes.push(node);
-                    continue;
-                } 
-                
-                if wrap_opening.contains(&c) {
-                    let container_children = self.consume_production_value()?;
-                    if c == '(' {
-                        nodes.push(Node::Group(container_children));
-                    } else {
-                        nodes.push(Node::Optional(container_children));
-                    }
-                    continue; 
-                }
-
-                nodes.push(Node::ProductionName(self.consume_production_name()?));
             }
 
-            return Ok(nodes);
+            if c == ';' {
+                return match termating_char {
+                    Some(_) => Err(Error::Malformed),
+                    None => Ok(nodes)
+                };
+            }
 
+            if let Some(node) = separators.get(&c) {
+                _ = self.consume_next_char();
+                nodes.push(node.clone());
+                continue;
+            }
+
+            if terminal_opening.contains(&c) {
+                let node = self.consume_text_terminal()?;
+                nodes.push(node);
+                continue;
+            } 
+            
+            if wrap_opening.contains(&c) {
+                let container_children = self.consume_production_value()?;
+                let node = match c {
+                    '(' => Node::Group(container_children),
+                    '[' => Node::Optional(container_children),
+                    _ => Node::Repeated(container_children),
+                };
+                nodes.push(node);
+                continue;
+            }
+
+            nodes.push(Node::ProductionName(self.consume_production_name()?));
         }
+
         Err(Error::Malformed)
+
     }
 
     fn consume_text_terminal(&mut self) -> Result<Node, Error> {
-        if let Some(terminating_char) = self.consume_opening()? {
+        if let Some(terminating_char) = self.consume_opening() {
             let mut text= String::new();
             while let Some(c) = self.consume_next_char() {
                 if c == terminating_char {
+                    if terminating_char == '?' {
+                        return Ok(Node::SpecialSequence(text));
+                    }
                     return Ok(Node::Terminal(text));
                 }
                 text.push(c);
@@ -225,4 +262,5 @@ impl Parser {
         }
         Err(Error::Malformed)
     }
+
 }
