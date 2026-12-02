@@ -12,7 +12,7 @@ The compiler is implemented in Rust and targets C++.
 - [x] Implement the lexer.
 - [x] Audit grammar and lexer consistency.
 - [x] Pass the complete lexer test suite.
-- [ ] Validate the consolidated grammar and lexer.
+- [x] Validate the consolidated grammar and lexer.
 
 ### 2. Syntax analysis
 
