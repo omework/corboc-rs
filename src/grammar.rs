@@ -1,4 +1,4 @@
-use std::{char, collections::HashMap};
+use std::{char, collections::{HashMap, HashSet}};
 
 #[derive(Clone)]
 pub struct ProductionRef {
@@ -37,6 +37,94 @@ pub enum Node {
     Sequence(Vec<Node>),
 }
 
+impl Node {
+    fn starting_terms(& self) -> (HashSet<String>, bool) {
+        match self {
+            Node::Terminal(terminal) => {
+                ([terminal.to_string()].into(), false)
+            },
+            Node::Empty => {
+                ([String::new()].into(), false)
+            },
+            Node::OneOf(nodes) => {
+                let (set, resolvable) = 
+                nodes
+                    .iter()
+                    .map(|node| node.starting_terms())
+                    .reduce(|(mut aggr_set, aggr_resolvable), (set, resolvable)| {
+                        aggr_set.extend(set);
+                        (aggr_set, aggr_resolvable || resolvable)
+                    }).unwrap_or((HashSet::new(), false));
+                (set, resolvable)
+            },
+            Node::Optional(nodes) => {
+                let (mut set, resolvable) = nodes
+                    .first()
+                    .map(|node| node.starting_terms())
+                    .unwrap_or((HashSet::new(), false));
+                set.insert("".to_string());
+                (set, resolvable)
+            },
+            Node::Group(nodes) => {
+                let mut terms = HashSet::new();
+                let mut resolvable = false;
+
+                if nodes.is_empty() {
+                    terms.insert("".to_string());
+                    return (terms, resolvable);
+                }
+
+                for node in nodes {
+                    let (node_terms, is_resolvable) = Self::starting_terms(node);
+                    let contains_empty = node_terms.contains("");
+
+                    terms.extend(node_terms);
+                    resolvable = resolvable || is_resolvable;
+
+
+                    match node {
+                        Node::Optional(_) |
+                        Node::Empty |
+                        Node::Repeated(_) => {
+                            continue;
+                        }
+                        Node::Group(group_children) => {
+                            if group_children.len() == 1 && contains_empty {
+                                if let Node::OneOf(_) = group_children.first().unwrap()  {
+                                    continue;
+                                }
+                            }
+                            break;
+                        }
+                        _ => break
+                    }
+                }
+                (terms, resolvable)
+            }
+
+            Node::Repeated(nodes) => {
+                let (mut set, is_resolvable) = nodes
+                    .iter()
+                    .map(|node| node.starting_terms())
+                    .reduce(|(mut aggr_set, aggr_resolvable), (set, resolvable)| {
+                        aggr_set.extend(set);
+                        (aggr_set, aggr_resolvable || resolvable)
+                    }).unwrap_or((HashSet::new(), false));
+                set.insert("".to_string());
+                (set, is_resolvable)
+            }
+            Node::ProductionName(name) => {
+                ([name.to_string()].into(), false)
+            }
+            Node::SpecialSequence(_) |
+            Node::Sequence(_) |
+            Node::Except(_, _) => (HashSet::new(), true),
+            _ =>  (HashSet::new(), false)
+            
+        }
+    } 
+}
+
 pub struct Grammar {
     pub productions: HashMap<String, Production>,
 }
@@ -48,6 +136,29 @@ impl Grammar {
         }
         self.productions.insert(p.name.clone(), p);
         Ok(())
+    }
+
+    pub fn build_index(& mut self) 
+        -> Result<(HashMap<String, HashSet<String>>, HashSet<String>), Error> {
+
+        let mut index: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut resolvable: HashSet<String> = HashSet::new();
+
+        for (name, production)in self.productions.iter() {
+            if let Some(node) = production.children.first() {
+                let (terms, is_resolvable) = node.starting_terms();
+                for term in terms {
+                    index
+                        .entry(term)
+                        .or_insert(HashSet::new())
+                        .insert(name.to_string());
+                }
+                if is_resolvable {
+                    resolvable.insert(name.to_string());
+                }
+            }
+        }
+        Ok((index, resolvable))
     }
 }
 
@@ -818,6 +929,731 @@ mod tests {
         check_node(
             r#""🐦", "é";"#,
             Node::Group(vec![terminal("🐦"), terminal("é")]),
+        );
+    }
+}
+
+#[cfg(test)]
+mod starting_terms {
+    use super::*;
+    
+    fn term(value: &str) -> Node {
+        Node::Terminal(value.to_string())
+    }
+
+    fn prod(value: &str) -> Node {
+        Node::ProductionName(value.to_string())
+    }
+
+    fn group(nodes: Vec<Node>) -> Node {
+        Node::Group(nodes)
+    }
+
+    fn one_of(nodes: Vec<Node>) -> Node {
+        Node::OneOf(nodes)
+    }
+
+    fn optional(node: Node) -> Node {
+        Node::Optional(vec![node])
+    }
+
+    fn repeated(node: Node) -> Node {
+        Node::Repeated(vec![node])
+    }
+
+    fn special(value: &str) -> Node {
+        Node::SpecialSequence(value.to_string())
+    }
+
+    fn check_starting_terms(
+        node: Node,
+        expected: &[&str],
+        requires_resolution: bool,
+    ) {
+        let (terms, resolve) = node.starting_terms();
+
+        let expected: HashSet<String> = expected
+            .iter()
+            .map(|term| term.to_string())
+            .collect();
+
+        assert_eq!(terms, expected, "Unexpected starting terms");
+        assert_eq!(
+            resolve,
+            requires_resolution,
+            "Unexpected resolution flag"
+        );
+    }
+
+    #[test]
+    fn starting_terms_terminal() {
+        // A = "use";
+        check_starting_terms(term("use"), &["use"], false);
+
+        // A = "+";
+        check_starting_terms(term("+"), &["+"], false);
+
+        // A = "hello";
+        check_starting_terms(term("hello"), &["hello"], false);
+    }
+
+    #[test]
+    fn starting_terms_empty() {
+        // A = ;
+        check_starting_terms(Node::Empty, &[""], false);
+
+        // A = "";
+        check_starting_terms(term(""), &[""], false);
+    }
+
+    #[test]
+    fn starting_terms_production_name() {
+        // A = NAME;
+        check_starting_terms(prod("NAME"), &["NAME"], false);
+
+        // A = expression;
+        check_starting_terms(
+            prod("expression"),
+            &["expression"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_special_sequence() {
+        // A = ? unicode character ?;
+        check_starting_terms(
+            special("unicode character"),
+            &[],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_except() {
+        // A = B - C;
+        check_starting_terms(
+            Node::Except(
+                vec![prod("B")],
+                vec![prod("C")],
+            ),
+            &[],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_alternatives() {
+        // A = "a" | "b" | "c";
+        check_starting_terms(
+            one_of(vec![term("a"), term("b"), term("c")]),
+            &["a", "b", "c"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_alternative_duplicates() {
+        // A = "a" | "b" | "a";
+        check_starting_terms(
+            one_of(vec![term("a"), term("b"), term("a")]),
+            &["a", "b"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_alternative_empty() {
+        // A = "a" | ;
+        check_starting_terms(
+            one_of(vec![term("a"), Node::Empty]),
+            &["a", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_alternative_productions() {
+        // A = NAME | LITERAL_INT | "self";
+        check_starting_terms(
+            one_of(vec![
+                prod("NAME"),
+                prod("LITERAL_INT"),
+                term("self"),
+            ]),
+            &["NAME", "LITERAL_INT", "self"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_nested_alternatives() {
+        // A = "a" | ("b" | ("c" | "d"));
+        check_starting_terms(
+            one_of(vec![
+                term("a"),
+                group(vec![
+                    one_of(vec![
+                        term("b"),
+                        group(vec![
+                            one_of(vec![term("c"), term("d")]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+            &["a", "b", "c", "d"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_alternative_groups() {
+        // A = ("a", "b") | ("c", "d");
+        check_starting_terms(
+            one_of(vec![
+                group(vec![term("a"), term("b")]),
+                group(vec![term("c"), term("d")]),
+            ]),
+            &["a", "c"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_group() {
+        // A = "a", "b", "c";
+        check_starting_terms(
+            group(vec![term("a"), term("b"), term("c")]),
+            &["a"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_group_leading_empty() {
+        // A = , "a", "b";
+        check_starting_terms(
+            group(vec![Node::Empty, term("a"), term("b")]),
+            &["", "a"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_group_trailing_empty() {
+        // A = "a", ;
+        check_starting_terms(
+            group(vec![term("a"), Node::Empty]),
+            &["a"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_group_all_empty() {
+        // A = , , ;
+        check_starting_terms(
+            group(vec![Node::Empty, Node::Empty, Node::Empty]),
+            &[""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_group_leading_alternative() {
+        // A = ("a" | "b"), "c";
+        check_starting_terms(
+            group(vec![
+                group(vec![one_of(vec![term("a"), term("b")])]),
+                term("c"),
+            ]),
+            &["a", "b"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_group_nullable_alternative() {
+        // A = ("a" | ), "b";
+        check_starting_terms(
+            group(vec![
+                group(vec![one_of(vec![term("a"), Node::Empty])]),
+                term("b"),
+            ]),
+            &["a", "", "b"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_group_nested() {
+        // A = (("a", "b"), "c"), "d";
+        check_starting_terms(
+            group(vec![
+                group(vec![
+                    group(vec![term("a"), term("b")]),
+                    term("c"),
+                ]),
+                term("d"),
+            ]),
+            &["a"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_optional() {
+        // A = ["a"];
+        check_starting_terms(
+            optional(term("a")),
+            &["a", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_optional_group() {
+        // A = ["a", "b"];
+        check_starting_terms(
+            optional(group(vec![term("a"), term("b")])),
+            &["a", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_optional_alternative() {
+        // A = ["a" | "b"];
+        check_starting_terms(
+            optional(one_of(vec![term("a"), term("b")])),
+            &["a", "b", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_nested_optional() {
+        // A = [[["a"]]];
+        check_starting_terms(
+            optional(optional(optional(term("a")))),
+            &["a", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_optional_empty() {
+        // A = [];
+        check_starting_terms(
+            optional(Node::Empty),
+            &[""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_leading_optional() {
+        // A = ["a"], "b", "c";
+        check_starting_terms(
+            group(vec![
+                optional(term("a")),
+                term("b"),
+                term("c"),
+            ]),
+            &["", "a", "b"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_trailing_optional() {
+        // A = "a", ["b"];
+        check_starting_terms(
+            group(vec![term("a"), optional(term("b"))]),
+            &["a"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_successive_optionals() {
+        // A = ["a"], ["b"], ["c"], "d";
+        check_starting_terms(
+            group(vec![
+                optional(term("a")),
+                optional(term("b")),
+                optional(term("c")),
+                term("d"),
+            ]),
+            &["", "a", "b", "c", "d"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_all_optional() {
+        // A = ["a"], ["b"], ["c"];
+        check_starting_terms(
+            group(vec![
+                optional(term("a")),
+                optional(term("b")),
+                optional(term("c")),
+            ]),
+            &["a", "b", "c", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_optional_nested_group() {
+        // A = [["a"], "b"];
+        check_starting_terms(
+            optional(group(vec![
+                optional(term("a")),
+                term("b"),
+            ])),
+            &["a", "b", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_repeated() {
+        // A = {"a"};
+        check_starting_terms(
+            repeated(term("a")),
+            &["a", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_repeated_group() {
+        // A = {"a", "b", "c"};
+        check_starting_terms(
+            repeated(group(vec![
+                term("a"),
+                term("b"),
+                term("c"),
+            ])),
+            &["a", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_repeated_alternative() {
+        // A = {"a" | "b"};
+        check_starting_terms(
+            repeated(one_of(vec![term("a"), term("b")])),
+            &["a", "b", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_nested_repeated() {
+        // A = {{"a"}};
+        check_starting_terms(
+            repeated(repeated(term("a"))),
+            &["a", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_repeated_empty() {
+        // A = {};
+        check_starting_terms(
+            repeated(Node::Empty),
+            &[""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_leading_repeated() {
+        // A = {"a"}, "b", "c";
+        check_starting_terms(
+            group(vec![
+                repeated(term("a")),
+                term("b"),
+                term("c"),
+            ]),
+            &["", "a", "b"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_trailing_repeated() {
+        // A = "a", {"b"};
+        check_starting_terms(
+            group(vec![term("a"), repeated(term("b"))]),
+            &["a"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_successive_repeated() {
+        // A = {"a"}, {"b"}, {"c"};
+        check_starting_terms(
+            group(vec![
+                repeated(term("a")),
+                repeated(term("b")),
+                repeated(term("c")),
+            ]),
+            &["a", "b", "c", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_repeated_optional() {
+        // A = {["a"], "b"};
+        check_starting_terms(
+            repeated(group(vec![
+                optional(term("a")),
+                term("b"),
+            ])),
+            &["a", "b", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_optional_repeated() {
+        // A = [{"a"}, "b"];
+        check_starting_terms(
+            optional(group(vec![
+                repeated(term("a")),
+                term("b"),
+            ])),
+            &["a", "b", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_partial_alternative() {
+        // A = "a" | ? special ?;
+        check_starting_terms(
+            one_of(vec![
+                term("a"),
+                special("special"),
+            ]),
+            &["a"],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_optional_unresolved() {
+        // A = [? special ?];
+        check_starting_terms(
+            optional(special("special")),
+            &[""],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_repeated_unresolved() {
+        // A = {? special ?};
+        check_starting_terms(
+            repeated(special("special")),
+            &[""],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_trailing_unresolved() {
+        // A = "a", ? special ?;
+        check_starting_terms(
+            group(vec![
+                term("a"),
+                special("special"),
+            ]),
+            &["a"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_optional_unresolved_then_terminal() {
+        // A = [? special ?], "a";
+        check_starting_terms(
+            group(vec![
+                optional(special("special")),
+                term("a"),
+            ]),
+            &["", "a"],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_repeated_unresolved_then_terminal() {
+        // A = {? special ?}, "a";
+        check_starting_terms(
+            group(vec![
+                repeated(special("special")),
+                term("a"),
+            ]),
+            &["", "a"],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_unresolved_alternative_then_terminal() {
+        // A = ("a" | ? special ? | ), "b";
+        check_starting_terms(
+            group(vec![
+                group(vec![
+                    one_of(vec![
+                        term("a"),
+                        special("special"),
+                        Node::Empty,
+                    ]),
+                ]),
+                term("b"),
+            ]),
+            &["", "a", "b"],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_except_alternative() {
+        // A = "a" | (B - C);
+        check_starting_terms(
+            one_of(vec![
+                term("a"),
+                group(vec![
+                    Node::Except(
+                        vec![prod("B")],
+                        vec![prod("C")],
+                    ),
+                ]),
+            ]),
+            &["a"],
+            true,
+        );
+    }
+
+
+    #[test]
+    fn starting_terms_complex_1() {
+        // A = ["a" | "b"], {"c" | "d"}, "e", "f";
+        check_starting_terms(
+            group(vec![
+                optional(one_of(vec![term("a"), term("b")])),
+                repeated(one_of(vec![term("c"), term("d")])),
+                term("e"),
+                term("f"),
+            ]),
+            &["", "a", "b", "c", "d", "e"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_complex_2() {
+        // A = (["a"], "b") | ({"c"}, "d");
+        check_starting_terms(
+            one_of(vec![
+                group(vec![
+                    optional(term("a")),
+                    term("b"),
+                ]),
+                group(vec![
+                    repeated(term("c")),
+                    term("d"),
+                ]),
+            ]),
+            &["", "a", "b", "c", "d"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_complex_3() {
+        // A = ["a"], ({"b"} | ["c"]), ["d"];
+        check_starting_terms(
+            group(vec![
+                optional(term("a")),
+                group(vec![
+                    one_of(vec![
+                        repeated(term("b")),
+                        optional(term("c")),
+                    ]),
+                ]),
+                optional(term("d")),
+            ]),
+            &["a", "b", "c", "d", ""],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_complex_4() {
+        // A = {["a"], ("b" | "c")}, ["d"], "e";
+        check_starting_terms(
+            group(vec![
+                repeated(group(vec![
+                    optional(term("a")),
+                    group(vec![
+                        one_of(vec![term("b"), term("c")]),
+                    ]),
+                ])),
+                optional(term("d")),
+                term("e"),
+            ]),
+            &["", "a", "b", "c", "d", "e"],
+            false,
+        );
+    }
+
+    #[test]
+    fn starting_terms_complex_5() {
+        // A = [("a" | ? special ?)], {"b"}, "c";
+        check_starting_terms(
+            group(vec![
+                optional(group(vec![
+                    one_of(vec![
+                        term("a"),
+                        special("special"),
+                    ]),
+                ])),
+                repeated(term("b")),
+                term("c"),
+            ]),
+            &["", "a", "b", "c"],
+            true,
+        );
+    }
+
+    #[test]
+    fn starting_terms_complex_6() {
+        // A = ("a", ["b"]) | (["c"], {"d"}, "e") | ;
+        check_starting_terms(
+            one_of(vec![
+                group(vec![
+                    term("a"),
+                    optional(term("b")),
+                ]),
+                group(vec![
+                    optional(term("c")),
+                    repeated(term("d")),
+                    term("e"),
+                ]),
+                Node::Empty,
+            ]),
+            &["a", "c", "d", "e", ""],
+            false,
         );
     }
 }
