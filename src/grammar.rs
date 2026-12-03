@@ -1,23 +1,10 @@
 use std::{char, collections::{HashMap, HashSet}};
 
-#[derive(Clone)]
-pub struct ProductionRef {
-    pub name: String,
-    pub optional: bool,
-}
-
-pub struct Production {
-    pub name: String,
-    pub children: Vec<Node>,
-}
-
-impl Production {
-    pub fn named(name: &str) -> Self {
-        Self {
-            name: String::from(name),
-            children: vec![],
-        }
-    }
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub enum Term {
+    Terminal(String),
+    ProductionName(String),
+    Empty
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,13 +25,13 @@ pub enum Node {
 }
 
 impl Node {
-    fn starting_terms(& self) -> (HashSet<String>, bool) {
+    fn starting_terms(& self) -> (HashSet<Term>, bool) {
         match self {
             Node::Terminal(terminal) => {
-                ([terminal.to_string()].into(), false)
+                ([Term::Terminal(terminal.to_string())].into(), false)
             },
             Node::Empty => {
-                ([String::new()].into(), false)
+                ([Term::Empty].into(), false)
             },
             Node::OneOf(nodes) => {
                 let (set, resolvable) = 
@@ -62,7 +49,7 @@ impl Node {
                     .first()
                     .map(|node| node.starting_terms())
                     .unwrap_or((HashSet::new(), false));
-                set.insert("".to_string());
+                set.insert(Term::Empty);
                 (set, resolvable)
             },
             Node::Group(nodes) => {
@@ -70,13 +57,13 @@ impl Node {
                 let mut resolvable = false;
 
                 if nodes.is_empty() {
-                    terms.insert("".to_string());
+                    terms.insert(Term::Empty);
                     return (terms, resolvable);
                 }
 
                 for node in nodes {
                     let (node_terms, is_resolvable) = Self::starting_terms(node);
-                    let contains_empty = node_terms.contains("");
+                    let contains_empty = node_terms.contains(&Term::Empty);
 
                     terms.extend(node_terms);
                     resolvable = resolvable || is_resolvable;
@@ -110,20 +97,40 @@ impl Node {
                         aggr_set.extend(set);
                         (aggr_set, aggr_resolvable || resolvable)
                     }).unwrap_or((HashSet::new(), false));
-                set.insert("".to_string());
+                set.insert(Term::Empty);
                 (set, is_resolvable)
             }
             Node::ProductionName(name) => {
-                ([name.to_string()].into(), false)
+                ([Term::ProductionName(name.clone())].into(), false)
             }
             Node::SpecialSequence(_) |
             Node::Sequence(_) |
             Node::Except(_, _) => (HashSet::new(), true),
             _ =>  (HashSet::new(), false)
-            
         }
     } 
 }
+
+#[derive(Clone)]
+pub struct ProductionRef {
+    pub name: String,
+    pub optional: bool,
+}
+
+pub struct Production {
+    pub name: String,
+    pub children: Vec<Node>,
+}
+
+impl Production {
+    pub fn named(name: &str) -> Self {
+        Self {
+            name: String::from(name),
+            children: vec![],
+        }
+    }
+}
+
 
 pub struct Grammar {
     pub productions: HashMap<String, Production>,
@@ -139,15 +146,18 @@ impl Grammar {
     }
 
     pub fn build_index(& mut self) 
-        -> Result<(HashMap<String, HashSet<String>>, HashSet<String>), Error> {
+        -> Result<(HashMap<Term, HashSet<String>>, HashSet<String>), Error> {
 
-        let mut index: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut index: HashMap<Term, HashSet<String>> = HashMap::new();
         let mut resolvable: HashSet<String> = HashSet::new();
 
         for (name, production)in self.productions.iter() {
-            if let Some(node) = production.children.first() {
+            for node in &production.children {
                 let (terms, is_resolvable) = node.starting_terms();
                 for term in terms {
+                    if term == Term::Empty {
+                        continue;
+                    }
                     index
                         .entry(term)
                         .or_insert(HashSet::new())
@@ -972,9 +982,17 @@ mod starting_terms {
     ) {
         let (terms, resolve) = node.starting_terms();
 
-        let expected: HashSet<String> = expected
+        let expected: HashSet<Term> = expected
             .iter()
-            .map(|term| term.to_string())
+            .map(|term| {
+                if term.is_empty() {
+                    Term::Empty
+                } else if let Some(name) = term.strip_prefix('@') {
+                    Term::ProductionName(name.to_string())
+                } else {
+                    Term::Terminal(term.to_string())
+                }
+            })
             .collect();
 
         assert_eq!(terms, expected, "Unexpected starting terms");
@@ -1003,18 +1021,20 @@ mod starting_terms {
         check_starting_terms(Node::Empty, &[""], false);
 
         // A = "";
-        check_starting_terms(term(""), &[""], false);
+        assert_eq!(
+            term("").starting_terms(), 
+            ([Term::Terminal(String::new())].into(), false));
     }
 
     #[test]
     fn starting_terms_production_name() {
         // A = NAME;
-        check_starting_terms(prod("NAME"), &["NAME"], false);
+        check_starting_terms(prod("NAME"), &["@NAME"], false);
 
         // A = expression;
         check_starting_terms(
             prod("expression"),
-            &["expression"],
+            &["@expression"],
             false,
         );
     }
@@ -1081,7 +1101,7 @@ mod starting_terms {
                 prod("LITERAL_INT"),
                 term("self"),
             ]),
-            &["NAME", "LITERAL_INT", "self"],
+            &["@NAME", "@LITERAL_INT", "self"],
             false,
         );
     }
