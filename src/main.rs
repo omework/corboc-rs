@@ -1,10 +1,11 @@
-use corboc_rs::corbo;
+use corboc_rs::grammar::Parser;
+
+
+const GRAMMAR_TEXT: &str = include_str!("./corbo.ebnf");
+
 
 fn main() {
-    let source = "4G 100M 64K";
-    
-    let mut lexer = corbo::Lexer::new(source);
-    for token in & mut lexer {
-        print!("{token}\n")
-    }
+    let mut parser = Parser::new(GRAMMAR_TEXT);
+    parser.parse().unwrap();
+    print!("{}", parser.grammar.chars.len());
 }

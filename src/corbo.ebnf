@@ -78,6 +78,9 @@ UNICODE_CHAR
 UNDERSCORE
     = "_";
 
+SHARP
+    = "#";
+
 MINUS
     = "-";
 
@@ -99,6 +102,12 @@ CARET
 PIPE
     = "|";
 
+LEFT_CHEVRON
+    = "<";
+
+RIGHT_CHEVRON
+    = ">";
+
 TILDE
     = "~";
 
@@ -107,6 +116,24 @@ LEFT_BRACKET
 
 RIGHT_BRACKET
     = "]";
+
+LEFT_BRACE
+    = "{";
+
+RIGHT_BRACE
+    = "}";
+
+LEFT_PARENT
+    = "(";
+
+RIGHT_PARENT
+    = ")";
+
+DOUBLE_QUOTE
+    = '"';
+
+SINGLE_QUOTE
+    = "'";
 
 DIVISION
     = SLASH;
@@ -126,6 +153,9 @@ BOOL_EQUAL_OPERATOR
 BOOL_DIFFERENT_OPERATOR
     = "!=";
 
+RELATIONAL_OPERATOR
+    = ( LEFT_CHEVRON | RIGHT_CHEVRON ), [ EQUAL ];
+
 DOUBLE_AMPERSAND_OPERATOR
     = "&&";
 
@@ -135,8 +165,41 @@ DOUBLE_PIPE_OPERATOR
 DOT
     = ".";
 
+FN
+    = "fn";
+
 LET
     = "let";
+
+IF
+    = "if";
+
+ELSE
+    = "else";
+
+MATCH
+    = "match";
+
+FOR 
+    = "for";
+
+IN
+    = "in";
+
+WHILE
+    = "while";
+
+LOOP 
+    = "loop";
+
+BREAK
+    = "break";
+
+CONTINUE
+    = "continue";
+
+RETURN
+    = "return";
 
 PUB
     = "pub";
@@ -144,11 +207,26 @@ PUB
 ASYNC
     = "async";
 
-MUT
-    = "mut";
+READ
+    = "read";
+
+RETAIN
+    = "retain";
+
+WITH
+    = "with";
+
+UNCHECKED
+    = "unchecked";
 
 EQUAL
     = "=";
+
+FAT_ARROW
+    = "=>";
+
+CONST
+    = "const";
 
 AMPERSAND
     = "&";
@@ -159,8 +237,17 @@ SEMICOLON
 COLON
     = ":";
 
+DOUBLE_COLON
+    = "::";
+
 COMMA
     = ",";
+
+EXCLAMATION
+    = "!";
+
+QUESTION
+    = "?";
 
 BACKSLASH
     = ? U+005C ?;
@@ -213,6 +300,24 @@ TYPE_BOOL
 TYPE_CHAR
     = "char";
 
+TYPE_STRUCT
+    = "struct";
+
+ENUM
+    = "enum";
+
+ENDIF
+    = "endif";
+
+USE
+    = "use";
+
+TRUE   
+    = "true";
+
+FALSE
+    = "false";
+
 STRUCT_NAME
     = UPPERCASE_LETTER, {
         LOWERCASE_LETTER
@@ -238,18 +343,26 @@ TYPE_SELF
     = "Self";
 
 REMOTE_TYPE
-    = NAME, "::", { NAME, "::" }, specialized_struct;
+    = NAME, DOUBLE_COLON, { NAME, DOUBLE_COLON }, SPECIALIZED_STRUCT;
 
 TYPE
-    = AMPERSAND, [ MUT ], TYPE
-    | NUMERIC_TYPE
+    = NUMERIC_TYPE
     | TYPE_CHAR
     | TYPE_BOOL
     | TYPE_STR
     | TYPE_SELF
-    | specialized_struct
-    | "(", TYPE, COMMA, TYPE, { COMMA, TYPE }, ")"
+    | SPECIALIZED_STRUCT
+    | LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT
     | REMOTE_TYPE;
+
+PARTIAL_FIELD_PATH
+    = NAME, { DOT, NAME };
+
+PARTIAL_FIELDS
+    = LEFT_BRACE, PARTIAL_FIELD_PATH, { COMMA, PARTIAL_FIELD_PATH }, RIGHT_BRACE;
+
+PARTIAL_TYPE
+    = ( TYPE_SELF | SPECIALIZED_STRUCT | REMOTE_TYPE ), PARTIAL_FIELDS;
 
 NAME
     = LOWERCASE_LETTER, [ { LOWERCASE_LETTER
@@ -259,33 +372,24 @@ NAME
     | UPPERCASE_LETTER
     | DIGIT ) ];
 
-(*
-    IMPORTS 
-*)
 PACKAGE_SYMBOL_GROUP
-    = "{", PACKAGE_PATH, { COMMA, PACKAGE_PATH }, "}";
+    = LEFT_BRACE, PACKAGE_PATH, { COMMA, PACKAGE_PATH }, RIGHT_BRACE;
 
 PACKAGE_PATH
-    = NAME, { "::", NAME },
-      [ "::", ( STRUCT_NAME | CONST_NAME | PACKAGE_SYMBOL_GROUP ) ]
+    = NAME, { DOUBLE_COLON, NAME },
+      [ DOUBLE_COLON, ( STRUCT_NAME | CONST_NAME | PACKAGE_SYMBOL_GROUP ) ]
     | STRUCT_NAME
     | CONST_NAME;
 
-USE
-    = "use";
-
-IMPORT
-    = USE, PACKAGE_PATH, SEMICOLON;
-
 LITERAL_CHAR
-    = "'", (
-        UNICODE_CHAR - ( "'" | BACKSLASH )
-        | BACKSLASH, ( "'" | BACKSLASH | "n" | "r" | "t" | "0" )
-    ), "'";
+    = SINGLE_QUOTE, (
+        UNICODE_CHAR - ( SINGLE_QUOTE | BACKSLASH )
+        | BACKSLASH, ( SINGLE_QUOTE | BACKSLASH | "n" | "r" | "t" | "0" )
+    ), SINGLE_QUOTE;
 
 LITERAL_BOOL
-    = "true"
-    | "false";
+    = TRUE
+    | FALSE;
 
 LITERAL_INT
     = DIGIT, { DIGIT };
@@ -303,11 +407,10 @@ LITERAL_NUMERIC
     | LITERAL_FLOAT;
 
 LITERAL_STR
-    = '"', {
-        (**)
-        UNICODE_CHAR - ( '"' | BACKSLASH )
-        | BACKSLASH, ( '"' | BACKSLASH | "n" | "r" | "t" | "0" )
-    }, '"';
+    = DOUBLE_QUOTE, {
+        UNICODE_CHAR - ( DOUBLE_QUOTE | BACKSLASH )
+        | BACKSLASH, ( DOUBLE_QUOTE | BACKSLASH | "n" | "r" | "t" | "0" )
+    }, DOUBLE_QUOTE;
 
 LITERAL
     = LITERAL_FLOAT
@@ -316,21 +419,34 @@ LITERAL
     | LITERAL_CHAR
     | LITERAL_BOOL;
 
-(*
-    STRUCT DECLARATION NODES
-*)
 STRUCT_FIELD_DEFINITION
     = [ PUB ], NAME, COLON, TYPE, SEMICOLON;
 
-PARAM_PERMISSION
-    = [ AMPERSAND
-    | AMPERSAND, MUT ];
+(*
+    Sans RETAIN, la restitution est obligatoire. Avec RETAIN, elle est interdite.
+    READ interdit la modification. Les contrats partiels excluent RETAIN.
+*)
+PARAM_CONTRACT
+    = [ RETAIN ], [ READ ];
+
+PARTIAL_PARAM_CONTRACT
+    = [ READ ];
+
+WITH_PARAM
+    = PARAM_CONTRACT, ( NAME | SELF )
+    | PARTIAL_PARAM_CONTRACT, ( NAME | SELF ), PARTIAL_FIELDS;
 
 METHOD_SELF_PARAM
-    = PARAM_PERMISSION, SELF, [ "<", TYPE, { COMMA, TYPE }, ">" ];
+    = PARAM_CONTRACT, SELF
+    | PARTIAL_PARAM_CONTRACT, SELF, PARTIAL_FIELDS;
 
 METHOD_IDENTIFIER_PARAM
-    = NAME, COLON, TYPE;
+    = PARAM_CONTRACT, NAME, COLON, TYPE
+    | PARTIAL_PARAM_CONTRACT, NAME, COLON, PARTIAL_TYPE;
+
+CLOSURE_PARAM
+    = METHOD_IDENTIFIER_PARAM
+    | PARAM_CONTRACT, NAME;
 
 FUNCTION_PARAMS
     = [ METHOD_IDENTIFIER_PARAM, { COMMA, METHOD_IDENTIFIER_PARAM } ];
@@ -349,43 +465,131 @@ CONST_NAME
     | DIGIT ) ];
 
 SELF_CONST
-    = TYPE_SELF, "::", CONST_NAME;
+    = TYPE_SELF, DOUBLE_COLON, CONST_NAME;
 
 REMOTE_CONST
-    = ( NAME | specialized_struct ),
-      { "::", ( NAME | specialized_struct ) },
-      "::", CONST_NAME;
+    = ( NAME | SPECIALIZED_STRUCT ),
+      { DOUBLE_COLON, ( NAME | SPECIALIZED_STRUCT ) },
+      DOUBLE_COLON, CONST_NAME;
 
 LINE_COMMENT
-    = "//", { UNICODE_CHAR - ( CR | LF ) };
+    = SLASH, SLASH, { UNICODE_CHAR - ( CR | LF ) };
 
-arithmetical_operation
-    = bitwise_or_expression;
+LEFT_SHIFT
+    = LEFT_CHEVRON, LEFT_CHEVRON;
 
-bitwise_or_expression
-    = bitwise_xor_expression,
-      { PIPE, bitwise_xor_expression };
+RIGHT_SHIFT
+    = RIGHT_CHEVRON, RIGHT_CHEVRON;
 
-bitwise_xor_expression
-    = bitwise_and_expression,
-      { CARET, bitwise_and_expression };
+RANGE_OPERATOR
+    = DOT, DOT, [ EQUAL ];
 
-bitwise_and_expression
-    = shift_expression,
-      { AMPERSAND, shift_expression };
+ASSIGNMENT_OPERATOR
+    = EQUAL
+    | PLUS, EQUAL
+    | MINUS, EQUAL
+    | STAR, EQUAL
+    | SLASH, EQUAL
+    | PERCENT, EQUAL
+    | AMPERSAND, EQUAL
+    | PIPE, EQUAL
+    | CARET, EQUAL 
+    | LEFT_CHEVRON, LEFT_CHEVRON, EQUAL
+    | RIGHT_CHEVRON, RIGHT_CHEVRON, EQUAL;
 
-left_shift
-    = "<", "<";
+GENERIC_TYPE_DECLARATION
+    = STRUCT_NAME,
+      [ LEFT_CHEVRON, STRUCT_NAME, { COMMA, STRUCT_NAME }, RIGHT_CHEVRON ];
 
-right_shift
-    = ">", ">";
+SYSTEM_BOOL_OPERAND
+    = "target", DOT, "os",
+      ( BOOL_EQUAL_OPERATOR | BOOL_DIFFERENT_OPERATOR ),
+      ( '"windows"' | '"macos"' | '"linux"' )
+    | "target", DOT, "family",
+      ( BOOL_EQUAL_OPERATOR | BOOL_DIFFERENT_OPERATOR ),
+      '"unix"'
+    | "target", DOT, "arch",
+      ( BOOL_EQUAL_OPERATOR | BOOL_DIFFERENT_OPERATOR ),
+      ( '"x86_64"' | '"aarch64"' )
+    | LEFT_PARENT, SYSTEM_BOOL_OPERATION, RIGHT_PARENT;
 
-shift_expression
-    = additive_expression,
-      { ( left_shift | right_shift ), additive_expression };
+SYSTEM_BOOL_OPERATION
+    = SYSTEM_BOOL_OR_EXPRESSION;
+
+SYSTEM_BOOL_OR_EXPRESSION
+    = SYSTEM_BOOL_AND_EXPRESSION, { DOUBLE_PIPE_OPERATOR, SYSTEM_BOOL_AND_EXPRESSION };
+
+SYSTEM_BOOL_AND_EXPRESSION
+    = SYSTEM_BOOL_OPERAND, { DOUBLE_AMPERSAND_OPERATOR, SYSTEM_BOOL_OPERAND };
+
+DATASTACK_REGION_SPEC
+    = ("size" | "region_stack_size" | "region_size" | "reclaim_threshold" | "region_reclaim_threshold"), EQUAL, LITERAL_SIZE;
+
+DATASTACK_ANNOTATION
+    = SHARP, LEFT_PARENT, "datastack", COLON, DATASTACK_REGION_SPEC, {COMMA, DATASTACK_REGION_SPEC}, RIGHT_PARENT;
+
+ASYNC_POOL_CONF 
+    = REMOTE_TYPE, EQUAL, LITERAL_INT;
+
+ASYNC_POOL_ANNOTATION
+    = SHARP, LEFT_PARENT, "async_pool", COLON, ASYNC_POOL_CONF, {COMMA, ASYNC_POOL_CONF}, RIGHT_PARENT;
+
+THREAD_ANNOTATION
+    = SHARP, LEFT_PARENT, "thread", COLON, "transfer", EQUAL, "false", RIGHT_PARENT;
+
+TYPE_ANNOTATION
+    = SHARP, LEFT_PARENT, "type", COLON, GENERIC_TYPE_DECLARATION, RIGHT_PARENT;
+
+BRANCH_ANNOTATION
+    = SHARP, LEFT_PARENT, "branch", RIGHT_PARENT;
+
+LOCK_ANNOTATION
+    = SHARP, LEFT_PARENT, "lock", RIGHT_PARENT;
+
+LOCK_ON_ANNOTATION
+    = SHARP, LEFT_PARENT, "lock", COLON, "on", EQUAL, ( NAME | SELF ),
+      [ COMMA, "through_result", EQUAL, "true" ], RIGHT_PARENT;
+
+FREE_PAGES_ANNOTATION
+    = SHARP, LEFT_PARENT, "free_pages", RIGHT_PARENT;
+
+CONFIGURABLE_ANNOTATION
+    = SHARP, LEFT_PARENT, "configurable", RIGHT_PARENT;
+
+
+STACK_REGION_ANNOTATION
+    = SHARP, LEFT_PARENT, "stack_region", COLON,
+      "max_size", EQUAL, LITERAL_SIZE,
+      [ COMMA, "count", EQUAL, LITERAL_INT ], RIGHT_PARENT;
+
+CONDITIONAL_ANNOTATION
+    = SHARP, LEFT_PARENT, IF, COLON, SYSTEM_BOOL_OPERATION, RIGHT_PARENT;
+
+BRANCH_WITH_AWAIT_JOIN_ANNOTATION
+    = SHARP, LEFT_PARENT, "branch", COLON,
+      "join", EQUAL, "result", DOT, "await", RIGHT_PARENT;
+
+QUESTION_VARIANT_ANNOTATION
+    = SHARP, LEFT_PARENT, QUESTION, RIGHT_PARENT;
+
+CONST_DEFINITION_HEADER
+    = [ CONFIGURABLE_ANNOTATION ], [ PUB ], CONST, CONST_NAME, COLON,
+      ( NUMERIC_TYPE | TYPE_BOOL | TYPE_STR );
+
+(*
+
+---------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------
+
+*)
+
+
+import
+    = USE, PACKAGE_PATH, SEMICOLON;
       
-
-
 const_expression
     = LITERAL_STR
     | LITERAL_BOOL
@@ -396,7 +600,7 @@ const_numeric_operand
     | CONST_NAME
     | SELF_CONST
     | REMOTE_CONST
-    | "(", const_arithmetical_operation, ")";
+    | LEFT_PARENT, const_arithmetical_operation, RIGHT_PARENT;
 
 const_arithmetical_operation
     = const_bitwise_or_expression;
@@ -415,7 +619,7 @@ const_bitwise_and_expression
 
 const_shift_expression
     = const_additive_expression,
-      { ( left_shift | right_shift ), const_additive_expression };
+      { ( LEFT_SHIFT | RIGHT_SHIFT ), const_additive_expression };
 
 const_unary_numeric_expression
     = MINUS, const_unary_numeric_expression
@@ -429,79 +633,145 @@ const_multiplicative_expression
 const_additive_expression
     = const_multiplicative_expression, { ADDITIVE_OPERATOR, const_multiplicative_expression };
 
-
 const_definition
-    = [ configurable_annotation ], [ PUB ], "const", CONST_NAME, COLON,
-      ( NUMERIC_TYPE | TYPE_BOOL | AMPERSAND, TYPE_STR ),
-      EQUAL, const_expression, SEMICOLON;
+    = CONST_DEFINITION_HEADER, EQUAL, const_expression, SEMICOLON;
 
 function_annotation
-    = type_annotation
+    = TYPE_ANNOTATION
     | feature_type_annotation
-    | branch_annotation
+    | BRANCH_ANNOTATION
     | branch_with_result_join_annotation
-    | branch_with_await_join_annotation;
-
+    | BRANCH_WITH_AWAIT_JOIN_ANNOTATION;
 
 function_definition
-    = { function_annotation }, [ PUB ], [ ASYNC ], "fn", NAME, "(", FUNCTION_PARAMS, ")", FUNCTION_RETURN_TYPE, bloc;
+    = function_header_definition, bloc;
 
 
 function_header_definition
-    = { function_annotation }, [ PUB ], [ ASYNC ], "fn", NAME, "(", FUNCTION_PARAMS, ")", FUNCTION_RETURN_TYPE;
+    = { function_annotation }, [ PUB ], [ ASYNC ], FN, NAME, LEFT_PARENT, FUNCTION_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE;
 
 method_annotation
-    = type_annotation
+    = TYPE_ANNOTATION
     | feature_type_annotation
-    | branch_annotation
+    | BRANCH_ANNOTATION
     | branch_with_result_join_annotation
-    | branch_with_await_join_annotation
-    | lock_on_annotation;
+    | BRANCH_WITH_AWAIT_JOIN_ANNOTATION
+    | LOCK_ON_ANNOTATION;
 
 method_header_definition
-    = { method_annotation }, [ PUB ], [ ASYNC ], "fn", NAME, "(", METHOD_PARAMS, ")", FUNCTION_RETURN_TYPE;
+    = { method_annotation }, [ PUB ], [ ASYNC ], FN, NAME, LEFT_PARENT, METHOD_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE;
 
 method_definition
-    = { method_annotation }, [ PUB ], [ ASYNC ], "fn", NAME, "(", METHOD_PARAMS, ")", FUNCTION_RETURN_TYPE, bloc;
+    = method_header_definition, bloc;
 
 
 call_arguments
-    = "(", [ expression, { COMMA, expression } ], ")";
+    = LEFT_PARENT, [ call_argument, { COMMA, call_argument } ], RIGHT_PARENT;
 
-specialized_struct
+call_argument
+    = expression - field_argument;
+
+closure_parameters
+    = DOUBLE_PIPE_OPERATOR
+    | PIPE, [ CLOSURE_PARAM, { COMMA, CLOSURE_PARAM } ], PIPE;
+
+closure_expression
+    = closure_parameters, bloc;
+
+tuple_expression
+    = LEFT_PARENT, expression, COMMA, expression,
+      { COMMA, expression }, RIGHT_PARENT;
+
+question_operand
+    = LITERAL
+    | CONST_NAME
+    | SELF_CONST
+    | REMOTE_CONST
+    | place_expression
+    | call
+    | variant_value
+    | tuple_expression
+    | LEFT_PARENT, expression, RIGHT_PARENT;
+
+question_suffix
+    = QUESTION,
+      [ DOT, (
+          CONTINUE
+        | BREAK
+        | RETURN, [ LEFT_PARENT, expression, RIGHT_PARENT ]
+      ) ];
+
+question_expression
+    = question_operand, question_suffix, { question_suffix };
+
+(* Un champ ne peut pas être passé directement en argument, même via un tuple. *)
+field_argument
+    = ( NAME | SELF ), { index_access }, DOT, NAME,
+      { ( DOT, NAME ) | index_access }
+    | LEFT_PARENT, { expression, COMMA }, field_argument,
+      { COMMA, expression }, RIGHT_PARENT;
+
+SPECIALIZED_STRUCT
     = STRUCT_NAME,
-      [ "<", TYPE, { COMMA, TYPE }, ">" ];
+      [ LEFT_CHEVRON, TYPE, { COMMA, TYPE }, RIGHT_CHEVRON ];
+
+method_type_arguments
+    = LEFT_CHEVRON, TYPE, { COMMA, TYPE }, RIGHT_CHEVRON;
 
 call_target
-    = ( ( NAME | specialized_struct ),
-        { "::", ( NAME | specialized_struct ) }
+    = ( ( NAME | SPECIALIZED_STRUCT ),
+        { DOUBLE_COLON, ( NAME | SPECIALIZED_STRUCT ) }
       | SELF ),
-      { [ call_arguments ], DOT, NAME };
+      { [ call_arguments ], { question_suffix }, DOT, NAME,
+        [ method_type_arguments ] };
 
 index_access
     = LEFT_BRACKET, expression, RIGHT_BRACKET;
 
 place_expression
-    = ( NAME
-    | SELF
-    | "(", STAR, ( NAME | SELF ), { DOT, NAME }, ")" ),
+    = ( NAME | SELF ),
       { (DOT, NAME) | index_access };
 
 assignment_target
     = place_expression;
+
+branch_with_result_join_annotation
+    = SHARP, LEFT_PARENT, "branch", COLON,
+      "join", EQUAL, call, RIGHT_PARENT;
+
+
+arithmetical_operation
+    = bitwise_or_expression;
+
+bitwise_or_expression
+    = bitwise_xor_expression,
+      { PIPE, bitwise_xor_expression };
+
+bitwise_xor_expression
+    = bitwise_and_expression,
+      { CARET, bitwise_and_expression };
+
+bitwise_and_expression
+    = shift_expression,
+      { AMPERSAND, shift_expression };
+
+shift_expression
+    = additive_expression,
+      { ( LEFT_SHIFT | RIGHT_SHIFT ), additive_expression };
 
 numeric_operand
     = LITERAL_NUMERIC
     | CONST_NAME
     | SELF_CONST
     | REMOTE_CONST
+    | variant_value
     | place_expression
     | call
-    | "(", arithmetical_operation, ")";
-
+    | question_expression
+    | LEFT_PARENT, arithmetical_operation, RIGHT_PARENT;
+    
 additive_expression
     = multiplicative_expression, { ADDITIVE_OPERATOR, multiplicative_expression };
-
 
 unary_numeric_expression
     = MINUS, unary_numeric_expression
@@ -514,9 +784,11 @@ multiplicative_expression
 
 bool_operand
     = LITERAL_BOOL
-    | place_expression
-    | call
-    | "(", boolean_operation, ")";
+    | LITERAL_STR
+    | LITERAL_CHAR
+    | tuple_expression
+    | arithmetical_operation
+    | LEFT_PARENT, boolean_operation, RIGHT_PARENT;
 
 boolean_operation
     = bool_or_expression;
@@ -525,13 +797,17 @@ bool_or_expression
     = bool_and_expression, { DOUBLE_PIPE_OPERATOR, bool_and_expression };
 
 bool_not_expression
-    = "!", bool_not_expression
+    = EXCLAMATION, bool_not_expression
     | bool_operand;
 
-equality_expression
+relational_expression
     = bool_not_expression,
+      [ RELATIONAL_OPERATOR, bool_not_expression ];
+
+equality_expression
+    = relational_expression,
       [ ( BOOL_EQUAL_OPERATOR | BOOL_DIFFERENT_OPERATOR ),
-        bool_not_expression ];
+        relational_expression ];
 
 bool_and_expression
     = equality_expression,
@@ -539,6 +815,8 @@ bool_and_expression
 
 assignment_value
     = LITERAL
+    | tuple_expression
+    | closure_expression
     | call
     | call_target
     | assignment_target
@@ -546,180 +824,183 @@ assignment_value
     | boolean_operation;
 
 var_declaration
-    = LET, [ MUT ], ( NAME, [ COLON, TYPE ], EQUAL, assignment_value, SEMICOLON
-    | "(", NAME, COMMA, NAME, { COMMA, NAME }, ")", [ COLON, "(", TYPE, COMMA, TYPE, { COMMA, TYPE }, ")" ], EQUAL, ( call
+    = LET, ( NAME, [ COLON, TYPE ], EQUAL, assignment_value, SEMICOLON
+    | LEFT_PARENT, NAME, COMMA, NAME, { COMMA, NAME }, RIGHT_PARENT, [ COLON, LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT ], EQUAL, ( call
     | place_expression
-    | "(", assignment_value, COMMA, assignment_value, { COMMA, assignment_value }, ")" ), SEMICOLON );
+    | tuple_expression ), SEMICOLON );
 
 struct_annotation
-    = type_annotation
+    = TYPE_ANNOTATION
     | feature_type_annotation
-    | thread_annotation
-    | lock_annotation;
+    | THREAD_ANNOTATION
+    | LOCK_ANNOTATION;
 
 struct_definition
-    = { struct_annotation }, [ PUB ], "struct", STRUCT_NAME, "{", { const_definition
+    = { struct_annotation }, [ PUB ], TYPE_STRUCT, STRUCT_NAME, LEFT_BRACE, { const_definition
     | STRUCT_FIELD_DEFINITION
-    | method_definition }, "}";
+    | method_definition }, RIGHT_BRACE;
+
+enum_variant
+    = [ QUESTION_VARIANT_ANNOTATION ], STRUCT_NAME,
+      [ LEFT_PARENT, TYPE, { COMMA, TYPE }, RIGHT_PARENT ];
+
+enum_definition
+    = [ PUB ], ENUM, GENERIC_TYPE_DECLARATION, LEFT_BRACE,
+      enum_variant, { COMMA, enum_variant }, [ COMMA ],
+      RIGHT_BRACE;
 
 expression
     = place_expression
     | LITERAL
+    | tuple_expression
+    | closure_expression
     | call
     | arithmetical_operation
     | boolean_operation
-    | "(", expression, ")"
+    | LEFT_PARENT, expression, RIGHT_PARENT
     | CONST_NAME
     | SELF_CONST
     | REMOTE_CONST;
 
-system_bool_operand
-    = "target", DOT, "os",
-      ( BOOL_EQUAL_OPERATOR | BOOL_DIFFERENT_OPERATOR ),
-      ( '"windows"' | '"macos"' | '"linux"' )
-    | "target", DOT, "family",
-      ( BOOL_EQUAL_OPERATOR | BOOL_DIFFERENT_OPERATOR ),
-      '"unix"'
-    | "target", DOT, "arch",
-      ( BOOL_EQUAL_OPERATOR | BOOL_DIFFERENT_OPERATOR ),
-      ( '"x86_64"' | '"aarch64"' )
-    | "(", system_boolean_operation, ")";
-
-system_boolean_operation
-    = system_bool_or_expression;
-
-system_bool_or_expression
-    = system_bool_and_expression, { DOUBLE_PIPE_OPERATOR, system_bool_and_expression };
-
-system_bool_and_expression
-    = system_bool_operand, { DOUBLE_AMPERSAND_OPERATOR, system_bool_operand };
-
-
-DATASTACK_REGION_SPEC
-    = ("size" | "region_stack_size" | "region_size" | "reclaim_threshold" | "region_reclaim_threshold"), EQUAL, LITERAL_SIZE;
-
-datastack_annotation
-    = "#", "(", "datastack", ":", DATASTACK_REGION_SPEC, {COMMA, DATASTACK_REGION_SPEC}, ")";
-
-ASYNC_POOL_CONF 
-    = REMOTE_TYPE, EQUAL, LITERAL_INT;
-
-async_pool_annotation
-    = "#", "(", "async_pool", ":", ASYNC_POOL_CONF, {COMMA, ASYNC_POOL_CONF}, ")";
-
-conditional_annotation
-    = "#", "(", "if", ":", system_boolean_operation, ")";
-
 conditional_section
-    = conditional_annotation,
+    = CONDITIONAL_ANNOTATION,
       { instruction },
-      "#", "(", "endif", ")";
-
-thread_annotation
-    = "#", "(", "thread", ":", "transfer", EQUAL, "false", ")";
-
-generic_type_declaration
-    = STRUCT_NAME,
-      [ "<", STRUCT_NAME, { COMMA, STRUCT_NAME }, ">" ];
-
-type_annotation
-    = "#", "(", "type", ":", generic_type_declaration, ")";
+      SHARP, LEFT_PARENT, ENDIF, RIGHT_PARENT;
 
 feature_type_member
     = ( method_header_definition
     | function_header_definition ), SEMICOLON;
 
 feature_type_block
-    = "{", feature_type_member,
-      { feature_type_member }, "}";
+    = LEFT_BRACE, feature_type_member,
+      { feature_type_member }, RIGHT_BRACE;
 
 feature_type_annotation
-    = "#", "(", "type", ":", generic_type_declaration, "with",
-      feature_type_block, { "|", feature_type_block }, ")";
-
-branch_with_result_join_annotation
-    = "#", "(", "branch", COLON,
-      "join", EQUAL, call, ")";
-
-branch_with_await_join_annotation
-    = "#", "(", "branch", COLON,
-      "join", EQUAL, "result", DOT, "await", ")";
-
-branch_annotation
-    = "#", "(", "branch", ")";
-
-lock_annotation
-    = "#", "(", "lock", ")";
-
-lock_on_annotation
-    = "#", "(", "lock", ":", "on", EQUAL, ( NAME | SELF ),
-      [ COMMA, "through_result", EQUAL, "true" ], ")";
-
-free_pages_annotation
-    = "#", "(", "free_pages", ")";
-
-configurable_annotation
-    = "#", "(", "configurable", ")";
+    = SHARP, LEFT_PARENT, "type", COLON, GENERIC_TYPE_DECLARATION, "with",
+      feature_type_block, { PIPE, feature_type_block }, RIGHT_PARENT;
 
 override_annotation
-    = "#", "(", "override", COLON, REMOTE_CONST, EQUAL, const_expression,
-      { COMMA, REMOTE_CONST, EQUAL, const_expression }, ")";
-
-stack_region_annotation
-    = "#", "(", "stack_region", COLON,
-      "max_size", EQUAL, LITERAL_SIZE,
-      [ COMMA, "count", EQUAL, LITERAL_INT ], ")";
+    = SHARP, LEFT_PARENT, "override", COLON, REMOTE_CONST, EQUAL, const_expression,
+      { COMMA, REMOTE_CONST, EQUAL, const_expression }, RIGHT_PARENT;
 
 call
-    = call_target, "(", [ expression, { COMMA, expression } ], ")";
-
-ASSIGNMENT_OPERATOR
-    = EQUAL
-    | "+="
-    | "-="
-    | "*="
-    | "/="
-    | "%="
-    | "&="
-    | "|="
-    | "^="
-    | "<", "<", "="
-    | ">", ">", "=";
+    = call_target, call_arguments;
 
 assignment
     = assignment_target, ASSIGNMENT_OPERATOR, assignment_value, SEMICOLON;
+
+with_instruction
+    = WITH, LEFT_PARENT, WITH_PARAM, { COMMA, WITH_PARAM }, RIGHT_PARENT, bloc;
+
+unchecked_instruction
+    = UNCHECKED, bloc;
+
+let_condition
+    = LET, NAME, EQUAL, call;
+
+control_condition
+    = boolean_operation
+    | let_condition;
+
+if_instruction
+    = IF, control_condition, bloc,
+      [ ELSE, ( if_instruction | bloc ) ];
+
+while_instruction
+    = WHILE, control_condition, bloc;
+
+loop_instruction
+    = LOOP, bloc;
+
+range_expression
+    = arithmetical_operation, RANGE_OPERATOR, arithmetical_operation
+    | LEFT_PARENT, range_expression, RIGHT_PARENT;
+
+for_instruction
+    = FOR, NAME, IN, ( range_expression | expression ), bloc;
+
+match_instruction
+    = MATCH, expression, LEFT_BRACE,
+      match_arm, { COMMA, match_arm }, [ COMMA ],
+      RIGHT_BRACE;
+
+match_arm
+    = match_pattern, FAT_ARROW, bloc;
+
+match_pattern
+    = UNDERSCORE
+    | NAME
+    | LITERAL
+    | MINUS, LITERAL_NUMERIC
+    | variant_pattern;
+
+variant_pattern
+    = variant_path,
+      [ LEFT_PARENT, match_pattern,
+        { COMMA, match_pattern }, RIGHT_PARENT ];
+
+variant_path
+    = STRUCT_NAME, { DOUBLE_COLON, STRUCT_NAME };
+
+variant_value
+    = variant_path;
+
+break_instruction
+    = BREAK, SEMICOLON;
+
+continue_instruction
+    = CONTINUE, SEMICOLON;
+
+return_instruction
+    = RETURN, [ expression ], SEMICOLON;
+
+question_instruction
+    = question_expression, SEMICOLON;
 
 instruction
     = var_declaration
     | bloc
     | assignment
     | conditional_section
-    | call
-    | struct_definition;
+    | if_instruction
+    | while_instruction
+    | loop_instruction
+    | for_instruction
+    | match_instruction
+    | break_instruction
+    | continue_instruction
+    | return_instruction
+    | question_instruction
+    | with_instruction
+    | unchecked_instruction
+    | call, SEMICOLON
+    | struct_definition
+    | enum_definition;
 
 bloc_annotation
     = override_annotation
-    | stack_region_annotation
-    | free_pages_annotation;
+    | STACK_REGION_ANNOTATION
+    | FREE_PAGES_ANNOTATION;
 
 bloc
-    = { bloc_annotation }, "{", { instruction },
-      [ expression ], "}";
+    = { bloc_annotation }, LEFT_BRACE, { instruction },
+      [ expression ], RIGHT_BRACE;
 
 global_annotation
-    = datastack_annotation
-    | async_pool_annotation;
+    = DATASTACK_ANNOTATION
+    | ASYNC_POOL_ANNOTATION;
 
 conditional_package_section
-    = conditional_annotation,
+    = CONDITIONAL_ANNOTATION,
       { package_instruction },
-      "#(endif)";
+      SHARP, LEFT_PARENT, ENDIF,  RIGHT_PARENT;
 
 package_instruction
-    = IMPORT
+    = import
     | LINE_COMMENT
     | global_annotation
     | struct_definition
+    | enum_definition
     | const_definition
     | function_definition
     | conditional_package_section;

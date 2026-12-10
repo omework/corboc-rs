@@ -25,6 +25,24 @@ pub enum Node {
 }
 
 impl Node {
+
+    fn is_single_char(& self) -> bool {
+        match self {
+            Self::Terminal(text) => {
+                let mut chars = text.chars();
+                chars.next().is_some() && chars.next().is_none()
+            },
+            _ => false
+        }
+    }
+
+    fn is_terminal(&self) -> bool {
+        match self {
+            Self::Terminal(_) => true,
+            _ => false
+        }
+    }
+
     fn starting_terms(& self) -> (HashSet<Term>, bool) {
         match self {
             Node::Terminal(terminal) => {
@@ -131,45 +149,91 @@ impl Production {
     }
 }
 
-
 pub struct Grammar {
-    pub productions: HashMap<String, Production>,
+    pub chars: HashMap<String, Production>,
+    pub identifiers: HashMap<String, Production>,
+    pub assembled: HashMap<String, Production>,
+    pub syntaxical: HashMap<String, Production>,
+    pub index: HashMap<Term, HashSet<String>>,
+    pub resolvable: HashSet<String>
 }
 
 impl Grammar {
+
+    pub fn new() -> Self {
+        Self { 
+            chars: HashMap::new(), 
+            identifiers: HashMap::new(), 
+            assembled: HashMap::new(), 
+            syntaxical: HashMap::new(), 
+            index: HashMap::new(),
+            resolvable: HashSet::new()
+        }
+    }
+
     fn add_production(&mut self, p: Production) -> Result<(), Error> {
-        if self.productions.contains_key(&p.name) {
+        if self.constains(&p.name) {
             return Err(Error::Malformed);
         }
-        self.productions.insert(p.name.clone(), p);
+
+        for node in &p.children {
+            let (terms, is_resolvable) = node.starting_terms();
+            for term in terms {
+                if term == Term::Empty {
+                    continue;
+                }
+                self.index
+                    .entry(term)
+                    .or_insert(HashSet::new())
+                    .insert(p.name.clone());
+            }
+            if is_resolvable {
+                self.resolvable.insert(p.name.clone());
+            }
+        }
+
+        if p.children.len() == 1  && p.children.first().is_some_and(|s| s.is_single_char()) {
+            self.chars.insert(p.name.clone(), p);
+            return Ok(());
+        }
+
+        if p.name.to_lowercase() == p.name {
+            self.syntaxical.insert(p.name.clone(), p);
+            return Ok(());
+        }
+
+        if p.children.len() == 1  && p.children.first().is_some_and(|s| s.is_terminal()) {
+            self.identifiers.insert(p.name.clone(), p);
+            return Ok(());
+        }
+
+        self.assembled.insert(p.name.clone(), p);
         Ok(())
     }
 
-    pub fn build_index(& mut self) 
-        -> Result<(HashMap<Term, HashSet<String>>, HashSet<String>), Error> {
-
-        let mut index: HashMap<Term, HashSet<String>> = HashMap::new();
-        let mut resolvable: HashSet<String> = HashSet::new();
-
-        for (name, production)in self.productions.iter() {
-            for node in &production.children {
-                let (terms, is_resolvable) = node.starting_terms();
-                for term in terms {
-                    if term == Term::Empty {
-                        continue;
-                    }
-                    index
-                        .entry(term)
-                        .or_insert(HashSet::new())
-                        .insert(name.to_string());
-                }
-                if is_resolvable {
-                    resolvable.insert(name.to_string());
-                }
-            }
+    pub fn get(& self, name: &str) -> Option<&Production> {
+        if let Some(p) = self.chars.get(name) {
+            return Some(&p);
         }
-        Ok((index, resolvable))
+
+        if let Some(p) = self.identifiers.get(name) {
+            return Some(&p);
+        }
+
+        if let Some(p) = self.assembled.get(name) {
+            return Some(&p);
+        }
+
+        self.syntaxical.get(name)
     }
+
+    pub fn constains(& self, name: &str) -> bool {
+        self.syntaxical.contains_key(name) || 
+        self.identifiers.contains_key(name) ||
+        self.chars.contains_key(name) ||
+        self.assembled.contains_key(name)
+    }
+
 }
 
 #[derive(Debug)]
@@ -178,7 +242,7 @@ pub enum Error {
 }
 
 pub struct Parser {
-    grammar: Grammar,
+    pub grammar: Grammar,
     cursor: usize,
     source: String,
 }
@@ -188,9 +252,7 @@ impl Parser {
 
     pub fn new(source: &str) -> Self {
         Self {
-            grammar: Grammar {
-                productions: HashMap::new(),
-            },
+            grammar: Grammar::new(),
             source: String::from(source),
             cursor: 0,
         }
@@ -1563,7 +1625,6 @@ mod starting_terms {
             true,
         );
     }
-
 
     #[test]
     fn starting_terms_complex_1() {
