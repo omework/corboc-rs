@@ -1,7 +1,7 @@
 pub mod consumer;
 
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Char {
     value: char,
     production_name: String,
@@ -11,7 +11,7 @@ pub struct Char {
     column: usize
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Word {
     production_name: String,
     value: String,
@@ -21,7 +21,7 @@ pub struct Word {
     column: usize
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tree {
     production_name: String,
     subtrees: Vec<Node>,
@@ -31,7 +31,7 @@ pub struct Tree {
     column: usize
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Node {
     Char(Char),
     Word(Word),

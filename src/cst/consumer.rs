@@ -1,4 +1,8 @@
-use std::{char, collections::VecDeque};
+use std::{
+    char,
+    collections::{HashMap, HashSet, VecDeque},
+    rc::Rc,
+};
 
 use crate::{cst::{self}, grammar::{self, Grammar, Node, Term}};
 
@@ -35,6 +39,18 @@ mod construction_tests;
 #[cfg(test)]
 mod replay_tests;
 
+#[cfg(test)]
+mod tree_tests;
+
+#[cfg(test)]
+mod word_tests;
+
+#[cfg(test)]
+mod parser_tests;
+
+mod parser;
+pub use parser::{ParseError, Parser};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     Consumed,
@@ -51,7 +67,13 @@ pub trait Consumer {
     fn get (&self) -> Option<cst::Node>;
     fn accumulated(&self) -> Vec<cst::Node>;
     fn reset(& mut self);
-    fn clone_box(&self) -> Box<dyn Consumer>;
+    fn clone_box<'a>(&self) -> Box<dyn Consumer + 'a> where Self: 'a;
+}
+
+impl<'a> Clone for Box<dyn Consumer + 'a> {
+    fn clone(&self) -> Self {
+        self.as_ref().clone_box()
+    }
 }
 
 
@@ -109,6 +131,13 @@ pub trait Matcher {
     fn bound(&self) -> Option<(usize, usize)>;
 
     fn is_unique_match(&self) -> bool;
+
+    /// Named nodes that the current paths can accept next. Parser uses this
+    /// to schedule lower stages; matching still consumes their completed CSTs.
+    fn expected_productions(&self) -> HashSet<String> { HashSet::new() }
+
+    /// Keep nullable stopping paths when the parser needs complete alternatives.
+    fn enable_alternatives(&mut self) {}
 
     /// Deep-copy matching state without tying the copy to the borrow of self.
     fn clone_box<'a>(&self) -> Box<dyn Matcher + 'a> where Self: 'a;
@@ -178,20 +207,25 @@ fn sequence_matches_all(
     Some(reachable.contains(&tokens.len()))
 }
 
+#[derive(Clone)]
 pub struct CharConsumer<'a> {
     value: Option<cst::Node>,
-    grammar: & 'a Grammar
+    alternatives: Vec<cst::Node>,
+    grammar: &'a Grammar,
 }
 
 impl<'a> CharConsumer<'a> {
     fn new(grammar: &'a Grammar) -> Self {
-        Self{grammar, value: None}
+        Self {
+            grammar,
+            value: None,
+            alternatives: vec![],
+        }
     }
 }
 
 impl<'a> Consumer for CharConsumer<'a> {
-
-    fn consume(& mut self, node: &cst::Node) -> State {
+    fn consume(&mut self, node: &cst::Node) -> State {
         if self.is_valid() {
             return State::Unmatched;
         }
@@ -199,25 +233,27 @@ impl<'a> Consumer for CharConsumer<'a> {
         match &node {
             cst::Node::Char(token) => {
                 let term = Term::Terminal(token.value.to_string());
-                let candidates =  match self
-                    .grammar
-                    .index
-                    .get(&term) {
-                        Some(candidates) => candidates,
-                        _ => return State::Rejected
-                    };
+                let candidates = match self.grammar.index.get(&term) {
+                    Some(candidates) => candidates,
+                    _ => return State::Rejected,
+                };
 
+                let mut candidates: Vec<_> = candidates.iter().collect();
+                candidates.sort_unstable();
                 for production_name in candidates {
                     if let Some(production) = self.grammar.chars.get(production_name) {
                         let mut char_token = token.clone();
                         char_token.production_name = production.name.clone();
 
-                        self.value = Some(cst::Node::Char(char_token));
-                        return State::Complete;
-                    }                    
+                        self.alternatives.push(cst::Node::Char(char_token));
+                    }
                 }
-            },
-            _ => return State::Unmatched
+                self.value = self.alternatives.first().cloned();
+                if self.value.is_some() {
+                    return State::Complete;
+                }
+            }
+            _ => return State::Unmatched,
         }
 
         State::Unmatched
@@ -226,7 +262,7 @@ impl<'a> Consumer for CharConsumer<'a> {
     fn is_valid(&self) -> bool {
         match &self.value {
             Some(cst::Node::Char(token)) => !token.production_name.is_empty(),
-            _ => false
+            _ => false,
         }
     }
 
@@ -235,41 +271,139 @@ impl<'a> Consumer for CharConsumer<'a> {
     }
 
     fn accumulated(&self) -> Vec<cst::Node> {
-        todo!()
+        self.value.iter().cloned().collect()
     }
 
-    fn reset(& mut self) {
+    fn reset(&mut self) {
         self.value = None;
+        self.alternatives.clear();
     }
 
-    fn clone_box(&self) -> Box<dyn Consumer> { todo!() }
+    fn clone_box<'b>(&self) -> Box<dyn Consumer + 'b>
+    where
+        Self: 'b,
+    {
+        Box::new(self.clone())
+    }
 }
 
-
+#[derive(Clone)]
 pub struct WordConsumer<'a> {
-    grammar: & 'a Grammar,
+    grammar: &'a Grammar,
     word: Option<cst::Word>,
+    nodes: Vec<cst::Node>,
+    prefixes: Rc<HashSet<String>>,
+    words: Rc<HashSet<String>>,
+    checkpoint: Option<cst::Word>,
+    initialized: bool,
+    state: State,
 }
 
-impl<'a> WordConsumer <'a> {
+impl<'a> WordConsumer<'a> {
     fn new(grammar: &'a Grammar) -> Self {
+        fn collect(node: &Node, words: &mut HashSet<String>) {
+            match node {
+                Node::Terminal(text) if text.chars().count() > 1 => {
+                    words.insert(text.clone());
+                }
+                Node::OneOf(nodes)
+                | Node::Group(nodes)
+                | Node::Optional(nodes)
+                | Node::Repeated(nodes)
+                | Node::Sequence(nodes) => {
+                    for node in nodes {
+                        collect(node, words);
+                    }
+                }
+                Node::Except(left, right) => {
+                    for node in left.iter().chain(right) {
+                        collect(node, words);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut words = HashSet::new();
+        for production in grammar
+            .identifiers
+            .values()
+            .chain(grammar.assembled.values())
+            .chain(grammar.syntaxical.values())
+        {
+            for node in &production.children {
+                collect(node, &mut words);
+            }
+        }
+        let mut prefixes = HashSet::new();
+        for text in &words {
+            for (offset, _) in text.char_indices().skip(1) {
+                prefixes.insert(text[..offset].to_owned());
+            }
+        }
         Self {
-            grammar, word: None
+            grammar,
+            word: None,
+            nodes: vec![],
+            prefixes: Rc::new(prefixes),
+            words: Rc::new(words),
+            checkpoint: None,
+            initialized: false,
+            state: State::Consumed,
         }
     }
+
+    /// Close at the last unique complete word; preserve later prefix nodes for replay.
+    pub fn finish(&mut self) -> State {
+        if self.state == State::Rejected {
+            return State::Rejected;
+        }
+        self.initialized = true;
+        self.state = if let Some(word) = &self.checkpoint {
+            self.word = Some(word.clone());
+            State::Complete
+        } else {
+            State::Unmatched
+        };
+        self.state.clone()
+    }
 }
 
-impl<'a> Consumer for WordConsumer <'a> {
-
-    fn consume(& mut self, node: &cst::Node) -> State {
+impl<'a> Consumer for WordConsumer<'a> {
+    fn consume(&mut self, node: &cst::Node) -> State {
         if self.is_valid() {
             return State::Unmatched;
         }
+        if self.initialized && matches!(self.state, State::Unmatched | State::Rejected) {
+            return self.state.clone();
+        }
 
         let token = match node {
-            cst::Node::Char(token) if !token.production_name.is_empty() => token,
-            _ => return State::Unmatched
+            cst::Node::Char(token) => token,
+            _ => return State::Unmatched,
         };
+
+        self.initialized = true;
+        let mut value = self
+            .word
+            .as_ref()
+            .map(|word| word.value.clone())
+            .unwrap_or_default();
+        value.push(token.value);
+        let names: Vec<_> = self
+            .grammar
+            .index
+            .get(&Term::Terminal(value.clone()))
+            .into_iter()
+            .flatten()
+            .filter(|name| self.grammar.identifiers.contains_key(*name))
+            .collect();
+        let extends = self.prefixes.contains(&value);
+        let exact = self.words.contains(&value);
+        if !exact && !extends {
+            // This node was not accepted. The caller forwards it separately
+            // from accumulated(), or replays it after the checkpoint's end.
+            return self.finish();
+        }
 
         let word = self.word.get_or_insert_with(|| cst::Word {
             value: String::new(),
@@ -277,36 +411,34 @@ impl<'a> Consumer for WordConsumer <'a> {
             start: token.start,
             end: token.end,
             line: token.line,
-            column: token.column
+            column: token.column,
         });
-        word.value.push(token.value);
+        word.value = value;
         word.end = token.end;
-
-        let term = Term::Terminal(word.value.clone());
-        let candidates = match self.grammar.index.get(&term) {
-            Some(candidates) => candidates,
-            _ => return State::Consumed
-        };
-
-        let mut productions = candidates
-            .iter()
-            .filter_map(|name| self.grammar.identifiers.get(name));
-
-        if let Some(production) = productions.next() {
-            if productions.next().is_none() {
-                word.production_name = production.name.clone();
-                return State::Complete;
-            }
+        self.nodes.push(node.clone());
+        if exact && names.len() <= 1 {
+            let mut checkpoint = word.clone();
+            checkpoint.production_name = names
+                .first()
+                .map(|name| (*name).clone())
+                .unwrap_or_default();
+            self.checkpoint = Some(checkpoint);
         }
-
-        State::Consumed
+        self.state = if extends {
+            State::Pending
+        } else if exact && names.len() <= 1 {
+            return self.finish();
+        } else {
+            State::Rejected
+        };
+        self.state.clone()
     }
 
     fn is_valid(&self) -> bool {
-        self.word.as_ref().is_some_and(|word| !word.production_name.is_empty())
+        self.state == State::Complete && self.word.is_some()
     }
 
-    fn get(& self) -> Option<cst::Node> {
+    fn get(&self) -> Option<cst::Node> {
         if !self.is_valid() {
             return None;
         }
@@ -314,52 +446,281 @@ impl<'a> Consumer for WordConsumer <'a> {
     }
 
     fn accumulated(&self) -> Vec<cst::Node> {
-        todo!()
+        self.nodes.clone()
     }
 
-    fn reset(& mut self) {
+    fn reset(&mut self) {
         self.word = None;
+        self.nodes.clear();
+        self.checkpoint = None;
+        self.initialized = false;
+        self.state = State::Consumed;
     }
 
-    fn clone_box(&self) -> Box<dyn Consumer> { todo!() }
-
+    fn clone_box<'b>(&self) -> Box<dyn Consumer + 'b>
+    where
+        Self: 'b,
+    {
+        Box::new(self.clone())
+    }
 }
 
+
+#[derive(Clone)]
+struct TreeCandidate<'a> {
+    name: String,
+    matcher: Box<dyn Matcher + 'a>,
+    state: MatchResult,
+    tree: Option<cst::Node>,
+}
+
+/// One construction stage. Inputs remain CST nodes: production-name matchers
+/// do not descend into or reparse constructions built by earlier stages.
+#[derive(Clone)]
 pub struct TreeConsumer<'a> {
-    grammar: & 'a Grammar,
+    grammar: &'a Grammar,
+    productions: &'a HashMap<String, grammar::Production>,
+    production: Option<&'a grammar::Production>,
     nodes: Vec<cst::Node>,
-    production: Vec<Node>
+    candidates: Vec<TreeCandidate<'a>>,
+    initialized: bool,
+    state: State,
+    result: Option<cst::Node>,
+    exhaustive: bool,
 }
 
 impl<'a> TreeConsumer<'a> {
+    /// Assemble productions after the character and word stages.
     pub fn new(grammar: &'a Grammar) -> Self {
+        Self::with_productions(grammar, &grammar.assembled)
+    }
+
+    /// Use a different production set, such as grammar.syntaxical for the
+    /// final stage, without mixing candidates from different stages.
+    pub fn with_productions(
+        grammar: &'a Grammar,
+        productions: &'a HashMap<String, grammar::Production>,
+    ) -> Self {
         Self {
-            grammar, nodes: vec![], production: vec![]
+            grammar,
+            productions,
+            production: None,
+            nodes: vec![],
+            candidates: vec![],
+            initialized: false,
+            state: State::Unmatched,
+            result: None,
+            exhaustive: false,
         }
+    }
+
+    /// Keep a production's candidates separate while Parser resolves context
+    /// across stages, rather than choosing between overlapping productions here.
+    fn with_production(grammar: &'a Grammar, production: &'a grammar::Production) -> Self {
+        let mut consumer = Self::new(grammar);
+        consumer.production = Some(production);
+        consumer.exhaustive = true;
+        consumer
+    }
+
+    fn initialize(&mut self, node: &cst::Node) -> bool {
+        self.initialized = true;
+        let mut names = HashSet::new();
+        let (production_name, text) = match node {
+            cst::Node::Char(node) => (node.production_name.as_str(), Some(node.value.to_string())),
+            cst::Node::Word(node) => (node.production_name.as_str(), Some(node.value.clone())),
+            cst::Node::Tree(node) => (node.production_name.as_str(), None),
+        };
+        if !production_name.is_empty() {
+            if let Some(indexed) = self
+                .grammar
+                .index
+                .get(&Term::ProductionName(production_name.into()))
+            {
+                names.extend(indexed.iter());
+            }
+        }
+        if let Some(text) = text {
+            if let Some(indexed) = self.grammar.index.get(&Term::Terminal(text)) {
+                names.extend(indexed.iter());
+            }
+        }
+        names.extend(self.grammar.resolvable.iter());
+        let mut productions: Vec<_> = names
+            .into_iter()
+            .filter_map(|name| match self.production {
+                Some(production) => (production.name == *name).then_some(production),
+                None => self.productions.get(name),
+            })
+            .collect();
+        productions.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        for production in productions {
+            let Some(mut matcher) = get_factor_matcher(self.grammar, &production.children) else {
+                // A construction failure cannot silently remove an alternative.
+                self.candidates.clear();
+                self.state = State::Rejected;
+                return false;
+            };
+            if self.exhaustive { matcher.enable_alternatives(); }
+            self.candidates.push(TreeCandidate {
+                name: production.name.clone(),
+                matcher,
+                state: MatchResult::NONE,
+                tree: None,
+            });
+        }
+        true
+    }
+
+    fn make_tree(name: &str, nodes: Vec<cst::Node>) -> Option<cst::Node> {
+        // A stage must accept some input before it can emit a construction.
+        let first = nodes.first()?;
+        let (start, line, column) = match first {
+            cst::Node::Char(node) => (node.start, node.line, node.column),
+            cst::Node::Word(node) => (node.start, node.line, node.column),
+            cst::Node::Tree(node) => (node.start, node.line, node.column),
+        };
+        let end = node_bound(nodes.last()?).1;
+        Some(cst::Node::Tree(cst::Tree {
+            production_name: name.into(),
+            subtrees: nodes,
+            start,
+            end,
+            line,
+            column,
+        }))
+    }
+
+    fn settle(&mut self, empty: State) -> State {
+        self.state = if self.candidates.is_empty() {
+            empty
+        } else if self
+            .candidates
+            .iter()
+            .all(|candidate| candidate.state.is(MatchResult::MATCH))
+        {
+            if self.candidates.len() == 1 && self.candidates[0].tree.is_some() {
+                self.result = self.candidates[0].tree.clone();
+                State::Complete
+            } else {
+                // Several closed constructions, including ambiguity inside a
+                // single production, cannot become unique with more input.
+                State::Rejected
+            }
+        } else {
+            State::Pending
+        };
+        self.state.clone()
+    }
+
+    /// Finalize pending candidates at EOF or an explicit construction boundary.
+    /// Does not read Source, commit input, or invent an extra node.
+    pub fn finish(&mut self) -> State {
+        if !self.initialized {
+            self.initialized = true;
+            return State::Unmatched;
+        }
+        if self.state != State::Pending {
+            return self.state.clone();
+        }
+
+        let mut completed = vec![];
+        for candidate in std::mem::take(&mut self.candidates) {
+            if candidate.tree.is_some() {
+                completed.push(candidate);
+                continue;
+            }
+            // Resolve independent branches so two complete CSTs cannot be
+            // mistaken for an incomplete alternative and silently discarded.
+            let branches = candidate
+                .matcher
+                .fork()
+                .unwrap_or_else(|| vec![candidate.matcher.clone_box()]);
+            for mut matcher in branches {
+                if let Some(nodes) = matcher.node() {
+                    if let Some(tree) = Self::make_tree(&candidate.name, nodes) {
+                        completed.push(TreeCandidate {
+                            name: candidate.name.clone(),
+                            matcher,
+                            state: MatchResult::MATCH,
+                            tree: Some(tree),
+                        });
+                    }
+                }
+            }
+        }
+        self.candidates = completed;
+        self.settle(State::Rejected)
     }
 }
 
 impl<'a> Consumer for TreeConsumer<'a> {
+    fn consume(&mut self, node: &cst::Node) -> State {
+        if self.is_valid() {
+            return State::Unmatched;
+        }
+        if self.initialized && self.state != State::Pending {
+            return self.state.clone();
+        }
+        let started = self.initialized;
+        self.nodes.push(node.clone());
+        if !self.initialized && !self.initialize(node) {
+            return self.state.clone();
+        }
 
-    fn consume(& mut self, _node: &cst::Node) -> State {
-        State::Complete
+        self.candidates.retain_mut(|candidate| {
+            // Closed candidates keep their CST and never consume lookahead.
+            if !candidate.state.is(MatchResult::MATCH) {
+                candidate.state = candidate.matcher.matches(node);
+            }
+            if candidate.state.contains(MatchResult::UNMATCH) {
+                return false;
+            }
+            if candidate.state.is(MatchResult::MATCH) && candidate.matcher.is_unique_match() {
+                if candidate.tree.is_none() {
+                    candidate.tree = candidate
+                        .matcher
+                        .node()
+                        .and_then(|nodes| Self::make_tree(&candidate.name, nodes));
+                }
+                return candidate.tree.is_some();
+            }
+            true
+        });
+        self.settle(if started {
+            State::Rejected
+        } else {
+            State::Unmatched
+        })
     }
 
-    fn is_valid(& self) -> bool {
-        false
+    fn is_valid(&self) -> bool {
+        self.state == State::Complete && self.result.is_some()
     }
 
-    fn get(& self) -> Option<cst::Node> {
-        None
+    fn get(&self) -> Option<cst::Node> {
+        self.result.clone()
     }
 
+    /// Original input checked by this stage, including any unaccepted lookahead.
     fn accumulated(&self) -> Vec<cst::Node> {
-        todo!()
+        self.nodes.clone()
     }
 
-    fn reset(& mut self) {}
+    fn reset(&mut self) {
+        self.nodes.clear();
+        self.candidates.clear();
+        self.initialized = false;
+        self.state = State::Unmatched;
+        self.result = None;
+    }
 
-    fn clone_box(&self) -> Box<dyn Consumer> { todo!() }
+    fn clone_box<'b>(&self) -> Box<dyn Consumer + 'b>
+    where
+        Self: 'b,
+    {
+        Box::new(self.clone())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,6 +741,7 @@ pub struct Source {
     buffer_cursor: usize,
     read_position: usize,
     committed: usize,
+    skip_comments: bool,
 }
 
 impl Source {
@@ -397,6 +759,7 @@ impl Source {
             buffer_cursor: 0,
             read_position: 0,
             committed: 0,
+            skip_comments: true,
         }
     }
 
@@ -524,7 +887,7 @@ impl Source {
     fn read_next_char(&mut self) -> Option<cst::Char> {
         loop {
             if let Some(c) = self.peek() {
-                if c == '/' && self.peek_at(c.len_utf8()).unwrap_or('\0') == '/' {
+                if self.skip_comments && c == '/' && self.peek_at(c.len_utf8()).unwrap_or('\0') == '/' {
                     self.consume_comment_line();
                     continue;
                 }
@@ -542,56 +905,6 @@ impl Source {
             }
             return None;   
         }
-    }
-
-}
-
-pub struct Parser<'a> {
-    grammar: Grammar,
-    source: &'a mut Source
-}
-
-impl<'a> Parser<'a> {
-
-    pub fn new(grammar: Grammar, source: &'a mut Source) -> Self {
-        Self{
-            grammar,
-            source
-        }
-    }
-
-    pub fn parse(& mut self) -> Result<cst::Node, ()> {
-        let mut tree = cst::Node::Tree(cst::Tree{
-            production_name: String::new(),
-            subtrees: vec![],
-            start: 0,
-            end: 0,
-            line: 0,
-            column: 0
-        });
-
-        let mut chars = CharConsumer::new(&self.grammar);
-        let mut words = WordConsumer::new(&self.grammar);
-        let mut trees = TreeConsumer::new(&self.grammar);
-
-        while let Some(node) = self.source.get_next_char().map(|c| cst::Node::Char(c)) {
-            chars.consume(&node);
-            let node2 = match chars.get() {
-                Some(n) => n,
-                _ => continue
-            };
-
-            if words.consume(&node2) != State::Rejected {
-                continue;
-            }
-            
-            let node3 = match words.get() {
-                Some(n) => n,
-                _ => continue
-            };
-        }
-
-        Ok(tree)
     }
 
 }
@@ -672,6 +985,10 @@ impl ProductionNameMatcher {
 }
 
 impl Matcher for ProductionNameMatcher {
+    fn expected_productions(&self) -> HashSet<String> {
+        if self.is_unique_match() { HashSet::new() }
+        else { [self.production_name.clone()].into() }
+    }
     fn matches(& mut self, token: &cst::Node) -> MatchResult {
         if !self.result.is_empty() {
             return MatchResult::MATCH;
@@ -830,6 +1147,7 @@ pub struct OneOfMatcher<'a> {
     result: Vec<cst::Node>,
     state: MatchResult,
     bound: Option<(usize, usize)>,
+    exhaustive: bool,
 }
 
 impl<'a> OneOfMatcher <'a> {
@@ -846,6 +1164,7 @@ impl<'a> OneOfMatcher <'a> {
             result: vec![],
             state,
             bound: None,
+            exhaustive: false,
         }
     }
 
@@ -860,17 +1179,27 @@ impl<'a> OneOfMatcher <'a> {
         if self.initialized { return; }
         self.initialized = true;
         for node in &self.nodes {
-            let Some(matcher) = get_matcher(self.grammar, node) else {
+            let Some(mut matcher) = get_matcher(self.grammar, node) else {
                 self.candidates.clear();
                 self.state = MatchResult::UNMATCH;
                 return;
             };
+            if self.exhaustive { matcher.enable_alternatives(); }
             self.candidates.push(matcher);
         }
     }
 }
 
 impl<'a> Matcher for OneOfMatcher <'a> {
+    fn enable_alternatives(&mut self) {
+        self.exhaustive = true;
+        for candidate in &mut self.candidates { candidate.enable_alternatives(); }
+    }
+    fn expected_productions(&self) -> HashSet<String> {
+        let mut snapshot = self.clone();
+        snapshot.initialize();
+        snapshot.candidates.iter().flat_map(|candidate| candidate.expected_productions()).collect()
+    }
 
     fn matches(& mut self, token: &cst::Node) -> MatchResult {
         if self.is_unique_match() {
@@ -1014,13 +1343,23 @@ impl<'a> GroupPath<'a> {
         true
     }
 
-    fn advance_ready(&mut self, grammar: &'a Grammar, nodes: &[grammar::Node]) -> bool {
+    fn advance_ready(
+        &mut self,
+        grammar: &'a Grammar,
+        nodes: &[grammar::Node],
+        exhaustive: bool,
+    ) -> bool {
         loop {
             if self.cursor == nodes.len() {
                 return true;
             }
             if self.current.is_none() {
                 self.current = get_matcher(grammar, &nodes[self.cursor]);
+                if exhaustive {
+                    if let Some(current) = &mut self.current {
+                        current.enable_alternatives();
+                    }
+                }
             }
             let Some(current) = self.current.as_mut() else {
                 return false;
@@ -1035,7 +1374,6 @@ impl<'a> GroupPath<'a> {
                 return false;
             }
         }
-        true
     }
 }
 
@@ -1046,6 +1384,7 @@ pub struct GroupMatcher<'a> {
     paths: Vec<GroupPath<'a>>,
     state: MatchResult,
     bound: Option<(usize, usize)>,
+    exhaustive: bool,
 }
 
 impl<'a> GroupMatcher<'a> {
@@ -1058,7 +1397,7 @@ impl<'a> GroupMatcher<'a> {
             pending: VecDeque::new(),
             checked: 0,
         };
-        let valid = supported && path.advance_ready(grammar, &nodes);
+        let valid = supported && path.advance_ready(grammar, &nodes, false);
         let complete = path.cursor == nodes.len();
         Self {
             grammar,
@@ -1072,10 +1411,19 @@ impl<'a> GroupMatcher<'a> {
                 MatchResult::NONE
             },
             bound: None,
+            exhaustive: false,
         }
     }
 
     fn refresh_state(&mut self) {
+        if self
+            .paths
+            .iter()
+            .any(|path| path.cursor == self.nodes.len() && !path.result.is_empty())
+        {
+            self.paths
+                .retain(|path| path.cursor != self.nodes.len() || !path.result.is_empty());
+        }
         self.state = MatchResult::NONE;
         for path in &self.paths {
             self.state |= if path.cursor == self.nodes.len() {
@@ -1093,7 +1441,7 @@ impl<'a> GroupMatcher<'a> {
         let mut work = VecDeque::from(paths);
         let mut surviving = vec![];
         while let Some(mut path) = work.pop_front() {
-            if !path.advance_ready(self.grammar, &self.nodes) {
+            if !path.advance_ready(self.grammar, &self.nodes, self.exhaustive) {
                 continue;
             }
             if path.cursor == self.nodes.len() {
@@ -1120,6 +1468,16 @@ impl<'a> GroupMatcher<'a> {
             let Some(mut current) = path.current.take() else {
                 continue;
             };
+            // Nullable alternatives must be split before the next node is
+            // offered, so a following required element can consume that node.
+            if let Some(candidates) = current.fork() {
+                for candidate in candidates {
+                    let mut next = path.clone();
+                    next.current = Some(candidate);
+                    work.push_back(next);
+                }
+                continue;
+            }
             let result = current.matches(&path.pending[path.checked]);
             path.checked += 1;
             if result.contains(MatchResult::UNMATCH) {
@@ -1142,6 +1500,37 @@ impl<'a> GroupMatcher<'a> {
 }
 
 impl<'a> Matcher for GroupMatcher<'a> {
+    fn enable_alternatives(&mut self) {
+        self.exhaustive = true;
+        for path in &mut self.paths {
+            if let Some(current) = &mut path.current {
+                current.enable_alternatives();
+            }
+        }
+    }
+    fn expected_productions(&self) -> HashSet<String> {
+        let mut expected = HashSet::new();
+        for path in &self.paths {
+            let Some(current) = &path.current else {
+                continue;
+            };
+            expected.extend(current.expected_productions());
+            let mut snapshot = current.clone();
+            if snapshot.node().is_none() {
+                continue;
+            }
+            for node in &self.nodes[path.cursor + 1..] {
+                let Some(mut matcher) = get_matcher(self.grammar, node) else {
+                    break;
+                };
+                expected.extend(matcher.expected_productions());
+                if matcher.node().is_none() {
+                    break;
+                }
+            }
+        }
+        expected
+    }
     fn matches(&mut self, token: &cst::Node) -> MatchResult {
         if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
             return self.state;
@@ -1213,6 +1602,7 @@ impl<'a> Matcher for GroupMatcher<'a> {
                         paths: vec![path.clone()],
                         state: self.state,
                         bound: self.bound,
+                        exhaustive: self.exhaustive,
                     };
                     candidate.refresh_state();
                     Box::new(candidate) as Box<dyn Matcher + 'b>
@@ -1228,6 +1618,8 @@ pub struct OptionalMatcher<'a> {
     inner: Option<Box<dyn Matcher + 'a>>,
     state: MatchResult,
     result: Vec<cst::Node>,
+    forked: bool,
+    exhaustive: bool,
 }
 
 impl<'a> OptionalMatcher <'a> {
@@ -1242,11 +1634,22 @@ impl<'a> OptionalMatcher <'a> {
             Some(_) => MatchResult::NONE,
             None => MatchResult::UNMATCH,
         };
-        Self { inner, state, result }
+        Self { inner, state, result, forked: false, exhaustive: false }
     }
 }
 
 impl<'a> Matcher for OptionalMatcher <'a> {
+    fn enable_alternatives(&mut self) {
+        self.exhaustive = true;
+        if let Some(inner) = &mut self.inner { inner.enable_alternatives(); }
+    }
+    fn expected_productions(&self) -> HashSet<String> {
+        if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
+            HashSet::new()
+        } else {
+            self.inner.as_ref().map(|inner| inner.expected_productions()).unwrap_or_default()
+        }
+    }
     fn matches(& mut self, token: &cst::Node) -> MatchResult {
         if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
             return self.state;
@@ -1261,6 +1664,7 @@ impl<'a> Matcher for OptionalMatcher <'a> {
         self.state = if result.contains(MatchResult::UNMATCH) {
             if self.state.is(MatchResult::NONE)
                 && inner.bound().is_some()
+                && !(self.exhaustive && self.forked)
             {
                 // Nothing started matching: the optional is absent.
                 MatchResult::MATCH
@@ -1319,10 +1723,18 @@ impl<'a> Matcher for OptionalMatcher <'a> {
     }
 
     fn fork<'b>(&self) -> Option<Vec<Box<dyn Matcher + 'b>>> where Self: 'b {
+        if self.exhaustive && self.state.is(MatchResult::NONE) && !self.forked {
+            let mut absent = self.clone();
+            absent.state = MatchResult::MATCH;
+            absent.forked = true;
+            let mut present = self.clone();
+            present.forked = true;
+            return Some(vec![Box::new(absent), Box::new(present)]);
+        }
         if !self.state.is(MatchResult::PENDING) { return None; }
         let candidates = self.inner.as_ref()?.fork()?;
         Some(candidates.into_iter().map(|mut inner| {
-            let mut candidate = Self { inner: None, state: self.state, result: self.result.clone() };
+            let mut candidate = Self { inner: None, state: self.state, result: self.result.clone(), forked: true, exhaustive: self.exhaustive };
             if inner.is_unique_match() {
                 match inner.node() {
                     Some(nodes) => {
@@ -1350,6 +1762,9 @@ pub struct RepeatedMatcher<'a> {
     cursor: usize,
     state: MatchResult,
     bound: Option<(usize, usize)>,
+    forked: bool,
+    exhaustive: bool,
+    must_extend: bool,
 }
 
 impl<'a> RepeatedMatcher <'a> {
@@ -1363,6 +1778,9 @@ impl<'a> RepeatedMatcher <'a> {
             cursor: 0,
             state: MatchResult::NONE,
             bound: None,
+            forked: false,
+            exhaustive: false,
+            must_extend: false,
         };
         matcher.start_occurrence();
         matcher
@@ -1370,6 +1788,9 @@ impl<'a> RepeatedMatcher <'a> {
 
     fn start_occurrence(&mut self) {
         self.current = get_matcher(self.grammar, &self.pattern);
+        if self.exhaustive {
+            if let Some(current) = &mut self.current { current.enable_alternatives(); }
+        }
         self.cursor = 0;
         self.state = MatchResult::NONE;
         match self.current.as_mut() {
@@ -1397,6 +1818,12 @@ impl<'a> RepeatedMatcher <'a> {
             return;
         };
         let end = node_bound(last).1;
+        if nodes.first().is_some_and(|first| node_bound(first).0 == end) {
+            // A named nullable production is zero-width too, even though its
+            // CST contains a Tree node. Do not repeat it indefinitely.
+            self.close();
+            return;
+        }
         let count = self.pending.partition_point(|node| node_bound(node).1 <= end);
         if count == 0 || count > self.cursor {
             self.state = MatchResult::UNMATCH;
@@ -1404,6 +1831,7 @@ impl<'a> RepeatedMatcher <'a> {
         }
 
         self.result.extend(nodes);
+        self.must_extend = false;
         self.pending.drain(..count);
         self.start_occurrence();
     }
@@ -1429,7 +1857,7 @@ impl<'a> RepeatedMatcher <'a> {
             if result.contains(MatchResult::UNMATCH) {
                 // Do not restart after a failed partial occurrence: its entire
                 // suffix must remain available after the last complete prefix.
-                self.close();
+                if self.must_extend { self.state = MatchResult::UNMATCH; } else { self.close(); }
                 return;
             }
             if result.is(MatchResult::MATCH) && current.is_unique_match() {
@@ -1443,12 +1871,20 @@ impl<'a> RepeatedMatcher <'a> {
 }
 
 impl<'a> Matcher for RepeatedMatcher <'a> {
+    fn enable_alternatives(&mut self) {
+        self.exhaustive = true;
+        if let Some(current) = &mut self.current { current.enable_alternatives(); }
+    }
+    fn expected_productions(&self) -> HashSet<String> {
+        self.current.as_ref().map(|current| current.expected_productions()).unwrap_or_default()
+    }
     fn matches(& mut self, token: &cst::Node) -> MatchResult {
         if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
             return self.state;
         }
 
         self.bound = Some(node_bound(token));
+        self.forked = false;
         self.pending.push_back(token.clone());
         self.process_pending();
         self.state
@@ -1459,12 +1895,14 @@ impl<'a> Matcher for RepeatedMatcher <'a> {
             if self.state.is(MatchResult::UNMATCH) { return None; }
             if self.state.is(MatchResult::MATCH) { return Some(self.result.clone()); }
             if self.pending.is_empty() {
+                if self.must_extend { self.state = MatchResult::UNMATCH; return None; }
                 self.close();
                 return Some(self.result.clone());
             }
 
             match self.current.as_mut().and_then(|current| current.node()) {
                 Some(nodes) => self.accept_occurrence(nodes),
+                None if self.must_extend => { self.state = MatchResult::UNMATCH; return None; },
                 None => self.close(),
             }
             self.process_pending();
@@ -1499,6 +1937,58 @@ impl<'a> Matcher for RepeatedMatcher <'a> {
     fn clone_box<'b>(&self) -> Box<dyn Matcher + 'b> where Self: 'b {
         Box::new(self.clone())
     }
+
+    fn fork<'b>(&self) -> Option<Vec<Box<dyn Matcher + 'b>>> where Self: 'b {
+        if !self.exhaustive || self.forked || !self.pending.is_empty()
+            || self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
+            return None;
+        }
+        let mut stopped = self.clone();
+        stopped.close();
+        stopped.forked = true;
+        let mut continuing = self.clone();
+        continuing.forked = true;
+        continuing.must_extend = true;
+        Some(vec![Box::new(stopped), Box::new(continuing)])
+    }
+}
+
+
+// Compile character exclusions once so differently named views of the same
+// primitive character still denote the same EBNF terminal sequence.
+fn character_pattern(
+    grammar: &Grammar,
+    node: &Node,
+    visiting: &mut HashSet<String>,
+) -> Option<Node> {
+    match node {
+        Node::Terminal(text) if text.chars().count() == 1 => Some(node.clone()),
+        Node::SpecialSequence(_) => Some(node.clone()),
+        Node::ProductionName(name) => {
+            if !visiting.insert(name.clone()) {
+                return None;
+            }
+            let result =
+                grammar
+                    .get(name)
+                    .and_then(|production| match production.children.as_slice() {
+                        [node] => character_pattern(grammar, node, visiting),
+                        _ => None,
+                    });
+            visiting.remove(name);
+            result
+        }
+        Node::OneOf(nodes) if !nodes.is_empty() => nodes
+            .iter()
+            .map(|node| character_pattern(grammar, node, visiting))
+            .collect::<Option<Vec<_>>>()
+            .map(Node::OneOf),
+        Node::Group(nodes) => match nodes.as_slice() {
+            [node] => character_pattern(grammar, node, visiting),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 
@@ -1506,8 +1996,10 @@ impl<'a> Matcher for RepeatedMatcher <'a> {
 /// exactly its original input. Excluded CST ambiguity does not affect membership.
 #[derive(Clone)]
 pub struct ExceptMatcher<'a> {
+    grammar: &'a Grammar,
     included: Option<Box<dyn Matcher + 'a>>,
     excluded: Option<Box<dyn Matcher + 'a>>,
+    character_exclusion: Option<Box<dyn Matcher + 'a>>,
     input: Vec<cst::Node>,
     result: Vec<cst::Node>,
     state: MatchResult,
@@ -1516,6 +2008,11 @@ pub struct ExceptMatcher<'a> {
 
 impl<'a> ExceptMatcher <'a> {
     fn new(grammar: &'a Grammar, nodes: Vec<grammar::Node>, excluded: Vec<grammar::Node>) -> Self {
+        let character_exclusion = match excluded.as_slice() {
+            [node] => character_pattern(grammar, node, &mut HashSet::new())
+                .and_then(|node| get_matcher(grammar, &node)),
+            _ => None,
+        };
         let included = get_factor_matcher(grammar, &nodes);
         let excluded = get_factor_matcher(grammar, &excluded);
         let state = if included.is_some() && excluded.is_some() {
@@ -1523,7 +2020,31 @@ impl<'a> ExceptMatcher <'a> {
         } else {
             MatchResult::UNMATCH
         };
-        Self { included, excluded, input: vec![], result: vec![], state, bound: None }
+        Self { grammar, included, excluded, character_exclusion, input: vec![], result: vec![], state, bound: None }
+    }
+
+    fn excluded_matches(&self, tokens: &[cst::Node]) -> Option<bool> {
+        let nominal = self.excluded.as_ref()?.matches_all(tokens)?;
+        if nominal { return Some(true); }
+        let (Some(checker), [node]) = (&self.character_exclusion, tokens) else { return Some(false); };
+        fn leaf<'a>(node: &'a cst::Node, grammar: &Grammar) -> Option<&'a cst::Char> {
+            match node {
+                cst::Node::Char(node) => Some(node),
+                cst::Node::Tree(tree) => {
+                    // Only character productions have a primitive view. A
+                    // general parsed Tree remains opaque to later matchers.
+                    let production = grammar.get(&tree.production_name)?;
+                    let [definition] = production.children.as_slice() else { return None; };
+                    character_pattern(grammar, definition, &mut HashSet::new())?;
+                    let [child] = tree.subtrees.as_slice() else { return None; };
+                    leaf(child, grammar)
+                },
+                _ => None,
+            }
+        }
+        if let Some(char) = leaf(node, self.grammar) {
+            checker.matches_all(&[cst::Node::Char(char.clone())])
+        } else { Some(false) }
     }
 
     fn validate(&mut self, nodes: Vec<cst::Node>) {
@@ -1533,8 +2054,7 @@ impl<'a> ExceptMatcher <'a> {
         }).unwrap_or(0);
 
         // Check the original accepted input, not a rebuilt CST and not lookahead.
-        let excluded = self.excluded.as_ref()
-            .and_then(|matcher| matcher.matches_all(&self.input[..count]));
+        let excluded = self.excluded_matches(&self.input[..count]);
         self.state = match excluded {
             Some(false) => { self.result = nodes; MatchResult::MATCH },
             Some(true) | None => MatchResult::UNMATCH,
@@ -1543,6 +2063,16 @@ impl<'a> ExceptMatcher <'a> {
 }
 
 impl<'a> Matcher for ExceptMatcher <'a> {
+    fn enable_alternatives(&mut self) {
+        if let Some(included) = &mut self.included { included.enable_alternatives(); }
+    }
+    fn expected_productions(&self) -> HashSet<String> {
+        if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
+            HashSet::new()
+        } else {
+            self.included.as_ref().map(|included| included.expected_productions()).unwrap_or_default()
+        }
+    }
     fn matches(& mut self, token: &cst::Node) -> MatchResult {
         if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
             return self.state;
@@ -1585,7 +2115,7 @@ impl<'a> Matcher for ExceptMatcher <'a> {
 
     fn matches_all(&self, tokens: &[cst::Node]) -> Option<bool> {
         if !self.included.as_ref()?.matches_all(tokens)? { return Some(false); }
-        self.excluded.as_ref()?.matches_all(tokens).map(|excluded| !excluded)
+        self.excluded_matches(tokens).map(|excluded| !excluded)
     }
 
     fn is_unique_match(&self) -> bool {
@@ -1601,6 +2131,7 @@ impl<'a> Matcher for ExceptMatcher <'a> {
         let candidates = self.included.as_ref()?.fork()?;
         Some(candidates.into_iter().filter_map(|mut included| {
             let mut candidate = Self {
+                grammar: self.grammar, character_exclusion: self.character_exclusion.clone(),
                 included: None, excluded: self.excluded.clone(), input: self.input.clone(),
                 result: self.result.clone(), state: self.state, bound: self.bound,
             };
