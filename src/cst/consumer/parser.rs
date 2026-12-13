@@ -695,25 +695,31 @@ impl<'a> Stages<'a> {
         let mut position = tree.start;
         for child in std::mem::take(&mut tree.subtrees) {
             let (start, end) = node_bound(&child);
-            children.extend(
+            if let Some(trivia) = cst::Node::from_trivia(
                 self.input
                     .trivia
                     .iter()
                     .filter(|node| node.start >= position && node.end <= start)
                     .cloned()
-                    .map(cst::Node::Char),
-            );
+                    .map(cst::Node::Char)
+                    .collect(),
+            ) {
+                children.push(trivia);
+            }
             children.push(child);
             position = end;
         }
-        children.extend(
+        if let Some(trivia) = cst::Node::from_trivia(
             self.input
                 .trivia
                 .iter()
                 .filter(|node| node.start >= position && node.end <= tree.end)
                 .cloned()
-                .map(cst::Node::Char),
-        );
+                .map(cst::Node::Char)
+                .collect(),
+        ) {
+            children.push(trivia);
+        }
         tree.subtrees = children;
     }
 }

@@ -1,0 +1,255 @@
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Expression {
+    Literal(Literal),
+    Name(NameExpression),
+    SelfValue(SelfExpression),
+    Unary(UnaryExpression),
+    Binary(BinaryExpression),
+    Call(CallExpression),
+    FieldAccess(FieldAccessExpression),
+    Index(IndexExpression),
+    Tuple(TupleExpression),
+    Closure(ClosureExpression),
+    Question(QuestionExpression),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Literal {
+    Integer(IntegerLiteral),
+    Float(FloatLiteral),
+    Boolean(BooleanLiteral),
+    Character(CharacterLiteral),
+    String(StringLiteral),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NumericLiteral {
+    Integer(IntegerLiteral),
+    Float(FloatLiteral),
+}
+
+/// Digits are retained until numeric type checking determines the target range.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntegerLiteral {
+    pub digits: String,
+    pub span: Span,
+}
+
+/// The spelling preserves precision until a numeric type is selected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FloatLiteral {
+    pub spelling: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BooleanLiteral {
+    pub value: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CharacterLiteral {
+    pub value: char,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StringLiteral {
+    pub value: String,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SizeLiteral {
+    pub digits: String,
+    pub suffix: SizeSuffix,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeSuffix {
+    K,
+    M,
+    G,
+}
+
+/// Names and qualified paths remain available for subsequent name resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameExpression {
+    pub path: Path,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelfExpression {
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnaryExpression {
+    pub operator: UnaryOperator,
+    pub operand: Box<Expression>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnaryOperator {
+    pub kind: UnaryOperatorKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnaryOperatorKind {
+    Negate,
+    BitwiseNot,
+    LogicalNot,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BinaryExpression {
+    pub left: Box<Expression>,
+    pub operator: BinaryOperator,
+    pub right: Box<Expression>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BinaryOperator {
+    pub kind: BinaryOperatorKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinaryOperatorKind {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Remainder,
+    ShiftLeft,
+    ShiftRight,
+    BitwiseAnd,
+    BitwiseXor,
+    BitwiseOr,
+    Equal,
+    NotEqual,
+    LessThan,
+    LessOrEqual,
+    GreaterThan,
+    GreaterOrEqual,
+    LogicalAnd,
+    LogicalOr,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallExpression {
+    pub callee: Box<Expression>,
+    pub arguments: Vec<CallArgument>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallArgument {
+    pub value: Expression,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldAccessExpression {
+    pub receiver: Box<Expression>,
+    pub field: Identifier,
+    pub type_arguments: Vec<Type>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexExpression {
+    pub receiver: Box<Expression>,
+    pub index: Box<Expression>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TupleExpression {
+    pub elements: Vec<Expression>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosureExpression {
+    pub parameters: Vec<ClosureParameter>,
+    pub body: Block,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionExpression {
+    pub operand: Box<Expression>,
+    pub suffix: QuestionSuffix,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionSuffix {
+    pub action: QuestionAction,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QuestionAction {
+    Propagate,
+    Continue,
+    Break,
+    /// The value belongs to the conditional return arm and is evaluated only
+    /// when the annotated variant triggers this action.
+    Return {
+        value: Option<Box<Expression>>,
+    },
+}
+
+component_spans!(
+    IntegerLiteral,
+    FloatLiteral,
+    BooleanLiteral,
+    CharacterLiteral,
+    StringLiteral,
+    SizeLiteral,
+    NameExpression,
+    SelfExpression,
+    UnaryExpression,
+    UnaryOperator,
+    BinaryExpression,
+    BinaryOperator,
+    CallExpression,
+    CallArgument,
+    FieldAccessExpression,
+    IndexExpression,
+    TupleExpression,
+    ClosureExpression,
+    QuestionExpression,
+    QuestionSuffix
+);
+variant_spans!(Expression {
+    Literal,
+    Name,
+    SelfValue,
+    Unary,
+    Binary,
+    Call,
+    FieldAccess,
+    Index,
+    Tuple,
+    Closure,
+    Question
+});
+variant_spans!(Literal {
+    Integer,
+    Float,
+    Boolean,
+    Character,
+    String
+});
+variant_spans!(NumericLiteral { Integer, Float });

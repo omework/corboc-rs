@@ -1,0 +1,287 @@
+use super::*;
+
+impl Builder {
+    pub fn ty(&self, node: &cst::Node) -> Result<Type> {
+        let kind = match node.production_name() {
+            "TYPE_U8" => Some(BuiltinTypeKind::U8),
+            "TYPE_U16" => Some(BuiltinTypeKind::U16),
+            "TYPE_U32" => Some(BuiltinTypeKind::U32),
+            "TYPE_U64" => Some(BuiltinTypeKind::U64),
+            "TYPE_USIZE" => Some(BuiltinTypeKind::Usize),
+            "TYPE_I8" => Some(BuiltinTypeKind::I8),
+            "TYPE_I16" => Some(BuiltinTypeKind::I16),
+            "TYPE_I32" => Some(BuiltinTypeKind::I32),
+            "TYPE_I64" => Some(BuiltinTypeKind::I64),
+            "TYPE_ISIZE" => Some(BuiltinTypeKind::Isize),
+            "TYPE_F32" => Some(BuiltinTypeKind::F32),
+            "TYPE_F64" => Some(BuiltinTypeKind::F64),
+            "TYPE_STR" => Some(BuiltinTypeKind::Str),
+            "TYPE_BOOL" => Some(BuiltinTypeKind::Bool),
+            "TYPE_CHAR" => Some(BuiltinTypeKind::Char),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            return Ok(Type::Builtin(BuiltinType {
+                kind,
+                span: node.span(),
+            }));
+        }
+        match node.production_name() {
+            "TYPE_SELF" => Ok(Type::SelfType(SelfType { span: node.span() })),
+            "TYPE" | "NUMERIC_TYPE" => {
+                let mut cursor = Cursor::new(node);
+                if cursor.take("LEFT_PARENT").is_some() {
+                    let mut elements = vec![self.ty(cursor.next()?)?];
+                    while cursor.take("COMMA").is_some() {
+                        elements.push(self.ty(cursor.next()?)?);
+                    }
+                    cursor.expect("RIGHT_PARENT")?;
+                    cursor.finish()?;
+                    if elements.len() < 2 {
+                        return Err(error(node, "tuple type requires at least two elements"));
+                    }
+                    Ok(Type::Tuple(TupleType {
+                        elements,
+                        span: node.span(),
+                    }))
+                } else {
+                    self.ty(single(node)?)
+                }
+            }
+            "SPECIALIZED_STRUCT" | "REMOTE_TYPE" | "STRUCT_NAME" => Ok(Type::Named(NamedType {
+                path: self.path(node)?,
+                span: node.span(),
+            })),
+            _ => Err(error(node, "unsupported type production")),
+        }
+    }
+
+    pub fn partial_type(&self, node: &cst::Node) -> Result<PartialType> {
+        require(node, "PARTIAL_TYPE")?;
+        let mut cursor = Cursor::new(node);
+        let base = match self.ty(cursor.next()?)? {
+            Type::Named(ty) => PartialTypeBase::Named(ty),
+            Type::SelfType(ty) => PartialTypeBase::SelfType(ty),
+            _ => return Err(error(node, "partial type requires a named or Self type")),
+        };
+        let fields = self.partial_fields(cursor.expect("PARTIAL_FIELDS")?)?;
+        cursor.finish()?;
+        Ok(PartialType {
+            base,
+            fields,
+            span: node.span(),
+        })
+    }
+
+    pub(super) fn path_segment(&self, node: &cst::Node) -> Result<PathSegment> {
+        if node.production_name() == "SPECIALIZED_STRUCT" {
+            let mut cursor = Cursor::new(node);
+            let name = self.identifier(cursor.expect("STRUCT_NAME")?)?;
+            let mut type_arguments = vec![];
+            if cursor.take("LEFT_CHEVRON").is_some() {
+                type_arguments.push(self.ty(cursor.next()?)?);
+                while cursor.take("COMMA").is_some() {
+                    type_arguments.push(self.ty(cursor.next()?)?);
+                }
+                cursor.expect("RIGHT_CHEVRON")?;
+            }
+            cursor.finish()?;
+            Ok(PathSegment {
+                name,
+                type_arguments,
+                span: node.span(),
+            })
+        } else {
+            Ok(PathSegment {
+                name: self.identifier(node)?,
+                type_arguments: vec![],
+                span: node.span(),
+            })
+        }
+    }
+
+    pub(super) fn path(&self, node: &cst::Node) -> Result<Path> {
+        match node.production_name() {
+            "variant_value" => self.path(single(node)?),
+            "NAME" | "CONST_NAME" | "STRUCT_NAME" | "TYPE_SELF" | "SPECIALIZED_STRUCT" => {
+                Ok(Path {
+                    segments: vec![self.path_segment(node)?],
+                    span: node.span(),
+                })
+            }
+            "REMOTE_TYPE" | "SELF_CONST" | "REMOTE_CONST" | "variant_path" => {
+                let mut cursor = Cursor::new(node);
+                let mut segments = vec![self.path_segment(cursor.next()?)?];
+                while cursor.take("DOUBLE_COLON").is_some() {
+                    segments.push(self.path_segment(cursor.next()?)?);
+                }
+                cursor.finish()?;
+                Ok(Path {
+                    segments,
+                    span: node.span(),
+                })
+            }
+            _ => Err(error(node, "expected a named path")),
+        }
+    }
+
+    pub(super) fn type_arguments(&self, node: &cst::Node) -> Result<Vec<Type>> {
+        let mut cursor = Cursor::new(node);
+        cursor.expect("LEFT_CHEVRON")?;
+        let mut arguments = vec![self.ty(cursor.next()?)?];
+        while cursor.take("COMMA").is_some() {
+            arguments.push(self.ty(cursor.next()?)?);
+        }
+        cursor.expect("RIGHT_CHEVRON")?;
+        cursor.finish()?;
+        Ok(arguments)
+    }
+
+    pub(super) fn partial_fields(&self, node: &cst::Node) -> Result<PartialFields> {
+        let mut cursor = Cursor::new(node);
+        cursor.expect("LEFT_BRACE")?;
+        let mut paths = vec![];
+        loop {
+            let path = cursor.expect("PARTIAL_FIELD_PATH")?;
+            let mut parts = Cursor::new(path);
+            let mut segments = vec![self.identifier(parts.expect("NAME")?)?];
+            while parts.take("DOT").is_some() {
+                segments.push(self.identifier(parts.expect("NAME")?)?);
+            }
+            parts.finish()?;
+            paths.push(FieldPath {
+                segments,
+                span: path.span(),
+            });
+            if cursor.take("COMMA").is_none() {
+                break;
+            }
+        }
+        cursor.expect("RIGHT_BRACE")?;
+        cursor.finish()?;
+        Ok(PartialFields {
+            paths,
+            span: node.span(),
+        })
+    }
+
+    pub(super) fn contract(&self, node: &cst::Node) -> Result<OwnershipContract> {
+        let mut cursor = Cursor::new(node);
+        let retain = cursor.take("RETAIN").is_some();
+        let read = cursor.take("READ").is_some();
+        cursor.finish()?;
+        Ok(OwnershipContract {
+            retain,
+            read,
+            span: node.span(),
+        })
+    }
+
+    pub(super) fn partial_contract(&self, node: &cst::Node) -> Result<PartialContract> {
+        let mut cursor = Cursor::new(node);
+        let read = cursor.take("READ").is_some();
+        cursor.finish()?;
+        Ok(PartialContract {
+            read,
+            span: node.span(),
+        })
+    }
+
+    pub fn parameter(&self, node: &cst::Node) -> Result<Parameter> {
+        require(node, "METHOD_IDENTIFIER_PARAM")?;
+        let mut cursor = Cursor::new(node);
+        let contract = cursor.next()?;
+        let name = self.identifier(cursor.expect("NAME")?)?;
+        cursor.expect("COLON")?;
+        let ty = cursor.next()?;
+        cursor.finish()?;
+        match (contract.production_name(), ty.production_name()) {
+            ("PARAM_CONTRACT", "TYPE") => Ok(Parameter::Whole(WholeParameter {
+                name,
+                ty: self.ty(ty)?,
+                contract: self.contract(contract)?,
+                span: node.span(),
+            })),
+            ("PARTIAL_PARAM_CONTRACT", "PARTIAL_TYPE") => {
+                Ok(Parameter::Partial(PartialParameter {
+                    name,
+                    ty: self.partial_type(ty)?,
+                    contract: self.partial_contract(contract)?,
+                    span: node.span(),
+                }))
+            }
+            _ => Err(error(
+                node,
+                "parameter type and ownership contract do not match",
+            )),
+        }
+    }
+
+    pub(super) fn self_parameter(&self, node: &cst::Node) -> Result<SelfParameter> {
+        let mut cursor = Cursor::new(node);
+        let contract = cursor.next()?;
+        cursor.expect("SELF")?;
+        let parameter = if contract.production_name() == "PARTIAL_PARAM_CONTRACT" {
+            SelfParameter::Partial(PartialSelfParameter {
+                contract: self.partial_contract(contract)?,
+                fields: self.partial_fields(cursor.expect("PARTIAL_FIELDS")?)?,
+                span: node.span(),
+            })
+        } else if contract.production_name() == "PARAM_CONTRACT" {
+            SelfParameter::Whole(WholeSelfParameter {
+                contract: self.contract(contract)?,
+                span: node.span(),
+            })
+        } else {
+            return Err(error(contract, "expected a self ownership contract"));
+        };
+        cursor.finish()?;
+        Ok(parameter)
+    }
+
+    pub(super) fn parameters(&self, node: &cst::Node) -> Result<Vec<Parameter>> {
+        let mut cursor = Cursor::new(node);
+        let mut parameters = vec![];
+        while cursor.peek().is_some() {
+            parameters.push(self.parameter(cursor.expect("METHOD_IDENTIFIER_PARAM")?)?);
+            if cursor.take("COMMA").is_none() {
+                break;
+            }
+        }
+        cursor.finish()?;
+        Ok(parameters)
+    }
+
+    pub(super) fn closure_parameters(&self, node: &cst::Node) -> Result<Vec<ClosureParameter>> {
+        let mut cursor = Cursor::new(node);
+        if cursor.take("DOUBLE_PIPE_OPERATOR").is_some() {
+            cursor.finish()?;
+            return Ok(vec![]);
+        }
+        cursor.expect("PIPE")?;
+        let mut parameters = vec![];
+        while !cursor.is("PIPE") {
+            let parameter = cursor.expect("CLOSURE_PARAM")?;
+            let mut parts = Cursor::new(parameter);
+            let first = parts.next()?;
+            if first.production_name() == "METHOD_IDENTIFIER_PARAM" {
+                parts.finish()?;
+                parameters.push(ClosureParameter::Typed(self.parameter(first)?));
+            } else {
+                let name = self.identifier(parts.expect("NAME")?)?;
+                parts.finish()?;
+                parameters.push(ClosureParameter::Inferred(InferredParameter {
+                    name,
+                    contract: self.contract(first)?,
+                    span: parameter.span(),
+                }));
+            }
+            if cursor.take("COMMA").is_none() {
+                break;
+            }
+        }
+        cursor.expect("PIPE")?;
+        cursor.finish()?;
+        Ok(parameters)
+    }
+}

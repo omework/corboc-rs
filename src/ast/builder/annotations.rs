@@ -1,0 +1,337 @@
+use super::*;
+
+impl Builder {
+    pub fn annotation(&self, node: &cst::Node) -> Result<Annotation> {
+        let span = node.span();
+        Ok(match node.production_name() {
+            "function_annotation"
+            | "method_annotation"
+            | "struct_annotation"
+            | "bloc_annotation"
+            | "global_annotation" => return self.annotation(single(node)?),
+            "TYPE_ANNOTATION" => {
+                let mut cursor = prefix(node, "type", true)?;
+                let declaration =
+                    self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
+                end(cursor)?;
+                Annotation::Type(TypeAnnotation { declaration, span })
+            }
+            "feature_type_annotation" => {
+                let mut cursor = prefix(node, "type", true)?;
+                let declaration =
+                    self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
+                cursor.word("with")?;
+                let mut blocks = vec![];
+                loop {
+                    let block = cursor.expect("feature_type_block")?;
+                    let mut parts = Cursor::new(block);
+                    parts.expect("LEFT_BRACE")?;
+                    let mut members = vec![];
+                    while !parts.is("RIGHT_BRACE") {
+                        let member = parts.expect("feature_type_member")?;
+                        let mut signature = Cursor::new(member);
+                        let header = signature.next()?;
+                        members.push(match header.production_name() {
+                            "function_header_definition" => {
+                                FeatureTypeMember::Function(self.function_header(header)?)
+                            }
+                            "method_header_definition" => {
+                                FeatureTypeMember::Method(self.method_header(header)?)
+                            }
+                            _ => return Err(error(header, "expected a feature signature")),
+                        });
+                        signature.expect("SEMICOLON")?;
+                        signature.finish()?;
+                    }
+                    parts.expect("RIGHT_BRACE")?;
+                    parts.finish()?;
+                    blocks.push(FeatureTypeBlock {
+                        members,
+                        span: block.span(),
+                    });
+                    if cursor.take("PIPE").is_none() {
+                        break;
+                    }
+                }
+                end(cursor)?;
+                Annotation::FeatureType(FeatureTypeAnnotation {
+                    declaration,
+                    blocks,
+                    span,
+                })
+            }
+            "BRANCH_ANNOTATION" => {
+                end(prefix(node, "branch", false)?)?;
+                Annotation::Branch(BranchAnnotation { span })
+            }
+            "LOCK_ANNOTATION" => {
+                end(prefix(node, "lock", false)?)?;
+                Annotation::Lock(LockAnnotation { span })
+            }
+            "FREE_PAGES_ANNOTATION" => {
+                end(prefix(node, "free_pages", false)?)?;
+                Annotation::FreePages(FreePagesAnnotation { span })
+            }
+            "CONFIGURABLE_ANNOTATION" => {
+                end(prefix(node, "configurable", false)?)?;
+                Annotation::Configurable(ConfigurableAnnotation { span })
+            }
+            "QUESTION_VARIANT_ANNOTATION" => {
+                end(prefix(node, "?", false)?)?;
+                Annotation::QuestionVariant(QuestionVariantAnnotation { span })
+            }
+            "THREAD_ANNOTATION" => {
+                let mut cursor = prefix(node, "thread", true)?;
+                cursor.word("transfer")?;
+                cursor.expect("EQUAL")?;
+                cursor.word("false")?;
+                end(cursor)?;
+                Annotation::Thread(ThreadAnnotation { span })
+            }
+            "branch_with_result_join_annotation" => {
+                let mut cursor = prefix(node, "branch", true)?;
+                cursor.word("join")?;
+                cursor.expect("EQUAL")?;
+                let join = match self.expression(cursor.expect("call")?)? {
+                    Expression::Call(call) => call,
+                    _ => return Err(error(node, "join requires a call")),
+                };
+                end(cursor)?;
+                Annotation::BranchJoin(BranchJoinAnnotation { join, span })
+            }
+            "BRANCH_WITH_AWAIT_JOIN_ANNOTATION" => {
+                let mut cursor = prefix(node, "branch", true)?;
+                cursor.word("join")?;
+                cursor.expect("EQUAL")?;
+                cursor.word("result")?;
+                cursor.expect("DOT")?;
+                cursor.word("await")?;
+                end(cursor)?;
+                Annotation::BranchAwaitJoin(BranchAwaitJoinAnnotation { span })
+            }
+            "LOCK_ON_ANNOTATION" => {
+                let mut cursor = prefix(node, "lock", true)?;
+                cursor.word("on")?;
+                cursor.expect("EQUAL")?;
+                let target = self.ownership_target(cursor.next()?)?;
+                let through_result = if cursor.take("COMMA").is_some() {
+                    cursor.word("through_result")?;
+                    cursor.expect("EQUAL")?;
+                    cursor.word("true")?;
+                    true
+                } else {
+                    false
+                };
+                end(cursor)?;
+                Annotation::LockOn(LockOnAnnotation {
+                    target,
+                    through_result,
+                    span,
+                })
+            }
+            "STACK_REGION_ANNOTATION" => {
+                let mut cursor = prefix(node, "stack_region", true)?;
+                cursor.word("max_size")?;
+                cursor.expect("EQUAL")?;
+                let max_size = self.size(cursor.expect("LITERAL_SIZE")?)?;
+                let count = if cursor.take("COMMA").is_some() {
+                    cursor.word("count")?;
+                    cursor.expect("EQUAL")?;
+                    Some(self.integer(cursor.expect("LITERAL_INT")?))
+                } else {
+                    None
+                };
+                end(cursor)?;
+                Annotation::StackRegion(StackRegionAnnotation {
+                    max_size,
+                    count,
+                    span,
+                })
+            }
+            "DATASTACK_ANNOTATION" => {
+                let mut cursor = prefix(node, "datastack", true)?;
+                let mut regions = vec![];
+                loop {
+                    let spec = cursor.expect("DATASTACK_REGION_SPEC")?;
+                    let mut parts = Cursor::new(spec);
+                    let key = parts.next()?;
+                    let property = match text(key).as_str() {
+                        "size" => DataStackProperty::Size,
+                        "region_stack_size" => DataStackProperty::RegionStackSize,
+                        "region_size" => DataStackProperty::RegionSize,
+                        "reclaim_threshold" => DataStackProperty::ReclaimThreshold,
+                        "region_reclaim_threshold" => DataStackProperty::RegionReclaimThreshold,
+                        _ => return Err(error(key, "unknown data stack property")),
+                    };
+                    parts.expect("EQUAL")?;
+                    let value = self.size(parts.expect("LITERAL_SIZE")?)?;
+                    parts.finish()?;
+                    regions.push(DataStackRegionSpec {
+                        property,
+                        value,
+                        span: spec.span(),
+                    });
+                    if cursor.take("COMMA").is_none() {
+                        break;
+                    }
+                }
+                end(cursor)?;
+                Annotation::DataStack(DataStackAnnotation { regions, span })
+            }
+            "ASYNC_POOL_ANNOTATION" => {
+                let mut cursor = prefix(node, "async_pool", true)?;
+                let mut configurations = vec![];
+                loop {
+                    let conf = cursor.expect("ASYNC_POOL_CONF")?;
+                    let mut parts = Cursor::new(conf);
+                    let ty = match self.ty(parts.expect("REMOTE_TYPE")?)? {
+                        Type::Named(ty) => ty,
+                        _ => return Err(error(conf, "pool type must be named")),
+                    };
+                    parts.expect("EQUAL")?;
+                    let count = self.integer(parts.expect("LITERAL_INT")?);
+                    parts.finish()?;
+                    configurations.push(AsyncPoolConfiguration {
+                        ty,
+                        count,
+                        span: conf.span(),
+                    });
+                    if cursor.take("COMMA").is_none() {
+                        break;
+                    }
+                }
+                end(cursor)?;
+                Annotation::AsyncPool(AsyncPoolAnnotation {
+                    configurations,
+                    span,
+                })
+            }
+            "CONDITIONAL_ANNOTATION" => Annotation::Conditional(self.conditional_annotation(node)?),
+            "override_annotation" => {
+                let mut cursor = prefix(node, "override", true)?;
+                let mut overrides = vec![];
+                loop {
+                    let target = cursor.expect("REMOTE_CONST")?;
+                    let path = self.path(target)?;
+                    cursor.expect("EQUAL")?;
+                    let value = cursor.expect("const_expression")?;
+                    overrides.push(OverrideEntry {
+                        target: path,
+                        value: self.expression(value)?,
+                        span: target.span().through(value.span()),
+                    });
+                    if cursor.take("COMMA").is_none() {
+                        break;
+                    }
+                }
+                end(cursor)?;
+                Annotation::Override(OverrideAnnotation { overrides, span })
+            }
+            _ => return Err(error(node, "unsupported annotation production")),
+        })
+    }
+
+    pub(super) fn conditional_annotation(&self, node: &cst::Node) -> Result<ConditionalAnnotation> {
+        let mut cursor = prefix(node, "if", true)?;
+        let condition = self.system(cursor.expect("SYSTEM_BOOL_OPERATION")?)?;
+        end(cursor)?;
+        Ok(ConditionalAnnotation {
+            condition,
+            span: node.span(),
+        })
+    }
+
+    fn system(&self, node: &cst::Node) -> Result<SystemCondition> {
+        let mut cursor = Cursor::new(node);
+        match node.production_name() {
+            "SYSTEM_BOOL_OPERATION" => self.system(single(node)?),
+            "SYSTEM_BOOL_OR_EXPRESSION" | "SYSTEM_BOOL_AND_EXPRESSION" => {
+                let first = self.system(cursor.next()?)?;
+                if cursor.peek().is_none() {
+                    return Ok(first);
+                }
+                let is_or = node.production_name() == "SYSTEM_BOOL_OR_EXPRESSION";
+                let mut operands = vec![first];
+                while cursor
+                    .take(if is_or {
+                        "DOUBLE_PIPE_OPERATOR"
+                    } else {
+                        "DOUBLE_AMPERSAND_OPERATOR"
+                    })
+                    .is_some()
+                {
+                    operands.push(self.system(cursor.next()?)?);
+                }
+                cursor.finish()?;
+                Ok(if is_or {
+                    SystemCondition::Or(SystemOrCondition {
+                        operands,
+                        span: node.span(),
+                    })
+                } else {
+                    SystemCondition::And(SystemAndCondition {
+                        operands,
+                        span: node.span(),
+                    })
+                })
+            }
+            "SYSTEM_BOOL_OPERAND" => {
+                if cursor.take("LEFT_PARENT").is_some() {
+                    let condition = self.system(cursor.next()?)?;
+                    cursor.expect("RIGHT_PARENT")?;
+                    cursor.finish()?;
+                    return Ok(condition);
+                }
+                cursor.word("target")?;
+                cursor.expect("DOT")?;
+                let property = cursor.next()?;
+                let property = match text(property).as_str() {
+                    "os" => SystemProperty::Os,
+                    "family" => SystemProperty::Family,
+                    "arch" => SystemProperty::Arch,
+                    _ => return Err(error(property, "unknown system property")),
+                };
+                let operator = cursor.next()?;
+                let operator = match text(operator).as_str() {
+                    "==" => SystemEquality::Equal,
+                    "!=" => SystemEquality::NotEqual,
+                    _ => return Err(error(operator, "unknown system comparison")),
+                };
+                let value = cursor.next()?;
+                let value = match (property, text(value).as_str()) {
+                    (SystemProperty::Os, "\"windows\"") => SystemValue::Windows,
+                    (SystemProperty::Os, "\"macos\"") => SystemValue::Macos,
+                    (SystemProperty::Os, "\"linux\"") => SystemValue::Linux,
+                    (SystemProperty::Family, "\"unix\"") => SystemValue::Unix,
+                    (SystemProperty::Arch, "\"x86_64\"") => SystemValue::X86_64,
+                    (SystemProperty::Arch, "\"aarch64\"") => SystemValue::Aarch64,
+                    _ => return Err(error(value, "unknown value for system property")),
+                };
+                cursor.finish()?;
+                Ok(SystemCondition::Comparison(SystemComparison {
+                    property,
+                    operator,
+                    value,
+                    span: node.span(),
+                }))
+            }
+            _ => Err(error(node, "unsupported system condition production")),
+        }
+    }
+}
+
+fn prefix<'a>(node: &'a cst::Node, label: &str, colon: bool) -> Result<Cursor<'a>> {
+    let mut cursor = Cursor::new(node);
+    cursor.expect("SHARP")?;
+    cursor.expect("LEFT_PARENT")?;
+    cursor.word(label)?;
+    if colon {
+        cursor.expect("COLON")?;
+    }
+    Ok(cursor)
+}
+
+fn end(mut cursor: Cursor<'_>) -> Result<()> {
+    cursor.expect("RIGHT_PARENT")?;
+    cursor.finish()
+}

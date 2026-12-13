@@ -1,0 +1,877 @@
+use super::*;
+
+fn cst(root: &str, input: &str) -> cst::Node {
+    let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+    grammar.parse().unwrap();
+    let mut source = crate::cst::consumer::Source::new(input);
+    crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
+        .parse_production(root)
+        .unwrap_or_else(|error| panic!("{root}: {input}: {error}"))
+}
+
+fn expression(input: &str) -> Expression {
+    Builder::new()
+        .expression(&cst("expression", input))
+        .unwrap()
+}
+
+fn integer(value: &Expression) -> &str {
+    let Expression::Literal(Literal::Integer(value)) = value else {
+        panic!("expected integer: {value:?}")
+    };
+    &value.digits
+}
+
+fn name(value: &Expression) -> String {
+    let Expression::Name(value) = value else {
+        panic!("expected name: {value:?}")
+    };
+    value
+        .path
+        .segments
+        .iter()
+        .map(|segment| segment.name.text.as_str())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+#[test]
+fn collapses_forwarding_layers_and_reuses_literal_location() {
+    let cst = cst("expression", "123456789012345678901234567890");
+    let value = Builder::new().expression(&cst).unwrap();
+    assert_eq!(integer(&value), "123456789012345678901234567890");
+    assert_eq!(value.span(), cst.span());
+}
+
+#[test]
+fn preserves_precedence_and_exact_operator_positions() {
+    let Expression::Binary(add) = expression("1 + 2 * 3") else {
+        panic!()
+    };
+    assert_eq!(add.operator.kind, BinaryOperatorKind::Add);
+    assert_eq!(
+        add.operator.span,
+        Span {
+            start: 2,
+            end: 3,
+            line: 1,
+            column: 3
+        }
+    );
+    assert_eq!(
+        add.span,
+        Span {
+            start: 0,
+            end: 9,
+            line: 1,
+            column: 1
+        }
+    );
+    assert_eq!(integer(&add.left), "1");
+    let Expression::Binary(multiply) = *add.right else {
+        panic!()
+    };
+    assert_eq!(multiply.operator.kind, BinaryOperatorKind::Multiply);
+    assert_eq!(integer(&multiply.left), "2");
+    assert_eq!(integer(&multiply.right), "3");
+}
+
+#[test]
+fn folds_flat_operator_sequences_left_to_right() {
+    let Expression::Binary(last) = expression("8-3-1") else {
+        panic!()
+    };
+    assert_eq!(integer(&last.right), "1");
+    let Expression::Binary(first) = *last.left else {
+        panic!()
+    };
+    assert_eq!(first.operator.kind, BinaryOperatorKind::Subtract);
+    assert_eq!(integer(&first.left), "8");
+    assert_eq!(integer(&first.right), "3");
+}
+
+#[test]
+fn preserves_parenthesized_precedence_and_outer_binary_range() {
+    let Expression::Binary(multiply) = expression("(1+2)*3") else {
+        panic!()
+    };
+    assert_eq!((multiply.span.start, multiply.span.end), (0, 7));
+    assert_eq!(multiply.operator.kind, BinaryOperatorKind::Multiply);
+    assert!(matches!(
+        *multiply.left,
+        Expression::Binary(BinaryExpression {
+            operator: BinaryOperator {
+                kind: BinaryOperatorKind::Add,
+                ..
+            },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn builds_unary_and_boolean_operator_nodes() {
+    assert!(matches!(
+        expression("-1"),
+        Expression::Unary(UnaryExpression {
+            operator: UnaryOperator {
+                kind: UnaryOperatorKind::Negate,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(matches!(
+        expression("~1"),
+        Expression::Unary(UnaryExpression {
+            operator: UnaryOperator {
+                kind: UnaryOperatorKind::BitwiseNot,
+                ..
+            },
+            ..
+        })
+    ));
+    assert!(matches!(
+        expression("!1"),
+        Expression::Unary(UnaryExpression {
+            operator: UnaryOperator {
+                kind: UnaryOperatorKind::LogicalNot,
+                ..
+            },
+            ..
+        })
+    ));
+    let Expression::Binary(or) = expression("1<2&&3==3||0") else {
+        panic!()
+    };
+    assert_eq!(or.operator.kind, BinaryOperatorKind::LogicalOr);
+    let Expression::Binary(and) = *or.left else {
+        panic!()
+    };
+    assert_eq!(and.operator.kind, BinaryOperatorKind::LogicalAnd);
+    assert!(matches!(
+        *and.left,
+        Expression::Binary(BinaryExpression {
+            operator: BinaryOperator {
+                kind: BinaryOperatorKind::LessThan,
+                ..
+            },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn normalizes_literals_from_cst_values() {
+    assert!(
+        matches!(expression("1.50"), Expression::Literal(Literal::Float(FloatLiteral { spelling, .. })) if spelling == "1.50")
+    );
+    assert!(
+        matches!(expression(r#""é🦀\n\"\\""#), Expression::Literal(Literal::String(StringLiteral { value, .. })) if value == "é🦀\n\"\\")
+    );
+    for (input, expected) in [("'é'", 'é'), (r"'\n'", '\n'), (r"'\0'", '\0')] {
+        assert!(
+            matches!(Builder::new().literal(&cst("LITERAL_CHAR", input)).unwrap(), Literal::Character(CharacterLiteral { value, .. }) if value == expected)
+        );
+    }
+    for (input, expected) in [("true", true), ("false", false)] {
+        assert!(
+            matches!(Builder::new().literal(&cst("LITERAL_BOOL", input)).unwrap(), Literal::Boolean(BooleanLiteral { value, .. }) if value == expected)
+        );
+    }
+}
+
+#[test]
+fn builds_qualified_calls_and_argument_values() {
+    let Expression::Call(call) = expression("pkg::foo(1,2)") else {
+        panic!()
+    };
+    assert_eq!(name(&call.callee), "pkg::foo");
+    assert_eq!(call.arguments.len(), 2);
+    assert_eq!(integer(&call.arguments[0].value), "1");
+    assert_eq!(integer(&call.arguments[1].value), "2");
+}
+
+#[test]
+fn builds_intermediate_calls_and_field_access() {
+    let Expression::FieldAccess(field) = expression("make().field") else {
+        panic!()
+    };
+    assert_eq!(field.field.text, "field");
+    let Expression::Call(call) = *field.receiver else {
+        panic!()
+    };
+    assert_eq!(name(&call.callee), "make");
+    assert!(call.arguments.is_empty());
+}
+
+#[test]
+fn builds_index_and_member_chains() {
+    let Expression::Index(last) = expression("obj.items[1].field[2]") else {
+        panic!()
+    };
+    assert_eq!(integer(&last.index), "2");
+    let Expression::FieldAccess(field) = *last.receiver else {
+        panic!()
+    };
+    assert_eq!(field.field.text, "field");
+    let Expression::Index(first) = *field.receiver else {
+        panic!()
+    };
+    assert_eq!(integer(&first.index), "1");
+    let Expression::FieldAccess(items) = *first.receiver else {
+        panic!()
+    };
+    assert_eq!(items.field.text, "items");
+    assert_eq!(name(&items.receiver), "obj");
+}
+
+#[test]
+fn keeps_question_control_and_return_payloads_explicit() {
+    for (input, expected) in [
+        ("foo()?", 0),
+        ("foo()?.continue", 1),
+        ("foo()?.break", 2),
+        ("foo()?.return", 3),
+        ("foo()?.return(1+2)", 4),
+    ] {
+        let Expression::Question(question) = Builder::new()
+            .expression(&cst("question_expression", input))
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(matches!(*question.operand, Expression::Call(_)));
+        assert_eq!(question.suffix.span.start, 5);
+        match (expected, question.suffix.action) {
+            (0, QuestionAction::Propagate)
+            | (1, QuestionAction::Continue)
+            | (2, QuestionAction::Break)
+            | (3, QuestionAction::Return { value: None }) => {}
+            (4, QuestionAction::Return { value: Some(value) }) => {
+                assert!(matches!(*value, Expression::Binary(_)))
+            }
+            _ => panic!("unexpected action for {input}"),
+        }
+    }
+    let Expression::Question(outer) = expression("foo()??") else {
+        panic!()
+    };
+    assert!(matches!(*outer.operand, Expression::Question(_)));
+}
+
+#[test]
+fn builds_tuples_closures_and_block_tail_expressions() {
+    let Expression::Tuple(tuple) = expression("(1,2)") else {
+        panic!()
+    };
+    assert_eq!(tuple.elements.len(), 2);
+    let Expression::Closure(closure) = expression("|x|{x}") else {
+        panic!()
+    };
+    assert!(
+        matches!(&closure.parameters[0], ClosureParameter::Inferred(parameter) if parameter.name.text == "x")
+    );
+    assert_eq!(name(closure.body.tail.as_ref().unwrap()), "x");
+    let block = Builder::new().block(&cst("bloc", "{1+2}")).unwrap();
+    assert!(block.statements.is_empty());
+    assert!(matches!(block.tail.as_deref(), Some(Expression::Binary(_))));
+}
+
+#[test]
+fn builds_complete_files_with_headers_contracts_and_statements() {
+    let input = "// comment\nuse foo;\npub async fn main(retain read value: u8) u16 { let x = 1; value += x; return x; }";
+    let cst = cst("source_file", input);
+    let file = Builder::new().source_file(&cst).unwrap();
+    assert_eq!(file.span, cst.span());
+    assert_eq!(file.items.len(), 2);
+    assert!(
+        matches!(&file.items[0], Item::Import(import) if import.path.segments[0].text == "foo")
+    );
+    let Item::Function(function) = &file.items[1] else {
+        panic!()
+    };
+    assert_eq!(function.header.name.text, "main");
+    assert_eq!(function.header.visibility, Visibility::Public);
+    assert!(function.header.is_async);
+    let Parameter::Whole(parameter) = &function.header.parameters[0] else {
+        panic!()
+    };
+    assert!(parameter.contract.retain && parameter.contract.read);
+    assert!(matches!(
+        parameter.ty,
+        Type::Builtin(BuiltinType {
+            kind: BuiltinTypeKind::U8,
+            ..
+        })
+    ));
+    assert!(matches!(
+        function.header.return_type,
+        Some(Type::Builtin(BuiltinType {
+            kind: BuiltinTypeKind::U16,
+            ..
+        }))
+    ));
+    assert!(
+        matches!(&function.body.statements[0], Statement::Variable(variable) if integer(&variable.initializer) == "1")
+    );
+    assert!(
+        matches!(&function.body.statements[1], Statement::Assignment(assignment) if assignment.operator.kind == AssignmentOperatorKind::Add)
+    );
+    assert!(matches!(
+        &function.body.statements[2],
+        Statement::Return(ReturnInstruction {
+            value: Some(Expression::Name(_)),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn builds_types_partial_parameters_and_self_contracts() {
+    assert!(matches!(
+        Builder::new().ty(&cst("TYPE", "u8")).unwrap(),
+        Type::Builtin(BuiltinType {
+            kind: BuiltinTypeKind::U8,
+            ..
+        })
+    ));
+    assert!(
+        matches!(Builder::new().ty(&cst("TYPE", "(u8,u16)")).unwrap(), Type::Tuple(TupleType { elements, .. }) if elements.len() == 2)
+    );
+    let parameter = Builder::new()
+        .parameter(&cst(
+            "METHOD_IDENTIFIER_PARAM",
+            "read value: Foo{data.config}",
+        ))
+        .unwrap();
+    let Parameter::Partial(parameter) = parameter else {
+        panic!()
+    };
+    assert!(parameter.contract.read);
+    assert_eq!(
+        parameter.ty.fields.paths[0]
+            .segments
+            .iter()
+            .map(|name| name.text.as_str())
+            .collect::<Vec<_>>(),
+        ["data", "config"]
+    );
+    let receiver = Builder::new()
+        .self_parameter(&cst("METHOD_SELF_PARAM", "read self{data}"))
+        .unwrap();
+    assert!(matches!(
+        receiver,
+        SelfParameter::Partial(PartialSelfParameter {
+            contract: PartialContract { read: true, .. },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn builds_patterns_and_match_arms() {
+    let builder = Builder::new();
+    assert!(matches!(
+        builder.pattern(&cst("match_pattern", "_")).unwrap(),
+        Pattern::Wildcard(_)
+    ));
+    assert!(matches!(
+        builder.pattern(&cst("match_pattern", "value")).unwrap(),
+        Pattern::Binding(_)
+    ));
+    assert!(matches!(
+        builder.pattern(&cst("match_pattern", "-1")).unwrap(),
+        Pattern::Negative(_)
+    ));
+    let pattern = builder
+        .pattern(&cst("match_pattern", "Some(value)"))
+        .unwrap();
+    assert!(
+        matches!(pattern, Pattern::Variant(VariantPattern { arguments, .. }) if arguments.len() == 1)
+    );
+    let statement = builder
+        .statement(&cst(
+            "match_instruction",
+            "match value {1=>{return;},_=>{break;}}",
+        ))
+        .unwrap();
+    assert!(matches!(statement, Statement::Match(node) if node.arms.len() == 2));
+}
+
+#[test]
+fn builds_let_conditions_loops_ranges_and_with_contracts() {
+    let builder = Builder::new();
+    let statement = builder
+        .statement(&cst(
+            "if_instruction",
+            "if let value=foo() {return;} else {break;}",
+        ))
+        .unwrap();
+    assert!(
+        matches!(statement, Statement::If(node) if matches!(node.condition, Condition::Let(_)) && matches!(node.otherwise, Some(ElseBranch::Block(_))))
+    );
+    assert!(matches!(
+        builder
+            .statement(&cst("while_instruction", "while 1<2 {continue;}"))
+            .unwrap(),
+        Statement::While(_)
+    ));
+    assert!(matches!(
+        builder
+            .statement(&cst("loop_instruction", "loop {break;}"))
+            .unwrap(),
+        Statement::Loop(_)
+    ));
+    assert!(
+        matches!(builder.statement(&cst("for_instruction", "for value in 1..=3 {continue;}")).unwrap(), Statement::For(node) if matches!(node.iterator, ForIterator::Range(RangeExpression { inclusive: true, .. })))
+    );
+    let statement = builder
+        .statement(&cst(
+            "with_instruction",
+            "with(retain read value, read other{data}) {}",
+        ))
+        .unwrap();
+    let Statement::With(node) = statement else {
+        panic!()
+    };
+    assert!(
+        matches!(&node.bindings[0], WithBinding::Whole(binding) if binding.contract.retain && binding.contract.read)
+    );
+    assert!(matches!(&node.bindings[1], WithBinding::Partial(binding) if binding.contract.read));
+}
+
+#[test]
+fn builds_structs_enums_and_annotations() {
+    let builder = Builder::new();
+    let item = builder
+        .item(&cst(
+            "struct_definition",
+            "struct Foo {pub value:u8;fn foo(self) {return;}}",
+        ))
+        .unwrap();
+    let Item::Struct(node) = item else { panic!() };
+    assert!(
+        matches!(&node.members[0], StructMember::Field(field) if field.visibility == Visibility::Public)
+    );
+    assert!(
+        matches!(&node.members[1], StructMember::Method(method) if method.header.receiver.is_some())
+    );
+    let item = builder
+        .item(&cst("enum_definition", "enum Foo {Some(u8),#(?) None}"))
+        .unwrap();
+    assert!(matches!(item, Item::Enum(node) if node.variants[1].question.is_some()));
+    for (root, input) in [
+        ("BRANCH_ANNOTATION", "#(branch)"),
+        ("THREAD_ANNOTATION", "#(thread:transfer=false)"),
+        ("TYPE_ANNOTATION", "#(type:Foo<T>)"),
+    ] {
+        builder.annotation(&cst(root, input)).unwrap();
+    }
+}
+
+#[test]
+fn takes_values_and_locations_from_a_self_contained_cst() {
+    let span = Span {
+        start: 501,
+        end: 506,
+        line: 70,
+        column: 9,
+    };
+    let identifier = cst::Node::from_word("NAME", "ready", span);
+    let result = Builder::new().expression(&identifier).unwrap();
+    assert_eq!(result.span(), span);
+    assert_eq!(super::text(&identifier), "ready");
+    assert_eq!(name(&result), "ready");
+    let original = cst::Node::from_word("LITERAL_INT", "12345", span);
+    let value = Builder::new().expression(&original).unwrap();
+    assert_eq!(integer(&value), "12345");
+    assert_eq!(value.span(), span);
+}
+
+#[test]
+fn reports_unknown_or_malformed_cst_with_its_existing_location() {
+    let span = Span {
+        start: 42,
+        end: 49,
+        line: 7,
+        column: 3,
+    };
+    let unknown = cst::Node::from_tree("unknown", vec![], span);
+    let error = Builder::new().build(&unknown).unwrap_err();
+    assert_eq!(error.production, "unknown");
+    assert_eq!(error.span, span);
+    let malformed = cst::Node::from_tree("return_instruction", vec![], span);
+    assert!(Builder::new().statement(&malformed).is_err());
+}
+
+#[test]
+fn cst_marks_trivia_and_builder_uses_that_classification() {
+    let node = cst(
+        "source_file",
+        " // keep the CST comment\nfn main() { return 1; } ",
+    );
+    assert!(node.children().iter().any(cst::Node::is_trivia));
+    let file = Builder::new().source_file(&node).unwrap();
+    assert_eq!(file.items.len(), 1);
+    assert_eq!(file.span, node.span());
+    let value = cst("LITERAL_INT", " 123 // not part of the digits\n");
+    let literal = Builder::new().literal(&value).unwrap();
+    assert!(matches!(literal, Literal::Integer(IntegerLiteral { digits, .. }) if digits == "123"));
+}
+
+#[test]
+fn imports_keep_nested_groups_and_constants_keep_expression_structure() {
+    let builder = Builder::new();
+    let Item::Import(import) = builder.item(&cst("import", "use foo::{Bar,baz};")).unwrap() else {
+        panic!()
+    };
+    assert_eq!(import.path.segments[0].text, "foo");
+    assert_eq!(import.path.group.unwrap().paths.len(), 2);
+    let Item::Constant(constant) = builder
+        .item(&cst("const_definition", "pub const FOO:u8=1+2*3;"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(constant.header.name.text, "FOO");
+    assert_eq!(constant.header.visibility, Visibility::Public);
+    assert!(matches!(
+        constant.value,
+        Expression::Binary(BinaryExpression {
+            operator: BinaryOperator {
+                kind: BinaryOperatorKind::Add,
+                ..
+            },
+            ..
+        })
+    ));
+}
+
+#[test]
+fn named_types_keep_qualified_paths_and_generic_arguments() {
+    let builder = Builder::new();
+    let Type::Named(ty) = builder.ty(&cst("TYPE", "pkg::Foo<u8>")).unwrap() else {
+        panic!()
+    };
+    assert_eq!(ty.path.segments[0].name.text, "pkg");
+    assert_eq!(ty.path.segments[1].name.text, "Foo");
+    assert!(matches!(
+        ty.path.segments[1].type_arguments[0],
+        Type::Builtin(BuiltinType {
+            kind: BuiltinTypeKind::U8,
+            ..
+        })
+    ));
+    assert!(matches!(
+        builder.ty(&cst("TYPE_SELF", "Self")).unwrap(),
+        Type::SelfType(_)
+    ));
+}
+
+#[test]
+fn builds_typed_closure_parameters_and_tuple_bindings() {
+    let Expression::Closure(closure) = expression("|read value:u8|{value}") else {
+        panic!()
+    };
+    assert!(
+        matches!(&closure.parameters[0], ClosureParameter::Typed(Parameter::Whole(parameter)) if parameter.contract.read)
+    );
+    let statement = Builder::new()
+        .statement(&cst("var_declaration", "let (x,y):(u8,u16)=foo();"))
+        .unwrap();
+    let Statement::Variable(variable) = statement else {
+        panic!()
+    };
+    assert!(
+        matches!(variable.binding, Binding::Tuple(TupleBinding { names, .. }) if names.len() == 2)
+    );
+    assert!(
+        matches!(variable.ty, Some(Type::Tuple(TupleType { elements, .. })) if elements.len() == 2)
+    );
+    assert!(matches!(variable.initializer, Expression::Call(_)));
+}
+
+#[test]
+fn builder_handles_if_else_if_and_expression_for_iterators() {
+    let builder = Builder::new();
+    let Statement::If(conditional) = builder
+        .statement(&cst("if_instruction", "if 1<2 {} else if 2<3 {} else {}"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(matches!(conditional.otherwise, Some(ElseBranch::If(_))));
+    assert!(
+        matches!(builder.statement(&cst("for_instruction", "for value in items {}" )).unwrap(), Statement::For(node) if matches!(node.iterator, ForIterator::Expression(Expression::Name(_))))
+    );
+    assert!(matches!(
+        builder
+            .statement(&cst("unchecked_instruction", "unchecked {}"))
+            .unwrap(),
+        Statement::Unchecked(_)
+    ));
+}
+
+#[test]
+fn copies_unicode_and_multiline_locations_from_cst_children() {
+    let node = cst("source_file", "fn main() {\n  return \"é🦀\";\n}");
+    fn find<'a>(node: &'a cst::Node, production: &str) -> Option<&'a cst::Node> {
+        if node.production_name() == production {
+            return Some(node);
+        }
+        node.children()
+            .iter()
+            .find_map(|node| find(node, production))
+    }
+    let expected_return = find(&node, "return_instruction").unwrap().span();
+    let expected_string = find(&node, "LITERAL_STR").unwrap().span();
+    let file = Builder::new().source_file(&node).unwrap();
+    let Item::Function(function) = &file.items[0] else {
+        panic!()
+    };
+    let Statement::Return(statement) = &function.body.statements[0] else {
+        panic!()
+    };
+    assert_eq!(statement.span, expected_return);
+    assert_eq!(statement.value.as_ref().unwrap().span(), expected_string);
+    assert_eq!((statement.span.line, statement.span.column), (2, 3));
+    assert!(
+        matches!(&statement.value, Some(Expression::Literal(Literal::String(value))) if value.value == "é🦀")
+    );
+}
+
+#[test]
+fn reads_configuration_and_join_annotations_from_cst_components() {
+    let builder = Builder::new();
+    let annotation = builder
+        .annotation(&cst(
+            "DATASTACK_ANNOTATION",
+            "#(datastack:size=1K,region_size=2M)",
+        ))
+        .unwrap();
+    assert!(
+        matches!(annotation, Annotation::DataStack(node) if node.regions.len() == 2 && node.regions[1].value.suffix == SizeSuffix::M)
+    );
+    assert!(
+        matches!(builder.annotation(&cst("STACK_REGION_ANNOTATION", "#(stack_region:max_size=3G,count=2)")).unwrap(), Annotation::StackRegion(node) if node.count.as_ref().unwrap().digits == "2")
+    );
+    assert!(
+        matches!(builder.annotation(&cst("LOCK_ON_ANNOTATION", "#(lock:on=value,through_result=true)")).unwrap(), Annotation::LockOn(node) if node.through_result)
+    );
+    assert!(matches!(
+        builder
+            .annotation(&cst(
+                "branch_with_result_join_annotation",
+                "#(branch:join=foo())"
+            ))
+            .unwrap(),
+        Annotation::BranchJoin(_)
+    ));
+    assert!(matches!(
+        builder
+            .annotation(&cst(
+                "BRANCH_WITH_AWAIT_JOIN_ANNOTATION",
+                "#(branch:join=result.await)"
+            ))
+            .unwrap(),
+        Annotation::BranchAwaitJoin(_)
+    ));
+    assert!(
+        matches!(builder.annotation(&cst("ASYNC_POOL_ANNOTATION", "#(async_pool:pkg::Foo=2)")).unwrap(), Annotation::AsyncPool(node) if node.configurations[0].count.digits == "2")
+    );
+    for (root, input) in [
+        ("LOCK_ANNOTATION", "#(lock)"),
+        ("FREE_PAGES_ANNOTATION", "#(free_pages)"),
+        ("CONFIGURABLE_ANNOTATION", "#(configurable)"),
+        ("QUESTION_VARIANT_ANNOTATION", "#(?)"),
+    ] {
+        builder.annotation(&cst(root, input)).unwrap();
+    }
+}
+
+#[test]
+fn builds_feature_type_signatures_and_overrides() {
+    let builder = Builder::new();
+    let annotation = builder
+        .annotation(&cst(
+            "feature_type_annotation",
+            "#(type:Foo<T> with {fn foo(self);})",
+        ))
+        .unwrap();
+    assert!(
+        matches!(annotation, Annotation::FeatureType(node) if matches!(&node.blocks[0].members[0], FeatureTypeMember::Method(method) if method.receiver.is_some()))
+    );
+    let annotation = builder
+        .annotation(&cst("override_annotation", "#(override:pkg::FOO=1+2)"))
+        .unwrap();
+    assert!(
+        matches!(annotation, Annotation::Override(node) if node.overrides.len() == 1 && matches!(&node.overrides[0].value, Expression::Binary(_)))
+    );
+}
+
+#[test]
+fn does_not_construct_a_retaining_partial_parameter() {
+    let partial = cst("METHOD_IDENTIFIER_PARAM", "read value:Foo{data}");
+    let mut children = partial.children().to_vec();
+    let contract = children
+        .iter()
+        .position(|node| node.production_name() == "PARTIAL_PARAM_CONTRACT")
+        .unwrap();
+    let span = children[contract].span();
+    children[contract] = cst::Node::from_tree(
+        "PARAM_CONTRACT",
+        vec![cst::Node::from_word("RETAIN", "retain", span)],
+        span,
+    );
+    let malformed = cst::Node::from_tree("METHOD_IDENTIFIER_PARAM", children, partial.span());
+    assert!(Builder::new().parameter(&malformed).is_err());
+}
+
+#[test]
+fn rejects_unknown_trailing_children_and_invalid_literal_values() {
+    let span = Span {
+        start: 1,
+        end: 5,
+        line: 9,
+        column: 8,
+    };
+    let malformed = cst::Node::from_tree(
+        "return_instruction",
+        vec![
+            cst::Node::from_word("RETURN", "return", span),
+            cst::Node::from_char("SEMICOLON", ';', span),
+            cst::Node::from_word("NAME", "extra", span),
+        ],
+        span,
+    );
+    let error = Builder::new().statement(&malformed).unwrap_err();
+    assert_eq!(error.production, "NAME");
+    assert_eq!(error.span, span);
+    for (production, value) in [
+        ("TRUE", "other"),
+        ("LITERAL_CHAR", "'ab'"),
+        ("LITERAL_STR", r#""\x""#),
+    ] {
+        assert!(
+            Builder::new()
+                .literal(&cst::Node::from_word(production, value, span))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn builds_conditional_sections_from_already_built_system_values() {
+    let span = Span {
+        start: 100,
+        end: 180,
+        line: 42,
+        column: 7,
+    };
+    let token = |name, value| cst::Node::from_word(name, value, span);
+    let component = |name, children| cst::Node::from_tree(name, children, span);
+    let comparison = component(
+        "SYSTEM_BOOL_OPERAND",
+        vec![
+            token("", "target"),
+            token("DOT", "."),
+            token("", "os"),
+            token("BOOL_EQUAL_OPERATOR", "=="),
+            token("", "\"linux\""),
+        ],
+    );
+    let condition = component(
+        "SYSTEM_BOOL_OPERATION",
+        vec![component(
+            "SYSTEM_BOOL_OR_EXPRESSION",
+            vec![component("SYSTEM_BOOL_AND_EXPRESSION", vec![comparison])],
+        )],
+    );
+    let annotation = component(
+        "CONDITIONAL_ANNOTATION",
+        vec![
+            token("SHARP", "#"),
+            token("LEFT_PARENT", "("),
+            token("IF", "if"),
+            token("COLON", ":"),
+            condition,
+            token("RIGHT_PARENT", ")"),
+        ],
+    );
+    let closing = || {
+        vec![
+            token("SHARP", "#"),
+            token("LEFT_PARENT", "("),
+            token("ENDIF", "endif"),
+            token("RIGHT_PARENT", ")"),
+        ]
+    };
+    let mut statements = vec![
+        annotation.clone(),
+        component(
+            "instruction",
+            vec![component(
+                "break_instruction",
+                vec![token("BREAK", "break"), token("SEMICOLON", ";")],
+            )],
+        ),
+    ];
+    statements.extend(closing());
+    let section = component("conditional_section", statements);
+    let Statement::Conditional(section) = Builder::new().statement(&section).unwrap() else {
+        panic!()
+    };
+    assert_eq!(section.span, span);
+    assert_eq!(section.condition.span, span);
+    assert!(matches!(
+        section.condition.condition,
+        SystemCondition::Comparison(SystemComparison {
+            property: SystemProperty::Os,
+            operator: SystemEquality::Equal,
+            value: SystemValue::Linux,
+            ..
+        })
+    ));
+    assert!(matches!(section.statements[0], Statement::Break(_)));
+
+    let mut items = vec![
+        annotation,
+        component(
+            "package_instruction",
+            vec![component(
+                "import",
+                vec![
+                    token("USE", "use"),
+                    component("PACKAGE_PATH", vec![token("NAME", "foo")]),
+                    token("SEMICOLON", ";"),
+                ],
+            )],
+        ),
+    ];
+    items.extend(closing());
+    let package = component("conditional_package_section", items);
+    assert!(
+        matches!(Builder::new().item(&package).unwrap(), Item::Conditional(node) if matches!(node.items[0], Item::Import(_)))
+    );
+}
+
+#[test]
+fn typed_entrypoints_require_their_cst_component_names() {
+    let node = cst::Node::from_tree(
+        "other_component",
+        vec![],
+        Span {
+            start: 2,
+            end: 2,
+            line: 4,
+            column: 5,
+        },
+    );
+    let builder = Builder::new();
+    assert!(builder.block(&node).is_err());
+    assert!(builder.place(&node).is_err());
+    assert!(builder.pattern(&node).is_err());
+    assert!(builder.parameter(&node).is_err());
+    assert!(builder.partial_type(&node).is_err());
+}

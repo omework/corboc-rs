@@ -1,0 +1,434 @@
+use super::*;
+
+impl Builder {
+    pub fn expression(&self, node: &cst::Node) -> Result<Expression> {
+        let name = node.production_name();
+        match name {
+            "LITERAL" | "LITERAL_NUMERIC" => self.expression(single(node)?),
+            "LITERAL_INT" | "LITERAL_FLOAT" | "LITERAL_BOOL" | "LITERAL_CHAR" | "LITERAL_STR"
+            | "TRUE" | "FALSE" => Ok(Expression::Literal(self.literal(node)?)),
+            "NAME" | "CONST_NAME" | "STRUCT_NAME" | "SELF_CONST" | "REMOTE_CONST"
+            | "variant_value" | "variant_path" | "SPECIALIZED_STRUCT" => {
+                let path = self.path(node)?;
+                Ok(Expression::Name(NameExpression {
+                    path,
+                    span: node.span(),
+                }))
+            }
+            "SELF" => Ok(Expression::SelfValue(SelfExpression { span: node.span() })),
+            "reference_expression" => self.reference(node),
+            "place_expression" | "indexed_place_expression" | "assignment_target" => {
+                let place = self.place(node)?;
+                let mut value = match place.base {
+                    OwnershipTarget::Name(name) => self.name_value(name),
+                    OwnershipTarget::SelfValue(value) => Expression::SelfValue(value),
+                };
+                for projection in place.projections {
+                    value = match projection {
+                        PlaceProjection::Field(field) => {
+                            Expression::FieldAccess(FieldAccessExpression {
+                                span: value.span().through(field.span),
+                                receiver: Box::new(value),
+                                field: field.name,
+                                type_arguments: vec![],
+                            })
+                        }
+                        PlaceProjection::Index(index) => Expression::Index(IndexExpression {
+                            span: value.span().through(index.span),
+                            receiver: Box::new(value),
+                            index: Box::new(index.index),
+                        }),
+                    };
+                }
+                Ok(value)
+            }
+            "call" => {
+                let mut cursor = Cursor::new(node);
+                let callee = self.expression(cursor.expect("call_target")?)?;
+                let arguments = self.call_arguments(cursor.expect("call_arguments")?)?;
+                cursor.finish()?;
+                Ok(Expression::Call(CallExpression {
+                    callee: Box::new(callee),
+                    arguments,
+                    span: node.span(),
+                }))
+            }
+            "call_target"
+            | "question_operand"
+            | "assignment_value"
+            | "expression"
+            | "arithmetical_operation"
+            | "boolean_operation"
+            | "const_expression"
+            | "const_arithmetical_operation"
+            | "SYSTEM_BOOL_OPERATION" => self.expression(single(node)?),
+            "primary_expression" | "const_numeric_operand" => {
+                let mut cursor = Cursor::new(node);
+                let child = if cursor.take("LEFT_PARENT").is_some() {
+                    let child = cursor.next()?;
+                    cursor.expect("RIGHT_PARENT")?;
+                    child
+                } else {
+                    cursor.next()?
+                };
+                cursor.finish()?;
+                self.expression(child)
+            }
+            "tuple_expression" => {
+                let mut cursor = Cursor::new(node);
+                cursor.expect("LEFT_PARENT")?;
+                let mut elements = vec![self.expression(cursor.next()?)?];
+                while cursor.take("COMMA").is_some() {
+                    elements.push(self.expression(cursor.next()?)?);
+                }
+                cursor.expect("RIGHT_PARENT")?;
+                cursor.finish()?;
+                if elements.len() < 2 {
+                    return Err(error(node, "tuple requires at least two elements"));
+                }
+                Ok(Expression::Tuple(TupleExpression {
+                    elements,
+                    span: node.span(),
+                }))
+            }
+            "closure_expression" => {
+                let mut cursor = Cursor::new(node);
+                let parameters = self.closure_parameters(cursor.expect("closure_parameters")?)?;
+                let body = self.block(cursor.expect("bloc")?)?;
+                cursor.finish()?;
+                Ok(Expression::Closure(ClosureExpression {
+                    parameters,
+                    body,
+                    span: node.span(),
+                }))
+            }
+            "question_expression" => {
+                let mut cursor = Cursor::new(node);
+                let mut operand = self.expression(cursor.expect("question_operand")?)?;
+                let mut span = node
+                    .children()
+                    .first()
+                    .map(cst::Node::span)
+                    .unwrap_or(node.span());
+                let mut count = 0;
+                while let Some(suffix) = cursor.take("question_suffix") {
+                    span = span.through(suffix.span());
+                    operand = Expression::Question(QuestionExpression {
+                        operand: Box::new(operand),
+                        suffix: self.question_suffix(suffix)?,
+                        span,
+                    });
+                    count += 1;
+                }
+                cursor.finish()?;
+                if count == 0 {
+                    return Err(error(node, "missing question suffix"));
+                }
+                Ok(operand)
+            }
+            "unary_numeric_expression"
+            | "const_unary_numeric_expression"
+            | "bool_not_expression" => {
+                let mut cursor = Cursor::new(node);
+                let first = cursor.next()?;
+                if cursor.peek().is_none() {
+                    return self.expression(first);
+                }
+                let kind = match text(first).as_str() {
+                    "-" => UnaryOperatorKind::Negate,
+                    "~" => UnaryOperatorKind::BitwiseNot,
+                    "!" => UnaryOperatorKind::LogicalNot,
+                    _ => return Err(error(first, "unknown unary operator")),
+                };
+                let operand = self.expression(cursor.next()?)?;
+                cursor.finish()?;
+                Ok(Expression::Unary(UnaryExpression {
+                    operator: UnaryOperator {
+                        kind,
+                        span: first.span(),
+                    },
+                    operand: Box::new(operand),
+                    span: node.span(),
+                }))
+            }
+            "bool_or_expression"
+            | "bool_and_expression"
+            | "equality_expression"
+            | "relational_expression"
+            | "bitwise_or_expression"
+            | "bitwise_xor_expression"
+            | "bitwise_and_expression"
+            | "shift_expression"
+            | "additive_expression"
+            | "multiplicative_expression"
+            | "const_bitwise_or_expression"
+            | "const_bitwise_xor_expression"
+            | "const_bitwise_and_expression"
+            | "const_shift_expression"
+            | "const_additive_expression"
+            | "const_multiplicative_expression" => self.binary(node),
+            _ => Err(error(node, "unsupported expression production")),
+        }
+    }
+
+    fn binary(&self, node: &cst::Node) -> Result<Expression> {
+        let mut cursor = Cursor::new(node);
+        let first = cursor.next()?;
+        let mut span = first.span();
+        let mut left = self.expression(first)?;
+        while let Some(operator) = cursor.peek() {
+            cursor.next()?;
+            let kind = match text(operator).as_str() {
+                "+" => BinaryOperatorKind::Add,
+                "-" => BinaryOperatorKind::Subtract,
+                "*" => BinaryOperatorKind::Multiply,
+                "/" => BinaryOperatorKind::Divide,
+                "%" => BinaryOperatorKind::Remainder,
+                "<<" => BinaryOperatorKind::ShiftLeft,
+                ">>" => BinaryOperatorKind::ShiftRight,
+                "&" => BinaryOperatorKind::BitwiseAnd,
+                "^" => BinaryOperatorKind::BitwiseXor,
+                "|" => BinaryOperatorKind::BitwiseOr,
+                "==" => BinaryOperatorKind::Equal,
+                "!=" => BinaryOperatorKind::NotEqual,
+                "<" => BinaryOperatorKind::LessThan,
+                "<=" => BinaryOperatorKind::LessOrEqual,
+                ">" => BinaryOperatorKind::GreaterThan,
+                ">=" => BinaryOperatorKind::GreaterOrEqual,
+                "&&" => BinaryOperatorKind::LogicalAnd,
+                "||" => BinaryOperatorKind::LogicalOr,
+                _ => return Err(error(operator, "unknown binary operator")),
+            };
+            let right = cursor.next()?;
+            span = span.through(right.span());
+            left = Expression::Binary(BinaryExpression {
+                left: Box::new(left),
+                operator: BinaryOperator {
+                    kind,
+                    span: operator.span(),
+                },
+                right: Box::new(self.expression(right)?),
+                span,
+            });
+        }
+        Ok(left)
+    }
+
+    pub fn literal(&self, node: &cst::Node) -> Result<Literal> {
+        let span = node.span();
+        Ok(match node.production_name() {
+            "LITERAL" | "LITERAL_NUMERIC" => return self.literal(single(node)?),
+            "LITERAL_INT" => Literal::Integer(self.integer(node)),
+            "LITERAL_FLOAT" => {
+                let spelling = if node.token_value().is_some() {
+                    text(node)
+                } else {
+                    Cursor::new(node).children.into_iter().map(text).collect()
+                };
+                Literal::Float(FloatLiteral { spelling, span })
+            }
+            "LITERAL_BOOL" => return self.literal(single(node)?),
+            "TRUE" | "FALSE" => {
+                let value = match text(node).as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(error(node, "invalid boolean value in CST")),
+                };
+                Literal::Boolean(BooleanLiteral { value, span })
+            }
+            "LITERAL_STR" => Literal::String(StringLiteral {
+                value: decoded(node, '"')?,
+                span,
+            }),
+            "LITERAL_CHAR" => {
+                let value = decoded(node, '\'')?;
+                let mut chars = value.chars();
+                let value = chars
+                    .next()
+                    .ok_or_else(|| error(node, "empty character literal"))?;
+                if chars.next().is_some() {
+                    return Err(error(
+                        node,
+                        "character literal contains multiple characters",
+                    ));
+                }
+                Literal::Character(CharacterLiteral { value, span })
+            }
+            _ => return Err(error(node, "expected a literal")),
+        })
+    }
+
+    pub(super) fn integer(&self, node: &cst::Node) -> IntegerLiteral {
+        IntegerLiteral {
+            digits: text(node),
+            span: node.span(),
+        }
+    }
+
+    pub(super) fn size(&self, node: &cst::Node) -> Result<SizeLiteral> {
+        let number = node
+            .children()
+            .iter()
+            .find(|child| child.production_name() == "LITERAL_INT")
+            .ok_or_else(|| error(node, "size literal is missing its integer"))?;
+        let suffix = node
+            .children()
+            .iter()
+            .rev()
+            .find_map(|child| match child.token_value() {
+                Some(TokenValue::Char('K')) => Some(SizeSuffix::K),
+                Some(TokenValue::Char('M')) => Some(SizeSuffix::M),
+                Some(TokenValue::Char('G')) => Some(SizeSuffix::G),
+                _ => None,
+            })
+            .ok_or_else(|| error(node, "unknown size suffix"))?;
+        Ok(SizeLiteral {
+            digits: self.integer(number).digits,
+            suffix,
+            span: node.span(),
+        })
+    }
+
+    pub(super) fn call_arguments(&self, node: &cst::Node) -> Result<Vec<CallArgument>> {
+        let mut cursor = Cursor::new(node);
+        cursor.expect("LEFT_PARENT")?;
+        let mut arguments = vec![];
+        while !cursor.is("RIGHT_PARENT") {
+            let argument = cursor.expect("call_argument")?;
+            arguments.push(CallArgument {
+                value: self.expression(single(argument)?)?,
+                span: argument.span(),
+            });
+            if cursor.take("COMMA").is_none() {
+                break;
+            }
+        }
+        cursor.expect("RIGHT_PARENT")?;
+        cursor.finish()?;
+        Ok(arguments)
+    }
+
+    pub(super) fn question_suffix(&self, node: &cst::Node) -> Result<QuestionSuffix> {
+        let mut cursor = Cursor::new(node);
+        cursor.expect("QUESTION")?;
+        let action = if cursor.take("DOT").is_some() {
+            let action = cursor.next()?;
+            match action.production_name() {
+                "CONTINUE" => QuestionAction::Continue,
+                "BREAK" => QuestionAction::Break,
+                "RETURN" => {
+                    let value = if cursor.take("LEFT_PARENT").is_some() {
+                        let value = Some(Box::new(self.expression(cursor.next()?)?));
+                        cursor.expect("RIGHT_PARENT")?;
+                        value
+                    } else {
+                        None
+                    };
+                    QuestionAction::Return { value }
+                }
+                _ => return Err(error(action, "unknown question control action")),
+            }
+        } else {
+            QuestionAction::Propagate
+        };
+        cursor.finish()?;
+        Ok(QuestionSuffix {
+            action,
+            span: node.span(),
+        })
+    }
+
+    fn name_value(&self, name: Identifier) -> Expression {
+        let span = name.span;
+        Expression::Name(NameExpression {
+            path: Path {
+                segments: vec![PathSegment {
+                    name,
+                    type_arguments: vec![],
+                    span,
+                }],
+                span,
+            },
+            span,
+        })
+    }
+
+    fn reference(&self, node: &cst::Node) -> Result<Expression> {
+        let mut cursor = Cursor::new(node);
+        let base = cursor.next()?;
+        let mut value = if base.production_name() == "SELF" {
+            Expression::SelfValue(SelfExpression { span: base.span() })
+        } else {
+            let mut segments = vec![self.path_segment(base)?];
+            let mut span = base.span();
+            while cursor.take("DOUBLE_COLON").is_some() {
+                let segment = cursor.next()?;
+                span = span.through(segment.span());
+                segments.push(self.path_segment(segment)?);
+            }
+            Expression::Name(NameExpression {
+                path: Path { segments, span },
+                span,
+            })
+        };
+        while cursor.peek().is_some() {
+            if let Some(arguments) = cursor.take("call_arguments") {
+                value = Expression::Call(CallExpression {
+                    span: value.span().through(arguments.span()),
+                    callee: Box::new(value),
+                    arguments: self.call_arguments(arguments)?,
+                });
+            }
+            while let Some(suffix) = cursor.take("question_suffix") {
+                value = Expression::Question(QuestionExpression {
+                    span: value.span().through(suffix.span()),
+                    operand: Box::new(value),
+                    suffix: self.question_suffix(suffix)?,
+                });
+            }
+            cursor.expect("DOT")?;
+            let field = self.identifier(cursor.expect("NAME")?)?;
+            let (type_arguments, last) =
+                if let Some(arguments) = cursor.take("method_type_arguments") {
+                    (self.type_arguments(arguments)?, arguments.span())
+                } else {
+                    (vec![], field.span)
+                };
+            value = Expression::FieldAccess(FieldAccessExpression {
+                span: value.span().through(last),
+                receiver: Box::new(value),
+                field,
+                type_arguments,
+            });
+        }
+        Ok(value)
+    }
+}
+
+fn decoded(node: &cst::Node, delimiter: char) -> Result<String> {
+    // These are the already-recognized CST character values. Decoding escapes
+    // converts their literal representation; it does not read or lex source.
+    let raw = text(node);
+    let mut chars = raw.chars();
+    if chars.next() != Some(delimiter) || chars.next_back() != Some(delimiter) {
+        return Err(error(node, "literal is missing its delimiters"));
+    }
+    let mut value = String::new();
+    while let Some(char) = chars.next() {
+        if char != '\\' {
+            value.push(char);
+            continue;
+        }
+        value.push(match chars.next() {
+            Some('n') => '\n',
+            Some('r') => '\r',
+            Some('t') => '\t',
+            Some('0') => '\0',
+            Some('\\') => '\\',
+            Some('"') if delimiter == '"' => '"',
+            Some('\'') if delimiter == '\'' => '\'',
+            _ => return Err(error(node, "invalid literal escape")),
+        });
+    }
+    Ok(value)
+}

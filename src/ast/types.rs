@@ -1,0 +1,173 @@
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Type {
+    Builtin(BuiltinType),
+    Named(NamedType),
+    SelfType(SelfType),
+    Tuple(TupleType),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltinType {
+    pub kind: BuiltinTypeKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuiltinTypeKind {
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+    F32,
+    F64,
+    Str,
+    Bool,
+    Char,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedType {
+    pub path: Path,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelfType {
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TupleType {
+    pub elements: Vec<Type>,
+    pub span: Span,
+}
+
+/// A separate component because partial types occur in ownership contracts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartialType {
+    pub base: PartialTypeBase,
+    pub fields: PartialFields,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PartialTypeBase {
+    Named(NamedType),
+    SelfType(SelfType),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartialFields {
+    pub paths: Vec<FieldPath>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldPath {
+    pub segments: Vec<Identifier>,
+    pub span: Span,
+}
+
+/// `retain` forbids restitution; `read` forbids modification.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnershipContract {
+    pub retain: bool,
+    pub read: bool,
+    pub span: Span,
+}
+
+/// Partial contracts require restitution and have no `retain` modifier.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PartialContract {
+    pub read: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Parameter {
+    Whole(WholeParameter),
+    Partial(PartialParameter),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WholeParameter {
+    pub name: Identifier,
+    pub ty: Type,
+    pub contract: OwnershipContract,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartialParameter {
+    pub name: Identifier,
+    pub ty: PartialType,
+    pub contract: PartialContract,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SelfParameter {
+    Whole(WholeSelfParameter),
+    Partial(PartialSelfParameter),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WholeSelfParameter {
+    pub contract: OwnershipContract,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartialSelfParameter {
+    pub contract: PartialContract,
+    pub fields: PartialFields,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClosureParameter {
+    Typed(Parameter),
+    Inferred(InferredParameter),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InferredParameter {
+    pub name: Identifier,
+    pub contract: OwnershipContract,
+    pub span: Span,
+}
+
+component_spans!(
+    BuiltinType,
+    NamedType,
+    SelfType,
+    TupleType,
+    PartialType,
+    PartialFields,
+    FieldPath,
+    OwnershipContract,
+    PartialContract,
+    WholeParameter,
+    PartialParameter,
+    WholeSelfParameter,
+    PartialSelfParameter,
+    InferredParameter
+);
+variant_spans!(Type {
+    Builtin,
+    Named,
+    SelfType,
+    Tuple
+});
+variant_spans!(PartialTypeBase { Named, SelfType });
+variant_spans!(Parameter { Whole, Partial });
+variant_spans!(SelfParameter { Whole, Partial });
+variant_spans!(ClosureParameter { Typed, Inferred });

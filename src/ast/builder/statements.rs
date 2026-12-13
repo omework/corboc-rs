@@ -1,0 +1,473 @@
+use super::*;
+
+impl Builder {
+    pub fn block(&self, node: &cst::Node) -> Result<Block> {
+        require(node, "bloc")?;
+        let mut cursor = Cursor::new(node);
+        let mut annotations = vec![];
+        while let Some(annotation) = cursor.take("bloc_annotation") {
+            annotations.push(self.annotation(annotation)?);
+        }
+        cursor.expect("LEFT_BRACE")?;
+        let mut statements = vec![];
+        while let Some(statement) = cursor.take("instruction") {
+            statements.push(self.statement(statement)?);
+        }
+        let tail = if !cursor.is("RIGHT_BRACE") {
+            Some(Box::new(self.expression(cursor.expect("expression")?)?))
+        } else {
+            None
+        };
+        cursor.expect("RIGHT_BRACE")?;
+        cursor.finish()?;
+        Ok(Block {
+            annotations,
+            statements,
+            tail,
+            span: node.span(),
+        })
+    }
+
+    pub fn statement(&self, node: &cst::Node) -> Result<Statement> {
+        let mut cursor = Cursor::new(node);
+        Ok(match node.production_name() {
+            "instruction" => {
+                let component = cursor.next()?;
+                if matches!(component.production_name(), "call" | "question_expression") {
+                    let expression = self.expression(component)?;
+                    cursor.expect("SEMICOLON")?;
+                    cursor.finish()?;
+                    Statement::Expression(ExpressionStatement {
+                        expression,
+                        span: node.span(),
+                    })
+                } else {
+                    cursor.finish()?;
+                    return self.statement(component);
+                }
+            }
+            "bloc" => Statement::Block(self.block(node)?),
+            "var_declaration" => {
+                cursor.expect("LET")?;
+                let binding = if let Some(opening) = cursor.take("LEFT_PARENT") {
+                    let mut names = vec![self.identifier(cursor.expect("NAME")?)?];
+                    while cursor.take("COMMA").is_some() {
+                        names.push(self.identifier(cursor.expect("NAME")?)?);
+                    }
+                    let closing = cursor.expect("RIGHT_PARENT")?;
+                    if names.len() < 2 {
+                        return Err(error(node, "tuple binding requires at least two names"));
+                    }
+                    Binding::Tuple(TupleBinding {
+                        names,
+                        span: opening.span().through(closing.span()),
+                    })
+                } else {
+                    Binding::Name(self.identifier(cursor.expect("NAME")?)?)
+                };
+                let ty = if cursor.take("COLON").is_some() {
+                    if let Some(opening) = cursor.take("LEFT_PARENT") {
+                        let mut elements = vec![self.ty(cursor.next()?)?];
+                        while cursor.take("COMMA").is_some() {
+                            elements.push(self.ty(cursor.next()?)?);
+                        }
+                        let closing = cursor.expect("RIGHT_PARENT")?;
+                        Some(Type::Tuple(TupleType {
+                            elements,
+                            span: opening.span().through(closing.span()),
+                        }))
+                    } else {
+                        Some(self.ty(cursor.next()?)?)
+                    }
+                } else {
+                    None
+                };
+                cursor.expect("EQUAL")?;
+                let initializer = self.expression(cursor.next()?)?;
+                cursor.expect("SEMICOLON")?;
+                cursor.finish()?;
+                Statement::Variable(VariableDeclaration {
+                    binding,
+                    ty,
+                    initializer,
+                    span: node.span(),
+                })
+            }
+            "assignment" => {
+                let target = self.place(cursor.expect("assignment_target")?)?;
+                let operator = cursor.expect("ASSIGNMENT_OPERATOR")?;
+                let kind = match text(operator).as_str() {
+                    "=" => AssignmentOperatorKind::Assign,
+                    "+=" => AssignmentOperatorKind::Add,
+                    "-=" => AssignmentOperatorKind::Subtract,
+                    "*=" => AssignmentOperatorKind::Multiply,
+                    "/=" => AssignmentOperatorKind::Divide,
+                    "%=" => AssignmentOperatorKind::Remainder,
+                    "&=" => AssignmentOperatorKind::BitwiseAnd,
+                    "|=" => AssignmentOperatorKind::BitwiseOr,
+                    "^=" => AssignmentOperatorKind::BitwiseXor,
+                    "<<=" => AssignmentOperatorKind::ShiftLeft,
+                    ">>=" => AssignmentOperatorKind::ShiftRight,
+                    _ => return Err(error(operator, "unknown assignment operator")),
+                };
+                let value = self.expression(cursor.expect("assignment_value")?)?;
+                cursor.expect("SEMICOLON")?;
+                cursor.finish()?;
+                Statement::Assignment(Assignment {
+                    target,
+                    operator: AssignmentOperator {
+                        kind,
+                        span: operator.span(),
+                    },
+                    value,
+                    span: node.span(),
+                })
+            }
+            "return_instruction" => {
+                cursor.expect("RETURN")?;
+                let value = if !cursor.is("SEMICOLON") {
+                    Some(self.expression(cursor.next()?)?)
+                } else {
+                    None
+                };
+                cursor.expect("SEMICOLON")?;
+                cursor.finish()?;
+                Statement::Return(ReturnInstruction {
+                    value,
+                    span: node.span(),
+                })
+            }
+            "break_instruction" | "continue_instruction" => {
+                let is_break = node.production_name() == "break_instruction";
+                cursor.expect(if is_break { "BREAK" } else { "CONTINUE" })?;
+                cursor.expect("SEMICOLON")?;
+                cursor.finish()?;
+                if is_break {
+                    Statement::Break(BreakInstruction { span: node.span() })
+                } else {
+                    Statement::Continue(ContinueInstruction { span: node.span() })
+                }
+            }
+            "question_instruction" => {
+                let expression = self.expression(cursor.expect("question_expression")?)?;
+                cursor.expect("SEMICOLON")?;
+                cursor.finish()?;
+                Statement::Expression(ExpressionStatement {
+                    expression,
+                    span: node.span(),
+                })
+            }
+            "if_instruction" => {
+                cursor.expect("IF")?;
+                let condition = self.condition(cursor.expect("control_condition")?)?;
+                let body = self.block(cursor.expect("bloc")?)?;
+                let otherwise = if cursor.take("ELSE").is_some() {
+                    let branch = cursor.next()?;
+                    if branch.production_name() == "bloc" {
+                        Some(ElseBranch::Block(self.block(branch)?))
+                    } else if let Statement::If(branch) = self.statement(branch)? {
+                        Some(ElseBranch::If(branch))
+                    } else {
+                        return Err(error(branch, "expected an else block or if"));
+                    }
+                } else {
+                    None
+                };
+                cursor.finish()?;
+                Statement::If(Box::new(IfInstruction {
+                    condition,
+                    body,
+                    otherwise,
+                    span: node.span(),
+                }))
+            }
+            "while_instruction" => {
+                cursor.expect("WHILE")?;
+                let condition = self.condition(cursor.expect("control_condition")?)?;
+                let body = self.block(cursor.expect("bloc")?)?;
+                cursor.finish()?;
+                Statement::While(Box::new(WhileInstruction {
+                    condition,
+                    body,
+                    span: node.span(),
+                }))
+            }
+            "loop_instruction" => {
+                cursor.expect("LOOP")?;
+                let body = self.block(cursor.expect("bloc")?)?;
+                cursor.finish()?;
+                Statement::Loop(LoopInstruction {
+                    body,
+                    span: node.span(),
+                })
+            }
+            "for_instruction" => {
+                cursor.expect("FOR")?;
+                let binding = self.identifier(cursor.expect("NAME")?)?;
+                cursor.expect("IN")?;
+                let iterator = cursor.next()?;
+                let iterator = if iterator.production_name() == "range_expression" {
+                    ForIterator::Range(self.range(iterator)?)
+                } else {
+                    ForIterator::Expression(self.expression(iterator)?)
+                };
+                let body = self.block(cursor.expect("bloc")?)?;
+                cursor.finish()?;
+                Statement::For(Box::new(ForInstruction {
+                    binding,
+                    iterator,
+                    body,
+                    span: node.span(),
+                }))
+            }
+            "match_instruction" => {
+                cursor.expect("MATCH")?;
+                let value = self.expression(cursor.next()?)?;
+                cursor.expect("LEFT_BRACE")?;
+                let mut arms = vec![];
+                loop {
+                    let arm = cursor.expect("match_arm")?;
+                    let mut parts = Cursor::new(arm);
+                    let pattern = self.pattern(parts.expect("match_pattern")?)?;
+                    parts.expect("FAT_ARROW")?;
+                    let body = self.block(parts.expect("bloc")?)?;
+                    parts.finish()?;
+                    arms.push(MatchArm {
+                        pattern,
+                        body,
+                        span: arm.span(),
+                    });
+                    if cursor.take("COMMA").is_none() || cursor.is("RIGHT_BRACE") {
+                        break;
+                    }
+                }
+                cursor.expect("RIGHT_BRACE")?;
+                cursor.finish()?;
+                Statement::Match(Box::new(MatchInstruction {
+                    value,
+                    arms,
+                    span: node.span(),
+                }))
+            }
+            "with_instruction" => {
+                cursor.expect("WITH")?;
+                cursor.expect("LEFT_PARENT")?;
+                let mut bindings = vec![];
+                loop {
+                    let binding = cursor.expect("WITH_PARAM")?;
+                    let mut parts = Cursor::new(binding);
+                    let contract = parts.next()?;
+                    let target = self.ownership_target(parts.next()?)?;
+                    bindings.push(if contract.production_name() == "PARTIAL_PARAM_CONTRACT" {
+                        WithBinding::Partial(PartialWithBinding {
+                            contract: self.partial_contract(contract)?,
+                            target,
+                            fields: self.partial_fields(parts.expect("PARTIAL_FIELDS")?)?,
+                            span: binding.span(),
+                        })
+                    } else if contract.production_name() == "PARAM_CONTRACT" {
+                        WithBinding::Whole(WholeWithBinding {
+                            contract: self.contract(contract)?,
+                            target,
+                            span: binding.span(),
+                        })
+                    } else {
+                        return Err(error(contract, "expected a with ownership contract"));
+                    });
+                    parts.finish()?;
+                    if cursor.take("COMMA").is_none() {
+                        break;
+                    }
+                }
+                cursor.expect("RIGHT_PARENT")?;
+                let body = self.block(cursor.expect("bloc")?)?;
+                cursor.finish()?;
+                Statement::With(WithInstruction {
+                    bindings,
+                    body,
+                    span: node.span(),
+                })
+            }
+            "unchecked_instruction" => {
+                cursor.expect("UNCHECKED")?;
+                let body = self.block(cursor.expect("bloc")?)?;
+                cursor.finish()?;
+                Statement::Unchecked(UncheckedInstruction {
+                    body,
+                    span: node.span(),
+                })
+            }
+            "conditional_section" => {
+                let condition =
+                    self.conditional_annotation(cursor.expect("CONDITIONAL_ANNOTATION")?)?;
+                let mut statements = vec![];
+                while !cursor.is("SHARP") {
+                    statements.push(self.statement(cursor.expect("instruction")?)?);
+                }
+                declarations::closing_conditional(&mut cursor)?;
+                cursor.finish()?;
+                Statement::Conditional(ConditionalSection {
+                    condition,
+                    statements,
+                    span: node.span(),
+                })
+            }
+            "struct_definition" => Statement::Struct(self.structure(node)?),
+            "enum_definition" => Statement::Enum(self.enumeration(node)?),
+            _ => return Err(error(node, "unsupported statement production")),
+        })
+    }
+
+    pub(super) fn ownership_target(&self, node: &cst::Node) -> Result<OwnershipTarget> {
+        if node.production_name() == "SELF" {
+            Ok(OwnershipTarget::SelfValue(SelfExpression {
+                span: node.span(),
+            }))
+        } else {
+            Ok(OwnershipTarget::Name(self.identifier(node)?))
+        }
+    }
+
+    pub fn place(&self, node: &cst::Node) -> Result<PlaceExpression> {
+        if node.production_name() == "assignment_target" {
+            return self.place(single(node)?);
+        }
+        if !matches!(
+            node.production_name(),
+            "place_expression" | "indexed_place_expression"
+        ) {
+            return Err(error(node, "expected a place expression"));
+        }
+        let mut cursor = Cursor::new(node);
+        let base = self.ownership_target(cursor.next()?)?;
+        let mut projections = vec![];
+        while cursor.peek().is_some() {
+            if let Some(dot) = cursor.take("DOT") {
+                let name = self.identifier(cursor.expect("NAME")?)?;
+                projections.push(PlaceProjection::Field(FieldProjection {
+                    span: dot.span().through(name.span),
+                    name,
+                }));
+            } else {
+                let index = cursor.expect("index_access")?;
+                let mut parts = Cursor::new(index);
+                parts.expect("LEFT_BRACKET")?;
+                let value = self.expression(parts.next()?)?;
+                parts.expect("RIGHT_BRACKET")?;
+                parts.finish()?;
+                projections.push(PlaceProjection::Index(IndexProjection {
+                    index: value,
+                    span: index.span(),
+                }));
+            }
+        }
+        Ok(PlaceExpression {
+            base,
+            projections,
+            span: node.span(),
+        })
+    }
+
+    fn condition(&self, node: &cst::Node) -> Result<Condition> {
+        let node = if node.production_name() == "control_condition" {
+            single(node)?
+        } else {
+            node
+        };
+        if node.production_name() == "let_condition" {
+            let mut cursor = Cursor::new(node);
+            cursor.expect("LET")?;
+            let binding = self.identifier(cursor.expect("NAME")?)?;
+            cursor.expect("EQUAL")?;
+            let call = match self.expression(cursor.expect("call")?)? {
+                Expression::Call(call) => call,
+                _ => return Err(error(node, "let condition requires a call")),
+            };
+            cursor.finish()?;
+            Ok(Condition::Let(LetCondition {
+                binding,
+                call,
+                span: node.span(),
+            }))
+        } else {
+            Ok(Condition::Expression(self.expression(node)?))
+        }
+    }
+
+    fn range(&self, node: &cst::Node) -> Result<RangeExpression> {
+        let mut cursor = Cursor::new(node);
+        if cursor.take("LEFT_PARENT").is_some() {
+            let mut range = self.range(cursor.expect("range_expression")?)?;
+            cursor.expect("RIGHT_PARENT")?;
+            cursor.finish()?;
+            range.span = node.span();
+            return Ok(range);
+        }
+        let start = self.expression(cursor.next()?)?;
+        let operator = cursor.expect("RANGE_OPERATOR")?;
+        let inclusive = match text(operator).as_str() {
+            ".." => false,
+            "..=" => true,
+            _ => return Err(error(operator, "unknown range operator")),
+        };
+        let end = self.expression(cursor.next()?)?;
+        cursor.finish()?;
+        Ok(RangeExpression {
+            start,
+            end,
+            inclusive,
+            span: node.span(),
+        })
+    }
+
+    pub fn pattern(&self, node: &cst::Node) -> Result<Pattern> {
+        if node.production_name() == "variant_pattern" {
+            let mut cursor = Cursor::new(node);
+            let path = self.path(cursor.expect("variant_path")?)?;
+            let mut arguments = vec![];
+            if cursor.take("LEFT_PARENT").is_some() {
+                arguments.push(self.pattern(cursor.expect("match_pattern")?)?);
+                while cursor.take("COMMA").is_some() {
+                    arguments.push(self.pattern(cursor.expect("match_pattern")?)?);
+                }
+                cursor.expect("RIGHT_PARENT")?;
+            }
+            cursor.finish()?;
+            return Ok(Pattern::Variant(VariantPattern {
+                path,
+                arguments,
+                span: node.span(),
+            }));
+        }
+        require(node, "match_pattern")?;
+        let mut cursor = Cursor::new(node);
+        let first = cursor.next()?;
+        let pattern = match first.production_name() {
+            "UNDERSCORE" => Pattern::Wildcard(WildcardPattern { span: first.span() }),
+            "NAME" => Pattern::Binding(BindingPattern {
+                name: self.identifier(first)?,
+                span: first.span(),
+            }),
+            "LITERAL" => Pattern::Literal(LiteralPattern {
+                literal: self.literal(first)?,
+                span: first.span(),
+            }),
+            "variant_pattern" => self.pattern(first)?,
+            "MINUS" => {
+                let numeric = self.literal(cursor.expect("LITERAL_NUMERIC")?)?;
+                let literal = match numeric {
+                    Literal::Integer(value) => NumericLiteral::Integer(value),
+                    Literal::Float(value) => NumericLiteral::Float(value),
+                    _ => return Err(error(node, "negative pattern requires a numeric literal")),
+                };
+                Pattern::Negative(NegativePattern {
+                    literal,
+                    span: node.span(),
+                })
+            }
+            _ => return Err(error(node, "unsupported pattern production")),
+        };
+        cursor.finish()?;
+        Ok(pattern)
+    }
+}
