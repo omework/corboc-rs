@@ -718,12 +718,15 @@ SPECIALIZED_STRUCT
 method_type_arguments
     = LEFT_CHEVRON, TYPE, { COMMA, TYPE }, RIGHT_CHEVRON;
 
-call_target
+reference_expression
     = ( ( NAME | SPECIALIZED_STRUCT ),
         { DOUBLE_COLON, ( NAME | SPECIALIZED_STRUCT ) }
       | SELF ),
       { [ call_arguments ], { question_suffix }, DOT, NAME,
         [ method_type_arguments ] };
+
+call_target
+    = reference_expression;
 
 index_access
     = LEFT_BRACKET, expression, RIGHT_BRACKET;
@@ -731,6 +734,11 @@ index_access
 place_expression
     = ( NAME | SELF ),
       { (DOT, NAME) | index_access };
+
+indexed_place_expression
+    = ( NAME | SELF ), { DOT, NAME },
+      index_access,
+      { ( DOT, NAME ) | index_access };
 
 assignment_target
     = place_expression;
@@ -759,16 +767,19 @@ shift_expression
     = additive_expression,
       { ( LEFT_SHIFT | RIGHT_SHIFT ), additive_expression };
 
-numeric_operand
-    = LITERAL_NUMERIC
+primary_expression
+    = LITERAL
     | CONST_NAME
     | SELF_CONST
     | REMOTE_CONST
     | variant_value
-    | place_expression
+    | reference_expression
+    | indexed_place_expression
     | call
     | question_expression
-    | LEFT_PARENT, arithmetical_operation, RIGHT_PARENT;
+    | tuple_expression
+    | closure_expression
+    | LEFT_PARENT, expression, RIGHT_PARENT;
     
 additive_expression
     = multiplicative_expression, { ADDITIVE_OPERATOR, multiplicative_expression };
@@ -776,19 +787,11 @@ additive_expression
 unary_numeric_expression
     = MINUS, unary_numeric_expression
     | TILDE, unary_numeric_expression
-    | numeric_operand;
+    | primary_expression;
 
 multiplicative_expression
     = unary_numeric_expression,
       { MULTIPLICATIVE_OPERATOR, unary_numeric_expression };
-
-bool_operand
-    = LITERAL_BOOL
-    | LITERAL_STR
-    | LITERAL_CHAR
-    | tuple_expression
-    | arithmetical_operation
-    | LEFT_PARENT, boolean_operation, RIGHT_PARENT;
 
 boolean_operation
     = bool_or_expression;
@@ -798,7 +801,7 @@ bool_or_expression
 
 bool_not_expression
     = EXCLAMATION, bool_not_expression
-    | bool_operand;
+    | arithmetical_operation;
 
 relational_expression
     = bool_not_expression,
@@ -814,14 +817,7 @@ bool_and_expression
       { DOUBLE_AMPERSAND_OPERATOR, equality_expression };
 
 assignment_value
-    = LITERAL
-    | tuple_expression
-    | closure_expression
-    | call
-    | call_target
-    | assignment_target
-    | arithmetical_operation
-    | boolean_operation;
+    = expression;
 
 var_declaration
     = LET, ( NAME, [ COLON, TYPE ], EQUAL, assignment_value, SEMICOLON
@@ -850,17 +846,7 @@ enum_definition
       RIGHT_BRACE;
 
 expression
-    = place_expression
-    | LITERAL
-    | tuple_expression
-    | closure_expression
-    | call
-    | arithmetical_operation
-    | boolean_operation
-    | LEFT_PARENT, expression, RIGHT_PARENT
-    | CONST_NAME
-    | SELF_CONST
-    | REMOTE_CONST;
+    = bool_or_expression;
 
 conditional_section
     = CONDITIONAL_ANNOTATION,

@@ -48,6 +48,9 @@ mod word_tests;
 #[cfg(test)]
 mod parser_tests;
 
+#[cfg(test)]
+mod expression_tests;
+
 mod parser;
 pub use parser::{ParseError, Parser};
 
