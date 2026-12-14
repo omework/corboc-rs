@@ -56,7 +56,7 @@ fn active_package_items_are_selected_before_hoisting_and_duplicates() {
     ));
     file.items.push(package(
         comparison(ast::SystemProperty::Os, ast::SystemValue::Windows),
-        "fn helper() {return missing;}use unknown;",
+        "fn helper(value:Missing) {return missing;}use unknown;",
     ));
     let mut program = Program::new(file);
     program.set_target(linux());
@@ -70,6 +70,12 @@ fn active_package_items_are_selected_before_hoisting_and_duplicates() {
     let unknown = usages(&program, "missing")[0];
     assert_eq!(program.is_active(unknown), Some(false));
     assert_eq!(program.symbol_of(unknown), None);
+    let excluded_type = program
+        .node_ids()
+        .find(|&node| program.node(node).unwrap().as_any().is::<ast::NamedType>())
+        .unwrap();
+    assert_eq!(program.is_active(excluded_type), Some(false));
+    assert_eq!(program.symbol_of(excluded_type), None);
     assert!(
         program
             .symbols()

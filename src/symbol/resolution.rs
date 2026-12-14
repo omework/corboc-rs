@@ -2,8 +2,8 @@ use super::SymbolId;
 use crate::ast::NodeId;
 use std::collections::HashMap;
 
-/// Bindings established for lexical and qualified name occurrences. Dot-member
-/// access and named type syntax are resolved by later analyses.
+/// Bindings established for lexical/qualified value names, named type syntax
+/// and Self types. Receiver-dependent dot-member access follows in later analyses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolutionTable {
     bindings: HashMap<NodeId, SymbolId>,

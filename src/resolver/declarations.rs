@@ -68,8 +68,7 @@ impl Pass {
             match member {
                 ast::StructMember::Method(method) => self.method(method, members, context),
                 ast::StructMember::Constant(constant) => self.visit(constant, members),
-                // Field types retain their scope for later type resolution.
-                ast::StructMember::Field(field) => self.mark_only(field, members),
+                ast::StructMember::Field(field) => self.visit(field, members),
             }
         }
         self.current_type = owner;
@@ -126,7 +125,13 @@ impl Pass {
     }
 
     pub(super) fn enumeration(&mut self, enumeration: &ast::EnumDefinition, scope: ScopeId) {
-        self.prepare_enum(enumeration, scope);
+        let (_, members) = self.prepare_enum(enumeration, scope);
+        let previous_type = self.current_type;
+        self.current_type = self.type_symbols[&id(enumeration)];
+        for variant in &enumeration.variants {
+            self.visit(variant, members);
+        }
+        self.current_type = previous_type;
     }
 
     fn method(&mut self, method: &ast::MethodDefinition, members: ScopeId, context: ScopeId) {

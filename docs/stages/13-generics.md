@@ -24,8 +24,9 @@ position rather than the target definition's unrelated file offsets.
 Each annotated declaration receives ordered `Symbol::generic_parameters` links.
 Each constructor parameter retains its referenced argument symbols in the same
 field. Type-argument identifiers in annotation signatures receive resolution
-bindings. Named type syntax in ordinary parameters/returns still awaits the
-type-resolution pass; this step does not implement substitution or arity checks.
+bindings. [Named-type lookup](16-named-types.md) now connects ordinary type
+syntax in parameters, returns, fields and other positions to these same symbols.
+This does not implement substitution or arity checks.
 
 Structs use their type context; functions and methods use their own signature
 scope. Method generics can refer to an earlier enclosing struct parameter.
@@ -37,8 +38,33 @@ feature block has its own scope with signature declarations and parameters.
 a single member namespace that could falsely promise all methods simultaneously.
 Constraint satisfaction and generic member lookup remain type-analysis work.
 
-Tests: [generics.rs](../../src/resolver/tests/generics.rs).
+Within each feature block, `Self` denotes the constrained parameter:
+
+```text
+#(type:T with {
+    fn clone(self) Self;
+})
+struct Box {
+    value:T;
+}
+```
+
+Here the return type binds to T's existing `TypeParameter` symbol, pointing to
+its `GenericTypeDeclaration`, rather than the Box declaration. The same rule
+applies to function requirements without a receiver, and Self occurrences inside
+compound signature types. The binding is stored in the shared `ResolutionTable`.
+
+The resolver temporarily sets the Self owner while visiting a block, then
+restores it even if signature resolution reported errors. Each alternative uses
+the same constrained parameter. A nested feature on U uses U within that nested
+block, then restores the outer feature's T. Leaving the outer feature restores
+the enclosing struct/enum, or no owner for a free function. Signature traversal
+reads existing AST/CST data and creates no replacement declarations.
+
+Tests: [generics.rs](../../src/resolver/tests/generics.rs) and
+[feature_self.rs](../../src/resolver/tests/feature_self.rs).
 
 ```sh
 cargo test resolver::tests::generics
+cargo test resolver::tests::feature_self
 ```

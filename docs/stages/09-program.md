@@ -36,7 +36,7 @@ or convert the typed AST to an arena.
 | `scope_of(id)` / `node_scopes()` | Assigned scope / all current assignments |
 | `declared_symbols(id)` | Symbols introduced by this declaration |
 | `declaration(symbol)` | Actual AST component declaring that symbol |
-| `symbol_of(usage)` | Previously resolved symbol for a usage |
+| `symbol_of(usage)` | Previously resolved symbol for a value or named/Self type usage |
 | `resolved_declaration(usage)` | Usage → symbol → declaring AST component |
 
 `node(id)` follows stored child positions from the root, with cost proportional
@@ -118,7 +118,8 @@ or import site that introduced a binding. These APIs do not enforce access rules
 
 A final symbol table does not encode declaration-order visibility for every
 source position. The resolver enforces insertion order when resolving usages
-and saves the selected symbol in the resolution table.
+and saves the selected symbol in the resolution table, including
+[named-type usages](16-named-types.md).
 
 ## Mutation and validation
 

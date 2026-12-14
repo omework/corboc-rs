@@ -3,6 +3,7 @@
 Implementation: [resolver.rs](../../src/resolver.rs).
 Type/member registration: [declarations.rs](../../src/resolver/declarations.rs).
 Qualified lookup: [paths.rs](../../src/resolver/paths.rs).
+Type-name lookup: [named_types.rs](../../src/resolver/named_types.rs).
 Result storage: [ResolutionTable](../../src/symbol/resolution.rs) and
 [Program](../../src/program.rs).
 
@@ -30,7 +31,7 @@ its previous results; hash-map iteration order itself is unspecified.
 
 File-level function, constant, struct and enum names are registered before any bodies or
 type contents are visited. This permits forward lexical references, recursion
-and mutual recursion. Type-name usage binding remains a later pass.
+and mutual recursion, including references in type positions.
 Member namespaces are also prepared before executable code is visited, so a
 function can resolve `Choice::Some` before the enum's definition is traversed.
 
@@ -65,8 +66,9 @@ The resolver allocates a type-context scope beneath the enclosing lexical scope,
 then a member scope beneath that context. Inline enum parameters such as `T`
 in `enum Choice<T>` are registered as `TypeParameter` symbols in the context;
 variants are registered as `Variant` symbols in the member scope. Variant payload
-types and annotations retain their data and scope for later checks. No payload
-type or `#(?)` constraint is validated during registration.
+types and annotations retain their data and scope for later checks. Payload type
+names are resolved when the enum is visited; semantic payload validity and `#(?)`
+constraints remain unchecked.
 
 Struct fields, methods and associated constants are registered in the member
 scope before any method bodies or constant initializers are visited. Their
@@ -171,7 +173,12 @@ not to a field declaration. Index expressions are visited normally.
 
 Field/member labels and partial-field paths are not looked up as local names.
 The receiver/base is resolved now; member resolution requires later type
-information. Ordinary named-type syntax is scoped but left for type resolution.
+information. Ordinary named-type syntax binds to struct, enum or type-parameter
+symbols as described in [Named-type resolution](16-named-types.md). `SelfType`
+binds to its enclosing struct/enum, or to the constrained parameter while inside
+a feature block. Nested feature blocks restore the previous Self owner afterward.
+Type arguments are traversed independently, including
+those attached to expression paths and field accesses.
 Generic annotations register declarations and bind references to preceding
 signature arguments as described in [Generics](13-generics.md). Other annotation
 value expressions and ownership targets are visited for lexical usages.
@@ -182,7 +189,7 @@ Neither API repeats lookup through scopes.
 
 ### Qualified paths
 
-The first segment uses lexical lookup, or the enclosing type for `Self`.
+The first segment uses lexical lookup, or the current Self owner for `Self`.
 Each subsequent segment uses `lookup_local` in the preceding symbol's member
 namespace. A missing member never falls back to enclosing lexical scopes.
 Prefix segment/identifier IDs bind to their own symbols; the full path and name
@@ -191,7 +198,9 @@ expression bind to the final symbol. Supported examples include `Choice::Some`,
 
 Qualified variant patterns bind to the final variant and reject non-variant
 members. Unqualified variant patterns remain deferred to type-based lookup.
-`Self` outside a type is unknown. A method's `self` value binds to its explicit
+`Self` outside both a type and a feature block is unknown. Binding Self to a
+constrained parameter does not introduce a merged feature-member namespace;
+generic member lookup remains type-analysis work. A method's `self` value binds to its explicit
 receiver; a static local method cannot accidentally capture an outer receiver.
 Generic substitution, receiver-dependent dot access and callable checks remain
 separate from this namespace traversal.
@@ -209,7 +218,7 @@ separate from this namespace traversal.
 | `NotNamespace` | An intermediate symbol has no member namespace |
 | `ExpectedVariant` | A qualified pattern points to a non-variant member |
 | `UnresolvedImport` | Missing import path or cycle with no defining target |
-| `NotType` | A generic annotation argument refers to a non-type symbol |
+| `NotType` | A type-position name or generic annotation argument refers to a non-type symbol |
 | `UseBeforeDeclaration` | A generic annotation argument is not declared above its use |
 | `MissingTarget` | A conditional section needs an explicit compilation target |
 | `PrivateSymbol` | Inaccessible declaration or private import binding |
@@ -224,8 +233,8 @@ declaration prepass and subsequent traversal, not a global span sort.
 declaration collection and in statement order inside executable code. Excluded
 AST nodes remain available with an explicit inactive state.
 
-Ordinary named-type binding, receiver-dependent member lookup and method
-overloads remain unimplemented. A bare variant name outside its member scope is
+Receiver-dependent member lookup and method overloads remain unimplemented.
+A bare variant name outside its member scope is
 not automatically imported into the enclosing scope.
 
 No expression types, call arity, move availability, ownership contracts or
@@ -250,6 +259,9 @@ Additional tests cover [qualified paths](../../src/resolver/tests/paths.rs),
 [generic annotations](../../src/resolver/tests/generics.rs),
 [target selection](../../src/resolver/tests/conditional.rs) and
 [visibility](../../src/resolver/tests/visibility.rs).
+[Named-type tests](../../src/resolver/tests/named_types.rs) cover type-position
+bindings, recursive types, nested arguments, Self, local order, visibility,
+transactional failure and retained source origins.
 
 Multi-parameter cases use AST components built from narrower CST productions to
 avoid the current full-source header parser stall. They test resolver behavior

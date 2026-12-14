@@ -89,6 +89,10 @@ impl Pass {
                 self.symbols.attach_generics(parameter, arguments);
                 let mut constraints = Vec::new();
                 for block in blocks {
+                    // A requirement describes this parameter's operations. Self
+                    // refers to that parameter for the duration of the block,
+                    // including nested types in its signatures.
+                    let previous_type = self.current_type.replace(parameter);
                     let constraint = self.new_scope(scope);
                     self.mark(block, constraint);
                     for member in &block.members {
@@ -129,6 +133,7 @@ impl Pass {
                             }
                         }
                     }
+                    self.current_type = previous_type;
                     constraints.push(constraint);
                 }
                 self.symbols.attach_constraints(parameter, constraints);

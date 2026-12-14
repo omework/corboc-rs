@@ -400,8 +400,9 @@ fn assignment_and_index_usages_resolve_bases_without_treating_fields_as_lexical_
 
 #[test]
 fn partial_parameter_and_with_contract_fields_are_labels_and_targets_are_usages() {
-    let program =
-        resolve("fn main(read value:Foo{data.config}) {with(read value{data}) {return value;}}");
+    let program = resolve(
+        "struct Foo {}fn main(read value:Foo{data.config}) {with(read value{data}) {return value;}}",
+    );
     let target = program
         .node_ids()
         .find(|&id| {
@@ -534,4 +535,6 @@ mod imports;
 mod generics;
 
 mod conditional;
+mod feature_self;
+mod named_types;
 mod visibility;

@@ -3,8 +3,9 @@
 //! File-level functions are visible throughout the file. Locals become visible
 //! after their initializer. Inner scopes may shadow outer declarations; two
 //! declarations with the same name in one scope are an error. Structs and enums
-//! own isolated member namespaces. Imports, target selection and module privacy
-//! are resolved here; receiver-dependent member and named-type lookup follow later.
+//! own isolated member namespaces. Imports, target selection, module privacy and
+//! names in type positions are resolved here. Receiver-dependent member lookup
+//! and semantic type construction follow later.
 
 use crate::ast::{self, Component, Identified, NodeId, ScopeId, Span};
 use crate::program::{ModuleId, Program};
@@ -16,6 +17,7 @@ mod conditional;
 mod declarations;
 mod generics;
 mod imports;
+mod named_types;
 mod paths;
 mod visibility;
 
@@ -342,6 +344,10 @@ impl Pass {
             }
         } else if let Some(name) = value.downcast_ref::<ast::NameExpression>() {
             self.name(name, scope);
+        } else if let Some(ty) = value.downcast_ref::<ast::NamedType>() {
+            self.named_type(ty, scope);
+        } else if value.is::<ast::SelfType>() {
+            self.self_type(node);
         } else if value.is::<ast::SelfExpression>() {
             if let Some(receiver) = self.current_receiver {
                 self.resolutions.bind(id(node), receiver);

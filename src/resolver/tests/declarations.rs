@@ -157,7 +157,7 @@ fn enum_variants_preserve_payloads_annotations_and_declaration_identity() {
 }
 
 #[test]
-fn inline_enum_parameters_are_isolated_and_available_to_later_type_resolution() {
+fn inline_enum_parameters_are_isolated_and_bound_in_payload_types() {
     let program = resolve("enum Choice<T,U> {Some(T),Other(U),None} enum Another<T> {Some(T)}");
     let ast::Item::Enum(enumeration) = &program.ast().items[0] else {
         panic!()
@@ -192,7 +192,10 @@ fn inline_enum_parameters_are_isolated_and_available_to_later_type_resolution() 
     );
     let payload = &enumeration.variants[0].payload[0];
     assert_eq!(program.scope_of(id(payload)), Some(members));
-    assert_eq!(program.symbol_of(id(payload)), None);
+    assert_eq!(
+        program.symbol_of(id(payload)),
+        program.symbols().lookup(members, "T")
+    );
 }
 
 #[test]

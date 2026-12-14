@@ -35,9 +35,10 @@ so `bridge::helper` cannot bypass the privacy of `bridge`'s import merely becaus
 the original `helper` declaration was public.
 
 Generic annotation arguments also pass access checks before their kind and
-source-order checks. Ordinary named-type syntax and receiver-dependent dot
-access require later type resolution. The metadata retained here lets that pass
-apply the same module rule once it knows the selected member.
+source-order checks. [Named-type lookup](16-named-types.md) applies these checks
+to ordinary type paths as well. Receiver-dependent dot access requires later
+type analysis; the retained metadata lets that pass apply the same module rule
+once it knows the selected member.
 
 ## Diagnostics and publication
 
