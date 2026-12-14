@@ -447,10 +447,11 @@ fn builds_structs_enums_and_annotations() {
     let item = builder
         .item(&cst(
             "struct_definition",
-            "struct Foo {pub value:u8;fn foo(self) {return;}}",
+            "pub struct Foo {pub value:u8;fn foo(self) {return;}}",
         ))
         .unwrap();
     let Item::Struct(node) = item else { panic!() };
+    assert_eq!(node.visibility, Visibility::Public);
     assert!(
         matches!(&node.members[0], StructMember::Field(field) if field.visibility == Visibility::Public)
     );

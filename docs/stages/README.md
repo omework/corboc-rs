@@ -16,8 +16,15 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Tree consumer | Existing CST nodes | Named production trees | [06 — Trees](06-trees.md) |
 | Parser orchestration | Grammar and source | One complete CST | [07 — Parser](07-parser.md) |
 | AST builder | Complete CST | Typed AST components | [08 — AST](08-ast.md) |
-| Program construction | `ast::SourceFile` | Owned AST, node index and resource tables | [09 — Program](09-program.md) |
-| Lexical symbol resolver | Indexed `Program` | Scopes, declarations and usage bindings | [10 — Symbol resolution](10-symbol-resolution.md) |
+| Program construction | Main and prebuilt module ASTs | Owned AST forest, node index and resource tables | [09 — Program](09-program.md) |
+| Symbol resolver | Indexed `Program`, optional explicit target | Scopes, declarations, imports, accessible usage bindings and active nodes | [10 — Symbol resolution](10-symbol-resolution.md) |
+
+[Module resources and imports](12-modules.md) documents the prebuilt module AST
+registry and absolute import lookup. [Generic annotations](13-generics.md)
+specifies declaration order, constructor parameters and feature signatures.
+[Conditional compilation](14-conditional-compilation.md) describes explicit
+targets and retained inactive nodes. [Visibility](15-visibility.md) specifies
+module privacy and accessibility diagnostics.
 
 Matchers and `Program` are supporting abstractions, rather than separate source
 recognition passes. Character, word and tree consumers are coordinated by the

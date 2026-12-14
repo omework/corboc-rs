@@ -274,6 +274,7 @@ impl Builder {
         while let Some(annotation) = cursor.take("struct_annotation") {
             annotations.push(self.annotation(annotation)?);
         }
+        let struct_visibility = visibility(&mut cursor);
         cursor.expect("TYPE_STRUCT")?;
         let name = self.identifier(cursor.expect("STRUCT_NAME")?)?;
         cursor.expect("LEFT_BRACE")?;
@@ -321,6 +322,7 @@ impl Builder {
         cursor.finish()?;
         Ok(StructDefinition {
             name,
+            visibility: struct_visibility,
             annotations,
             members,
             syntax: node.clone(),

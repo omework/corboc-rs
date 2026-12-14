@@ -2,11 +2,18 @@
 
 use crate::ast::{self, Component, NodeId, ScopeId};
 use crate::symbol::{ResolutionTable, SymbolId, SymbolKind, SymbolTable, SymbolTableError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+mod modules;
+pub use modules::{Module, ModuleId};
+mod target;
+pub use target::{Architecture, OperatingSystem, Target};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProgramError {
+    InvalidModulePath(String),
+    DuplicateModule(String),
+    MissingParentModule(String),
     InvalidNode(NodeId),
     DeclarationScopeMismatch {
         declaration: NodeId,
@@ -24,6 +31,9 @@ impl From<SymbolTableError> for ProgramError {
 impl fmt::Display for ProgramError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidModulePath(path) => write!(out, "invalid module path {path:?}"),
+            Self::DuplicateModule(path) => write!(out, "duplicate module {path:?}"),
+            Self::MissingParentModule(path) => write!(out, "missing parent module {path:?}"),
             Self::InvalidNode(id) => write!(out, "unknown AST node {}", id.index()),
             Self::DeclarationScopeMismatch {
                 declaration,
@@ -61,10 +71,15 @@ pub struct Program {
     nodes: Vec<IndexedNode>,
     node_scopes: HashMap<NodeId, ScopeId>,
     resolutions: ResolutionTable,
+    modules: Vec<Module>,
+    target: Option<Target>,
+    inactive_nodes: HashSet<NodeId>,
+    resolution_complete: bool,
 }
 
 #[derive(Clone, Debug)]
 struct IndexedNode {
+    module: ModuleId,
     parent: Option<NodeId>,
     child_index: usize,
     children: Vec<NodeId>,
@@ -77,7 +92,7 @@ impl Program {
     pub fn new(mut ast: ast::SourceFile) -> Self {
         let symbols = SymbolTable::new();
         let mut nodes = Vec::new();
-        index(&mut ast, None, 0, &mut nodes);
+        index(&mut ast, None, 0, ModuleId::new(0), &mut nodes);
         ast.scope_id = Some(symbols.root_scope());
         let node_scopes = HashMap::from([(NodeId::new(0), symbols.root_scope())]);
         Self {
@@ -86,6 +101,10 @@ impl Program {
             nodes,
             node_scopes,
             resolutions: ResolutionTable::default(),
+            modules: Vec::new(),
+            target: None,
+            inactive_nodes: HashSet::new(),
+            resolution_complete: false,
         }
     }
 
@@ -121,7 +140,7 @@ impl Program {
     /// proportional to nesting depth; this does not scan the AST for an ID.
     pub fn node(&self, id: NodeId) -> Option<&dyn Component> {
         let path = self.path(id)?;
-        let mut node: &dyn Component = &self.ast;
+        let mut node: &dyn Component = self.module_ast(self.module_of(id)?)?;
         for child in path {
             node = node.child(child)?;
         }
@@ -142,7 +161,9 @@ impl Program {
         Some(&self.nodes.get(node.index())?.declared_symbols)
     }
     pub fn create_scope(&mut self, parent: ScopeId) -> Result<ScopeId, ProgramError> {
-        Ok(self.symbols.create_scope(parent)?)
+        let scope = self.symbols.create_scope(parent)?;
+        self.resolution_complete = false;
+        Ok(scope)
     }
 
     /// Records a scope assignment both on the AST component and in the map.
@@ -150,9 +171,14 @@ impl Program {
     pub fn assign_scope(&mut self, node: NodeId, scope: ScopeId) -> Result<(), ProgramError> {
         let path = self.path(node).ok_or(ProgramError::InvalidNode(node))?;
         self.check_declaration_scope(node, scope)?;
-        let component = node_at_mut(&mut self.ast, &path).ok_or(ProgramError::InvalidNode(node))?;
+        let module = self
+            .module_of(node)
+            .ok_or(ProgramError::InvalidNode(node))?;
+        let component = node_at_mut(self.module_ast_mut(module).unwrap(), &path)
+            .ok_or(ProgramError::InvalidNode(node))?;
         component.set_scope_id(Some(scope));
         self.node_scopes.insert(node, scope);
+        self.resolution_complete = false;
         Ok(())
     }
 
@@ -189,6 +215,7 @@ impl Program {
         symbols: SymbolTable,
         scopes: HashMap<NodeId, ScopeId>,
         resolutions: ResolutionTable,
+        inactive: HashSet<NodeId>,
     ) {
         fn assign(node: &mut dyn Component, scopes: &HashMap<NodeId, ScopeId>) {
             node.set_scope_id(node.node_id().and_then(|id| scopes.get(&id).copied()));
@@ -198,6 +225,9 @@ impl Program {
         }
         debug_assert_eq!(scopes.len(), self.nodes.len());
         assign(&mut self.ast, &scopes);
+        for module in &mut self.modules {
+            assign(&mut module.ast, &scopes);
+        }
         for node in &mut self.nodes {
             node.declared_symbols.clear();
         }
@@ -209,6 +239,8 @@ impl Program {
         self.symbols = symbols;
         self.node_scopes = scopes;
         self.resolutions = resolutions;
+        self.inactive_nodes = inactive;
+        self.resolution_complete = true;
     }
 
     fn check_declaration_scope(&self, node: NodeId, scope: ScopeId) -> Result<(), ProgramError> {
@@ -249,12 +281,14 @@ fn index(
     node: &mut dyn Component,
     parent: Option<NodeId>,
     child_index: usize,
+    module: ModuleId,
     nodes: &mut Vec<IndexedNode>,
 ) -> NodeId {
     let id = NodeId::new(nodes.len());
     node.set_node_id(Some(id));
     node.set_scope_id(None);
     nodes.push(IndexedNode {
+        module,
         parent,
         child_index,
         children: Vec::new(),
@@ -264,7 +298,7 @@ fn index(
         .children_mut()
         .into_iter()
         .enumerate()
-        .map(|(position, child)| index(child, Some(id), position, nodes))
+        .map(|(position, child)| index(child, Some(id), position, module, nodes))
         .collect();
     nodes[id.index()].children = children;
     id

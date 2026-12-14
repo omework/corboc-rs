@@ -2,20 +2,36 @@
 //!
 //! File-level functions are visible throughout the file. Locals become visible
 //! after their initializer. Inner scopes may shadow outer declarations; two
-//! declarations with the same name in one scope are an error. Types, members,
-//! imports and additional declaration forms are separate follow-up work.
+//! declarations with the same name in one scope are an error. Structs and enums
+//! own isolated member namespaces. Imports, target selection and module privacy
+//! are resolved here; receiver-dependent member and named-type lookup follow later.
 
 use crate::ast::{self, Component, Identified, NodeId, ScopeId, Span};
-use crate::program::Program;
+use crate::program::{ModuleId, Program};
 use crate::symbol::{ResolutionTable, SymbolId, SymbolKind, SymbolTable, SymbolTableError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
+
+mod conditional;
+mod declarations;
+mod generics;
+mod imports;
+mod paths;
+mod visibility;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResolutionErrorKind {
+    PrivateSymbol { name: String, declaration: NodeId },
+    MissingTarget,
+    NotType { name: String },
+    UseBeforeDeclaration { name: String, declaration: NodeId },
     UnknownName { name: String },
     DuplicateDeclaration { name: String, previous: NodeId },
     Unsupported { construct: &'static str },
+    UnknownMember { owner: NodeId, name: String },
+    NotNamespace { name: String },
+    ExpectedVariant { name: String },
+    UnresolvedImport { path: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,12 +45,34 @@ impl fmt::Display for ResolutionError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}:{}: ", self.span.line, self.span.column)?;
         match &self.kind {
+            ResolutionErrorKind::PrivateSymbol { name, .. } => {
+                write!(out, "{name:?} is private to its defining module")
+            }
+            ResolutionErrorKind::MissingTarget => {
+                write!(out, "conditional compilation requires an explicit target")
+            }
+            ResolutionErrorKind::NotType { name } => write!(out, "{name:?} does not name a type"),
+            ResolutionErrorKind::UseBeforeDeclaration { name, .. } => {
+                write!(out, "{name:?} must be declared above this annotation")
+            }
+            ResolutionErrorKind::UnresolvedImport { path } => {
+                write!(out, "unresolved or cyclic import {path:?}")
+            }
             ResolutionErrorKind::UnknownName { name } => write!(out, "unknown name {name:?}"),
             ResolutionErrorKind::DuplicateDeclaration { name, .. } => {
                 write!(out, "duplicate declaration {name:?}")
             }
             ResolutionErrorKind::Unsupported { construct } => {
                 write!(out, "{construct} is not supported by this resolver yet")
+            }
+            ResolutionErrorKind::UnknownMember { name, .. } => {
+                write!(out, "unknown member {name:?}")
+            }
+            ResolutionErrorKind::NotNamespace { name } => {
+                write!(out, "{name:?} has no member namespace")
+            }
+            ResolutionErrorKind::ExpectedVariant { name } => {
+                write!(out, "{name:?} does not name an enum variant")
             }
         }
     }
@@ -55,11 +93,11 @@ impl Resolver {
     /// without rebuilding the AST or changing node IDs.
     pub fn resolve(&self, program: &mut Program) -> Result<(), Vec<ResolutionError>> {
         let mut pass = Pass::new();
-        pass.source_file(program.ast());
+        pass.compilation(program);
         if !pass.errors.is_empty() {
             return Err(pass.errors);
         }
-        program.install_resolution(pass.symbols, pass.scopes, pass.resolutions);
+        program.install_resolution(pass.symbols, pass.scopes, pass.resolutions, pass.inactive);
         Ok(())
     }
 }
@@ -69,6 +107,19 @@ struct Pass {
     scopes: HashMap<NodeId, ScopeId>,
     resolutions: ResolutionTable,
     errors: Vec<ResolutionError>,
+    // Includes failed predeclarations so a later visit does not report the same
+    // duplicate type a second time.
+    type_symbols: HashMap<NodeId, Option<SymbolId>>,
+    type_contexts: HashMap<NodeId, (ScopeId, ScopeId)>,
+    current_type: Option<SymbolId>,
+    current_receiver: Option<SymbolId>,
+    current_module: ModuleId,
+    module_scopes: HashMap<ModuleId, ScopeId>,
+    node_modules: HashMap<NodeId, ModuleId>,
+    node_spans: HashMap<NodeId, Span>,
+    node_visibility: HashMap<NodeId, ast::Visibility>,
+    target: Option<crate::program::Target>,
+    inactive: HashSet<NodeId>,
 }
 
 impl Pass {
@@ -78,6 +129,17 @@ impl Pass {
             scopes: HashMap::new(),
             resolutions: ResolutionTable::default(),
             errors: Vec::new(),
+            type_symbols: HashMap::new(),
+            type_contexts: HashMap::new(),
+            current_type: None,
+            current_receiver: None,
+            current_module: ModuleId::new(0),
+            module_scopes: HashMap::new(),
+            node_modules: HashMap::new(),
+            node_spans: HashMap::new(),
+            node_visibility: HashMap::new(),
+            target: None,
+            inactive: HashSet::new(),
         }
     }
 
@@ -111,38 +173,71 @@ impl Pass {
         declaration: NodeId,
         scope: ScopeId,
     ) {
-        if let Err(error) = self
-            .symbols
-            .declare(scope, name.text.clone(), kind, declaration)
-        {
-            match error {
-                SymbolTableError::DuplicateDeclaration {
-                    existing,
-                    name: text,
-                    ..
-                } => {
-                    let previous = self
-                        .symbols
-                        .symbol(existing)
-                        .expect("existing symbol")
-                        .declaration;
-                    self.errors.push(ResolutionError {
-                        node_id: id(name),
-                        span: name.span,
-                        kind: ResolutionErrorKind::DuplicateDeclaration {
-                            name: text,
-                            previous,
-                        },
-                    });
+        self.register(name, &name.text, kind, declaration, scope);
+    }
+
+    fn register(
+        &mut self,
+        location: &dyn Component,
+        name: &str,
+        kind: SymbolKind,
+        declaration: NodeId,
+        scope: ScopeId,
+    ) -> Option<SymbolId> {
+        match self.symbols.declare(scope, name, kind, declaration) {
+            Ok(symbol) => {
+                let module = self
+                    .node_modules
+                    .get(&declaration)
+                    .copied()
+                    .unwrap_or(ModuleId::new(0));
+                let visibility = if kind == SymbolKind::Module {
+                    ast::Visibility::Public
+                } else {
+                    self.node_visibility
+                        .get(&declaration)
+                        .copied()
+                        .unwrap_or(ast::Visibility::Private)
+                };
+                self.symbols.attach_access(symbol, module, visibility);
+                Some(symbol)
+            }
+            Err(error) => {
+                match error {
+                    SymbolTableError::DuplicateDeclaration {
+                        existing,
+                        name: text,
+                        ..
+                    } => {
+                        let previous = self
+                            .symbols
+                            .symbol(existing)
+                            .expect("existing symbol")
+                            .declaration;
+                        self.errors.push(ResolutionError {
+                            node_id: id(location),
+                            span: location.span(),
+                            kind: ResolutionErrorKind::DuplicateDeclaration {
+                                name: text,
+                                previous,
+                            },
+                        });
+                    }
+                    SymbolTableError::InvalidScope(_) => {
+                        unreachable!("scope was created by this pass")
+                    }
                 }
-                SymbolTableError::InvalidScope(_) => unreachable!("scope was created by this pass"),
+                None
             }
         }
     }
 
     fn usage(&mut self, node: &dyn Component, name: &str, scope: ScopeId) -> Option<SymbolId> {
-        match self.symbols.lookup(scope, name) {
-            Some(symbol) => {
+        match self.symbols.lookup_binding(scope, name) {
+            Some((symbol, origin)) => {
+                if !self.check_access(symbol, origin, id(node), node.span()) {
+                    return None;
+                }
                 self.resolutions.bind(id(node), symbol);
                 Some(symbol)
             }
@@ -157,39 +252,70 @@ impl Pass {
         }
     }
 
-    fn unsupported(&mut self, node: &dyn Component, scope: ScopeId, construct: &'static str) {
-        self.mark_only(node, scope);
-        self.errors.push(ResolutionError {
-            node_id: id(node),
-            span: node.span(),
-            kind: ResolutionErrorKind::Unsupported { construct },
-        });
-    }
-
-    fn source_file(&mut self, file: &ast::SourceFile) {
-        let scope = self.symbols.root_scope();
-        self.mark(file, scope);
-        // Hoist functions so recursion and forward calls work independently of
-        // the order in which function bodies are visited.
-        for item in &file.items {
-            if let ast::Item::Function(function) = item {
-                self.declare(
+    fn declare_file(&mut self, items: &[&ast::Item], scope: ScopeId) {
+        for &item in items {
+            match item {
+                ast::Item::Function(function) => self.declare(
                     &function.header.name,
                     SymbolKind::Function,
                     id(function),
                     scope,
-                );
+                ),
+                ast::Item::Struct(structure) => {
+                    self.register_type(structure, &structure.name, SymbolKind::Struct, scope);
+                }
+                ast::Item::Enum(enumeration) => {
+                    self.register_type(
+                        enumeration,
+                        &enumeration.declaration.name,
+                        SymbolKind::Enum,
+                        scope,
+                    );
+                }
+                ast::Item::Constant(constant) => self.declare(
+                    &constant.header.name,
+                    SymbolKind::Constant,
+                    id(constant),
+                    scope,
+                ),
+                _ => {}
             }
         }
-        for (item, node) in file.items.iter().zip(file.children()) {
+    }
+
+    fn prepare_file(&mut self, items: &[&ast::Item], scope: ScopeId) {
+        for &item in items {
             match item {
-                ast::Item::Function(_) | ast::Item::Annotation(_) => self.visit(node, scope),
-                ast::Item::Import(_) => self.unsupported(node, scope, "imports"),
-                ast::Item::Constant(_) => self.unsupported(node, scope, "constant declarations"),
-                ast::Item::Struct(_) => self.unsupported(node, scope, "struct declarations"),
-                ast::Item::Enum(_) => self.unsupported(node, scope, "enum declarations"),
+                ast::Item::Struct(node) => {
+                    self.prepare_structure(node, scope);
+                }
+                ast::Item::Enum(node) => {
+                    self.prepare_enum(node, scope);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn source_file(
+        &mut self,
+        file: &ast::SourceFile,
+        items: &[&ast::Item],
+        scope: ScopeId,
+        containing: ScopeId,
+    ) {
+        self.mark(file, containing);
+        for &item in items {
+            let node = item.as_component();
+            match item {
+                ast::Item::Function(_)
+                | ast::Item::Struct(_)
+                | ast::Item::Enum(_)
+                | ast::Item::Constant(_)
+                | ast::Item::Annotation(_) => self.visit(node, scope),
+                ast::Item::Import(_) => self.mark_only(node, scope),
                 ast::Item::Conditional(_) => {
-                    self.unsupported(node, scope, "conditional compilation")
+                    unreachable!("conditional items were selected before declaration collection")
                 }
             }
         }
@@ -217,7 +343,17 @@ impl Pass {
         } else if let Some(name) = value.downcast_ref::<ast::NameExpression>() {
             self.name(name, scope);
         } else if value.is::<ast::SelfExpression>() {
-            self.usage(node, "self", scope);
+            if let Some(receiver) = self.current_receiver {
+                self.resolutions.bind(id(node), receiver);
+            } else {
+                self.errors.push(ResolutionError {
+                    node_id: id(node),
+                    span: node.span(),
+                    kind: ResolutionErrorKind::UnknownName {
+                        name: "self".into(),
+                    },
+                });
+            }
         } else if let Some(place) = value.downcast_ref::<ast::PlaceExpression>() {
             self.children(place, scope);
             self.target(&place.base, id(place), scope);
@@ -253,13 +389,19 @@ impl Pass {
             let arm_scope = self.new_scope(scope);
             self.pattern(&arm.pattern, arm_scope);
             self.visit(&arm.body, arm_scope);
-        } else if value.is::<ast::StructDefinition>() || value.is::<ast::EnumDefinition>() {
-            self.unsupported(node, scope, "local type declarations");
-        } else if value.is::<ast::ConditionalSection>() {
-            self.unsupported(node, scope, "conditional compilation");
+        } else if let Some(structure) = value.downcast_ref::<ast::StructDefinition>() {
+            self.structure(structure, scope);
+        } else if let Some(enumeration) = value.downcast_ref::<ast::EnumDefinition>() {
+            self.enumeration(enumeration, scope);
+        } else if let Some(section) = value.downcast_ref::<ast::ConditionalSection>() {
+            if self.condition_enabled(section, &section.condition, scope) {
+                for statement in &section.statements {
+                    self.visit(statement.as_component(), scope);
+                }
+            }
         } else if value.is::<ast::TypeAnnotation>() || value.is::<ast::FeatureTypeAnnotation>() {
-            // These describe type parameters and signatures, handled by type
-            // resolution rather than lexical value-name lookup.
+            // Owning declarations process these with annotations(). Generic
+            // signatures must not be revisited as lexical value-name usages.
             self.mark_only(node, scope);
         } else {
             self.children(node, scope);
@@ -270,11 +412,10 @@ impl Pass {
         let function_scope = self.new_scope(scope);
         self.mark(&function.header, scope);
         self.mark_only(&function.header.name, scope);
+        let generics = self.annotations(&function.header.annotations, function_scope);
+        self.owner_generics(&function.header.name, id(function), scope, generics);
         for parameter in &function.header.parameters {
             self.parameter(parameter, function_scope);
-        }
-        for annotation in &function.header.annotations {
-            self.visit(annotation.as_component(), function_scope);
         }
         if let Some(ty) = &function.header.return_type {
             self.visit(ty.as_component(), function_scope);
@@ -306,29 +447,19 @@ impl Pass {
 
     fn name(&mut self, name: &ast::NameExpression, scope: ScopeId) {
         self.children(name, scope);
-        if name.path.segments.len() != 1 {
-            self.errors.push(ResolutionError {
-                node_id: id(name),
-                span: name.span,
-                kind: ResolutionErrorKind::Unsupported {
-                    construct: "qualified value paths",
-                },
-            });
-            return;
-        }
-        let segment = &name.path.segments[0];
-        if let Some(symbol) = self.usage(&segment.name, &segment.name.text, scope) {
-            for occurrence in [id(name), id(&name.path), id(segment)] {
-                self.resolutions.bind(occurrence, symbol);
-            }
+        if let Some(symbol) = self.path(&name.path, scope) {
+            self.resolutions.bind(id(name), symbol);
         }
     }
 
     fn target(&mut self, target: &ast::OwnershipTarget, occurrence: NodeId, scope: ScopeId) {
-        if let ast::OwnershipTarget::Name(name) = target {
-            if let Some(symbol) = self.usage(name, &name.text, scope) {
-                self.resolutions.bind(occurrence, symbol);
-            }
+        let symbol = match target {
+            ast::OwnershipTarget::Name(name) => self.usage(name, &name.text, scope),
+            // The self expression was already visited with the other children.
+            ast::OwnershipTarget::SelfValue(value) => self.resolutions.get(id(value)),
+        };
+        if let Some(symbol) = symbol {
+            self.resolutions.bind(occurrence, symbol);
         }
     }
 
@@ -375,6 +506,21 @@ impl Pass {
                 self.declare(&binding.name, SymbolKind::Variable, id(binding), scope)
             }
             ast::Pattern::Variant(variant) => {
+                if variant.path.segments.len() > 1 {
+                    if let Some(symbol) = self.path(&variant.path, scope) {
+                        if self.symbols.symbol(symbol).unwrap().kind == SymbolKind::Variant {
+                            self.resolutions.bind(id(variant), symbol);
+                        } else {
+                            self.errors.push(ResolutionError {
+                                node_id: id(variant),
+                                span: variant.span,
+                                kind: ResolutionErrorKind::ExpectedVariant {
+                                    name: self.symbols.symbol(symbol).unwrap().name.clone(),
+                                },
+                            });
+                        }
+                    }
+                }
                 for pattern in &variant.arguments {
                     self.pattern(pattern, scope);
                 }

@@ -7,7 +7,8 @@ Implementation: [program.rs](../../src/program.rs),
 
 ## Program construction
 
-`Program::new(ast: ast::SourceFile) -> Program` consumes one source-file AST.
+`Program::new(ast: ast::SourceFile) -> Program` consumes the main source-file AST. Additional prebuilt module ASTs
+can be registered with `add_module`; see [Modules](12-modules.md).
 It owns that AST, a node index, a `SymbolTable`, a node-to-scope map and a
 `ResolutionTable`. The type is also re-exported as `corboc_rs::Program`.
 
@@ -39,11 +40,12 @@ or convert the typed AST to an arena.
 | `resolved_declaration(usage)` | Usage → symbol → declaring AST component |
 
 `node(id)` follows stored child positions from the root, with cost proportional
-to AST nesting depth. It does not search the tree by comparing IDs. Direct
+to AST nesting depth. It does not search the tree by comparing IDs. Each indexed node also records its owning module,
+so paths start from the correct AST root. Direct
 child selection avoids enumerating sibling vectors. Parent/child-ID access is
 direct indexed access. This is not a constant-time arena lookup.
 
-The AST's structure is private behind read-only `Program` accessors so that
+The AST forest's structure is private behind read-only `Program` accessors so that
 paths and declaration links cannot become stale through vector insertion or
 replacement. `Program::clone()` clones owned AST values and tables; its index
 navigates the clone's AST, while retained CST child storage remains shared.
@@ -57,27 +59,62 @@ pub struct Symbol {
     pub kind: SymbolKind,
     pub scope_id: ScopeId,
     pub declaration: NodeId,
+    pub visibility: Visibility,
+    pub module: ModuleId,
+    pub member_scope: Option<ScopeId>,
+    pub generic_parameters: Vec<SymbolId>,
+    pub constraint_scopes: Vec<ScopeId>,
 }
 ```
 
-`SymbolKind` includes function, method, constant, struct, enum, variant, field,
-parameter, variable, type parameter and import. The enum's vocabulary is broader
-than the current resolver's implemented declaration subset.
+`SymbolKind` includes module, function, method, constant, struct, enum, variant,
+field, parameter, variable, type parameter and import. Imports bind canonical
+symbols rather than creating replacement `Import` declarations.
+
+Module, struct and enum symbols carry a `member_scope`. This namespace contains
+module declarations, fields/methods/associated constants or variants. The symbol's
+`scope_id` still identifies the enclosing scope where the type is declared;
+it must not be used as the type's member namespace. Other symbol kinds have no
+member scope. The resolver attaches this link during namespace preparation.
+
+Generic parameter links and feature-alternative scopes are described in
+[Generic annotations](13-generics.md). Defining-module and visibility metadata
+support [access checks](15-visibility.md).
+
+Given a type symbol and its owning program, member declaration navigation is:
+
+```rust
+use corboc_rs::{Program, ast::NodeId, symbol::SymbolId};
+
+pub fn member_declaration(program: &Program, owner: SymbolId, name: &str) -> Option<NodeId> {
+    let members = program.symbols().symbol(owner)?.member_scope?;
+    let member = program.symbols().lookup_local(members, name)?;
+    Some(program.symbols().symbol(member)?.declaration)
+}
+```
+
+This retrieves a registered declaration. It does not resolve a receiver's type,
+enforce visibility or validate an expression that accesses the member.
 
 `SymbolTable` stores scopes and symbols in append-only vectors. A scope records
 its ID, optional parent, children, a name-to-symbol hash map and symbols in
-insertion order. Root scope zero has no parent. Child creation validates the
+insertion order. Root scope zero has no parent. Module scopes stop lexical lookup at
+their boundary, while preserving parent links for namespace navigation. Child creation validates the
 parent and records both directions; IDs do not contain a path string.
 
 `declare(scope, name, kind, declaration)` rejects an invalid scope or duplicate
 name in that same scope without replacing an earlier symbol. A nested scope may
 contain the same name. The current storage has one name map per scope; separate
-type/value namespaces and overload sets are not implemented.
+type/value namespaces and overload sets are not implemented. Each struct shares
+one member-name map across fields, methods and associated constants; collisions
+between those categories are duplicate declarations under the current policy.
 
 `lookup_local` checks only one scope. `lookup` searches that scope, then parents,
-and never implicitly searches children or siblings. It returns a `SymbolId`;
+up to the module boundary, and never implicitly searches children or siblings. It returns a `SymbolId`;
 `symbol(id)` returns the corresponding record. Lookup is hash-based per scope
 and proportional to the number of enclosing scopes visited.
+`lookup_local_binding` and `lookup_binding` additionally return the declaration
+or import site that introduced a binding. These APIs do not enforce access rules.
 
 A final symbol table does not encode declaration-order visibility for every
 source position. The resolver enforces insertion order when resolving usages
@@ -96,6 +133,8 @@ cannot later be assigned a conflicting containing scope.
 
 Standalone `SymbolTable::declare` has no AST to validate a declaration ID against.
 Use the `Program` API when a live AST link must be checked.
+Standalone storage defaults access metadata to private/main-module; the resolver
+fills authoritative metadata from the indexed AST during analysis.
 
 `ProgramError` distinguishes invalid node IDs, conflicting declaration scopes
 and wrapped `SymbolTableError`s. Read-only lookups return `None` when absent.
@@ -104,6 +143,9 @@ Mutating APIs validate before changing stored results.
 These are storage operations, not incremental analysis. They do not recompute
 previous usage bindings. A resolver rerun creates fresh analysis tables, replacing
 previous tables and any manually registered entries on successful completion.
+Successful manual mutations mark resolution incomplete. `is_resolved` and
+`is_active` are described in [Conditional compilation](14-conditional-compilation.md).
+Registering a module or changing the target clears old analysis resources.
 
 ## Tests
 

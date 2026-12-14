@@ -2,11 +2,12 @@ use super::SymbolId;
 use crate::ast::NodeId;
 use std::collections::HashMap;
 
-/// Bindings established for lexical name occurrences. Member names and named
-/// types are resolved by later analyses and have no entry here yet.
+/// Bindings established for lexical and qualified name occurrences. Dot-member
+/// access and named type syntax are resolved by later analyses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolutionTable {
     bindings: HashMap<NodeId, SymbolId>,
+    imports: HashMap<NodeId, Vec<SymbolId>>,
 }
 
 impl ResolutionTable {
@@ -24,6 +25,18 @@ impl ResolutionTable {
         self.bindings
             .iter()
             .map(|(&usage, &symbol)| (usage, symbol))
+    }
+    pub fn import_targets(&self, import: NodeId) -> &[SymbolId] {
+        self.imports
+            .get(&import)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+    pub(crate) fn record_import(&mut self, import: NodeId, target: SymbolId) {
+        let targets = self.imports.entry(import).or_default();
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
     }
 
     pub(crate) fn bind(&mut self, usage: NodeId, symbol: SymbolId) {

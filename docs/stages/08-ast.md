@@ -60,6 +60,8 @@ The retained `syntax.span()` can therefore be larger than the AST node's span.
   already determines operand grouping; the builder does not reparse precedence.
 - Names, call arguments, projections, declarations and control constructs become
   their corresponding typed components.
+- Struct visibility, like function/enum/member visibility, is retained as a
+  typed `Visibility` value. Consuming `pub` does not enforce accessibility.
 - Integer digits and float spellings remain strings until numeric type analysis.
   Character/string escape decoding converts existing literal characters once.
 - Punctuation and trivia need not remain separate AST children because the CST

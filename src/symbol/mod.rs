@@ -6,7 +6,8 @@ pub use scope::Scope;
 mod resolution;
 pub use resolution::ResolutionTable;
 
-use crate::ast::{NodeId, ScopeId};
+use crate::ast::{NodeId, ScopeId, Visibility};
+use crate::program::ModuleId;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -23,6 +24,7 @@ impl SymbolId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SymbolKind {
+    Module,
     Function,
     Method,
     Constant,
@@ -45,6 +47,15 @@ pub struct Symbol {
     pub kind: SymbolKind,
     pub scope_id: ScopeId,
     pub declaration: NodeId,
+    pub visibility: Visibility,
+    pub module: ModuleId,
+    /// Member namespace owned by a module, struct or enum, distinct from its containing
+    /// lexical scope. Member access still requires later type resolution.
+    pub member_scope: Option<ScopeId>,
+    /// Ordered generic declarations/signature arguments, preserving symbol links.
+    pub generic_parameters: Vec<SymbolId>,
+    /// Alternative feature requirement blocks; they are not merged namespaces.
+    pub constraint_scopes: Vec<ScopeId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,11 +159,45 @@ impl SymbolTable {
             kind,
             scope_id: scope,
             declaration,
+            visibility: Visibility::Private,
+            module: ModuleId::new(0),
+            member_scope: None,
+            generic_parameters: Vec::new(),
+            constraint_scopes: Vec::new(),
         });
         let target = &mut self.scopes[scope.index()];
         target.declarations.insert(name, id);
+        target
+            .origins
+            .insert(self.symbols[id.index()].name.clone(), declaration);
         target.symbols.push(id);
         Ok(id)
+    }
+
+    pub(crate) fn attach_member_scope(&mut self, symbol: SymbolId, scope: ScopeId) {
+        debug_assert!(self.scope(scope).is_some());
+        let symbol = &mut self.symbols[symbol.index()];
+        debug_assert!(matches!(
+            symbol.kind,
+            SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Module
+        ));
+        debug_assert!(symbol.member_scope.is_none());
+        symbol.member_scope = Some(scope);
+    }
+    pub(crate) fn attach_generics(&mut self, symbol: SymbolId, parameters: Vec<SymbolId>) {
+        self.symbols[symbol.index()].generic_parameters = parameters;
+    }
+    pub(crate) fn attach_access(
+        &mut self,
+        symbol: SymbolId,
+        module: ModuleId,
+        visibility: Visibility,
+    ) {
+        self.symbols[symbol.index()].module = module;
+        self.symbols[symbol.index()].visibility = visibility;
+    }
+    pub(crate) fn attach_constraints(&mut self, symbol: SymbolId, scopes: Vec<ScopeId>) {
+        self.symbols[symbol.index()].constraint_scopes = scopes;
     }
 
     /// Searches only the requested scope, for duplicate checks or member lookup.
@@ -160,18 +205,67 @@ impl SymbolTable {
         self.scope(scope)?.declarations.get(name).copied()
     }
 
-    /// Searches the containing scope, then its parents. Sibling and child scopes
-    /// are never searched implicitly.
+    /// Returns the declaration or import site without searching parent scopes.
+    pub fn lookup_local_binding(&self, scope: ScopeId, name: &str) -> Option<(SymbolId, NodeId)> {
+        let scope = self.scope(scope)?;
+        Some((*scope.declarations.get(name)?, *scope.origins.get(name)?))
+    }
+
+    /// Searches the containing scope, then its parents up to the module boundary.
+    /// Sibling and child scopes are never searched implicitly.
     pub fn lookup(&self, scope: ScopeId, name: &str) -> Option<SymbolId> {
+        self.lookup_binding(scope, name).map(|(symbol, _)| symbol)
+    }
+
+    pub fn lookup_binding(&self, scope: ScopeId, name: &str) -> Option<(SymbolId, NodeId)> {
         let mut current = Some(scope);
         while let Some(id) = current {
             let scope = self.scope(id)?;
             if let Some(&symbol) = scope.declarations.get(name) {
-                return Some(symbol);
+                return Some((symbol, scope.origins[name]));
+            }
+            if scope.is_module {
+                break;
             }
             current = scope.parent;
         }
         None
+    }
+
+    pub(crate) fn create_module_scope(&mut self, parent: ScopeId) -> ScopeId {
+        let scope = self.create_scope(parent).expect("known parent module");
+        self.scopes[scope.index()].is_module = true;
+        scope
+    }
+
+    pub(crate) fn alias(
+        &mut self,
+        scope: ScopeId,
+        name: &str,
+        target: SymbolId,
+        origin: NodeId,
+    ) -> Result<(), SymbolTableError> {
+        let existing = self
+            .scope(scope)
+            .ok_or(SymbolTableError::InvalidScope(scope))?
+            .declarations
+            .get(name)
+            .copied();
+        if let Some(existing) = existing {
+            if existing == target {
+                return Ok(());
+            }
+            return Err(SymbolTableError::DuplicateDeclaration {
+                scope,
+                name: name.into(),
+                existing,
+            });
+        }
+        let scope = &mut self.scopes[scope.index()];
+        scope.declarations.insert(name.into(), target);
+        scope.origins.insert(name.into(), origin);
+        scope.symbols.push(target);
+        Ok(())
     }
 }
 

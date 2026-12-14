@@ -1,0 +1,59 @@
+use super::*;
+
+pub(super) fn declared_visibility(node: &dyn Component) -> ast::Visibility {
+    let node = node.as_any();
+    if let Some(node) = node.downcast_ref::<ast::FunctionDefinition>() {
+        node.header.visibility
+    } else if let Some(node) = node.downcast_ref::<ast::MethodDefinition>() {
+        node.header.visibility
+    } else if let Some(node) = node.downcast_ref::<ast::ConstantDefinition>() {
+        node.header.visibility
+    } else if let Some(node) = node.downcast_ref::<ast::StructDefinition>() {
+        node.visibility
+    } else if let Some(node) = node.downcast_ref::<ast::EnumDefinition>() {
+        node.visibility
+    } else if let Some(node) = node.downcast_ref::<ast::StructFieldDefinition>() {
+        node.visibility
+    } else if let Some(node) = node.downcast_ref::<ast::FunctionHeaderDefinition>() {
+        node.visibility
+    } else if let Some(node) = node.downcast_ref::<ast::MethodHeaderDefinition>() {
+        node.visibility
+    } else {
+        ast::Visibility::Private
+    }
+}
+
+impl Pass {
+    pub(super) fn check_access(
+        &mut self,
+        symbol: SymbolId,
+        origin: NodeId,
+        usage: NodeId,
+        span: Span,
+    ) -> bool {
+        let target = self.symbols.symbol(symbol).unwrap();
+        // Imports have no `pub` form. An alias belongs to its importing module,
+        // while the canonical symbol still belongs to the declaring module.
+        let private_alias =
+            origin != target.declaration && self.node_modules[&origin] != self.current_module;
+        let private_target =
+            target.visibility != ast::Visibility::Public && target.module != self.current_module;
+        if private_alias || private_target {
+            self.errors.push(ResolutionError {
+                node_id: usage,
+                span,
+                kind: ResolutionErrorKind::PrivateSymbol {
+                    name: target.name.clone(),
+                    declaration: if private_alias {
+                        origin
+                    } else {
+                        target.declaration
+                    },
+                },
+            });
+            false
+        } else {
+            true
+        }
+    }
+}

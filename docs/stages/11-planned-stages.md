@@ -4,10 +4,16 @@ The following passes are planned. There are no implemented public APIs or
 validated output representations for them yet. The inputs below describe the
 data available to build on; they do not introduce new Rust types by implication.
 
-Before a complete language frontend is possible, lexical symbol resolution must
-also cover the currently unsupported imports, constants, types, qualified names
-and associated declaration forms listed in
-[Symbol resolution](10-symbol-resolution.md).
+[Symbol resolution](10-symbol-resolution.md) now registers declarations, binds
+lexical and qualified value paths, links imports from prebuilt module ASTs,
+registers generic annotations, selects conditional sections and enforces module
+visibility for resolved paths. Filesystem module discovery/loading remains a
+caller responsibility; the resolver consumes completed AST resources.
+
+Their presence in the symbol table does not yet bind ordinary named-type syntax
+or resolve receiver-dependent dot access and unqualified variant patterns.
+Generic substitution, arity validation and constraint satisfaction remain
+type-analysis work.
 
 ## Type-name and generic resolution
 

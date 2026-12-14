@@ -1,6 +1,8 @@
-# 10 — Lexical symbol resolution
+# 10 — Symbol resolution
 
 Implementation: [resolver.rs](../../src/resolver.rs).
+Type/member registration: [declarations.rs](../../src/resolver/declarations.rs).
+Qualified lookup: [paths.rs](../../src/resolver/paths.rs).
 Result storage: [ResolutionTable](../../src/symbol/resolution.rs) and
 [Program](../../src/program.rs).
 
@@ -15,7 +17,8 @@ It neither reads source nor invokes grammar parsing, CST parsing or AST building
 
 When analysis succeeds, `Program::install_resolution` attaches scope metadata
 to the existing AST, rebuilds declaration-to-symbol links and publishes all
-three resource tables. Every indexed component then has a containing scope.
+resource tables and the conditional-compilation activity set. Every indexed
+component then has a containing scope, including inactive AST nodes.
 AST values, node IDs, spans and CST origins remain intact.
 
 When analysis fails, the diagnostic vector is returned and `Program` remains
@@ -25,8 +28,11 @@ its previous results; hash-map iteration order itself is unspecified.
 
 ## Declaration collection and source-order behavior
 
-File-level function declarations are registered before any bodies are visited.
-This permits forward calls, recursion and mutual recursion.
+File-level function, constant, struct and enum names are registered before any bodies or
+type contents are visited. This permits forward lexical references, recursion
+and mutual recursion. Type-name usage binding remains a later pass.
+Member namespaces are also prepared before executable code is visited, so a
+function can resolve `Choice::Some` before the enum's definition is traversed.
 
 Parameters are registered in a newly created function scope. The function body
 introduces a child block scope. Local declarations are visited in statement
@@ -49,6 +55,51 @@ The same scope cannot contain two declarations with the same name. Nested
 scopes may shadow outer names. These are current resolver policies; they do not
 perform ownership, reachability or type checks.
 
+## Struct and enum registration
+
+Each struct/enum symbol links to its actual AST declaration and exposes its
+member namespace through `Symbol::member_scope`. Members never become names in
+the enclosing file or block merely because the type is declared there.
+
+The resolver allocates a type-context scope beneath the enclosing lexical scope,
+then a member scope beneath that context. Inline enum parameters such as `T`
+in `enum Choice<T>` are registered as `TypeParameter` symbols in the context;
+variants are registered as `Variant` symbols in the member scope. Variant payload
+types and annotations retain their data and scope for later checks. No payload
+type or `#(?)` constraint is validated during registration.
+
+Struct fields, methods and associated constants are registered in the member
+scope before any method bodies or constant initializers are visited. Their
+symbol kinds are `Field`, `Method` and `Constant`. Associated constant initializer
+names resolve in that member scope, permitting forward references to other
+associated constants. Constant evaluation, dependency cycles and type validity
+remain unchecked. Top-level constants follow the same declaration/initializer
+rules in their module scope. Constant symbols point to their existing
+`ConstantDefinition` nodes, retaining visibility and configurable annotations.
+Unknown names or duplicate constants prevent publication of the draft analysis.
+
+A method's declaration/header/name belong to the member scope. Its executable
+scope is a separate child of the type context, alongside the member namespace.
+Consequently, a method sees outer lexical names but does not acquire bare field
+or method names through lexical lookup. An explicit receiver registers a
+`Parameter` named `self`, linked to its `WholeSelfParameter` or
+`PartialSelfParameter` AST node. Other parameters, annotations and body traversal
+use the existing function mechanisms. Static methods do not add a receiver.
+The resolver binds `self` usages, but a member label in `self.value` still awaits
+receiver-type-based member resolution.
+
+Local structs and enums are registered when their statements are reached and may
+shadow enclosing type names. Their members are isolated exactly as for file-level
+types. Duplicate type, member, variant and inline-parameter names reuse ordinary
+duplicate diagnostics. A failed file-level type predeclaration is remembered so
+the later visit does not report that same duplicate twice.
+
+[Visibility](15-visibility.md) is checked on imports and resolved value paths.
+Private members are accessible throughout their defining module.
+
+[Generic annotations](13-generics.md) now register ordered owner parameters and
+feature signatures; enum inline parameters retain their explicit declaration list.
+
 ## Scope assignment
 
 `scope_id` means the scope containing a node. A node that introduces a scope
@@ -56,7 +107,8 @@ does not automatically belong to the scope it introduces.
 
 | AST component | Containing/introduced scope behavior |
 | --- | --- |
-| Source file | Root scope |
+| Main source file | Root scope |
+| Registered module source file / its items | Parent namespace / own module scope |
 | Function definition, header, declaration name | Enclosing file scope |
 | Function parameters, signature type data, function annotations | New function scope |
 | Body `Block` node | Scope passed to that block, such as the function scope |
@@ -67,6 +119,12 @@ does not automatically belong to the scope it introduces.
 | `if let` / `while let` call | Enclosing scope |
 | `let` condition binding and success body | New success scope; unavailable in `else` or after the instruction |
 | Match pattern bindings and arm body | Independent scope for each arm |
+| Struct/enum definition and declaration name | Enclosing file/block scope |
+| Struct annotations and inline enum parameter identifiers | Type-context scope beneath the enclosing scope |
+| Fields, methods, associated constants, variants and payload type data | Type member scope beneath the context |
+| Method receiver, parameters and signature type data | Method scope whose parent is the type context, not the member namespace |
+| Active conditional section | Existing containing scope; no extra runtime scope |
+| Inactive section and descendants | Containing scope only; no declarations/usages |
 
 Scope assignment is also recorded on non-name components, including operators,
 literal values, type syntax and ownership contracts. Having an assigned scope
@@ -84,13 +142,22 @@ Each symbol links to an existing concrete AST node:
 | Local variable, including tuple names | `VariableDeclaration` |
 | `for` / `let` condition binding | Binding `Identifier` |
 | Match binding | `BindingPattern` |
+| Struct / enum | `StructDefinition` / `EnumDefinition` |
+| Field / method | `StructFieldDefinition` / `MethodDefinition` |
+| Associated constant / variant | `ConstantDefinition` / `EnumVariant` |
+| Inline enum type parameter | Parameter `Identifier` in `GenericTypeDeclaration` |
+| Method receiver (`self`) | `WholeSelfParameter` or `PartialSelfParameter` |
+| Module | Its existing `SourceFile` root |
+| Annotated type parameter / constructor | `GenericTypeDeclaration` |
+| Feature requirement signature | `FunctionHeaderDefinition` / `MethodHeaderDefinition` |
 
 Tuple names receive separate symbols pointing to the same variable declaration.
 `Program::declared_symbols` exposes those reverse links.
 
 ## Usage resolution
 
-For each lexical usage, lookup searches its current scope and then parents.
+For each lexical usage, lookup searches its current scope and then parents up to
+the module boundary.
 The result is stored as `NodeId -> SymbolId` in `ResolutionTable`.
 
 For a simple `NameExpression`, the expression, path, path segment and identifier
@@ -104,13 +171,30 @@ not to a field declaration. Index expressions are visited normally.
 
 Field/member labels and partial-field paths are not looked up as local names.
 The receiver/base is resolved now; member resolution requires later type
-information. Named types and generic type/feature annotations are scoped but
-left for type resolution. Other annotation value expressions and ownership
-targets are visited for lexical usages.
+information. Ordinary named-type syntax is scoped but left for type resolution.
+Generic annotations register declarations and bind references to preceding
+signature arguments as described in [Generics](13-generics.md). Other annotation
+value expressions and ownership targets are visited for lexical usages.
 
 `Program::symbol_of(usage)` reads an established binding.
 `resolved_declaration(usage)` follows usage → symbol → AST declaration directly.
 Neither API repeats lookup through scopes.
+
+### Qualified paths
+
+The first segment uses lexical lookup, or the enclosing type for `Self`.
+Each subsequent segment uses `lookup_local` in the preceding symbol's member
+namespace. A missing member never falls back to enclosing lexical scopes.
+Prefix segment/identifier IDs bind to their own symbols; the full path and name
+expression bind to the final symbol. Supported examples include `Choice::Some`,
+`Foo::get` and `Self::LIMIT` in a type's constants or methods.
+
+Qualified variant patterns bind to the final variant and reject non-variant
+members. Unqualified variant patterns remain deferred to type-based lookup.
+`Self` outside a type is unknown. A method's `self` value binds to its explicit
+receiver; a static local method cannot accidentally capture an outer receiver.
+Generic substitution, receiver-dependent dot access and callable checks remain
+separate from this namespace traversal.
 
 ## Errors and supported boundary
 
@@ -120,17 +204,29 @@ Neither API repeats lookup through scopes.
 | --- | --- |
 | `UnknownName` | Name absent from accessible lexical scopes |
 | `DuplicateDeclaration` | Duplicate name and previous declaration's `NodeId` |
-| `Unsupported` | A declaration/lookup form not implemented by this pass |
+| `Unsupported` | Reserved diagnostic variant; no current resolver branch emits it |
+| `UnknownMember` | Missing member and the owner's declaration node |
+| `NotNamespace` | An intermediate symbol has no member namespace |
+| `ExpectedVariant` | A qualified pattern points to a non-variant member |
+| `UnresolvedImport` | Missing import path or cycle with no defining target |
+| `NotType` | A generic annotation argument refers to a non-type symbol |
+| `UseBeforeDeclaration` | A generic annotation argument is not declared above its use |
+| `MissingTarget` | A conditional section needs an explicit compilation target |
+| `PrivateSymbol` | Inaccessible declaration or private import binding |
 
 Diagnostics use existing AST source locations. Duplicate diagnostics retain the
 previous AST node ID rather than a draft `SymbolId` that would not be published
 after a failed pass. Errors accumulate across the pass. Their order follows the
 declaration prepass and subsequent traversal, not a global span sort.
 
-Imports, constant declarations, struct/enum declarations, local type declarations,
-conditional-compilation sections and qualified value paths produce explicit
-unsupported diagnostics. Methods/`self` have no implemented declaration context
-yet. The broader `SymbolKind` enum does not imply support for all these forms.
+[Imports and modules](12-modules.md) are resolved from prebuilt AST resources.
+[Conditional sections](14-conditional-compilation.md) are selected before module
+declaration collection and in statement order inside executable code. Excluded
+AST nodes remain available with an explicit inactive state.
+
+Ordinary named-type binding, receiver-dependent member lookup and method
+overloads remain unimplemented. A bare variant name outside its member scope is
+not automatically imported into the enclosing scope.
 
 No expression types, call arity, move availability, ownership contracts or
 control-flow legality are validated here. For example, a known parameter can
@@ -141,7 +237,19 @@ resolve as a call target; a later type check must establish that it is callable.
 [resolver/tests.rs](../../src/resolver/tests.rs) exercises forward/recursive
 calls, parameters, tuple bindings, declaration order, shadowing, closure captures,
 loop/condition/pattern scopes, assignment and ownership targets, diagnostics,
-unsupported forms, transactional failure and deterministic reruns.
+transactional failure and deterministic reruns.
+
+[tests/declarations.rs](../../src/resolver/tests/declarations.rs) covers struct
+and enum registration, member isolation, enum parameters, local type shadowing,
+method lexical scopes and receivers, associated constants, duplicate diagnostics,
+declaration identity and repeatable member-scope links.
+
+Additional tests cover [qualified paths](../../src/resolver/tests/paths.rs),
+[top-level constants](../../src/resolver/tests/constants.rs),
+[modules/imports](../../src/resolver/tests/imports.rs),
+[generic annotations](../../src/resolver/tests/generics.rs),
+[target selection](../../src/resolver/tests/conditional.rs) and
+[visibility](../../src/resolver/tests/visibility.rs).
 
 Multi-parameter cases use AST components built from narrower CST productions to
 avoid the current full-source header parser stall. They test resolver behavior

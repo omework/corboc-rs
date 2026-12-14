@@ -7,9 +7,11 @@ use std::collections::HashMap;
 pub struct Scope {
     pub id: ScopeId,
     pub parent: Option<ScopeId>,
+    pub is_module: bool,
     pub(super) children: Vec<ScopeId>,
     pub(super) declarations: HashMap<String, SymbolId>,
     pub(super) symbols: Vec<SymbolId>,
+    pub(super) origins: HashMap<String, crate::ast::NodeId>,
 }
 
 impl Scope {
@@ -17,9 +19,11 @@ impl Scope {
         Self {
             id,
             parent,
+            is_module: parent.is_none(),
             children: Vec::new(),
             declarations: HashMap::new(),
             symbols: Vec::new(),
+            origins: HashMap::new(),
         }
     }
 
@@ -27,7 +31,7 @@ impl Scope {
         &self.children
     }
 
-    /// Symbols in declaration insertion order, without inherited symbols.
+    /// Bindings in insertion order, including imported targets but no inherited symbols.
     pub fn symbols(&self) -> &[SymbolId] {
         &self.symbols
     }

@@ -132,6 +132,7 @@ pub struct ConstantHeader {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructDefinition {
     pub name: Identifier,
+    pub visibility: Visibility,
     pub annotations: Vec<Annotation>,
     pub members: Vec<StructMember>,
     pub syntax: crate::cst::Node,

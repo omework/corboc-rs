@@ -481,25 +481,21 @@ fn rerunning_resolution_is_deterministic_and_preserves_ast_ids_and_cst_origins()
 }
 
 #[test]
-fn unsupported_imports_types_constants_and_qualified_paths_are_explicit_errors() {
-    for input in [
-        "use foo;",
-        "struct Foo {}",
-        "enum Foo {Some,None}",
-        "const FOO:u8=1;",
-        "fn main() {return pkg::foo();}",
-    ] {
+fn missing_imports_are_explicit_errors() {
+    for input in ["use foo;"] {
         let mut program = make_program(input);
         let errors = Resolver::new().resolve(&mut program).unwrap_err();
         assert!(
             errors
                 .iter()
-                .any(|error| matches!(error.kind, ResolutionErrorKind::Unsupported { .. })),
+                .any(|error| matches!(error.kind, ResolutionErrorKind::UnresolvedImport { .. })),
             "{input}: {errors:?}"
         );
         assert!(program.symbols().symbols().is_empty());
     }
 }
+
+mod declarations;
 
 #[test]
 fn conditional_question_return_payload_is_resolved_in_its_lexical_scope() {
@@ -529,3 +525,13 @@ fn conditional_question_return_payload_is_resolved_in_its_lexical_scope() {
     );
     assert_eq!(program.node_scopes().len(), program.node_ids().len());
 }
+
+mod constants;
+mod paths;
+
+mod imports;
+
+mod generics;
+
+mod conditional;
+mod visibility;
