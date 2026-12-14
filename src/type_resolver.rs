@@ -528,16 +528,20 @@ impl<'a> Pass<'a> {
             },
             None => None,
         };
-        self.signatures.insert_function(FunctionSignature {
-            declaration,
-            header: id(header),
-            symbol,
-            generic_parameters,
-            receiver,
-            parameters,
-            return_type,
-            is_async,
-        });
+        let semantic_return = return_type.unwrap_or_else(|| self.types.intern(Type::Unit).unwrap());
+        self.signatures.insert_function(
+            FunctionSignature {
+                declaration,
+                header: id(header),
+                symbol,
+                generic_parameters,
+                receiver,
+                parameters,
+                return_type,
+                is_async,
+            },
+            semantic_return,
+        );
     }
     fn variant(&mut self, variant: &ast::EnumVariant) {
         let Some(symbol) = self.declared_symbol(variant, SymbolKind::Variant) else {

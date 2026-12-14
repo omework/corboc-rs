@@ -1,80 +1,186 @@
 use super::*;
-use crate::types::{FunctionSignature, SignatureTable, Type, TypeId, TypeTable};
+use crate::types::{FunctionSignature, SignatureTable, Type, TypeId, TypeInfo, TypeTable};
 
 impl Program {
+    /// The compilation's owned type-analysis resource. Reading it runs no pass.
+    pub fn typing(&self) -> &TypeInfo {
+        &self.typing
+    }
     pub fn types(&self) -> &TypeTable {
-        &self.types
+        self.typing.types()
     }
     pub fn node_types(&self) -> &HashMap<NodeId, TypeId> {
-        &self.node_types
+        self.typing.node_types()
     }
     pub fn type_of(&self, node: NodeId) -> Option<TypeId> {
-        self.node_types.get(&node).copied()
+        self.typing.type_of(node)
     }
     pub fn resolved_type(&self, node: NodeId) -> Option<&Type> {
-        self.types.get(self.type_of(node)?)
+        self.typing.resolved_type(node)
     }
     pub fn symbol_types(&self) -> &HashMap<SymbolId, TypeId> {
-        &self.symbol_types
+        self.typing.symbol_types()
     }
     pub fn type_of_symbol(&self, symbol: SymbolId) -> Option<TypeId> {
-        self.symbol_types.get(&symbol).copied()
+        self.typing.type_of_symbol(symbol)
     }
     pub fn signatures(&self) -> &SignatureTable {
-        &self.signatures
+        self.typing.signatures()
+    }
+    pub fn function_return_type(&self, symbol: SymbolId) -> Option<TypeId> {
+        self.typing.function_return_type(symbol)
     }
     pub fn signature(&self, symbol: SymbolId) -> Option<&FunctionSignature> {
-        self.signatures.function(symbol)
+        self.typing.signature(symbol)
     }
     pub fn signature_of(&self, node: NodeId) -> Option<&FunctionSignature> {
-        self.signatures
-            .function_at(node)
-            .or_else(|| self.signature(self.symbol_of(node)?))
+        self.typing
+            .signature_at(node)
+            .or_else(|| self.typing.signature(self.symbol_of(node)?))
     }
     pub fn has_declaration_types(&self) -> bool {
-        self.declaration_types_complete
+        self.typing.has_declaration_types()
     }
     pub fn generics(&self) -> &crate::types::GenericTable {
-        &self.generics
+        self.typing.generics()
     }
     pub fn has_generic_types(&self) -> bool {
-        self.generics_complete
+        self.typing.has_generic_types()
     }
     pub fn field_resolutions(&self) -> &crate::types::FieldResolutionTable {
-        &self.field_resolutions
+        self.typing.field_resolutions()
     }
     pub fn has_partial_types(&self) -> bool {
-        self.partial_types_complete
+        self.typing.has_partial_types()
     }
     pub fn features(&self) -> &crate::types::FeatureTable {
-        &self.features
+        self.typing.features()
     }
     pub fn has_feature_checks(&self) -> bool {
-        self.features_complete
+        self.typing.has_feature_checks()
     }
     pub fn has_deferred_features(&self) -> bool {
-        self.features.deferred().next().is_some()
+        self.typing.has_deferred_features()
     }
     pub fn expression_types(&self) -> &crate::types::ExpressionTypeTable {
-        &self.expressions
+        self.typing.expression_types()
     }
     pub fn has_expression_types(&self) -> bool {
-        self.expressions_complete
+        self.typing.has_expression_types()
     }
     pub fn has_deferred_expressions(&self) -> bool {
-        self.expressions.deferred().next().is_some()
+        self.typing.has_deferred_expressions()
     }
     pub fn operator_types(&self) -> &crate::types::OperatorTypeTable {
-        &self.operators
+        self.typing.operator_types()
     }
     pub fn has_operator_types(&self) -> bool {
-        self.operators_complete
+        self.typing.has_operator_types()
     }
     pub fn has_deferred_operators(&self) -> bool {
-        self.operators.deferred().next().is_some()
+        self.typing.has_deferred_operators()
+    }
+    pub fn has_type_resolution(&self) -> bool {
+        self.typing.is_complete()
+    }
+    pub(crate) fn mark_type_resolution_complete(&mut self) {
+        self.typing.mark_complete();
+    }
+    pub fn body_types(&self) -> &crate::body_typer::BodyTable {
+        self.typing.body_types()
+    }
+    pub fn has_body_types(&self) -> bool {
+        self.typing.has_body_types()
+    }
+    pub(crate) fn install_body_types(
+        &mut self,
+        types: crate::types::TypeTable,
+        bodies: crate::body_typer::BodyTable,
+    ) {
+        self.typing.install_body_types(types, bodies);
+    }
+    pub fn numeric_values(&self) -> &crate::numeric_validator::NumericTable {
+        self.typing.numeric_values()
+    }
+    pub fn has_numeric_values(&self) -> bool {
+        self.typing.has_numeric_values()
+    }
+    pub(crate) fn install_numeric_values(
+        &mut self,
+        values: crate::numeric_validator::NumericTable,
+    ) {
+        self.typing.install_numeric_values(values);
+    }
+    pub fn value_types(&self) -> &crate::types::ValueTable {
+        self.typing.value_types()
+    }
+    pub fn has_value_types(&self) -> bool {
+        self.typing.has_value_types()
+    }
+    pub(crate) fn install_value_types(
+        &mut self,
+        types: crate::types::TypeTable,
+        expressions: crate::types::ExpressionTypeTable,
+        operators: crate::types::OperatorTypeTable,
+        members: crate::types::MemberTable,
+        callables: crate::types::CallableTable,
+        calls: crate::types::CallTable,
+        values: crate::types::ValueTable,
+    ) {
+        self.typing.install_value_types(
+            types,
+            expressions,
+            operators,
+            members,
+            callables,
+            calls,
+            values,
+        );
+    }
+    pub fn call_types(&self) -> &crate::types::CallTable {
+        self.typing.call_types()
+    }
+    pub fn has_call_types(&self) -> bool {
+        self.typing.has_call_types()
+    }
+    pub fn has_deferred_calls(&self) -> bool {
+        self.typing.has_deferred_calls()
+    }
+    pub(crate) fn install_call_types(
+        &mut self,
+        types: crate::types::TypeTable,
+        expressions: crate::types::ExpressionTypeTable,
+        operators: crate::types::OperatorTypeTable,
+        members: crate::types::MemberTable,
+        callables: crate::types::CallableTable,
+        calls: crate::types::CallTable,
+    ) {
+        self.typing
+            .install_call_types(types, expressions, operators, members, callables, calls);
+    }
+    pub fn callable_types(&self) -> &crate::types::CallableTable {
+        self.typing.callable_types()
+    }
+    pub fn has_callable_types(&self) -> bool {
+        self.typing.has_callable_types()
+    }
+    pub fn has_deferred_callables(&self) -> bool {
+        self.typing.has_deferred_callables()
+    }
+    pub fn member_types(&self) -> &crate::types::MemberTable {
+        self.typing.member_types()
+    }
+    pub fn has_member_types(&self) -> bool {
+        self.typing.has_member_types()
+    }
+    pub fn has_deferred_members(&self) -> bool {
+        self.typing.has_deferred_members()
+    }
+    pub fn member_symbol(&self, node: NodeId) -> Option<SymbolId> {
+        Some(self.typing.member_types().get(node)?.symbol)
     }
     pub fn field_symbol(&self, node: NodeId, base: TypeId) -> Option<SymbolId> {
-        Some(self.field_resolutions.field(node, base)?.symbol)
+        self.typing.field_symbol(node, base)
     }
     pub fn resolved_field_declaration(&self, node: NodeId, base: TypeId) -> Option<&dyn Component> {
         self.declaration(self.field_symbol(node, base)?)
@@ -84,6 +190,25 @@ impl Program {
     /// from syntax, resolving names, or checking generic arity/substitution.
     pub fn intern_type(&mut self, ty: Type) -> Result<TypeId, ProgramError> {
         match &ty {
+            Type::Callable(callable) => {
+                if self.node(callable.declaration).is_none() {
+                    return Err(ProgramError::InvalidNode(callable.declaration));
+                }
+                for &symbol in &callable.generic_parameters {
+                    self.check_type_symbol(symbol, SymbolKind::TypeParameter)?;
+                }
+                for &(symbol, _) in &callable.arguments {
+                    self.check_type_symbol(symbol, SymbolKind::TypeParameter)?;
+                }
+                for (_, partial) in &callable.partial_parameters {
+                    if self.node(partial.node_id).is_none() {
+                        return Err(ProgramError::InvalidNode(partial.node_id));
+                    }
+                    if self.node(partial.fields).is_none() {
+                        return Err(ProgramError::InvalidNode(partial.fields));
+                    }
+                }
+            }
             Type::Struct { symbol, .. } => self.check_type_symbol(*symbol, SymbolKind::Struct)?,
             Type::Enum { symbol, .. } => self.check_type_symbol(*symbol, SymbolKind::Enum)?,
             Type::Parameter { symbol, .. } => {
@@ -98,12 +223,7 @@ impl Program {
             }
             _ => {}
         }
-        let previous = self.types.len();
-        let ty = self.types.intern(ty)?;
-        if self.types.len() != previous {
-            self.clear_generics();
-        }
-        Ok(ty)
+        Ok(self.typing.intern_type(ty)?)
     }
 
     /// Attaches an already-built type to an existing AST node. Does not mutate
@@ -112,16 +232,7 @@ impl Program {
         if self.nodes.get(node.index()).is_none() {
             return Err(ProgramError::InvalidNode(node));
         }
-        if self.types.get(ty).is_none() {
-            return Err(crate::types::TypeTableError::InvalidType(ty).into());
-        }
-        self.clear_expressions();
-        self.node_types.insert(node, ty);
-        self.symbol_types.clear();
-        self.signatures = SignatureTable::default();
-        self.declaration_types_complete = false;
-        self.clear_generics();
-        Ok(())
+        Ok(self.typing.assign_type(node, ty)?)
     }
 
     fn check_type_symbol(
@@ -144,109 +255,53 @@ impl Program {
     }
 
     pub(super) fn clear_types(&mut self) {
-        self.types = TypeTable::new();
-        self.node_types.clear();
-        self.symbol_types.clear();
-        self.signatures = SignatureTable::default();
-        self.declaration_types_complete = false;
-        self.clear_generics();
+        self.typing.clear();
     }
-
     pub(crate) fn install_declaration_types(
         &mut self,
         types: TypeTable,
-        node_types: HashMap<NodeId, TypeId>,
-        symbol_types: HashMap<SymbolId, TypeId>,
+        nodes: HashMap<NodeId, TypeId>,
+        symbols: HashMap<SymbolId, TypeId>,
         signatures: SignatureTable,
     ) {
-        self.clear_expressions();
-        self.types = types;
-        self.node_types = node_types;
-        self.symbol_types = symbol_types;
-        self.signatures = signatures;
-        self.declaration_types_complete = true;
-        self.clear_generics();
-    }
-    fn clear_generics(&mut self) {
-        self.generics = crate::types::GenericTable::default();
-        self.generics_complete = false;
-        self.clear_partial_fields();
+        self.typing
+            .install_declaration_types(types, nodes, symbols, signatures);
     }
     pub(crate) fn install_generic_types(
         &mut self,
         types: TypeTable,
         generics: crate::types::GenericTable,
     ) {
-        self.types = types;
-        self.generics = generics;
-        self.generics_complete = true;
-        self.clear_partial_fields();
-    }
-    fn clear_partial_fields(&mut self) {
-        self.field_resolutions = crate::types::FieldResolutionTable::default();
-        self.partial_types_complete = false;
-        self.clear_features();
+        self.typing.install_generic_types(types, generics);
     }
     pub(crate) fn install_partial_types(
         &mut self,
         types: TypeTable,
-        mut node_types: HashMap<NodeId, TypeId>,
-        mut symbol_types: HashMap<SymbolId, TypeId>,
+        nodes: HashMap<NodeId, TypeId>,
+        symbols: HashMap<SymbolId, TypeId>,
         signatures: SignatureTable,
         generics: crate::types::GenericTable,
         fields: crate::types::FieldResolutionTable,
     ) {
-        self.expressions
-            .remove_bindings(&mut node_types, &mut symbol_types);
-        self.clear_expressions();
-        self.types = types;
-        self.node_types = node_types;
-        self.symbol_types = symbol_types;
-        self.signatures = signatures;
-        self.generics = generics;
-        self.field_resolutions = fields;
-        self.partial_types_complete = true;
-        self.clear_features();
-    }
-    fn clear_features(&mut self) {
-        self.features = crate::types::FeatureTable::default();
-        self.features_complete = false;
-        self.clear_expressions();
+        self.typing
+            .install_partial_types(types, nodes, symbols, signatures, generics, fields);
     }
     pub(crate) fn install_features(
         &mut self,
         types: TypeTable,
         features: crate::types::FeatureTable,
     ) {
-        self.types = types;
-        self.clear_expressions();
-        self.features = features;
-        self.features_complete = true;
-    }
-    fn clear_expressions(&mut self) {
-        let previous = std::mem::take(&mut self.expressions);
-        previous.remove_bindings(&mut self.node_types, &mut self.symbol_types);
-        self.expressions_complete = false;
-        self.operators = crate::types::OperatorTypeTable::default();
-        self.operators_complete = false;
+        self.typing.install_features(types, features);
     }
     pub(crate) fn expression_inputs(&self) -> (HashMap<NodeId, TypeId>, HashMap<SymbolId, TypeId>) {
-        let mut nodes = self.node_types.clone();
-        let mut symbols = self.symbol_types.clone();
-        self.expressions.remove_bindings(&mut nodes, &mut symbols);
-        (nodes, symbols)
+        self.typing.expression_inputs()
     }
     pub(crate) fn install_expression_types(
         &mut self,
         types: TypeTable,
         expressions: crate::types::ExpressionTypeTable,
     ) {
-        self.clear_expressions();
-        self.types = types;
-        self.node_types.extend(&expressions.added_nodes);
-        self.symbol_types.extend(&expressions.inferred_symbols);
-        self.expressions = expressions;
-        self.expressions_complete = true;
+        self.typing.install_expression_types(types, expressions);
     }
     pub(crate) fn install_operator_types(
         &mut self,
@@ -254,8 +309,28 @@ impl Program {
         expressions: crate::types::ExpressionTypeTable,
         operators: crate::types::OperatorTypeTable,
     ) {
-        self.install_expression_types(types, expressions);
-        self.operators = operators;
-        self.operators_complete = true;
+        self.typing
+            .install_operator_types(types, expressions, operators);
+    }
+    pub(crate) fn install_member_types(
+        &mut self,
+        types: TypeTable,
+        expressions: crate::types::ExpressionTypeTable,
+        operators: crate::types::OperatorTypeTable,
+        members: crate::types::MemberTable,
+    ) {
+        self.typing
+            .install_member_types(types, expressions, operators, members);
+    }
+    pub(crate) fn install_callable_types(
+        &mut self,
+        types: TypeTable,
+        expressions: crate::types::ExpressionTypeTable,
+        operators: crate::types::OperatorTypeTable,
+        members: crate::types::MemberTable,
+        callables: crate::types::CallableTable,
+    ) {
+        self.typing
+            .install_callable_types(types, expressions, operators, members, callables);
     }
 }

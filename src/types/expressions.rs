@@ -22,6 +22,9 @@ pub enum ExpressionForm {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingExpression {
     Unsupported(ExpressionForm),
+    NumericContext(TypeId),
+    DependentName(crate::symbol::SymbolId),
+    Dependencies(Vec<NodeId>),
     OperatorOperands(Vec<NodeId>),
     OperatorCapability(Vec<TypeId>),
     SymbolType(SymbolId),

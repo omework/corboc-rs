@@ -1,5 +1,9 @@
 use super::*;
 use crate::{
+    ast,
+    types::{FeatureCheck, FeatureStatus, PendingFeature, Type},
+};
+use crate::{
     cst, generic_resolver::GenericResolver, grammar, partial_resolver::PartialFieldResolver,
     resolver::Resolver, type_resolver::TypeResolver,
 };
@@ -216,18 +220,26 @@ fn alternatives_select_a_whole_block_and_do_not_mix_methods() {
     }
 }
 #[test]
-fn missing_return_annotation_defers_instead_of_assuming_unit() {
-    for (requirement, implementation) in [
-        ("fn get(self);", "fn get(self) {}"),
-        ("fn get(self) u8;", "fn get(self) {}"),
-        ("fn get(self);", "fn get(self) u8{return 1;}"),
+fn omitted_return_annotations_mean_unit_and_must_match_value_requirements() {
+    let p = check(&base("fn get(self);", "fn get(self) {}"));
+    assert!(!p.has_deferred_features());
+    assert!(
+        concrete_checks(&p)
+            .iter()
+            .all(|c| matches!(c.status, FeatureStatus::Satisfied { .. }))
+    );
+    for (required, provided) in [
+        ("fn get(self)u8;", "fn get(self){}"),
+        ("fn get(self);", "fn get(self)u8{return 1;}"),
     ] {
-        let program = check(&base(requirement, implementation));
-        assert!(program.has_deferred_features());
-        assert!(concrete_checks(&program).iter().all(|check| matches!(&check.status,
-            FeatureStatus::Deferred { reasons } if reasons.iter().any(|r| matches!(r, PendingFeature::MissingReturnAnnotation(_))))));
+        assert!(
+            failures(&base(required, provided))
+                .iter()
+                .any(|f| f.reason == MemberMismatch::ReturnType)
+        );
     }
 }
+
 #[test]
 fn unknown_generic_arguments_and_intrinsics_are_explicit_obligations() {
     let program = check(
@@ -523,7 +535,7 @@ fn clones_reruns_and_upstream_mutations_preserve_or_invalidate_feature_results()
 
 #[test]
 fn a_pending_alternative_does_not_hide_a_complete_proof_or_prove_an_incomplete_one() {
-    let template = "#(type:T with {fn pending(self);}|{fn get(self) u8;})struct Box {value:T;}struct Foo {fn pending(self){}fn get(self)u8{return 1;}}fn usebox(value:Box<Foo>)u8{return 1;}";
+    let template = "#(type:R)#(type:T with {fn pending(self)R;}|{fn get(self) u8;})struct Box {value:T;}struct Foo {fn pending(self)u8{return 1;}fn get(self)u8{return 1;}}#(type:U)fn usebox(value:Box<U,Foo>)u8{return 1;}";
     let p = check(template);
     assert!(
         concrete_checks(&p)
@@ -576,7 +588,7 @@ fn validates_materialized_nested_members_without_expanding_recursive_namespaces(
     assert!(p.types().len() < 30);
 }
 #[test]
-fn constructor_constraints_remain_explicit_and_kind_validation_is_not_repeated() {
+fn constructor_constraints_are_checked_against_promised_input_bounds() {
     let p = check(
         "#(type:E with {fn get(self)u8;})struct Vec {value:E;}#(type:T)#(type:C<T>)struct Box {value:C<T>;}fn usebox(value:Box<u8,Vec>)u8{return 1;}",
     );
@@ -584,7 +596,7 @@ fn constructor_constraints_remain_explicit_and_kind_validation_is_not_repeated()
         p.features()
             .deferred()
             .any(|c| matches!(&c.status, FeatureStatus::Deferred { reasons }
-        if reasons.iter().any(|r| matches!(r, PendingFeature::ConstructorConstraint(_)))))
+        if reasons.iter().any(|r| matches!(r, PendingFeature::IntrinsicMembers(_)))))
     );
 }
 #[test]

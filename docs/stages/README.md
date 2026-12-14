@@ -18,13 +18,20 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | AST builder | Complete CST | Typed AST components | [08 — AST](08-ast.md) |
 | Program construction | Main and prebuilt module ASTs | Owned AST forest, node index and resource tables | [09 — Program](09-program.md) |
 | Symbol resolver | Indexed `Program`, optional explicit target | Scopes, declarations, imports, value/type usage bindings and active nodes | [10 — Symbol resolution](10-symbol-resolution.md) |
-| Semantic type storage | Type descriptions and existing IDs | Canonical `TypeId`s and node bindings in `Program` | [17 — Semantic types](17-semantic-types.md) |
+| Semantic type storage | Type descriptions and existing IDs | Canonical types and analysis resources in `Program::typing()` / `TypeInfo` | [17 — Semantic types](17-semantic-types.md) |
 | Declaration type resolver | Name-resolved `Program` | Declaration types, symbol types and signatures | [18 — Declaration types](18-declaration-types.md) |
 | Generic resolver | Declaration-typed `Program` | Validated applications, substitutions and specialized members/signatures | [19 — Generics](19-generics.md) |
 | Partial field resolver | Generic-resolved `Program` | Canonical partial types, contextual field links and completed signatures | [20 — Partial fields](20-partial-fields.md) |
 | Feature checker (type-resolution pass) | Partial-resolved `Program` | Feature witnesses and explicit dependent obligations | [21 — Features](21-feature-constraints.md) |
 | Basic expression typer (type-resolution pass) | Feature-checked `Program` | Name/literal/tuple types, inferred local bindings and pending expressions | [22 — Expressions](22-expression-types.md) |
 | Operator typer (type-resolution pass) | Basic expression types and saved constraints | Builtin unary/binary types, refined numeric context and pending operators | [23 — Operators](23-operator-types.md) |
+| Member resolver | Operator-typed Program | Contextual field/method declarations and expression refinements | [24 — Members](24-member-resolution.md) |
+| Callable resolver | Member-typed Program | Callable item interfaces and source identities | [25 — Callable values](25-callable-values.md) |
+| Call typer | Callable-typed Program | Call substitutions, closure interfaces and type constraints | [26 — Calls](26-call-types.md) |
+| Value typer | Call-typed Program | Index/iteration protocols, pattern bindings and body consistency | [27 — Value protocols](27-value-protocols.md) |
+| Numeric validator | Value-typed Program | Literal range checks and target obligations | [28 — Numeric values](28-numeric-validation.md) |
+| Instantiated body typer | Saved prototypes and concrete substitutions | Contextual types, implementation links and body checks | [29 — Generic bodies](29-instantiated-bodies.md) |
+| Type-analysis orchestrator | Name-resolved Program | Transactional complete type-resolution resources | [30 — Completion](30-type-analysis.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)
@@ -68,6 +75,13 @@ flowchart LR
     Expressions --> ExpressionTypes[Program with expression types and pending work]
     ExpressionTypes --> Operators[Unary and binary typer]
     Operators --> OperatorTypes[Program with refined expression and operator types]
+    OperatorTypes --> Members[Member resolver]
+    Members --> Callables[Callable interfaces]
+    Callables --> Calls[Call and closure inference]
+    Calls --> Values[Protocols and body consistency]
+    Values --> Numbers[Numeric validation]
+    Numbers --> Bodies[Concrete generic bodies]
+    Bodies --> Complete[Type-resolution completion]
 ```
 
 Each completed representation carries the data needed by later stages. Later
@@ -76,7 +90,8 @@ earlier parser, builder, or resolver to reconstruct missing information.
 
 - The CST owns recognized values, production names, children and locations.
 - The AST owns typed values, spans and originating CST nodes.
-- `Program` owns the AST and compilation resources, using IDs to link records.
+- `Program` owns the AST, SymbolTable, ResolutionTable and TypeInfo, using IDs to link records.
+- `TypeInfo` owns semantic types, typed bindings, per-pass results and their invalidation; Program retains AST/symbol validation.
 - Successful resolution publishes its tables and scope assignments together.
 
 Accessor calls such as `syntax()`, `children()` and `span()` read existing data;
@@ -88,55 +103,28 @@ This example uses only public APIs. It converts diagnostics to strings at the
 application boundary; individual stage APIs retain their structured errors.
 
 ```rust
-use corboc_rs::{ast, grammar, Program};
+use corboc_rs::{ast, grammar, Program, program::Target};
 use corboc_rs::cst::consumer::{Parser, Source};
 use corboc_rs::resolver::Resolver;
-use corboc_rs::type_resolver::TypeResolver;
-use corboc_rs::generic_resolver::GenericResolver;
-use corboc_rs::partial_resolver::PartialFieldResolver;
-use corboc_rs::feature_checker::FeatureChecker;
-use corboc_rs::expression_typer::ExpressionTyper;
-use corboc_rs::operator_typer::OperatorTyper;
+use corboc_rs::type_analysis::TypeAnalyzer;
 
-pub fn compile_frontend(grammar_text: &str, text: &str) -> Result<Program, String> {
+pub fn compile_frontend(
+    grammar_text: &str, text: &str, target: Option<Target>,
+) -> Result<Program, String> {
     let mut grammar_parser = grammar::Parser::new(grammar_text);
     grammar_parser.parse().map_err(|error| format!("{error:?}"))?;
-
     let mut source = Source::new(text);
     let cst = Parser::new(grammar_parser.grammar, &mut source)
-        .parse()
-        .map_err(|error| error.to_string())?;
-
-    let ast = ast::Builder::new()
-        .source_file(&cst)
+        .parse().map_err(|error| error.to_string())?;
+    let ast = ast::Builder::new().source_file(&cst)
         .map_err(|error| error.to_string())?;
     let mut program = Program::new(ast);
-
+    if let Some(target) = target { program.set_target(target); }
     Resolver::new().resolve(&mut program).map_err(|errors| {
         errors.into_iter().map(|error| error.to_string())
             .collect::<Vec<_>>().join("\n")
     })?;
-    TypeResolver::new().resolve(&mut program).map_err(|errors| {
-        errors.into_iter().map(|error| error.to_string())
-            .collect::<Vec<_>>().join("\n")
-    })?;
-    GenericResolver::new().resolve(&mut program).map_err(|errors| {
-        errors.into_iter().map(|error| error.to_string())
-            .collect::<Vec<_>>().join("\n")
-    })?;
-    PartialFieldResolver::new().resolve(&mut program).map_err(|errors| {
-        errors.into_iter().map(|error| error.to_string())
-            .collect::<Vec<_>>().join("\n")
-    })?;
-    FeatureChecker::new().check(&mut program).map_err(|errors| {
-        errors.into_iter().map(|error| error.to_string())
-            .collect::<Vec<_>>().join("\n")
-    })?;
-    ExpressionTyper::new().resolve(&mut program).map_err(|errors| {
-        errors.into_iter().map(|error| error.to_string())
-            .collect::<Vec<_>>().join("\n")
-    })?;
-    OperatorTyper::new().resolve(&mut program).map_err(|errors| {
+    TypeAnalyzer::new().resolve(&mut program).map_err(|errors| {
         errors.into_iter().map(|error| error.to_string())
             .collect::<Vec<_>>().join("\n")
     })?;
@@ -147,15 +135,12 @@ pub fn compile_frontend(grammar_text: &str, text: &str) -> Result<Program, Strin
 The grammar text normally comes from [corbo.ebnf](../../src/corbo.ebnf). This
 function supports the resolver's current subset; successful parsing alone does
 not imply successful semantic analysis.
-Its resulting program has completed name lookup, declaration/signature typing,
-validation/specialization of known generic applications, known partial-field
-selection resolution, feature checking for known applications, and basic
-name/literal/tuple and builtin unary/binary expression typing. Dependent
-generic selections/constraints, receiver-dependent applications and absent return
-annotations remain explicit. Builtin capability signatures and higher-kinded
-feature proofs and non-builtin operator capabilities remain pending. Member/index
-and call inference, numeric value validation and full body checking remain later
-work. Unconstrained integer and floating literals default to i64 and f64 after the currently supported contexts propagate.
+The resulting Program has completed the type-resolution passes and completion
+checks. Concrete generic bodies have separate contexts; uninstantiated templates
+retain their source obligations. The explicit target is required when checking
+pointer-sized literal ranges or target conditions. See the
+[completion contract](30-type-analysis.md) for supported capabilities and the
+[remaining stages](11-planned-stages.md) for ownership, flow and backend work.
 
 The current [CLI](../../src/main.rs) only loads the grammar and prints a
 production count. It does not yet invoke this complete library sequence.

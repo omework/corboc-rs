@@ -4,7 +4,8 @@ Implementation: [partial_resolver.rs](../../src/partial_resolver.rs),
 [types/fields.rs](../../src/types/fields.rs),
 [types/selection.rs](../../src/types/selection.rs),
 [types/signatures.rs](../../src/types/signatures.rs) and
-[program/types.rs](../../src/program/types.rs).
+[program/types.rs](../../src/program/types.rs) and
+[types/info.rs](../../src/types/info.rs).
 
 ## Input and execution
 

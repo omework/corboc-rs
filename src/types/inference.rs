@@ -19,6 +19,9 @@ mod graph;
 pub(crate) use graph::{Conflict, Graph, Slot};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InferencePlan {
+    pub provided: HashMap<SymbolId, (NodeId, Slot)>,
+    pub demand_numeric: Vec<(NodeId, Slot, NumericLiteralKind)>,
+    pub deferred_equalities: Vec<(Slot, Slot, NodeId)>,
     pub graph: Graph,
     pub inputs: HashMap<NodeId, Input>,
     pub symbols: HashMap<SymbolId, Slot>,
@@ -29,6 +32,7 @@ pub(crate) struct InferencePlan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InputKind {
     Invalid,
+    DependentName(SymbolId),
     Literal(Option<NumericLiteralKind>),
     Name {
         symbol: SymbolId,
@@ -36,6 +40,7 @@ pub(crate) enum InputKind {
     },
     Tuple(Vec<NodeId>),
     Operator(OperatorInput),
+    Linked(Vec<NodeId>),
     Unsupported(ExpressionForm),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,9 +62,14 @@ pub(crate) struct Binding {
 }
 pub(crate) struct Session<'a> {
     pub(crate) program: &'a Program,
+    pub(crate) environment: crate::types::Substitution,
+    pub(crate) context_root: Option<NodeId>,
+    pub(crate) demand_numeric: Vec<(NodeId, Slot, NumericLiteralKind)>,
+    pub(crate) deferred_equalities: Vec<(Slot, Slot, NodeId)>,
     pub(crate) types: TypeTable,
     pub(crate) base_nodes: HashMap<NodeId, TypeId>,
     pub(crate) base_symbols: HashMap<SymbolId, TypeId>,
+    pub(crate) provided: HashMap<SymbolId, (NodeId, Slot)>,
     pub(crate) graph: Graph,
     pub(crate) inputs: HashMap<NodeId, Input>,
     pub(crate) symbols: HashMap<SymbolId, Slot>,
@@ -79,9 +89,14 @@ impl<'a> Session<'a> {
         let (base_nodes, base_symbols) = program.expression_inputs();
         Self {
             program,
+            environment: crate::types::Substitution::default(),
+            context_root: None,
+            demand_numeric: vec![],
+            deferred_equalities: vec![],
             types: program.types().clone(),
             base_nodes,
             base_symbols,
+            provided: HashMap::new(),
             graph: Graph::default(),
             inputs: HashMap::new(),
             symbols: HashMap::new(),
@@ -109,6 +124,9 @@ impl<'a> Session<'a> {
     }
     pub(crate) fn snapshot(&self) -> InferencePlan {
         InferencePlan {
+            provided: self.provided.clone(),
+            demand_numeric: self.demand_numeric.clone(),
+            deferred_equalities: self.deferred_equalities.clone(),
             graph: self.graph.clone(),
             inputs: self.inputs.clone(),
             symbols: self.symbols.clone(),
@@ -123,6 +141,9 @@ impl<'a> Session<'a> {
     pub(crate) fn resume(program: &'a Program, plan: InferencePlan) -> Self {
         let mut session = Self::new(program);
         session.output.inference = Some(Box::new(plan.clone()));
+        session.demand_numeric = plan.demand_numeric;
+        session.deferred_equalities = plan.deferred_equalities;
+        session.provided = plan.provided;
         session.graph = plan.graph;
         session.inputs = plan.inputs;
         session.symbols = plan.symbols;
@@ -131,8 +152,127 @@ impl<'a> Session<'a> {
         session.variables = plan.variables;
         session
     }
+    pub(crate) fn includes(&self, mut node: NodeId) -> bool {
+        let Some(root) = self.context_root else {
+            return true;
+        };
+        loop {
+            if node == root {
+                return true;
+            }
+            if self.program.node(node).is_some_and(|n| {
+                n.as_any().is::<ast::FunctionDefinition>()
+                    || n.as_any().is::<ast::MethodDefinition>()
+                    || (n.as_any().is::<ast::StructDefinition>()
+                        && self.program.declared_symbols(node).is_some_and(|ids| {
+                            ids.iter().any(|&s| {
+                                !self
+                                    .program
+                                    .symbols()
+                                    .symbol(s)
+                                    .unwrap()
+                                    .generic_parameters
+                                    .is_empty()
+                            })
+                        }))
+            }) {
+                return false;
+            }
+            let Some(parent) = self.program.parent(node) else {
+                return false;
+            };
+            node = parent;
+        }
+    }
+    pub(crate) fn contextual_type(&mut self, ty: TypeId) -> TypeId {
+        self.environment
+            .apply_inner(&mut self.types, ty, &mut HashMap::new())
+            .expect("validated context substitution")
+    }
+    pub(crate) fn contextual_callable_type(&mut self, ty: TypeId) -> TypeId {
+        let mut env = self.environment.clone();
+        if let Some(Type::Callable(c)) = self.types.get(ty) {
+            for &symbol in &c.generic_parameters {
+                env.remove(symbol);
+            }
+        }
+        env.apply_inner(&mut self.types, ty, &mut HashMap::new())
+            .expect("validated callable context")
+    }
+    pub(crate) fn specialize(
+        &mut self,
+        root: NodeId,
+        environment: crate::types::Substitution,
+    ) -> Result<(), String> {
+        self.context_root = Some(root);
+        self.environment = environment;
+        self.graph
+            .specialize(&self.environment, &mut self.types)
+            .map_err(|e| e.to_string())?;
+        let nodes: Vec<_> = self.base_nodes.iter().map(|(&n, &t)| (n, t)).collect();
+        for (n, t) in nodes {
+            let t = self.contextual_type(t);
+            self.base_nodes.insert(n, t);
+        }
+        let symbols: Vec<_> = self.base_symbols.iter().map(|(&n, &t)| (n, t)).collect();
+        for (n, t) in symbols {
+            let t = self.contextual_type(t);
+            self.base_symbols.insert(n, t);
+        }
+        for p in self.program.signatures().parameters() {
+            if !self.includes(p.declaration) {
+                continue;
+            }
+            if let crate::types::SignatureType::Partial(partial) = &p.ty {
+                let mut partial = partial.clone();
+                partial.base = self.contextual_type(partial.base);
+                if let Some(ty) = crate::types::selection::resolve_selection(
+                    self.program,
+                    &mut self.types,
+                    &mut crate::types::FieldResolutionTable::default(),
+                    partial,
+                )
+                .map_err(|e| e[0].to_string())?
+                {
+                    self.base_symbols.insert(p.symbol, ty);
+                    self.base_nodes.insert(p.declaration, ty);
+                    if let Some(&slot) = self.symbols.get(&p.symbol) {
+                        let known = self.graph.known(ty);
+                        self.unify(known, slot, p.declaration);
+                    }
+                    for input in self.inputs.values_mut() {
+                        if matches!(&input.kind,InputKind::Name{symbol,blocked:Some(PendingExpression::PartialParameter(_))} if *symbol==p.symbol)
+                        {
+                            input.kind = InputKind::Name {
+                                symbol: p.symbol,
+                                blocked: None,
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        for (left, right, node) in std::mem::take(&mut self.deferred_equalities) {
+            if !self.includes(node) {
+                continue;
+            }
+            self.unify(left, right, node);
+        }
+        Ok(())
+    }
     pub(crate) fn type_name(&self, ty: TypeId) -> String {
         match self.types.get(ty).unwrap() {
+            Type::Callable(callable) => format!(
+                "callable@{}({}) -> {}",
+                callable.declaration.index(),
+                callable
+                    .parameters
+                    .iter()
+                    .map(|&t| self.type_name(t))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                self.type_name(callable.return_type)
+            ),
             Type::Builtin(kind) => format!("{kind:?}").to_lowercase(),
             Type::Unit => "unit".into(),
             Type::Tuple(elements) => format!(
@@ -164,7 +304,16 @@ impl<'a> Session<'a> {
         }
     }
     pub(crate) fn unify(&mut self, left: Slot, right: Slot, at: NodeId) {
+        let previous = self.graph.clone();
         if let Err(error) = self.graph.unify(left, right, &self.types) {
+            self.graph = previous;
+            if self.graph.depends(left, &self.types) || self.graph.depends(right, &self.types) {
+                let equality = (left, right, at);
+                if !self.deferred_equalities.contains(&equality) {
+                    self.deferred_equalities.push(equality);
+                }
+                return;
+            }
             let error = match error {
                 Conflict::Types { expected, actual } => ExpressionTypeErrorKind::TypeMismatch {
                     expected: self.type_name(expected),
@@ -195,11 +344,17 @@ impl<'a> Session<'a> {
         let mut numeric: Vec<_> = self
             .inputs
             .iter()
-            .filter_map(|(&node, input)| match input.kind {
-                InputKind::Literal(Some(kind)) => Some((node, input.slot, kind)),
-                _ => None,
+            .filter_map(|(&node, input)| {
+                if !self.includes(node) {
+                    return None;
+                }
+                match input.kind {
+                    InputKind::Literal(Some(kind)) => Some((node, input.slot, kind)),
+                    _ => None,
+                }
             })
             .collect();
+        numeric.extend(self.demand_numeric.iter().copied());
         numeric.sort_by_key(|&(node, ..)| node);
         let without_context: Vec<_> = numeric
             .iter()
@@ -243,7 +398,7 @@ impl<'a> Session<'a> {
                         Some(Type::Builtin(B::F32 | B::F64))
                     )
                 );
-                if !valid {
+                if !valid && !crate::types::inference::dependent(&self.types, ty) {
                     self.error(
                         node,
                         ExpressionTypeErrorKind::NumericType {
@@ -272,7 +427,10 @@ impl<'a> Session<'a> {
             return false;
         };
         let ready = match &input.kind {
-            InputKind::Literal(_) => projection.is_empty(),
+            InputKind::Literal(kind) => {
+                projection.is_empty()
+                    && (kind.is_none() || !self.graph.depends(input.slot, &self.types))
+            }
             InputKind::Tuple(elements) => {
                 if let Some((&index, rest)) = projection.split_first() {
                     elements
@@ -285,6 +443,7 @@ impl<'a> Session<'a> {
             InputKind::Name { symbol, blocked } => {
                 blocked.is_none()
                     && ((self.base_symbols.contains_key(symbol)
+                        || self.provided.contains_key(symbol)
                         || self
                             .program
                             .signatures()
@@ -304,7 +463,10 @@ impl<'a> Session<'a> {
                         .iter()
                         .all(|&operand| self.ready(operand, &[], seen))
             }
-            InputKind::Unsupported(_) | InputKind::Invalid => false,
+            InputKind::Linked(dependencies) => {
+                projection.is_empty() && dependencies.iter().all(|&n| self.ready(n, &[], seen))
+            }
+            InputKind::Unsupported(_) | InputKind::DependentName(_) | InputKind::Invalid => false,
         };
         seen.remove(&node);
         self.readiness.borrow_mut().insert(key, ready);
@@ -316,7 +478,12 @@ impl<'a> Session<'a> {
         }
     }
     pub(crate) fn publish(&mut self) {
-        let mut nodes: Vec<_> = self.inputs.keys().copied().collect();
+        let mut nodes: Vec<_> = self
+            .inputs
+            .keys()
+            .copied()
+            .filter(|&n| self.includes(n))
+            .collect();
         nodes.sort();
         for node in nodes {
             let input = &self.inputs[&node];
@@ -354,6 +521,7 @@ impl<'a> Session<'a> {
             } else {
                 let reason = match &input.kind {
                     InputKind::Invalid => unreachable!("invalid input prevents publication"),
+                    InputKind::DependentName(owner) => PendingExpression::DependentName(*owner),
                     InputKind::Name { symbol, blocked } => blocked
                         .clone()
                         .unwrap_or(PendingExpression::SymbolType(*symbol)),
@@ -374,10 +542,17 @@ impl<'a> Session<'a> {
                                 OperatorKind::Binary(_) => ExpressionForm::Binary,
                             })
                         }),
+                    InputKind::Linked(dependencies) => PendingExpression::Dependencies(
+                        dependencies
+                            .iter()
+                            .copied()
+                            .filter(|&n| !self.ready(n, &[], &mut HashSet::new()))
+                            .collect(),
+                    ),
                     InputKind::Unsupported(kind) => PendingExpression::Unsupported(*kind),
-                    InputKind::Literal(_) => {
-                        unreachable!("every numeric literal has context or an explicit default")
-                    }
+                    InputKind::Literal(_) => PendingExpression::NumericContext(
+                        ty.expect("a dependent literal has its contextual type"),
+                    ),
                 };
                 self.output.deferred.insert(
                     node,
@@ -389,8 +564,22 @@ impl<'a> Session<'a> {
                 );
             }
         }
+        for (symbol, (node, slot)) in self.provided.clone() {
+            if let Some(ty) = self.graph.resolve(slot, &mut self.types) {
+                self.output.inferred_symbols.insert(symbol, ty);
+                self.add_node(node, ty);
+                if let Some(declaration) =
+                    self.program.symbols().symbol(symbol).map(|s| s.declaration)
+                {
+                    self.add_node(declaration, ty);
+                }
+            }
+        }
         for index in 0..self.bindings.len() {
             let binding = &self.bindings[index];
+            if !self.includes(binding.name) {
+                continue;
+            }
             if self.base_symbols.contains_key(&binding.symbol)
                 || !self.ready(
                     binding.source.node,
@@ -407,6 +596,9 @@ impl<'a> Session<'a> {
             }
         }
         for (node, slot) in self.variables.clone() {
+            if !self.includes(node) {
+                continue;
+            }
             let variable = self
                 .program
                 .node(node)
@@ -428,4 +620,29 @@ impl<'a> Session<'a> {
 }
 fn id<T: Identified + ?Sized>(node: &T) -> NodeId {
     node.node_id().expect("Program indexes the AST")
+}
+
+pub(crate) fn dependent(types: &TypeTable, ty: TypeId) -> bool {
+    dependent_inner(types, ty, &HashSet::new())
+}
+fn dependent_inner(types: &TypeTable, ty: TypeId, bound: &HashSet<SymbolId>) -> bool {
+    match types.get(ty).unwrap() {
+        Type::Parameter { symbol, arguments } => {
+            !bound.contains(symbol) || arguments.iter().any(|&t| dependent_inner(types, t, bound))
+        }
+        Type::Struct { arguments, .. } | Type::Enum { arguments, .. } | Type::Tuple(arguments) => {
+            arguments.iter().any(|&t| dependent_inner(types, t, bound))
+        }
+        Type::Partial { base, .. } => dependent_inner(types, *base, bound),
+        Type::Callable(c) => {
+            let mut bound = bound.clone();
+            bound.extend(&c.generic_parameters);
+            c.parameters
+                .iter()
+                .chain([&c.return_type])
+                .chain(c.arguments.iter().map(|(_, ty)| ty))
+                .any(|&t| dependent_inner(types, t, &bound))
+        }
+        _ => false,
+    }
 }

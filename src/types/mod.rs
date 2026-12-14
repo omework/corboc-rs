@@ -6,6 +6,17 @@ use crate::symbol::SymbolId;
 use std::collections::HashMap;
 use std::fmt;
 
+mod callables;
+pub use callables::{
+    CallableTable, CallableType, CallableValue, PendingCallable, StaticResolution,
+};
+pub(crate) mod compatibility;
+mod members;
+pub use members::{DeferredMember, MemberKind, MemberTable, PendingMember, ResolvedMember};
+mod info;
+pub use info::TypeInfo;
+
+pub(crate) mod operations;
 mod operators;
 pub use operators::{
     DeferredOperator, OperatorInput, OperatorKind, OperatorTypeTable, OperatorTyping,
@@ -63,6 +74,7 @@ pub struct PartialFieldPath {
 /// Nominal types preserve declaration identity; arguments/elements are ordered.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
+    Callable(CallableType),
     Unit,
     Builtin(BuiltinTypeKind),
     Struct {
@@ -102,6 +114,9 @@ impl Type {
 pub enum TypeTableError {
     InvalidType(TypeId),
     InvalidTupleArity(usize),
+    InvalidCallableArity { parameters: usize, contracts: usize },
+    InvalidCallableProjection(usize),
+    ConflictingCallableArgument(SymbolId),
     InvalidPartialBase(TypeId),
     EmptyPartialFields,
     EmptyFieldPath,
@@ -110,7 +125,22 @@ pub enum TypeTableError {
 impl fmt::Display for TypeTableError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ConflictingCallableArgument(symbol) => write!(
+                out,
+                "conflicting callable argument for symbol {}",
+                symbol.index()
+            ),
+            Self::InvalidCallableProjection(index) => {
+                write!(out, "invalid callable partial parameter {index}")
+            }
             Self::InvalidType(id) => write!(out, "unknown semantic type {}", id.index()),
+            Self::InvalidCallableArity {
+                parameters,
+                contracts,
+            } => write!(
+                out,
+                "callable has {parameters} parameters but {contracts} contracts"
+            ),
             Self::InvalidTupleArity(count) => {
                 write!(out, "tuple type needs at least two elements, got {count}")
             }
@@ -159,13 +189,47 @@ impl TypeTable {
     /// Interns an existing description. All referenced types must already belong
     /// to this table. Failure leaves the table unchanged.
     pub fn intern(&mut self, mut ty: Type) -> Result<TypeId, TypeTableError> {
+        if let Type::Callable(callable) = &mut ty {
+            callable.arguments.sort_by_key(|&(s, _)| s);
+            for pair in callable.arguments.windows(2) {
+                if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
+                    return Err(TypeTableError::ConflictingCallableArgument(pair[0].0));
+                }
+            }
+            callable.arguments.dedup();
+            callable.partial_parameters.sort_by_key(|(index, _)| *index);
+            if callable.parameters.len() != callable.contracts.len() {
+                return Err(TypeTableError::InvalidCallableArity {
+                    parameters: callable.parameters.len(),
+                    contracts: callable.contracts.len(),
+                });
+            }
+            let mut selected = std::collections::HashSet::new();
+            for (index, partial) in &callable.partial_parameters {
+                if callable.parameters.get(*index) != Some(&partial.base)
+                    || !selected.insert(*index)
+                {
+                    return Err(TypeTableError::InvalidCallableProjection(*index));
+                }
+            }
+            for &child in callable
+                .parameters
+                .iter()
+                .chain(std::iter::once(&callable.return_type))
+                .chain(callable.arguments.iter().map(|(_, ty)| ty))
+            {
+                if self.get(child).is_none() {
+                    return Err(TypeTableError::InvalidType(child));
+                }
+            }
+        }
         let children = match &ty {
             Type::Struct { arguments, .. }
             | Type::Enum { arguments, .. }
             | Type::Parameter { arguments, .. } => arguments.as_slice(),
             Type::Tuple(elements) => elements.as_slice(),
             Type::Partial { base, .. } => std::slice::from_ref(base),
-            Type::Unit | Type::Builtin(_) => &[],
+            Type::Unit | Type::Builtin(_) | Type::Callable(_) => &[],
         };
         for &child in children {
             if self.get(child).is_none() {
@@ -207,3 +271,20 @@ impl TypeTable {
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) mod member_ops;
+
+mod calls;
+pub use calls::{CallTable, CallTyping, PendingCall};
+
+pub(crate) mod execution;
+pub(crate) mod values;
+pub use values::{IndexTyping, IterationTyping, QuestionTyping, ValueTable};
+
+pub(crate) mod feature_ops;
+
+pub(crate) mod demands;
+
+pub(crate) mod static_ops;
+
+pub(crate) mod callables_capture;

@@ -225,6 +225,16 @@ impl Pass<'_> {
                 valid &= self.validate(base, TypeKind::Type, node);
                 TypeKind::Type
             }
+            Some(Type::Callable(callable)) => {
+                for parameter in callable
+                    .parameters
+                    .into_iter()
+                    .chain(std::iter::once(callable.return_type))
+                {
+                    valid &= self.validate(parameter, TypeKind::Type, node);
+                }
+                TypeKind::Type
+            }
             Some(Type::Unit | Type::Builtin(_)) => TypeKind::Type,
             None => {
                 self.error(
@@ -372,15 +382,21 @@ impl Pass<'_> {
         );
         let mut pending: Vec<_> = inputs.iter().copied().collect();
         while let Some(ty) = pending.pop() {
-            let children = match self.types.get(ty).unwrap() {
+            let children: Vec<_> = match self.types.get(ty).unwrap() {
                 Type::Struct { arguments, .. }
                 | Type::Enum { arguments, .. }
                 | Type::Parameter { arguments, .. }
-                | Type::Tuple(arguments) => arguments.as_slice(),
-                Type::Partial { base, .. } => std::slice::from_ref(base),
-                _ => &[],
+                | Type::Tuple(arguments) => arguments.clone(),
+                Type::Partial { base, .. } => vec![*base],
+                Type::Callable(callable) => callable
+                    .parameters
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(callable.return_type))
+                    .collect(),
+                _ => vec![],
             };
-            for &child in children {
+            for child in children {
                 if inputs.insert(child) {
                     pending.push(child);
                 }

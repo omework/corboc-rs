@@ -374,3 +374,69 @@ fn failed_resolution_mutations_do_not_discard_semantic_storage() {
     assert_eq!(invalid.node_types(), before.node_types());
     assert_eq!(invalid.type_of(invalid.root_node()), Some(stored));
 }
+
+#[test]
+fn grouped_type_info_preserves_compilation_links_and_clone_invalidation_boundaries() {
+    let mut program = Program::new(ast("fn main()u8{let value=1;return value+2;}"));
+    Resolver::new().resolve(&mut program).unwrap();
+    crate::type_resolver::TypeResolver::new()
+        .resolve(&mut program)
+        .unwrap();
+    crate::generic_resolver::GenericResolver::new()
+        .resolve(&mut program)
+        .unwrap();
+    crate::partial_resolver::PartialFieldResolver::new()
+        .resolve(&mut program)
+        .unwrap();
+    crate::feature_checker::FeatureChecker::new()
+        .check(&mut program)
+        .unwrap();
+    crate::expression_typer::ExpressionTyper::new()
+        .resolve(&mut program)
+        .unwrap();
+    crate::operator_typer::OperatorTyper::new()
+        .resolve(&mut program)
+        .unwrap();
+    let ast::Item::Function(main) = &program.ast().items[0] else {
+        panic!()
+    };
+    let ast::Statement::Variable(local) = &main.body.statements[0] else {
+        panic!()
+    };
+    let literal = id(&local.initializer);
+    let variable_symbol = program.declared_symbols(id(local)).unwrap()[0];
+    let typing: &crate::types::TypeInfo = program.typing();
+    let ty = typing.type_of(literal).unwrap();
+    assert_eq!(
+        typing.types().get(ty),
+        Some(&Type::Builtin(ast::BuiltinTypeKind::U8))
+    );
+    assert_eq!(typing.type_of_symbol(variable_symbol), Some(ty));
+    let function = root_symbol(&program, "main");
+    assert_eq!(typing.signature_at(id(main)).unwrap().symbol, function);
+    assert!(typing.has_operator_types());
+    assert!(!typing.has_deferred_operators());
+    assert!(
+        !typing
+            .expression_types()
+            .numeric(literal)
+            .unwrap()
+            .defaulted
+    );
+
+    let mut cloned = program.clone();
+    assert_eq!(cloned.typing(), program.typing());
+    let before = cloned.typing().clone();
+    assert!(cloned.assign_type(NodeId::new(usize::MAX), ty).is_err());
+    assert_eq!(cloned.typing(), &before);
+    cloned.assign_type(cloned.root_node(), ty).unwrap();
+    assert!(!cloned.typing().has_declaration_types());
+    assert!(!cloned.typing().has_expression_types());
+    assert!(!cloned.typing().has_operator_types());
+    assert_eq!(cloned.typing().type_of(literal), None);
+    assert!(program.typing().has_operator_types());
+    assert_eq!(program.typing().type_of(literal), Some(ty));
+    assert_eq!(cloned.ast(), program.ast());
+    assert_eq!(cloned.symbols(), program.symbols());
+    assert_eq!(cloned.resolutions(), program.resolutions());
+}

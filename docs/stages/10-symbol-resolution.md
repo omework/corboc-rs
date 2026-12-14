@@ -273,3 +273,12 @@ over the actual typed AST, without substituting a separate resolver model.
 ```sh
 cargo test resolver::tests
 ```
+
+## Deferred generic value namespaces
+
+A value path rooted in a declared parameter, such as `T::make`, binds its lexical
+root and records `ResolutionTable::dependent_path(node)` with the source name,
+owner symbol and tail segment IDs. It does not invent a member or merge feature
+alternatives. Concrete [body typing](29-instantiated-bodies.md) supplies the
+namespace, checks visibility and stores actual symbols in its StaticResolution
+records. Ordinary/type/import path lookup keeps its existing strict rules.

@@ -3,7 +3,7 @@ use crate::{ast::NodeId, symbol::SymbolId};
 use std::collections::HashMap;
 
 /// A selection whose base is typed; its field paths await partial-field resolution.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PartialTypeSignature {
     pub node_id: NodeId,
     pub base: TypeId,
@@ -24,7 +24,7 @@ impl SignatureType {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ParameterContract {
     pub retain: bool,
     pub read: bool,
@@ -46,7 +46,7 @@ pub struct FunctionSignature {
     pub generic_parameters: Vec<TypeId>,
     pub receiver: Option<ParameterSignature>,
     pub parameters: Vec<ParameterSignature>,
-    /// None records an absent annotation; default/inference policy is separate.
+    /// None preserves source omission, which semantically denotes Unit.
     pub return_type: Option<TypeId>,
     pub is_async: bool,
 }
@@ -62,12 +62,18 @@ pub struct VariantSignature {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignatureTable {
     functions: HashMap<SymbolId, FunctionSignature>,
+    returns: HashMap<SymbolId, TypeId>,
     parameters: HashMap<SymbolId, ParameterSignature>,
     variants: HashMap<SymbolId, VariantSignature>,
     by_node: HashMap<NodeId, SymbolId>,
     partials: HashMap<NodeId, PartialTypeSignature>,
 }
 impl SignatureTable {
+    /// Effective semantic result, including Unit for source omission.
+    pub fn return_type(&self, symbol: SymbolId) -> Option<TypeId> {
+        self.returns.get(&symbol).copied()
+    }
+
     pub fn function(&self, symbol: SymbolId) -> Option<&FunctionSignature> {
         self.functions.get(&symbol)
     }
@@ -101,7 +107,8 @@ impl SignatureTable {
             && self.variants.is_empty()
             && self.partials.is_empty()
     }
-    pub(crate) fn insert_function(&mut self, signature: FunctionSignature) {
+    pub(crate) fn insert_function(&mut self, signature: FunctionSignature, return_type: TypeId) {
+        self.returns.insert(signature.symbol, return_type);
         self.by_node.insert(signature.declaration, signature.symbol);
         self.by_node.insert(signature.header, signature.symbol);
         self.functions.insert(signature.symbol, signature);

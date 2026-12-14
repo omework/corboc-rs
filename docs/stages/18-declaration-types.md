@@ -2,7 +2,8 @@
 
 Implementation: [type_resolver.rs](../../src/type_resolver.rs),
 [types/signatures.rs](../../src/types/signatures.rs) and
-[program/types.rs](../../src/program/types.rs).
+[program/types.rs](../../src/program/types.rs) and
+[types/info.rs](../../src/types/info.rs).
 
 ## Input and execution
 
@@ -70,15 +71,16 @@ and copied retain/read flags. Original contracts, spans and CSTs remain reachabl
 from the declaration.
 
 For `fn is_adult(user:User) bool`, the parameter type is User and the return type
-is builtin Bool. An absent return annotation currently remains `return_type: None`;
-the language's default-return versus body-inference policy remains separate.
-This pass never inspects a body to guess its result or silently supplies Unit.
+is builtin Bool. An absent return annotation remains `return_type: None` as source metadata;
+the declaration pass also stores its effective Unit result in
+`SignatureTable::return_type(symbol)` / `Program::function_return_type(symbol)`.
+Explicit results are stored there too. A value result requires an explicit
+annotation. This pass never inspects a body to infer its result.
 
 `VariantSignature` holds variant declaration/symbol IDs, the open containing enum
 TypeId and ordered payload TypeIds. Empty variants have no payload. Functions and
-payload-bearing variants use signature records; no first-class callable `Type`
-variant is introduced and functions are not assigned their return type as a value
-type. Signature table iteration order is unspecified; public access is immutable.
+payload-bearing variants use signature records; the later [callable pass](25-callable-values.md) materializes first-class
+callable types. Functions are never assigned their result as their value type. Signature table iteration order is unspecified; public access is immutable.
 
 ## Deferred partial types
 

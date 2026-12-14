@@ -1,10 +1,12 @@
 # Unary and binary expression typing
 
 Implementation: [operator_typer.rs](../../src/operator_typer.rs),
+[types/operations.rs](../../src/types/operations.rs),
 [types/operators.rs](../../src/types/operators.rs),
 [types/inference.rs](../../src/types/inference.rs),
 [types/inference/graph.rs](../../src/types/inference/graph.rs) and
-[program/types.rs](../../src/program/types.rs).
+[program/types.rs](../../src/program/types.rs) and
+[types/info.rs](../../src/types/info.rs).
 
 ## Input and execution
 

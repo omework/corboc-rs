@@ -13,5 +13,17 @@ pub mod partial_resolver;
 pub mod feature_checker;
 pub mod expression_typer;
 pub mod operator_typer;
+pub mod member_resolver;
+pub mod callable_resolver;
 
 pub use program::Program;
+
+pub mod call_typer;
+
+pub mod value_typer;
+
+pub mod numeric_validator;
+
+pub mod body_typer;
+
+pub mod type_analysis;

@@ -2,7 +2,8 @@
 
 Implementation: [generic_resolver.rs](../../src/generic_resolver.rs),
 [types/generics.rs](../../src/types/generics.rs) and
-[program/types.rs](../../src/program/types.rs).
+[program/types.rs](../../src/program/types.rs) and
+[types/info.rs](../../src/types/info.rs).
 
 ## Stage contract
 

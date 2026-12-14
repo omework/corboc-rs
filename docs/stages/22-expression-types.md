@@ -4,7 +4,8 @@ Implementation: [expression_typer.rs](../../src/expression_typer.rs),
 [types/inference/graph.rs](../../src/types/inference/graph.rs),
 [types/inference.rs](../../src/types/inference.rs),
 [types/expressions.rs](../../src/types/expressions.rs) and
-[program/types.rs](../../src/program/types.rs).
+[program/types.rs](../../src/program/types.rs) and
+[types/info.rs](../../src/types/info.rs).
 
 ## Input and execution
 
@@ -71,9 +72,9 @@ numeric representation are not validated here. Unsupported operators do not
 propagate expectations into their operands yet. Later compound-expression
 analysis can use saved expectations and numeric origins when refining defaults.
 
-An absent return annotation remains `None` in the signature; body literals get
-default types without inferring the function's return annotation or deciding
-that it returns unit. Closure bodies are an expectation boundary: returns inside
+An absent return annotation remains `None` in the source signature and denotes
+Unit semantically. This basic pass does not infer a named function result; final
+body validation rejects value returns without an explicit annotation. Closure bodies are an expectation boundary: returns inside
 a closure do not inherit the enclosing function's return type. Other nested
 block tails are not implicitly treated as the enclosing function's return.
 
@@ -225,3 +226,8 @@ Remaining work includes receiver/member and index resolution, callable types,
 calls, non-builtin operators, numeric value validation, assignments and full
 return/control-flow checking. These consume the retained AST and analysis data
 without invoking this or any earlier compiler pass to rebuild them.
+
+Empty generic enum variants create occurrence-local inference slots and receive
+arguments from context. Literals whose selected type is still a parameter retain
+NumericContext obligations. Parameter-dependent equality conflicts are saved for
+concrete body instantiation; they are not accepted as proved equalities.

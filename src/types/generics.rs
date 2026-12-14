@@ -28,6 +28,9 @@ impl Substitution {
         self.bindings.insert(symbol, ty);
     }
 
+    pub(crate) fn remove(&mut self, symbol: SymbolId) {
+        self.bindings.remove(&symbol);
+    }
     /// Pure type-data operation for later analyses producing new types. It runs
     /// no compiler pass. A failure leaves the supplied table unchanged.
     pub fn apply(&self, table: &mut TypeTable, ty: TypeId) -> Result<TypeId, SubstitutionError> {
@@ -50,6 +53,22 @@ impl Substitution {
             .cloned()
             .ok_or(TypeTableError::InvalidType(ty))?;
         let result = match value {
+            Type::Callable(mut callable) => {
+                for parameter in &mut callable.parameters {
+                    *parameter = self.apply_inner(table, *parameter, memo)?;
+                }
+                callable.return_type = self.apply_inner(table, callable.return_type, memo)?;
+                for (_, argument) in &mut callable.arguments {
+                    *argument = self.apply_inner(table, *argument, memo)?;
+                }
+                for (_, partial) in &mut callable.partial_parameters {
+                    partial.base = self.apply_inner(table, partial.base, memo)?;
+                }
+                callable
+                    .generic_parameters
+                    .retain(|symbol| self.get(*symbol).is_none());
+                table.intern(Type::Callable(callable))?
+            }
             Type::Unit | Type::Builtin(_) => ty,
             Type::Tuple(elements) => {
                 let elements = elements

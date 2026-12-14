@@ -781,3 +781,23 @@ fn question_return_values_reuse_the_enclosing_explicit_return_context() {
     );
     assert_eq!(p.type_of(id(question)), None);
 }
+#[test]
+fn empty_generic_variants_use_context_without_reusing_a_declaration_binder() {
+    let mut source =
+        file("enum Choice<T>{Some(T),None}fn main(){let a:Choice<u8>=0;let b:Choice<u16>=0;}");
+    let ast::Item::Function(main) = &mut source.items[1] else {
+        unreachable!()
+    };
+    for statement in &mut main.body.statements {
+        let ast::Statement::Variable(local) = statement else {
+            unreachable!()
+        };
+        local.initializer = expression("variant_value", "Choice::None");
+    }
+    let mut p = prepared(Program::new(source));
+    ExpressionTyper::new().resolve(&mut p).unwrap();
+    let a = p.type_of(id(&variable(&p, "a").initializer)).unwrap();
+    let b = p.type_of(id(&variable(&p, "b").initializer)).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(p.expression_types().deferred().len(), 0);
+}

@@ -256,3 +256,84 @@ fn cloning_preserves_ids_and_owns_independent_storage() {
     assert_eq!(cloned.get(u8), Some(&Type::Builtin(BuiltinTypeKind::U8)));
     assert_eq!(cloned.get(u16), Some(&Type::Builtin(BuiltinTypeKind::U16)));
 }
+
+#[test]
+fn callable_interfaces_preserve_source_contracts_and_validate_children_transactionally() {
+    use crate::{
+        ast::NodeId,
+        types::{CallableType, ParameterContract},
+    };
+    let mut table = TypeTable::new();
+    let u8 = table.intern(Type::Builtin(BuiltinTypeKind::U8)).unwrap();
+    let unit = table.intern(Type::Unit).unwrap();
+    let callable = CallableType {
+        arguments: vec![],
+        partial_parameters: vec![],
+        declaration: NodeId::new(4),
+        parameters: vec![u8],
+        contracts: vec![ParameterContract {
+            retain: true,
+            read: false,
+        }],
+        return_type: unit,
+        generic_parameters: vec![],
+        is_async: false,
+    };
+    let first = table.intern(Type::Callable(callable.clone())).unwrap();
+    assert_eq!(
+        table.intern(Type::Callable(callable.clone())).unwrap(),
+        first
+    );
+    let mut other = callable.clone();
+    other.declaration = NodeId::new(5);
+    assert_ne!(table.intern(Type::Callable(other)).unwrap(), first);
+    let mut other = callable.clone();
+    other.contracts[0].retain = false;
+    assert_ne!(table.intern(Type::Callable(other)).unwrap(), first);
+    let before = table.clone();
+    let mut bad = callable.clone();
+    bad.contracts.clear();
+    assert_eq!(
+        table.intern(Type::Callable(bad)),
+        Err(TypeTableError::InvalidCallableArity {
+            parameters: 1,
+            contracts: 0
+        })
+    );
+    assert_eq!(table, before);
+    let mut bad = callable;
+    bad.return_type = TypeId::new(usize::MAX);
+    assert!(table.intern(Type::Callable(bad)).is_err());
+    assert_eq!(table, before);
+}
+#[test]
+fn callable_argument_environments_are_canonical_maps_and_conflicts_are_transactional() {
+    let mut table = TypeTable::new();
+    let u8 = table
+        .intern(Type::Builtin(crate::ast::BuiltinTypeKind::U8))
+        .unwrap();
+    let u16 = table
+        .intern(Type::Builtin(crate::ast::BuiltinTypeKind::U16))
+        .unwrap();
+    let mut c = CallableType {
+        declaration: crate::ast::NodeId::new(0),
+        parameters: vec![],
+        partial_parameters: vec![],
+        contracts: vec![],
+        return_type: u8,
+        generic_parameters: vec![],
+        arguments: vec![(SymbolId::new(2), u8), (SymbolId::new(1), u16)],
+        is_async: false,
+    };
+    let first = table.intern(Type::Callable(c.clone())).unwrap();
+    c.arguments.reverse();
+    c.arguments.push(c.arguments[0]);
+    assert_eq!(table.intern(Type::Callable(c.clone())).unwrap(), first);
+    c.arguments.push((SymbolId::new(1), u8));
+    let old = table.clone();
+    assert!(matches!(
+        table.intern(Type::Callable(c)),
+        Err(TypeTableError::ConflictingCallableArgument(_))
+    ));
+    assert_eq!(table, old);
+}

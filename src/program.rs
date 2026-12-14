@@ -2,9 +2,7 @@
 
 use crate::ast::{self, Component, NodeId, ScopeId};
 use crate::symbol::{ResolutionTable, SymbolId, SymbolKind, SymbolTable, SymbolTableError};
-use crate::types::{
-    FieldResolutionTable, GenericTable, SignatureTable, TypeId, TypeTable, TypeTableError,
-};
+use crate::types::{TypeInfo, TypeTableError};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 mod modules;
@@ -103,21 +101,7 @@ pub struct Program {
     target: Option<Target>,
     inactive_nodes: HashSet<NodeId>,
     resolution_complete: bool,
-    types: TypeTable,
-    node_types: HashMap<NodeId, TypeId>,
-    symbol_types: HashMap<SymbolId, TypeId>,
-    signatures: SignatureTable,
-    declaration_types_complete: bool,
-    generics: GenericTable,
-    generics_complete: bool,
-    field_resolutions: FieldResolutionTable,
-    partial_types_complete: bool,
-    features: crate::types::FeatureTable,
-    features_complete: bool,
-    expressions: crate::types::ExpressionTypeTable,
-    expressions_complete: bool,
-    operators: crate::types::OperatorTypeTable,
-    operators_complete: bool,
+    typing: TypeInfo,
 }
 
 #[derive(Clone, Debug)]
@@ -148,21 +132,7 @@ impl Program {
             target: None,
             inactive_nodes: HashSet::new(),
             resolution_complete: false,
-            types: TypeTable::new(),
-            node_types: HashMap::new(),
-            symbol_types: HashMap::new(),
-            signatures: SignatureTable::default(),
-            declaration_types_complete: false,
-            generics: GenericTable::default(),
-            generics_complete: false,
-            field_resolutions: FieldResolutionTable::default(),
-            partial_types_complete: false,
-            features: crate::types::FeatureTable::default(),
-            features_complete: false,
-            expressions: crate::types::ExpressionTypeTable::default(),
-            expressions_complete: false,
-            operators: crate::types::OperatorTypeTable::default(),
-            operators_complete: false,
+            typing: TypeInfo::new(),
         }
     }
 

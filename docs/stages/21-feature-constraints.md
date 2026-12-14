@@ -3,7 +3,8 @@
 Implementation: [feature_checker.rs](../../src/feature_checker.rs),
 [types/features.rs](../../src/types/features.rs),
 [types/selection.rs](../../src/types/selection.rs) and
-[program/types.rs](../../src/program/types.rs).
+[program/types.rs](../../src/program/types.rs) and
+[types/info.rs](../../src/types/info.rs).
 
 ## Input and execution
 
@@ -68,7 +69,7 @@ The checker compares:
 - Receiver and parameter types after substitution, including canonical partials.
 - Exact `read` and `retain` contracts on receivers and ordinary parameters.
   `retain` means no restitution.
-- Explicit return types after substitution.
+- Return types after substitution; an omitted annotation denotes Unit.
 - Method generic binder count/kinds and their admissible bounds.
 
 A receiver-free function requirement can be implemented by a static associated
@@ -81,9 +82,8 @@ Method binders are compared by position, with implementation binders renamed to
 the requirement's existing binder IDs. A required polymorphic U is rigid and
 cannot match a fixed u8. An implementation's generic bounds must be justified by
 the requirement's bounds; adding a bound to an otherwise unrestricted binder is
-rejected. Requiring fewer bounds is permitted. An unannotated return remains
-unknown, even when both headers omit it: this pass chooses neither a default
-unit return nor body inference.
+rejected. Requiring fewer bounds is permitted. Omitted returns denote Unit;
+None remains source-presence metadata in the declaration signature.
 
 ## Abstract arguments and pending information
 
@@ -100,17 +100,19 @@ remains an obligation for future instantiation. It is not marked satisfied.
 | Reason | Missing information |
 | --- | --- |
 | `UnprovenParameter` | Declared generic bounds do not establish the requirement |
-| `MissingReturnAnnotation` | Signature has no decided return type |
 | `DependentSignature` | Type equality depends on unresolved outer parameters |
 | `DependentSelection` | A partial signature path still reaches a generic parameter |
-| `IntrinsicMembers` | A builtin has no intrinsic capability signatures in Program yet |
-| `ConstructorConstraint` | Constructor-level features or constructor-domain bounds need higher-kinded proof |
+| `IntrinsicMembers` | A builtin has no declared method namespace; final completion rejects a concrete method requirement |
+| `ConstructorConstraint` | A constructor application still lacks its full input domain |
 | `RecursiveConstraint` | Recursive proof is already active or reaches the finite recursion limit |
 
 Recursive assumptions are never accepted as proofs by themselves. This pass
-checks ordinary concrete nominal features and provable declared generic bounds;
-it does not implement a builtin capability registry or higher-kinded feature
-implication. Kind/arity validity remains the earlier generic pass's result.
+checks concrete nominal features and provable generic bounds. Constructor-domain
+bounds are checked against the promised inputs, recursively: an implementation
+cannot demand stronger input bounds. Constructor-level methods are checked on
+the applied input context. Kind/arity validity remains the generic pass's result.
+Only the established builtin operator capabilities are supported; builtin method
+requirements do not acquire invented implementations.
 
 ## Partial signature contexts
 
@@ -182,7 +184,7 @@ pub fn check_features(program: &mut Program) -> Result<(), Vec<FeatureError>> {
 The [full pipeline](README.md) calls this explicitly after partial resolution.
 [Tests](../../src/feature_checker/tests.rs) cover concrete and abstract proofs,
 Self, correlated substitutions, static and generic methods, stronger bounds,
-async/type/contract mismatches, whole alternatives, pending returns, visibility,
+async/type/contract mismatches, whole alternatives, dependent signatures, visibility,
 new partial contexts, nested materialized types, finite recursive types, explicit
 builtin/constructor obligations, prerequisites, excluded ASTs, transactional
 failure, clones, reruns and invalidation.
@@ -192,8 +194,9 @@ cargo test feature_checker::tests
 ```
 
 [Basic expression typing](22-expression-types.md) now follows this pass; feature
-publication invalidates its expression table and owned bindings. Compound/member
-inference, calls, non-builtin operators, control flow and ownership proofs remain
-later analysis. [Builtin operator typing](23-operator-types.md) now follows basic
+publication invalidates its expression table and owned bindings. Later
+[type-analysis passes](30-type-analysis.md) handle members/calls and validate
+concrete generic bodies. Nominal operators are rejected; ownership/control-flow
+proofs remain separate. [Builtin operator typing](23-operator-types.md) now follows basic
 expression typing. This pass checks feature signature promises, not method
 bodies or runtime transfers.

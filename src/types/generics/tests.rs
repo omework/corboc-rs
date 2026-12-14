@@ -176,3 +176,52 @@ fn substitution_errors_roll_back_all_intermediate_type_insertions() {
     );
     assert_eq!(table, before);
 }
+
+#[test]
+fn substitution_specializes_callable_interfaces_and_closes_replaced_binders() {
+    use crate::{
+        ast::NodeId,
+        types::{CallableType, ParameterContract},
+    };
+    let mut types = TypeTable::new();
+    let symbol = SymbolId::new(50);
+    let t = types
+        .intern(Type::Parameter {
+            symbol,
+            arguments: vec![],
+        })
+        .unwrap();
+    let u8 = types
+        .intern(Type::Builtin(crate::ast::BuiltinTypeKind::U8))
+        .unwrap();
+    let source = types
+        .intern(Type::Callable(CallableType {
+            arguments: vec![],
+            partial_parameters: vec![],
+            declaration: NodeId::new(4),
+            parameters: vec![t],
+            contracts: vec![ParameterContract {
+                retain: false,
+                read: true,
+            }],
+            return_type: t,
+            generic_parameters: vec![symbol],
+            is_async: true,
+        }))
+        .unwrap();
+    let mut substitution = Substitution::default();
+    substitution.insert(symbol, u8);
+    let applied = substitution.apply(&mut types, source).unwrap();
+    let Type::Callable(result) = types.get(applied).unwrap() else {
+        panic!()
+    };
+    assert_eq!(result.parameters, [u8]);
+    assert_eq!(result.return_type, u8);
+    assert!(result.generic_parameters.is_empty());
+    assert!(result.is_async);
+    assert_eq!(result.declaration, NodeId::new(4));
+    let Type::Callable(original) = types.get(source).unwrap() else {
+        panic!()
+    };
+    assert_eq!(original.parameters, [t]);
+}

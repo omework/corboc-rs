@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::{PendingOperator, inference::InputKind};
 use crate::{
     ast::{self, BuiltinTypeKind as B, Identified},
     cst,

@@ -1,0 +1,61 @@
+use super::{FieldResolutionTable, FunctionSignature, TypeId};
+use crate::{ast::NodeId, symbol::SymbolId};
+use std::collections::HashMap;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MemberKind {
+    Field,
+    Method,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedMember {
+    pub node_id: NodeId,
+    pub name: NodeId,
+    pub receiver: NodeId,
+    pub owner: TypeId,
+    pub symbol: SymbolId,
+    /// Requirement alternatives kept independent; nominal selections have one.
+    pub alternatives: Vec<SymbolId>,
+    pub kind: MemberKind,
+    pub ty: Option<TypeId>,
+    pub signature: Option<FunctionSignature>,
+    pub type_arguments: Vec<TypeId>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingMember {
+    Receiver(NodeId),
+    GenericReceiver(TypeId),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeferredMember {
+    pub node_id: NodeId,
+    pub name: NodeId,
+    pub reason: PendingMember,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberTable {
+    pub(crate) baseline: Option<Box<super::inference::InferencePlan>>,
+    pub(crate) inference: Option<Box<super::inference::InferencePlan>>,
+    pub(crate) resolved: HashMap<NodeId, ResolvedMember>,
+    pub(crate) deferred: HashMap<NodeId, DeferredMember>,
+    pub(crate) selections: FieldResolutionTable,
+}
+impl MemberTable {
+    pub fn get(&self, node: NodeId) -> Option<&ResolvedMember> {
+        self.resolved.get(&node)
+    }
+    pub fn pending(&self, node: NodeId) -> Option<&DeferredMember> {
+        self.deferred.get(&node)
+    }
+    pub fn resolved(&self) -> impl ExactSizeIterator<Item = &ResolvedMember> {
+        self.resolved.values()
+    }
+    pub fn deferred(&self) -> impl ExactSizeIterator<Item = &DeferredMember> {
+        self.deferred.values()
+    }
+    pub fn selections(&self) -> &FieldResolutionTable {
+        &self.selections
+    }
+    pub fn is_empty(&self) -> bool {
+        self.resolved.is_empty() && self.deferred.is_empty()
+    }
+}

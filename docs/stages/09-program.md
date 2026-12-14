@@ -1,6 +1,8 @@
 # 09 — Program, identities and symbol storage
 
 Implementation: [program.rs](../../src/program.rs),
+[types/info.rs](../../src/types/info.rs),
+[program/types.rs](../../src/program/types.rs),
 [symbol/mod.rs](../../src/symbol/mod.rs),
 [symbol/scope.rs](../../src/symbol/scope.rs), and
 [ast/children.rs](../../src/ast/children.rs).
@@ -10,7 +12,8 @@ Implementation: [program.rs](../../src/program.rs),
 `Program::new(ast: ast::SourceFile) -> Program` consumes the main source-file AST. Additional prebuilt module ASTs
 can be registered with `add_module`; see [Modules](12-modules.md).
 It owns that AST, a node index, a `SymbolTable`, a node-to-scope map,
-`ResolutionTable`, semantic `TypeTable` and node-to-type map. The type is also
+`ResolutionTable` and one `typing: types::TypeInfo` resource. TypeInfo owns the
+semantic tables, analysis results and type-pass completion flags. Program is also
 re-exported as `corboc_rs::Program`.
 
 Construction walks existing concrete AST components in preorder, assigns fresh
@@ -40,6 +43,7 @@ or convert the typed AST to an arena.
 | `declaration(symbol)` | Actual AST component declaring that symbol |
 | `symbol_of(usage)` | Previously resolved symbol for a value or named/Self type usage |
 | `resolved_declaration(usage)` | Usage → symbol → declaring AST component |
+| `typing()` | Shared reference to the owned `types::TypeInfo` |
 | `types()` / `node_types()` | Semantic type table / node-to-type bindings |
 | `type_of(node)` / `resolved_type(node)` | Existing `TypeId` / semantic description |
 | `type_of_symbol(symbol)` / `symbol_types()` | Typed declaration symbol / all symbol type bindings |
@@ -162,6 +166,56 @@ Successful manual mutations mark resolution incomplete. `is_resolved` and
 `is_active` are described in [Conditional compilation](14-conditional-compilation.md).
 Registering a module or changing the target clears old analysis resources.
 
+## TypeInfo ownership
+
+Program owns separate lexical and semantic resources. Relevant fields are:
+
+```text
+Program
+  ast: SourceFile
+  symbols: SymbolTable
+  resolutions: ResolutionTable
+  typing: TypeInfo
+```
+
+TypeInfo owns the canonical TypeTable, node/symbol type maps, signatures,
+generic specializations, partial-field resolutions, feature proofs, expression
+results, operator results and their completion flags. Its fields are private;
+`Program::typing()` exposes a shared reference. It is not a new compiler pass.
+
+The existing Program typing accessors delegate to this resource. Both
+`program.resolved_type(node)` and `program.typing().resolved_type(node)` read the
+same stored description. Existing resolver entry points and publication order
+are unchanged. Reading either API performs no compiler work.
+
+TypeInfo also owns the type-result publication and downstream invalidation
+operations. Program validates AST node IDs and declaration-symbol kinds before
+public mutations, then delegates the storage operation. Name/scope/module/target
+changes clear typing through the same resource. There is no public mutable
+TypeInfo getter that could bypass those compilation checks.
+
+SymbolTable continues to own declarations/scopes, and ResolutionTable continues
+to own saved usage links. Operations needing both resource families remain on
+Program: `signature_of(node)` combines direct signature bindings with a saved
+usage binding, and `resolved_field_declaration` follows a field symbol into the
+existing AST. TypeInfo's `signature_at(node)` reads only its own declaration/header
+signature link. Its other getters mirror the type-related Program queries.
+
+TypeInfo derives Clone/Default/PartialEq/Eq and starts empty. A Program clone owns
+an independent TypeInfo with valid local IDs; mutations do not affect the original.
+The IDs still belong to that compilation's AST/symbol resources. Grouping storage
+preserves canonical identity, numeric default origins, saved constraints,
+transactionality and the existing per-pass invalidation boundaries.
+
+```rust
+use corboc_rs::{Program, ast::NodeId, types::{Type, TypeInfo}};
+
+pub fn type_description(program: &Program, node: NodeId) -> Option<&Type> {
+    let typing: &TypeInfo = program.typing();
+    typing.resolved_type(node)
+}
+```
+
 ## Semantic type storage
 
 `intern_type(Type)` checks declaration symbols and interns an existing semantic
@@ -216,3 +270,20 @@ shadowing, duplicate detection, stable IDs and scope hierarchy.
 cargo test program::tests
 cargo test symbol::tests
 ```
+
+## Completed type resolution and concrete contexts
+
+[TypeAnalyzer](30-type-analysis.md) orchestrates the type passes transactionally.
+`has_type_resolution()` / `typing().is_complete()` are the final status; upstream
+publication clears it. `is_resolved()` continues to describe lexical resolution.
+
+TypeInfo additionally owns member/callable/call/protocol/numeric results and
+[concrete generic bodies](29-instantiated-bodies.md). `body_types().get(&BodyKey)`
+reads a context's node/symbol types without modifying the prototype. Its TypeIds
+index the same Program type table. Closure identities retain lexical generic
+environments, and contextual static paths point to actual implementation symbols.
+The AST, CST origins and original symbol/name tables remain source resources.
+
+`function_return_type(symbol)` reads the declaration pass's stored semantic result,
+including Unit for omission. `BodyTyping::return_type` stores its concrete result.
+Later stages do not need to normalize source annotation absence themselves.

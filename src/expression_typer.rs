@@ -351,6 +351,9 @@ impl<'a> Session<'a> {
     }
     fn name(&mut self, node: NodeId, path: Option<&ast::Path>, slot: Slot) -> InputKind {
         let Some(symbol) = self.program.symbol_of(node) else {
+            if let Some(path) = self.program.resolutions().dependent_path(node) {
+                return InputKind::DependentName(path.owner);
+            }
             self.error(node, ExpressionTypeErrorKind::MissingNameBinding);
             return InputKind::Invalid;
         };
@@ -371,7 +374,32 @@ impl<'a> Session<'a> {
                         let ty = self
                             .specialized_member(path, symbol)
                             .unwrap_or(variant.enum_type);
-                        self.graph.known(ty)
+                        let explicit = path
+                            .and_then(|p| p.segments.iter().rev().nth(1))
+                            .is_some_and(|p| !p.type_arguments.is_empty());
+                        if !explicit {
+                            let owner = self
+                                .program
+                                .types()
+                                .get(variant.enum_type)
+                                .unwrap()
+                                .symbol()
+                                .unwrap();
+                            let formals = self
+                                .program
+                                .symbols()
+                                .symbol(owner)
+                                .unwrap()
+                                .generic_parameters
+                                .clone();
+                            let variables = formals
+                                .into_iter()
+                                .map(|symbol| (symbol, self.graph.unknown()))
+                                .collect();
+                            self.graph.instantiate(ty, &variables, &self.types)
+                        } else {
+                            self.graph.known(ty)
+                        }
                     } else {
                         blocked = Some(PendingExpression::CallableType(symbol));
                         self.graph.unknown()
@@ -398,7 +426,17 @@ impl<'a> Session<'a> {
                             blocked = Some(PendingExpression::PartialParameter(symbol));
                         } else {
                             let source = self.program.declaration(symbol).unwrap().as_any();
-                            let inferred = source.is::<ast::InferredParameter>()
+                            let control_name = source.is::<ast::Identifier>()
+                                && self
+                                    .program
+                                    .parent(declaration.declaration)
+                                    .is_some_and(|p| {
+                                        let parent = self.program.node(p).unwrap().as_any();
+                                        parent.is::<ast::LetCondition>()
+                                            || parent.is::<ast::ForInstruction>()
+                                    });
+                            let inferred = control_name
+                                || source.is::<ast::InferredParameter>()
                                 || source.is::<ast::LetCondition>()
                                 || source.is::<ast::ForInstruction>()
                                 || source.is::<ast::BindingPattern>()

@@ -227,6 +227,7 @@ impl Selection<'_> {
                         let type_name = match value {
                             Type::Builtin(kind) => format!("{kind:?}"),
                             Type::Unit => "unit".into(),
+                            Type::Callable(_) => "callable".into(),
                             Type::Tuple(_) => "tuple".into(),
                             Type::Enum { symbol, .. } => format!(
                                 "enum {}",

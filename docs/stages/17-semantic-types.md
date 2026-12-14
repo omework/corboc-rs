@@ -1,14 +1,18 @@
 # Semantic type model and Program storage
 
 Implementation: [types/mod.rs](../../src/types/mod.rs),
+[types/info.rs](../../src/types/info.rs),
 [program/types.rs](../../src/program/types.rs) and
 [program.rs](../../src/program.rs).
 
 ## Contract and boundary
 
 `types::Type` describes a semantic type using already-built values and IDs.
-`TypeTable` interns those descriptions and `Program` owns the table plus a
-`HashMap<NodeId, TypeId>`. These are storage resources for subsequent analysis.
+`TypeTable` interns those descriptions. Program owns a `typing: TypeInfo`
+resource containing that table, the node/symbol type maps, signatures and all
+derived type-analysis tables/flags. `Program::typing()` exposes the resource;
+existing Program type getters delegate to it. These are storage resources for
+subsequent analysis.
 They do not resolve declarations, derive signatures, infer expression types or
 call earlier compiler stages.
 
@@ -27,13 +31,14 @@ reset; IDs do not carry a generation tag that detects such misuse.
 
 | Variant | Stored data |
 | --- | --- |
-| `Unit` | Internal no-value type; no syntax or default-return inference is added here |
+| `Unit` | No-value type; an omitted named return annotation denotes Unit |
 | `Builtin(BuiltinTypeKind)` | Reuses the AST's existing builtin-kind value |
 | `Struct { symbol, arguments }` | Original struct declaration symbol and ordered argument `TypeId`s |
 | `Enum { symbol, arguments }` | Original enum declaration symbol and ordered argument `TypeId`s |
 | `Parameter { symbol, arguments }` | Original generic declaration symbol and ordered argument `TypeId`s |
 | `Tuple(Vec<TypeId>)` | Ordered element types, preserving nesting |
 | `Partial { base, fields }` | Named base `TypeId` and selected declaration paths |
+| `Callable(CallableType)` | Declaration identity, parameter/result types, exact contracts, open binders, captured/specialized arguments and dependent partial descriptors |
 
 The parameter variant supports both a plain T with an empty argument vector and
 an applied constructor such as Container<T> declared by a generic annotation.
@@ -43,7 +48,7 @@ symbol's signature. Generic arity/kind checking and substitutions are not perfor
 during storage; the [generic resolver](19-generics.md) now provides that pass.
 
 `Type::symbol()` returns the original declaration symbol for structs, enums and
-parameters. Unit, builtin, tuple and partial types have no single direct symbol;
+parameters. Unit, builtin, tuple, callable and partial types have no single direct symbol;
 a partial type retains its base link separately.
 
 For example, `Box<u8>` and `Box<u16>` share Box's `SymbolId` but have different
@@ -60,7 +65,10 @@ The table exposes `get`, `len`, `is_empty` and insertion-ordered `iter`, yieldin
 `(TypeId, &Type)`. Interning uses hash lookup; ID lookup uses vector indexing.
 There is no mutable accessor to an interned description.
 
-All argument, element and base IDs must already exist in the table. Tuples need
+All argument, element, callable child and base IDs must already exist in the table.
+Callable contract arity and dependent partial parameter positions/bases are checked.
+Captured argument maps sort by symbol and deduplicate equal bindings; conflicting
+bindings fail without insertion. Tuples need
 at least two elements, matching the current type syntax. Partial bases must be
 struct, enum or parameter descriptions, and selections/paths must be nonempty.
 
@@ -80,12 +88,18 @@ happens before insertion, and failure leaves the table unchanged.
 
 | API | Behavior |
 | --- | --- |
-| `types()` | Read the owned `TypeTable` |
+| `typing()` | Read the owned `TypeInfo` grouping and its analysis results |
+| `types()` | Read the `TypeTable` owned by TypeInfo |
 | `node_types()` | Read all stored node-to-type bindings |
 | `intern_type(ty)` | Validate declaration links, then intern a description |
 | `assign_type(node, ty)` | Validate node/type IDs, then attach or replace one binding |
 | `type_of(node)` | Read an existing `TypeId` binding |
 | `resolved_type(node)` | Read the corresponding existing semantic description |
+
+TypeInfo owns result publication and invalidation. Program retains AST/symbol
+validation and navigation across the separate resource groups; see
+[TypeInfo ownership](09-program.md#typeinfo-ownership). This grouping introduces
+no new analysis pass or change to the existing type/ID lifecycle.
 
 `Program::intern_type` additionally checks that a struct/enum/parameter symbol
 exists and has the matching `SymbolKind`, and every partial-path symbol is a

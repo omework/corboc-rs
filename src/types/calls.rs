@@ -1,0 +1,45 @@
+use super::{Substitution, TypeId};
+use crate::ast::NodeId;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallTyping {
+    pub node_id: NodeId,
+    pub callee: NodeId,
+    pub declaration: NodeId,
+    pub parameters: Vec<TypeId>,
+    pub return_type: TypeId,
+    pub substitution: Substitution,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingCall {
+    Callee(NodeId),
+    Inference,
+    Dependencies(Vec<NodeId>),
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CallTable {
+    pub(crate) features: super::FeatureTable,
+    pub(crate) baseline: Option<Box<super::inference::InferencePlan>>,
+    pub(crate) inference: Option<Box<super::inference::InferencePlan>>,
+    pub(crate) resolved: std::collections::HashMap<NodeId, CallTyping>,
+    pub(crate) deferred: std::collections::HashMap<NodeId, PendingCall>,
+}
+impl CallTable {
+    pub fn features(&self) -> &super::FeatureTable {
+        &self.features
+    }
+    pub fn get(&self, node: NodeId) -> Option<&CallTyping> {
+        self.resolved.get(&node)
+    }
+    pub fn pending(&self, node: NodeId) -> Option<&PendingCall> {
+        self.deferred.get(&node)
+    }
+    pub fn resolved(&self) -> impl ExactSizeIterator<Item = &CallTyping> {
+        self.resolved.values()
+    }
+    pub fn deferred(&self) -> impl ExactSizeIterator<Item = (&NodeId, &PendingCall)> {
+        self.deferred.iter()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.resolved.is_empty() && self.deferred.is_empty()
+    }
+}

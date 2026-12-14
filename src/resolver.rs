@@ -453,6 +453,21 @@ impl Pass {
 
     fn name(&mut self, name: &ast::NameExpression, scope: ScopeId) {
         self.children(name, scope);
+        if name.path.segments.len() > 1 {
+            let first = &name.path.segments[0];
+            if let Some(symbol) = self.symbols.lookup(scope, &first.name.text) {
+                if self.symbols.symbol(symbol).unwrap().kind == SymbolKind::TypeParameter {
+                    self.usage(&first.name, &first.name.text, scope);
+                    self.resolutions.bind(id(first), symbol);
+                    self.resolutions.defer_path(crate::symbol::DependentPath {
+                        node_id: id(name),
+                        owner: symbol,
+                        segments: name.path.segments.iter().skip(1).map(id).collect(),
+                    });
+                    return;
+                }
+            }
+        }
         if let Some(symbol) = self.path(&name.path, scope) {
             self.resolutions.bind(id(name), symbol);
         }

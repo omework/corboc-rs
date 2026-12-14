@@ -31,7 +31,6 @@ pub struct FeatureEvidence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingFeature {
     UnprovenParameter(SymbolId),
-    MissingReturnAnnotation(SymbolId),
     DependentSignature {
         requirement: SymbolId,
         implementation: SymbolId,
