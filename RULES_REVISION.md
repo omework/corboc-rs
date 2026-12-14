@@ -1,0 +1,39 @@
+# Corbo — Zero Ref : règles fondamentales
+
+Révision du 14 décembre 2026. Ce document remplace le précédent référentiel de propriété. Les exemples et mécanismes d'application sont séparés dans `IMPLICATIONS.md`.
+
+## CORE-01 — Propriété exclusive
+
+Toute valeur vivante possède un unique propriétaire actif. Seul le label actif peut accéder à la valeur. Un label masqué ne peut pas être utilisé.
+
+## CORE-02 — Transfert
+
+Un transfert est temporaire par défaut : il masque exclusivement le label source au profit du label receveur. Il ne nécessite pas de déplacement physique de la valeur. Les transferts successifs forment conceptuellement une pile de labels.
+
+## CORE-03 — Restitution
+
+Toute acquisition temporaire impose une restitution à la fin de vie du receveur, avec une valeur valide du type attendu. La restitution réactive le propriétaire précédent. Aucune obligation de restitution ne peut survivre à sa destination.
+
+## CORE-04 — Retain
+
+`retain` est un contrat de non-restitution : le receveur ne restitue pas la valeur et assume la responsabilité de sa destruction ou de son transfert définitif ultérieur. Il ne peut pas annuler une obligation de restitution préexistante.
+
+## CORE-05 — Intégrité
+
+Une valeur doit être complète et valide avant toute utilisation exigeant son intégralité et avant sa destruction. Toute acquisition partielle impose le rétablissement de son intégrité. Cette exigence s'applique récursivement aux propriétaires englobants.
+
+## CORE-06 — Destruction
+
+La fin de vie d'un propriétaire définitif entraîne la destruction de la valeur, sauf transfert de cette responsabilité. La fin de vie d'un propriétaire temporaire entraîne une restitution, non une destruction de la valeur restituée.
+
+## Sémantique générale du retour
+
+Lors d'un `return`, toutes les valeurs locales définitivement possédées, directement ou indirectement, par la valeur retournée sont automatiquement `retain`. Les obligations de restitution envers des propriétaires extérieurs à la fonction sont conservées. Les labels intermédiaires qui disparaissent ne constituent pas des destinations de restitution.
+
+Cette formulation précise l'application des règles de transfert et de restitution au retour ; elle n'introduit pas un septième invariant.
+
+## Politique de vérification
+
+Refuser les violations démontrables statiquement. Lorsque la validité ne peut pas être établie statiquement mais peut être garantie dynamiquement, effectuer la vérification à l'exécution ; une violation déclenche un `failure` fatal. Une opération dont la sûreté ne peut être garantie par aucun de ces moyens est interdite dans le code vérifié. `unchecked` constitue une frontière explicite de responsabilité.
+
+La stratégie d'analyse (locale ou plus large) n'est pas une règle fondamentale.
