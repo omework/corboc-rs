@@ -193,5 +193,7 @@ cargo test feature_checker::tests
 
 [Basic expression typing](22-expression-types.md) now follows this pass; feature
 publication invalidates its expression table and owned bindings. Compound/member
-inference, calls, operators, control flow and ownership proofs remain later analysis. This pass checks feature signature promises, not method
+inference, calls, non-builtin operators, control flow and ownership proofs remain
+later analysis. [Builtin operator typing](23-operator-types.md) now follows basic
+expression typing. This pass checks feature signature promises, not method
 bodies or runtime transfers.

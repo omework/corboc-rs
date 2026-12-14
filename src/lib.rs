@@ -12,5 +12,6 @@ pub mod generic_resolver;
 pub mod partial_resolver;
 pub mod feature_checker;
 pub mod expression_typer;
+pub mod operator_typer;
 
 pub use program::Program;

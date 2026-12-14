@@ -175,5 +175,6 @@ known partial fields are resolved by [their dedicated pass](20-partial-fields.md
 [Feature checking](21-feature-constraints.md) now records proofs and obligations
 for known applications. [Basic expression typing](22-expression-types.md) now
 adds names/literals/tuples and inferred local bindings. Dependent selections and
-constraints, callable type representations, compound expression checking and
-layout/ownership analysis remain separate work.
+constraints and callable type representations remain separate work.
+[Operator typing](23-operator-types.md) now refines builtin unary/binary results.
+Call/member/index checking and layout/ownership analysis remain later work.

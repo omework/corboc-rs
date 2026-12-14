@@ -1,7 +1,8 @@
 # Expression typing — names, literals and tuples
 
 Implementation: [expression_typer.rs](../../src/expression_typer.rs),
-[expression_typer/graph.rs](../../src/expression_typer/graph.rs),
+[types/inference/graph.rs](../../src/types/inference/graph.rs),
+[types/inference.rs](../../src/types/inference.rs),
 [types/expressions.rs](../../src/types/expressions.rs) and
 [program/types.rs](../../src/program/types.rs).
 
@@ -118,7 +119,10 @@ The temporary equality graph has one slot per expression/binding, canonical
 known-type slots and structural tuple slots. Union by rank merges equalities;
 tuple constraints unify corresponding elements, and an occurs check rejects
 recursive inferred tuple shapes. Unknown slots never become semantic TypeIds.
-Numeric defaults are the final solving step. Readiness checks follow initializer
+The pre-default graph and collected expression/operator/binding records are
+retained in a private InferencePlan. Numeric defaults are the final solving step.
+[Operator typing](23-operator-types.md) resumes that snapshot to add constraints;
+it invokes no basic collection pass. Readiness checks follow initializer
 and projection dependencies, with memoization per node/projection. An expected
 type alone never completes an unsupported producer.
 
@@ -142,6 +146,7 @@ one `PendingExpression` reason:
 | `Constructor` | Type constructor expression needs constructor/call typing |
 | `PartialParameter` | Generic partial parameter/receiver still has an unresolved selection |
 | `TupleElements` | Ordered source IDs of tuple elements that remain pending |
+| `OperatorOperands` / `OperatorCapability` | Refined pending reasons supplied by the subsequent operator pass |
 
 An unsupported call in `let value:u8 = make();` stores u8 as its expectation,
 not its inferred result type. Its declaration's annotated u8 remains available;
@@ -214,7 +219,9 @@ prerequisites, transactional publication, reruns, clones and invalidation.
 cargo test expression_typer::tests
 ```
 
-Next work includes compound expression inference, receiver/member resolution,
-callable types, calls/operators, numeric value validation, assignments and full
+[Unary/binary typing](23-operator-types.md) is now the next implemented pass,
+refining expression results while preserving the basic pre-default snapshot.
+Remaining work includes receiver/member and index resolution, callable types,
+calls, non-builtin operators, numeric value validation, assignments and full
 return/control-flow checking. These consume the retained AST and analysis data
 without invoking this or any earlier compiler pass to rebuild them.

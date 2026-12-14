@@ -64,6 +64,15 @@ impl Program {
     pub fn has_deferred_expressions(&self) -> bool {
         self.expressions.deferred().next().is_some()
     }
+    pub fn operator_types(&self) -> &crate::types::OperatorTypeTable {
+        &self.operators
+    }
+    pub fn has_operator_types(&self) -> bool {
+        self.operators_complete
+    }
+    pub fn has_deferred_operators(&self) -> bool {
+        self.operators.deferred().next().is_some()
+    }
     pub fn field_symbol(&self, node: NodeId, base: TypeId) -> Option<SymbolId> {
         Some(self.field_resolutions.field(node, base)?.symbol)
     }
@@ -218,6 +227,8 @@ impl Program {
         let previous = std::mem::take(&mut self.expressions);
         previous.remove_bindings(&mut self.node_types, &mut self.symbol_types);
         self.expressions_complete = false;
+        self.operators = crate::types::OperatorTypeTable::default();
+        self.operators_complete = false;
     }
     pub(crate) fn expression_inputs(&self) -> (HashMap<NodeId, TypeId>, HashMap<SymbolId, TypeId>) {
         let mut nodes = self.node_types.clone();
@@ -236,5 +247,15 @@ impl Program {
         self.symbol_types.extend(&expressions.inferred_symbols);
         self.expressions = expressions;
         self.expressions_complete = true;
+    }
+    pub(crate) fn install_operator_types(
+        &mut self,
+        types: TypeTable,
+        expressions: crate::types::ExpressionTypeTable,
+        operators: crate::types::OperatorTypeTable,
+    ) {
+        self.install_expression_types(types, expressions);
+        self.operators = operators;
+        self.operators_complete = true;
     }
 }

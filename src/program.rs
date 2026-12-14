@@ -116,6 +116,8 @@ pub struct Program {
     features_complete: bool,
     expressions: crate::types::ExpressionTypeTable,
     expressions_complete: bool,
+    operators: crate::types::OperatorTypeTable,
+    operators_complete: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -159,6 +161,8 @@ impl Program {
             features_complete: false,
             expressions: crate::types::ExpressionTypeTable::default(),
             expressions_complete: false,
+            operators: crate::types::OperatorTypeTable::default(),
+            operators_complete: false,
         }
     }
 

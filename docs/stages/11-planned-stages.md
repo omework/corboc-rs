@@ -12,6 +12,8 @@ structs and records their contextual field types and declaration links.
 within type resolution and retains explicit dependent obligations.
 [Basic expression typing](22-expression-types.md) now produces types for saved
 names, literals and tuples, inferring local bindings and retaining pending expressions.
+[Operator typing](23-operator-types.md) resumes saved constraints for builtin
+unary/binary operations and refines numeric defaults.
 The inputs below describe data available to build on; the remaining passes do
 not have implemented public execution APIs yet.
 
@@ -48,7 +50,7 @@ declaration pass fills ordinary types and signatures; partial parameters/receive
 are completed by partial field resolution where the base types are known.
 Dependent generic selections remain deferred. Substitution
 environments and known specializations are now stored. Callable type representations
-and compound expression types remain future work. Basic expression and local
+and call/member/index expression types remain future work. Basic expression and local
 binding types are now recorded by the expression typer.
 
 ## Expression type inference and checking
@@ -56,8 +58,10 @@ binding types are now recorded by the expression typer.
 The implemented basic pass types names/literals/tuples, propagates existing
 annotation/return expectations, checks supported type/tuple-shape compatibility,
 and infers local bindings. Numeric defaults are i64 and f64 after context
-propagation. Remaining passes must infer compound expressions and check operators,
-assignments, call arguments, return/control-flow behavior and member/index access.
+propagation; the operator pass extends these constraints for builtin unary/binary
+operations. Remaining passes must infer calls/member/index expressions and check
+non-builtin operator capabilities, assignments, call arguments and full
+return/control-flow behavior.
 They reuse stored lexical bindings without repeating lexical lookup.
 
 Integer digits and float spellings are preserved in the AST, allowing numeric

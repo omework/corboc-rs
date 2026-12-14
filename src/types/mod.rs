@@ -6,7 +6,13 @@ use crate::symbol::SymbolId;
 use std::collections::HashMap;
 use std::fmt;
 
+mod operators;
+pub use operators::{
+    DeferredOperator, OperatorInput, OperatorKind, OperatorTypeTable, OperatorTyping,
+    PendingOperator,
+};
 mod expressions;
+pub(crate) mod inference;
 pub use expressions::{
     DeferredExpression, ExpressionForm, ExpressionTypeTable, NumericLiteralKind,
     NumericLiteralTyping, PendingExpression,

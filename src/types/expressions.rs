@@ -22,6 +22,8 @@ pub enum ExpressionForm {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingExpression {
     Unsupported(ExpressionForm),
+    OperatorOperands(Vec<NodeId>),
+    OperatorCapability(Vec<TypeId>),
     SymbolType(SymbolId),
     CallableType(SymbolId),
     Constructor(SymbolId),
@@ -48,6 +50,7 @@ pub struct NumericLiteralTyping {
 /// shared table; source values and CST origins remain on the existing AST.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExpressionTypeTable {
+    pub(crate) inference: Option<Box<super::inference::InferencePlan>>,
     pub(crate) numeric: HashMap<NodeId, NumericLiteralTyping>,
     pub(crate) resolved: HashMap<NodeId, TypeId>,
     pub(crate) deferred: HashMap<NodeId, DeferredExpression>,

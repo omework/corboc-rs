@@ -49,6 +49,7 @@ or convert the typed AST to an arena.
 | `field_resolutions()` / `has_partial_types()` | Contextual partial selection results / pass publication status |
 | `features()` / `has_feature_checks()` / `has_deferred_features()` | Feature proof/obligation table, pass status and pending-work query |
 | `expression_types()` / `has_expression_types()` / `has_deferred_expressions()` | Basic expression results, pass status and remaining expression obligations |
+| `operator_types()` / `has_operator_types()` / `has_deferred_operators()` | Builtin operator proofs, pass status and remaining operator obligations |
 | `field_symbol(node, base)` / `resolved_field_declaration(node, base)` | Contextual field symbol / existing AST declaration |
 
 `node(id)` follows stored child positions from the root, with cost proportional
@@ -199,6 +200,10 @@ Its own table retains pending expressions and numeric default origins. Upstream
 publication clears only its owned links while preserving prior declaration
 bindings. Manual type assignment validates, clears expression additions, then
 installs the requested new link. Completion does not mean full body checking.
+[Operator typing](23-operator-types.md) resumes saved expression constraints,
+refines provisional defaults and publishes operator facts with updated expression
+links. Basic expression publication and earlier mutations invalidate operator
+results. Existing canonical TypeIds and prior declaration resources remain valid.
 
 ## Tests
 

@@ -2,25 +2,26 @@
 use crate::types::{Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
 
-pub(super) type Slot = usize;
-#[derive(Clone)]
+pub(crate) type Slot = usize;
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Shape {
     Unknown,
     Known(TypeId),
     Tuple(Vec<Slot>),
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     parent: Slot,
     rank: u32,
     shape: Shape,
 }
-#[derive(Default)]
-pub(super) struct Graph {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Graph {
     entries: Vec<Entry>,
     known: HashMap<TypeId, Slot>,
 }
 #[derive(Clone, Debug)]
-pub(super) enum Conflict {
+pub(crate) enum Conflict {
     Types { expected: TypeId, actual: TypeId },
     NotTuple(TypeId),
     TupleArity { expected: usize, actual: usize },
@@ -142,6 +143,13 @@ impl Graph {
             self.entries[r].shape = shape;
         }
         Ok(())
+    }
+    pub fn is_tuple(&self, slot: Slot, types: &TypeTable) -> bool {
+        match &self.entries[self.root(slot)].shape {
+            Shape::Tuple(_) => true,
+            Shape::Known(ty) => matches!(types.get(*ty), Some(Type::Tuple(_))),
+            _ => false,
+        }
     }
     pub fn resolve(&self, slot: Slot, types: &mut TypeTable) -> Option<TypeId> {
         match &self.entries[self.root(slot)].shape {

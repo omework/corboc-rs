@@ -1,8 +1,10 @@
 use super::*;
+use crate::types::Type;
 use crate::{
     cst, feature_checker::FeatureChecker, generic_resolver::GenericResolver, grammar,
     partial_resolver::PartialFieldResolver, resolver::Resolver, type_resolver::TypeResolver,
 };
+use std::collections::HashSet;
 
 fn cst(root: &str, text: &str) -> cst::Node {
     let mut grammar = grammar::Parser::new(include_str!("../corbo.ebnf"));

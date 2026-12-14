@@ -145,6 +145,7 @@ cargo test type_resolver::tests
 [Partial-field resolution](20-partial-fields.md) completes known selections;
 [Feature checking](21-feature-constraints.md) compares known signatures.
 [Basic expression typing](22-expression-types.md) now adds names, literals and
-tuples using these declarations. Dependent generic paths/constraints, callable
-value types, compound body inference, call/assignment/return checks, layout and
-ownership remain [subsequent work](11-planned-stages.md).
+tuples using these declarations. [Operator typing](23-operator-types.md) now
+adds builtin unary/binary inference. Dependent generic paths/constraints,
+callable value types, remaining body inference, call/assignment/return checks,
+layout and ownership remain [subsequent work](11-planned-stages.md).
