@@ -1,8 +1,17 @@
 # Remaining stages — implementation boundary
 
-The following passes are planned. There are no implemented public APIs or
-validated output representations for them yet. The inputs below describe the
-data available to build on; they do not introduce new Rust types by implication.
+The following analysis passes are planned. Supporting representations already
+implemented include the [semantic type model and storage](17-semantic-types.md).
+The [declaration type resolver](18-declaration-types.md) now produces semantic
+declaration types and callable/variant signature records from saved name bindings.
+[Generic resolution](19-generics.md) validates known applications and caches
+substitutions and specialized nominal members/signatures.
+[Partial field resolution](20-partial-fields.md) completes selections on known
+structs and records their contextual field types and declaration links.
+[Feature checking](21-feature-constraints.md) checks known signature promises
+within type resolution and retains explicit dependent obligations.
+The inputs below describe data available to build on; the remaining passes do
+not have implemented public execution APIs yet.
 
 [Symbol resolution](10-symbol-resolution.md) now registers declarations, binds
 lexical and qualified value paths, links imports from prebuilt module ASTs,
@@ -14,8 +23,8 @@ caller responsibility; the resolver consumes completed AST resources.
 
 Declaration links do not yet resolve receiver-dependent dot access and
 unqualified variant patterns.
-Generic substitution, arity validation and constraint satisfaction remain
-type-analysis work.
+Receiver-dependent application inference, deferred feature obligations, builtin
+capability metadata and higher-kinded feature proofs remain type-analysis work.
 
 ## Semantic types and generic resolution
 
@@ -23,16 +32,21 @@ Available input is the typed AST, lexical scopes, declaration symbols and stored
 value/type usage bindings in `Program`.
 
 Named, specialized and qualified type syntax now links to declarations, including
-generic parameters and Self. Remaining work includes constructing canonical
-semantic types, validating type-argument arity/kinds, applying substitutions and
-checking generic constraints.
+generic parameters and Self. A canonical type table and node-to-type map now
+exist, and declaration/signature typing populates them. Remaining work includes
+discharging dependent/constructor feature obligations, resolving deferred method applications and
+specializing applications newly produced by later expression inference.
 Member lookup needs receiver-type information, so its final resolution will
 interact with expression type analysis.
 
 The current AST models type syntax, including builtins, named types, tuples,
-`Self` and partial types. It does not yet carry a canonical semantic type system,
-substitution environment or inferred expression types. The representation and
-IDs for those resources remain to be designed.
+`Self` and partial types. `types::Type` represents builtin, unit, nominal, generic,
+tuple and partial types with canonical `TypeId`s stored in `Program`. The
+declaration pass fills ordinary types and signatures; partial parameters/receivers
+are completed by partial field resolution where the base types are known.
+Dependent generic selections remain deferred. Substitution
+environments and known specializations are now stored. Callable type representations
+and inferred expression types remain future work.
 
 ## Expression type inference and checking
 

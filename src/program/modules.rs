@@ -124,5 +124,6 @@ impl Program {
         self.resolutions = ResolutionTable::default();
         self.inactive_nodes.clear();
         self.resolution_complete = false;
+        self.clear_types();
     }
 }

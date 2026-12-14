@@ -27,6 +27,8 @@ field. Type-argument identifiers in annotation signatures receive resolution
 bindings. [Named-type lookup](16-named-types.md) now connects ordinary type
 syntax in parameters, returns, fields and other positions to these same symbols.
 This does not implement substitution or arity checks.
+[Generic resolution](19-generics.md) performs those checks and stores substitutions
+after declaration types/signatures have been built.
 
 Structs use their type context; functions and methods use their own signature
 scope. Method generics can refer to an earlier enclosing struct parameter.
@@ -68,3 +70,7 @@ Tests: [generics.rs](../../src/resolver/tests/generics.rs) and
 cargo test resolver::tests::generics
 cargo test resolver::tests::feature_self
 ```
+
+[Feature checking](21-feature-constraints.md) consumes these saved alternatives
+and typed signatures as a separate pass within type resolution. It does not
+repeat registration or lexical lookup.

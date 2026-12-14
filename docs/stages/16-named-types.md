@@ -101,8 +101,12 @@ Errors prevent publication of all draft scope, symbol and usage resources.
 
 Successful resolution publishes value and type bindings together. Reruns retain
 node IDs, values, spans and CST origins and deterministically replace analysis
-resources. No separate `TypeId`, canonical type, substitution, generic arity check,
-constraint satisfaction or expression type inference is implemented here.
+resources and clears downstream semantic type storage. The
+[semantic type model](17-semantic-types.md) provides `TypeId`, a canonical table
+and node bindings, but this pass does not populate them.
+[Declaration typing](18-declaration-types.md) and [generic resolution](19-generics.md)
+now construct those later resources. Constraint satisfaction and expression
+type inference remain unimplemented.
 Those remain [subsequent type-analysis work](11-planned-stages.md).
 
 ## Tests

@@ -21,6 +21,9 @@ to the existing AST, rebuilds declaration-to-symbol links and publishes all
 resource tables and the conditional-compilation activity set. Every indexed
 component then has a containing scope, including inactive AST nodes.
 AST values, node IDs, spans and CST origins remain intact.
+Publishing new name-resolution resources clears downstream semantic types and
+their node bindings, including on a successful rerun; see
+[Semantic types](17-semantic-types.md).
 
 When analysis fails, the diagnostic vector is returned and `Program` remains
 unchanged, including any previously installed resources. There is no partially

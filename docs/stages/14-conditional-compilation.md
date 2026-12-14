@@ -62,6 +62,9 @@ Changing the target or adding a module clears previous analysis resources while
 preserving existing node IDs, values, spans and CST origins. Manual scope/symbol
 mutations also mark the analysis incomplete. Failed resolution leaves the state
 present at pass entry unchanged; it does not publish a partial selection.
+These changes also clear [semantic types and node bindings](17-semantic-types.md).
+Successful manual scope/symbol mutations and resolver publication clear those
+downstream resources as well; failed operations preserve them.
 
 ## Tests
 

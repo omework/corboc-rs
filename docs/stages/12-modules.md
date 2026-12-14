@@ -11,6 +11,8 @@ and builds module ASTs before handing them to the symbol-resolution stage.
 
 All concrete nodes across the AST forest receive unique program-local `NodeId`s.
 Adding a module preserves earlier IDs and invalidates previous analysis tables.
+This includes semantic type records and node-to-type bindings; type IDs from the
+previous table must not be reused after registration.
 Invalid paths, duplicate modules and missing parents fail without changing the
 existing registry. `module_of(node)` identifies the source module for a node or
 diagnostic; spans remain local to each source file. `module_ast`, `module_root`

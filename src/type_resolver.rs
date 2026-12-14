@@ -1,0 +1,574 @@
+//! Builds declaration types/signatures from completed name-resolution resources.
+//! This pass never invokes an earlier compiler stage or repeats lexical lookup.
+
+use crate::ast::{self, Component, Identified, NodeId, Span};
+use crate::program::Program;
+use crate::symbol::{SymbolId, SymbolKind};
+use crate::types::{
+    FunctionSignature, ParameterContract, ParameterSignature, PartialTypeSignature, SignatureTable,
+    SignatureType, Type, TypeId, TypeTable, TypeTableError, VariantSignature,
+};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TypeResolutionErrorKind {
+    NameResolutionRequired,
+    MissingNameBinding,
+    MissingDeclaration,
+    NotTypeSymbol(SymbolId),
+    MissingSelfOwner,
+    RecursiveGenericDeclaration(SymbolId),
+    ExpectedTupleType,
+    TupleBindingArity { bindings: usize, types: usize },
+    InvalidType(TypeTableError),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeResolutionError {
+    pub node_id: NodeId,
+    pub span: Span,
+    pub kind: TypeResolutionErrorKind,
+}
+impl fmt::Display for TypeResolutionError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}:{}: ", self.span.line, self.span.column)?;
+        match &self.kind {
+            TypeResolutionErrorKind::NameResolutionRequired => {
+                write!(out, "declaration types require completed name resolution")
+            }
+            TypeResolutionErrorKind::MissingNameBinding => {
+                write!(out, "missing saved type-name binding")
+            }
+            TypeResolutionErrorKind::MissingDeclaration => {
+                write!(out, "missing saved declaration symbol")
+            }
+            TypeResolutionErrorKind::NotTypeSymbol(symbol) => {
+                write!(out, "symbol {} is not a type declaration", symbol.index())
+            }
+            TypeResolutionErrorKind::MissingSelfOwner => {
+                write!(out, "receiver has no enclosing type or feature owner")
+            }
+            TypeResolutionErrorKind::RecursiveGenericDeclaration(symbol) => write!(
+                out,
+                "cyclic generic declaration arguments for symbol {}",
+                symbol.index()
+            ),
+            TypeResolutionErrorKind::ExpectedTupleType => {
+                write!(out, "tuple binding requires a tuple type")
+            }
+            TypeResolutionErrorKind::TupleBindingArity { bindings, types } => write!(
+                out,
+                "tuple binding has {bindings} names but {types} declared types"
+            ),
+            TypeResolutionErrorKind::InvalidType(error) => error.fmt(out),
+        }
+    }
+}
+impl std::error::Error for TypeResolutionError {}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TypeResolver;
+impl TypeResolver {
+    pub fn new() -> Self {
+        Self
+    }
+    /// Replaces type resources only on success. Existing AST/name resources and
+    /// all resources present at entry survive failure unchanged.
+    pub fn resolve(&self, program: &mut Program) -> Result<(), Vec<TypeResolutionError>> {
+        if !program.is_resolved() {
+            return Err(vec![TypeResolutionError {
+                node_id: program.root_node(),
+                span: program.ast().span,
+                kind: TypeResolutionErrorKind::NameResolutionRequired,
+            }]);
+        }
+        let mut pass = Pass::new(program);
+        pass.run();
+        if !pass.errors.is_empty() {
+            return Err(pass.errors);
+        }
+        let Pass {
+            types,
+            nodes,
+            symbols,
+            signatures,
+            ..
+        } = pass;
+        program.install_declaration_types(types, nodes, symbols, signatures);
+        Ok(())
+    }
+}
+
+struct Pass<'a> {
+    program: &'a Program,
+    types: TypeTable,
+    nodes: HashMap<NodeId, TypeId>,
+    symbols: HashMap<SymbolId, TypeId>,
+    signatures: SignatureTable,
+    failed: HashSet<NodeId>,
+    visiting: HashSet<SymbolId>,
+    errors: Vec<TypeResolutionError>,
+}
+impl<'a> Pass<'a> {
+    fn new(program: &'a Program) -> Self {
+        Self {
+            program,
+            types: TypeTable::new(),
+            nodes: HashMap::new(),
+            symbols: HashMap::new(),
+            signatures: SignatureTable::default(),
+            failed: HashSet::new(),
+            visiting: HashSet::new(),
+            errors: vec![],
+        }
+    }
+    fn error(&mut self, node: &dyn Component, kind: TypeResolutionErrorKind) {
+        self.errors.push(TypeResolutionError {
+            node_id: id(node),
+            span: node.span(),
+            kind,
+        });
+    }
+    fn intern(&mut self, node: &dyn Component, ty: Type) -> Option<TypeId> {
+        match self.types.intern(ty) {
+            Ok(ty) => Some(ty),
+            Err(error) => {
+                self.error(node, TypeResolutionErrorKind::InvalidType(error));
+                None
+            }
+        }
+    }
+    fn declared_symbol(&mut self, node: &dyn Component, kind: SymbolKind) -> Option<SymbolId> {
+        let symbol = self
+            .program
+            .declared_symbols(id(node))?
+            .iter()
+            .copied()
+            .find(|&symbol| self.program.symbols().symbol(symbol).unwrap().kind == kind);
+        if symbol.is_none() {
+            self.error(node, TypeResolutionErrorKind::MissingDeclaration);
+        }
+        symbol
+    }
+    fn described(
+        &mut self,
+        node: &dyn Component,
+        symbol: SymbolId,
+        arguments: Vec<TypeId>,
+    ) -> Option<TypeId> {
+        let ty = match self.program.symbols().symbol(symbol).map(|s| s.kind) {
+            Some(SymbolKind::Struct) => Type::Struct { symbol, arguments },
+            Some(SymbolKind::Enum) => Type::Enum { symbol, arguments },
+            Some(SymbolKind::TypeParameter) => Type::Parameter { symbol, arguments },
+            _ => {
+                self.error(node, TypeResolutionErrorKind::NotTypeSymbol(symbol));
+                return None;
+            }
+        };
+        self.intern(node, ty)
+    }
+    fn declaration_type(&mut self, symbol: SymbolId) -> Option<TypeId> {
+        if let Some(&ty) = self.symbols.get(&symbol) {
+            return Some(ty);
+        }
+        let declaration = self.program.symbols().symbol(symbol)?;
+        let node = self.program.node(declaration.declaration)?;
+        if !self.visiting.insert(symbol) {
+            self.error(
+                node,
+                TypeResolutionErrorKind::RecursiveGenericDeclaration(symbol),
+            );
+            return None;
+        }
+        // A formal constructor is a variable, not an application of itself to
+        // its signature parameters. Its kind remains in symbol metadata.
+        let arguments = if declaration.kind == SymbolKind::TypeParameter {
+            Some(Vec::new())
+        } else {
+            declaration
+                .generic_parameters
+                .iter()
+                .map(|&s| self.declaration_type(s))
+                .collect::<Option<Vec<_>>>()
+        };
+        self.visiting.remove(&symbol);
+        let ty = self.described(node, symbol, arguments?)?;
+        self.symbols.insert(symbol, ty);
+        self.nodes.insert(id(node), ty);
+        if let Some(enumeration) = node.as_any().downcast_ref::<ast::EnumDefinition>() {
+            self.nodes.insert(id(&enumeration.declaration), ty);
+        }
+        Some(ty)
+    }
+    fn lower(&mut self, node: &dyn Component) -> Option<TypeId> {
+        if let Some(&ty) = self.nodes.get(&id(node)) {
+            return Some(ty);
+        }
+        if self.failed.contains(&id(node)) {
+            return None;
+        }
+        let result = self.lower_inner(node);
+        match result {
+            Some(ty) => {
+                self.nodes.insert(id(node), ty);
+            }
+            None => {
+                self.failed.insert(id(node));
+            }
+        }
+        result
+    }
+    fn lower_inner(&mut self, node: &dyn Component) -> Option<TypeId> {
+        let value = node.as_any();
+        if let Some(builtin) = value.downcast_ref::<ast::BuiltinType>() {
+            self.intern(node, Type::Builtin(builtin.kind))
+        } else if let Some(tuple) = value.downcast_ref::<ast::TupleType>() {
+            let elements = tuple
+                .elements
+                .iter()
+                .map(|ty| self.lower(ty.as_component()))
+                .collect::<Option<Vec<_>>>()?;
+            self.intern(node, Type::Tuple(elements))
+        } else {
+            let Some(symbol) = self.program.symbol_of(id(node)) else {
+                self.error(node, TypeResolutionErrorKind::MissingNameBinding);
+                return None;
+            };
+            if let Some(named) = value.downcast_ref::<ast::NamedType>() {
+                let last = named.path.segments.last()?;
+                if named.path.segments.len() == 1
+                    && last.name.text == "Self"
+                    && last.type_arguments.is_empty()
+                {
+                    return self.declaration_type(symbol);
+                }
+                let arguments = last
+                    .type_arguments
+                    .iter()
+                    .map(|ty| self.lower(ty.as_component()))
+                    .collect::<Option<Vec<_>>>()?;
+                self.described(node, symbol, arguments)
+            } else {
+                self.declaration_type(symbol)
+            }
+        }
+    }
+    fn owner(&self, mut node: NodeId) -> Option<SymbolId> {
+        while let Some(parent) = self.program.parent(node) {
+            node = parent;
+            let value = self.program.node(node)?.as_any();
+            let declaration =
+                if let Some(feature) = value.downcast_ref::<ast::FeatureTypeAnnotation>() {
+                    id(&feature.declaration)
+                } else if value.is::<ast::StructDefinition>() || value.is::<ast::EnumDefinition>() {
+                    node
+                } else {
+                    continue;
+                };
+            return self.program.declared_symbols(declaration)?.first().copied();
+        }
+        None
+    }
+    fn self_parameter_type(&mut self, node: &dyn Component) -> Option<TypeId> {
+        let Some(owner) = self.owner(id(node)) else {
+            self.error(node, TypeResolutionErrorKind::MissingSelfOwner);
+            return None;
+        };
+        self.declaration_type(owner)
+    }
+    fn partial(
+        &mut self,
+        node: &dyn Component,
+        base: TypeId,
+        fields: &ast::PartialFields,
+    ) -> SignatureType {
+        let signature = PartialTypeSignature {
+            node_id: id(node),
+            base,
+            fields: id(fields),
+        };
+        self.signatures.insert_partial(signature.clone());
+        SignatureType::Partial(signature)
+    }
+    fn partial_type(&mut self, partial: &ast::PartialType) -> Option<SignatureType> {
+        let base = self.lower(partial.base.as_component())?;
+        Some(self.partial(partial, base, &partial.fields))
+    }
+    fn bind(&mut self, node: &dyn Component, name: Option<&ast::Identifier>, ty: TypeId) {
+        self.nodes.insert(id(node), ty);
+        if let Some(name) = name {
+            self.nodes.insert(id(name), ty);
+        }
+        for &symbol in self.program.declared_symbols(id(node)).unwrap() {
+            self.symbols.insert(symbol, ty);
+        }
+    }
+    fn parameter(&mut self, node: &dyn Component) -> Option<ParameterSignature> {
+        let value = node.as_any();
+        let (ty, contract, name) =
+            if let Some(parameter) = value.downcast_ref::<ast::WholeParameter>() {
+                (
+                    SignatureType::Resolved(self.lower(parameter.ty.as_component())?),
+                    ParameterContract {
+                        retain: parameter.contract.retain,
+                        read: parameter.contract.read,
+                    },
+                    Some(&parameter.name),
+                )
+            } else if let Some(parameter) = value.downcast_ref::<ast::PartialParameter>() {
+                (
+                    self.partial_type(&parameter.ty)?,
+                    ParameterContract {
+                        retain: false,
+                        read: parameter.contract.read,
+                    },
+                    Some(&parameter.name),
+                )
+            } else if let Some(parameter) = value.downcast_ref::<ast::WholeSelfParameter>() {
+                (
+                    SignatureType::Resolved(self.self_parameter_type(node)?),
+                    ParameterContract {
+                        retain: parameter.contract.retain,
+                        read: parameter.contract.read,
+                    },
+                    None,
+                )
+            } else if let Some(parameter) = value.downcast_ref::<ast::PartialSelfParameter>() {
+                let base = self.self_parameter_type(node)?;
+                (
+                    self.partial(node, base, &parameter.fields),
+                    ParameterContract {
+                        retain: false,
+                        read: parameter.contract.read,
+                    },
+                    None,
+                )
+            } else {
+                return None;
+            };
+        let symbol = self.declared_symbol(node, SymbolKind::Parameter)?;
+        if let Some(ty) = ty.type_id() {
+            self.bind(node, name, ty);
+        }
+        let signature = ParameterSignature {
+            declaration: id(node),
+            symbol,
+            ty,
+            contract,
+        };
+        self.signatures.insert_parameter(signature.clone());
+        Some(signature)
+    }
+    fn run(&mut self) {
+        let program = self.program;
+        for symbol in program.symbols().symbols() {
+            if matches!(
+                symbol.kind,
+                SymbolKind::Struct | SymbolKind::Enum | SymbolKind::TypeParameter
+            ) {
+                self.declaration_type(symbol.id);
+            }
+        }
+        for node in program.node_ids() {
+            if program.is_active(node) != Some(true) {
+                continue;
+            }
+            let node = program.node(node).unwrap();
+            let value = node.as_any();
+            if value.is::<ast::BuiltinType>()
+                || value.is::<ast::NamedType>()
+                || value.is::<ast::SelfType>()
+                || value.is::<ast::TupleType>()
+            {
+                self.lower(node);
+            } else if let Some(partial) = value.downcast_ref::<ast::PartialType>() {
+                self.partial_type(partial);
+            }
+        }
+        for node in program.node_ids() {
+            if program.is_active(node) != Some(true) {
+                continue;
+            }
+            let node = program.node(node).unwrap();
+            let value = node.as_any();
+            if value.is::<ast::WholeParameter>()
+                || value.is::<ast::PartialParameter>()
+                || value.is::<ast::WholeSelfParameter>()
+                || value.is::<ast::PartialSelfParameter>()
+            {
+                self.parameter(node);
+            } else if let Some(field) = value.downcast_ref::<ast::StructFieldDefinition>() {
+                if let Some(ty) = self.lower(field.ty.as_component()) {
+                    self.bind(field, Some(&field.name), ty);
+                }
+            } else if let Some(constant) = value.downcast_ref::<ast::ConstantDefinition>() {
+                if let Some(ty) = self.lower(constant.header.ty.as_component()) {
+                    self.bind(constant, Some(&constant.header.name), ty);
+                    self.nodes.insert(id(&constant.header), ty);
+                }
+            } else if let Some(variable) = value.downcast_ref::<ast::VariableDeclaration>() {
+                self.variable(variable);
+            } else if let Some(header) = value.downcast_ref::<ast::FunctionHeaderDefinition>() {
+                self.function(
+                    header,
+                    &header.parameters,
+                    header.return_type.as_ref(),
+                    None,
+                    header.is_async,
+                );
+            } else if let Some(header) = value.downcast_ref::<ast::MethodHeaderDefinition>() {
+                self.function(
+                    header,
+                    &header.parameters,
+                    header.return_type.as_ref(),
+                    header.receiver.as_ref(),
+                    header.is_async,
+                );
+            } else if let Some(variant) = value.downcast_ref::<ast::EnumVariant>() {
+                self.variant(variant);
+            }
+        }
+    }
+    fn variable(&mut self, variable: &ast::VariableDeclaration) {
+        let Some(ty) = variable
+            .ty
+            .as_ref()
+            .and_then(|ty| self.lower(ty.as_component()))
+        else {
+            return;
+        };
+        match &variable.binding {
+            ast::Binding::Name(name) => self.bind(variable, Some(name), ty),
+            ast::Binding::Tuple(binding) => {
+                let Some(Type::Tuple(elements)) = self.types.get(ty) else {
+                    self.error(variable, TypeResolutionErrorKind::ExpectedTupleType);
+                    return;
+                };
+                let elements = elements.clone();
+                if elements.len() != binding.names.len() {
+                    self.error(
+                        binding,
+                        TypeResolutionErrorKind::TupleBindingArity {
+                            bindings: binding.names.len(),
+                            types: elements.len(),
+                        },
+                    );
+                    return;
+                }
+                self.nodes.insert(id(variable), ty);
+                self.nodes.insert(id(binding), ty);
+                for ((name, ty), symbol) in binding
+                    .names
+                    .iter()
+                    .zip(elements)
+                    .zip(self.program.declared_symbols(id(variable)).unwrap())
+                {
+                    self.nodes.insert(id(name), ty);
+                    self.symbols.insert(*symbol, ty);
+                }
+            }
+        }
+    }
+    fn function(
+        &mut self,
+        header: &dyn Component,
+        parameters: &[ast::Parameter],
+        result: Option<&ast::Type>,
+        receiver: Option<&ast::SelfParameter>,
+        is_async: bool,
+    ) {
+        let declaration = if self
+            .program
+            .declared_symbols(id(header))
+            .is_some_and(|s| !s.is_empty())
+        {
+            id(header)
+        } else {
+            self.program.parent(id(header)).unwrap()
+        };
+        let node = self.program.node(declaration).unwrap();
+        let kind = if header.as_any().is::<ast::MethodHeaderDefinition>() {
+            SymbolKind::Method
+        } else {
+            SymbolKind::Function
+        };
+        let Some(symbol) = self.declared_symbol(node, kind) else {
+            return;
+        };
+        let generic_parameters = self
+            .program
+            .symbols()
+            .symbol(symbol)
+            .unwrap()
+            .generic_parameters
+            .iter()
+            .map(|&s| self.declaration_type(s))
+            .collect::<Option<Vec<_>>>();
+        let Some(generic_parameters) = generic_parameters else {
+            return;
+        };
+        let receiver = match receiver {
+            Some(receiver) => match self.parameter(receiver.as_component()) {
+                Some(p) => Some(p),
+                None => return,
+            },
+            None => None,
+        };
+        let Some(parameters) = parameters
+            .iter()
+            .map(|p| self.parameter(p.as_component()))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let return_type = match result {
+            Some(ty) => match self.lower(ty.as_component()) {
+                Some(ty) => Some(ty),
+                None => return,
+            },
+            None => None,
+        };
+        self.signatures.insert_function(FunctionSignature {
+            declaration,
+            header: id(header),
+            symbol,
+            generic_parameters,
+            receiver,
+            parameters,
+            return_type,
+            is_async,
+        });
+    }
+    fn variant(&mut self, variant: &ast::EnumVariant) {
+        let Some(symbol) = self.declared_symbol(variant, SymbolKind::Variant) else {
+            return;
+        };
+        let Some(owner) = self.owner(id(variant)) else {
+            self.error(variant, TypeResolutionErrorKind::MissingSelfOwner);
+            return;
+        };
+        let Some(enum_type) = self.declaration_type(owner) else {
+            return;
+        };
+        let Some(payload) = variant
+            .payload
+            .iter()
+            .map(|ty| self.lower(ty.as_component()))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        self.signatures.insert_variant(VariantSignature {
+            declaration: id(variant),
+            symbol,
+            enum_type,
+            payload,
+        });
+    }
+}
+fn id<T: Identified + ?Sized>(node: &T) -> NodeId {
+    node.node_id().expect("Program indexes the existing AST")
+}
+
+#[cfg(test)]
+mod tests;

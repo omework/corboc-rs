@@ -17,7 +17,7 @@ pub struct BuiltinType {
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BuiltinTypeKind {
     U8,
     U16,

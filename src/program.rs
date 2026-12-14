@@ -2,12 +2,16 @@
 
 use crate::ast::{self, Component, NodeId, ScopeId};
 use crate::symbol::{ResolutionTable, SymbolId, SymbolKind, SymbolTable, SymbolTableError};
+use crate::types::{
+    FieldResolutionTable, GenericTable, SignatureTable, TypeId, TypeTable, TypeTableError,
+};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 mod modules;
 pub use modules::{Module, ModuleId};
 mod target;
 pub use target::{Architecture, OperatingSystem, Target};
+mod types;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProgramError {
@@ -15,17 +19,29 @@ pub enum ProgramError {
     DuplicateModule(String),
     MissingParentModule(String),
     InvalidNode(NodeId),
+    InvalidSymbol(SymbolId),
+    TypeSymbolKindMismatch {
+        symbol: SymbolId,
+        expected: SymbolKind,
+        actual: SymbolKind,
+    },
     DeclarationScopeMismatch {
         declaration: NodeId,
         existing: ScopeId,
         requested: ScopeId,
     },
     Symbols(SymbolTableError),
+    Types(TypeTableError),
 }
 
 impl From<SymbolTableError> for ProgramError {
     fn from(error: SymbolTableError) -> Self {
         Self::Symbols(error)
+    }
+}
+impl From<TypeTableError> for ProgramError {
+    fn from(error: TypeTableError) -> Self {
+        Self::Types(error)
     }
 }
 impl fmt::Display for ProgramError {
@@ -35,6 +51,16 @@ impl fmt::Display for ProgramError {
             Self::DuplicateModule(path) => write!(out, "duplicate module {path:?}"),
             Self::MissingParentModule(path) => write!(out, "missing parent module {path:?}"),
             Self::InvalidNode(id) => write!(out, "unknown AST node {}", id.index()),
+            Self::InvalidSymbol(id) => write!(out, "unknown declaration symbol {}", id.index()),
+            Self::TypeSymbolKindMismatch {
+                symbol,
+                expected,
+                actual,
+            } => write!(
+                out,
+                "symbol {} has kind {actual:?}, expected {expected:?}",
+                symbol.index()
+            ),
             Self::DeclarationScopeMismatch {
                 declaration,
                 existing,
@@ -47,6 +73,7 @@ impl fmt::Display for ProgramError {
                 requested.index(),
             ),
             Self::Symbols(error) => error.fmt(out),
+            Self::Types(error) => error.fmt(out),
         }
     }
 }
@@ -54,6 +81,7 @@ impl std::error::Error for ProgramError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Symbols(error) => Some(error),
+            Self::Types(error) => Some(error),
             _ => None,
         }
     }
@@ -75,6 +103,17 @@ pub struct Program {
     target: Option<Target>,
     inactive_nodes: HashSet<NodeId>,
     resolution_complete: bool,
+    types: TypeTable,
+    node_types: HashMap<NodeId, TypeId>,
+    symbol_types: HashMap<SymbolId, TypeId>,
+    signatures: SignatureTable,
+    declaration_types_complete: bool,
+    generics: GenericTable,
+    generics_complete: bool,
+    field_resolutions: FieldResolutionTable,
+    partial_types_complete: bool,
+    features: crate::types::FeatureTable,
+    features_complete: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +144,17 @@ impl Program {
             target: None,
             inactive_nodes: HashSet::new(),
             resolution_complete: false,
+            types: TypeTable::new(),
+            node_types: HashMap::new(),
+            symbol_types: HashMap::new(),
+            signatures: SignatureTable::default(),
+            declaration_types_complete: false,
+            generics: GenericTable::default(),
+            generics_complete: false,
+            field_resolutions: FieldResolutionTable::default(),
+            partial_types_complete: false,
+            features: crate::types::FeatureTable::default(),
+            features_complete: false,
         }
     }
 
@@ -163,6 +213,7 @@ impl Program {
     pub fn create_scope(&mut self, parent: ScopeId) -> Result<ScopeId, ProgramError> {
         let scope = self.symbols.create_scope(parent)?;
         self.resolution_complete = false;
+        self.clear_types();
         Ok(scope)
     }
 
@@ -179,6 +230,7 @@ impl Program {
         component.set_scope_id(Some(scope));
         self.node_scopes.insert(node, scope);
         self.resolution_complete = false;
+        self.clear_types();
         Ok(())
     }
 
@@ -241,6 +293,7 @@ impl Program {
         self.resolutions = resolutions;
         self.inactive_nodes = inactive;
         self.resolution_complete = true;
+        self.clear_types();
     }
 
     fn check_declaration_scope(&self, node: NodeId, scope: ScopeId) -> Result<(), ProgramError> {

@@ -18,6 +18,11 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | AST builder | Complete CST | Typed AST components | [08 — AST](08-ast.md) |
 | Program construction | Main and prebuilt module ASTs | Owned AST forest, node index and resource tables | [09 — Program](09-program.md) |
 | Symbol resolver | Indexed `Program`, optional explicit target | Scopes, declarations, imports, value/type usage bindings and active nodes | [10 — Symbol resolution](10-symbol-resolution.md) |
+| Semantic type storage | Type descriptions and existing IDs | Canonical `TypeId`s and node bindings in `Program` | [17 — Semantic types](17-semantic-types.md) |
+| Declaration type resolver | Name-resolved `Program` | Declaration types, symbol types and signatures | [18 — Declaration types](18-declaration-types.md) |
+| Generic resolver | Declaration-typed `Program` | Validated applications, substitutions and specialized members/signatures | [19 — Generics](19-generics.md) |
+| Partial field resolver | Generic-resolved `Program` | Canonical partial types, contextual field links and completed signatures | [20 — Partial fields](20-partial-fields.md) |
+| Feature checker (type-resolution pass) | Partial-resolved `Program` | Feature witnesses and explicit dependent obligations | [21 — Features](21-feature-constraints.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)
@@ -28,7 +33,7 @@ module privacy and accessibility diagnostics.
 [Named-type resolution](16-named-types.md) documents bindings from type syntax
 to the existing declarations, using the same resolution table and traversal.
 
-Matchers and `Program` are supporting abstractions, rather than separate source
+Matchers, `Program` and semantic type storage are supporting abstractions, rather than separate source
 recognition passes. Character, word and tree consumers are coordinated by the
 parser; the table is not a description of a greedy token pipeline.
 
@@ -49,6 +54,14 @@ flowchart LR
     AST --> Program
     Program --> Resolver[Lexical resolver]
     Resolver --> Resolved[Program with resolution resources]
+    Resolved --> TypeResolver[Declaration type resolver]
+    TypeResolver --> Typed[Program with declaration types and signatures]
+    Typed --> Generics[Generic resolver]
+    Generics --> Specialized[Program with generic specializations]
+    Specialized --> PartialFields[Partial field resolver]
+    PartialFields --> Selections[Program with resolved selections]
+    Selections --> Features[Feature checker]
+    Features --> Constrained[Program with feature proofs and obligations]
 ```
 
 Each completed representation carries the data needed by later stages. Later
@@ -72,6 +85,10 @@ application boundary; individual stage APIs retain their structured errors.
 use corboc_rs::{ast, grammar, Program};
 use corboc_rs::cst::consumer::{Parser, Source};
 use corboc_rs::resolver::Resolver;
+use corboc_rs::type_resolver::TypeResolver;
+use corboc_rs::generic_resolver::GenericResolver;
+use corboc_rs::partial_resolver::PartialFieldResolver;
+use corboc_rs::feature_checker::FeatureChecker;
 
 pub fn compile_frontend(grammar_text: &str, text: &str) -> Result<Program, String> {
     let mut grammar_parser = grammar::Parser::new(grammar_text);
@@ -91,6 +108,22 @@ pub fn compile_frontend(grammar_text: &str, text: &str) -> Result<Program, Strin
         errors.into_iter().map(|error| error.to_string())
             .collect::<Vec<_>>().join("\n")
     })?;
+    TypeResolver::new().resolve(&mut program).map_err(|errors| {
+        errors.into_iter().map(|error| error.to_string())
+            .collect::<Vec<_>>().join("\n")
+    })?;
+    GenericResolver::new().resolve(&mut program).map_err(|errors| {
+        errors.into_iter().map(|error| error.to_string())
+            .collect::<Vec<_>>().join("\n")
+    })?;
+    PartialFieldResolver::new().resolve(&mut program).map_err(|errors| {
+        errors.into_iter().map(|error| error.to_string())
+            .collect::<Vec<_>>().join("\n")
+    })?;
+    FeatureChecker::new().check(&mut program).map_err(|errors| {
+        errors.into_iter().map(|error| error.to_string())
+            .collect::<Vec<_>>().join("\n")
+    })?;
     Ok(program)
 }
 ```
@@ -98,6 +131,12 @@ pub fn compile_frontend(grammar_text: &str, text: &str) -> Result<Program, Strin
 The grammar text normally comes from [corbo.ebnf](../../src/corbo.ebnf). This
 function supports the resolver's current subset; successful parsing alone does
 not imply successful semantic analysis.
+Its resulting program has completed name lookup, declaration/signature typing,
+validation/specialization of known generic applications, known partial-field
+selection resolution, and feature checking for known applications. Dependent
+generic selections/constraints, receiver-dependent applications and absent return
+annotations remain explicit. Builtin capability signatures and higher-kinded
+feature proofs remain pending; expression inference/checking remains later work.
 
 The current [CLI](../../src/main.rs) only loads the grammar and prints a
 production count. It does not yet invoke this complete library sequence.
@@ -109,7 +148,7 @@ production count. It does not yet invoke this complete library sequence.
 Offsets count Unicode scalar values, not UTF-8 bytes. They cannot be used
 directly as Rust string slice indices. A span currently has no file identifier.
 
-`NodeId`, `ScopeId` and `SymbolId` are distinct numeric wrappers. They are local
+`NodeId`, `ScopeId`, `SymbolId` and `TypeId` are distinct numeric wrappers. They are local
 to their owning compilation/table and do not encode tree paths. An ID from one
 `Program` must not be interpreted using another program's tables.
 

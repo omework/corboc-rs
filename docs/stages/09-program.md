@@ -9,8 +9,9 @@ Implementation: [program.rs](../../src/program.rs),
 
 `Program::new(ast: ast::SourceFile) -> Program` consumes the main source-file AST. Additional prebuilt module ASTs
 can be registered with `add_module`; see [Modules](12-modules.md).
-It owns that AST, a node index, a `SymbolTable`, a node-to-scope map and a
-`ResolutionTable`. The type is also re-exported as `corboc_rs::Program`.
+It owns that AST, a node index, a `SymbolTable`, a node-to-scope map,
+`ResolutionTable`, semantic `TypeTable` and node-to-type map. The type is also
+re-exported as `corboc_rs::Program`.
 
 Construction walks existing concrete AST components in preorder, assigns fresh
 `NodeId`s, clears prior scope assignments and creates a root scope. The source
@@ -20,6 +21,7 @@ and are replaced. Values, spans and originating CSTs are retained.
 
 Construction does not register functions or resolve usages. Those are resolver
 operations, not lazy work performed by getters.
+Semantic type resources start empty; name resolution does not derive them.
 
 ## Node identity and navigation
 
@@ -38,6 +40,15 @@ or convert the typed AST to an arena.
 | `declaration(symbol)` | Actual AST component declaring that symbol |
 | `symbol_of(usage)` | Previously resolved symbol for a value or named/Self type usage |
 | `resolved_declaration(usage)` | Usage → symbol → declaring AST component |
+| `types()` / `node_types()` | Semantic type table / node-to-type bindings |
+| `type_of(node)` / `resolved_type(node)` | Existing `TypeId` / semantic description |
+| `type_of_symbol(symbol)` / `symbol_types()` | Typed declaration symbol / all symbol type bindings |
+| `signatures()` / `signature(symbol)` / `signature_of(node)` | Stored declaration signatures and direct navigation |
+| `has_declaration_types()` | Successful declaration-type pass publication; not full expression checking |
+| `generics()` / `has_generic_types()` | Generic kind/application/specialization resources / publication status |
+| `field_resolutions()` / `has_partial_types()` | Contextual partial selection results / pass publication status |
+| `features()` / `has_feature_checks()` / `has_deferred_features()` | Feature proof/obligation table, pass status and pending-work query |
+| `field_symbol(node, base)` / `resolved_field_declaration(node, base)` | Contextual field symbol / existing AST declaration |
 
 `node(id)` follows stored child positions from the root, with cost proportional
 to AST nesting depth. It does not search the tree by comparing IDs. Each indexed node also records its owning module,
@@ -137,8 +148,9 @@ Use the `Program` API when a live AST link must be checked.
 Standalone storage defaults access metadata to private/main-module; the resolver
 fills authoritative metadata from the indexed AST during analysis.
 
-`ProgramError` distinguishes invalid node IDs, conflicting declaration scopes
-and wrapped `SymbolTableError`s. Read-only lookups return `None` when absent.
+`ProgramError` distinguishes invalid node/symbol IDs, conflicting declaration
+scopes, semantic declaration-kind mismatches and wrapped symbol/type-table errors.
+Read-only lookups return `None` when absent.
 Mutating APIs validate before changing stored results.
 
 These are storage operations, not incremental analysis. They do not recompute
@@ -147,6 +159,39 @@ previous tables and any manually registered entries on successful completion.
 Successful manual mutations mark resolution incomplete. `is_resolved` and
 `is_active` are described in [Conditional compilation](14-conditional-compilation.md).
 Registering a module or changing the target clears old analysis resources.
+
+## Semantic type storage
+
+`intern_type(Type)` checks declaration symbols and interns an existing semantic
+description; `assign_type(node, TypeId)` attaches an existing type to an existing
+node. These operations preserve the AST and name-resolution resources and perform
+no automatic typing. Equal descriptions share a type ID. A single shared semantic
+type can be attached to many located AST occurrences.
+
+Successful name-resolution mutations/publication clear the type table and node
+map together. Failed operations preserve them. `is_resolved()` remains a
+name-resolution status, not a type-analysis completion flag.
+
+[Semantic types](17-semantic-types.md) documents the model, APIs, validation,
+ID lifetime, source-origin navigation and invalidation contract.
+[Declaration typing](18-declaration-types.md) consumes completed name bindings
+and publishes node types, symbol types and signatures together. Manual node-type
+assignment invalidates its derived symbol/signature resources; failed operations
+preserve them. Function return absence and partial field selections remain
+explicitly represented for subsequent work.
+[Generic resolution](19-generics.md) appends specialized types and publishes a
+separate result table without modifying original signatures or name bindings.
+Its getters read existing results. Earlier-stage mutations, manual node-type
+assignment and newly interned type records invalidate generic results.
+[Partial field resolution](20-partial-fields.md) completes known selections and
+signature types, with contextual source links for each actual base type. Generic
+parameter dependencies remain explicit in its result table. Upstream changes
+also invalidate these field results; getters perform no resolution work.
+[Feature checking](21-feature-constraints.md), a separate pass within type
+resolution, publishes witnesses and dependent obligations without changing
+previous signatures or maps. All upstream changes, including partial-field
+publication, invalidate its table and flag. Completion can include pending
+obligations; `has_deferred_features()` distinguishes them from proved checks.
 
 ## Tests
 

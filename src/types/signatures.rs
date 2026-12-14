@@ -1,0 +1,144 @@
+use super::TypeId;
+use crate::{ast::NodeId, symbol::SymbolId};
+use std::collections::HashMap;
+
+/// A selection whose base is typed; its field paths await partial-field resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartialTypeSignature {
+    pub node_id: NodeId,
+    pub base: TypeId,
+    pub fields: NodeId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignatureType {
+    Resolved(TypeId),
+    Partial(PartialTypeSignature),
+}
+impl SignatureType {
+    pub fn type_id(&self) -> Option<TypeId> {
+        match self {
+            Self::Resolved(ty) => Some(*ty),
+            Self::Partial(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParameterContract {
+    pub retain: bool,
+    pub read: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParameterSignature {
+    pub declaration: NodeId,
+    pub symbol: SymbolId,
+    pub ty: SignatureType,
+    pub contract: ParameterContract,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionSignature {
+    pub declaration: NodeId,
+    pub header: NodeId,
+    pub symbol: SymbolId,
+    pub generic_parameters: Vec<TypeId>,
+    pub receiver: Option<ParameterSignature>,
+    pub parameters: Vec<ParameterSignature>,
+    /// None records an absent annotation; default/inference policy is separate.
+    pub return_type: Option<TypeId>,
+    pub is_async: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariantSignature {
+    pub declaration: NodeId,
+    pub symbol: SymbolId,
+    pub enum_type: TypeId,
+    pub payload: Vec<TypeId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignatureTable {
+    functions: HashMap<SymbolId, FunctionSignature>,
+    parameters: HashMap<SymbolId, ParameterSignature>,
+    variants: HashMap<SymbolId, VariantSignature>,
+    by_node: HashMap<NodeId, SymbolId>,
+    partials: HashMap<NodeId, PartialTypeSignature>,
+}
+impl SignatureTable {
+    pub fn function(&self, symbol: SymbolId) -> Option<&FunctionSignature> {
+        self.functions.get(&symbol)
+    }
+    pub fn function_at(&self, node: NodeId) -> Option<&FunctionSignature> {
+        self.function(*self.by_node.get(&node)?)
+    }
+    pub fn variant(&self, symbol: SymbolId) -> Option<&VariantSignature> {
+        self.variants.get(&symbol)
+    }
+    pub fn parameter(&self, symbol: SymbolId) -> Option<&ParameterSignature> {
+        self.parameters.get(&symbol)
+    }
+    pub fn partial_type(&self, node: NodeId) -> Option<&PartialTypeSignature> {
+        self.partials.get(&node)
+    }
+    pub fn functions(&self) -> impl ExactSizeIterator<Item = &FunctionSignature> {
+        self.functions.values()
+    }
+    pub fn variants(&self) -> impl ExactSizeIterator<Item = &VariantSignature> {
+        self.variants.values()
+    }
+    pub fn parameters(&self) -> impl ExactSizeIterator<Item = &ParameterSignature> {
+        self.parameters.values()
+    }
+    pub fn partial_types(&self) -> impl ExactSizeIterator<Item = &PartialTypeSignature> {
+        self.partials.values()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.functions.is_empty()
+            && self.parameters.is_empty()
+            && self.variants.is_empty()
+            && self.partials.is_empty()
+    }
+    pub(crate) fn insert_function(&mut self, signature: FunctionSignature) {
+        self.by_node.insert(signature.declaration, signature.symbol);
+        self.by_node.insert(signature.header, signature.symbol);
+        self.functions.insert(signature.symbol, signature);
+    }
+    pub(crate) fn insert_variant(&mut self, signature: VariantSignature) {
+        self.variants.insert(signature.symbol, signature);
+    }
+    pub(crate) fn insert_parameter(&mut self, signature: ParameterSignature) {
+        self.parameters.insert(signature.symbol, signature);
+    }
+    pub(crate) fn insert_partial(&mut self, signature: PartialTypeSignature) {
+        self.partials.insert(signature.node_id, signature);
+    }
+    pub(crate) fn resolve_partial(&mut self, node: NodeId, base: TypeId, ty: TypeId) {
+        for parameter in self.parameters.values_mut() {
+            resolve_parameter_partial(parameter, node, base, ty);
+        }
+        for function in self.functions.values_mut() {
+            for parameter in function
+                .receiver
+                .iter_mut()
+                .chain(function.parameters.iter_mut())
+            {
+                resolve_parameter_partial(parameter, node, base, ty);
+            }
+        }
+    }
+}
+
+pub(crate) fn resolve_parameter_partial(
+    parameter: &mut ParameterSignature,
+    node: NodeId,
+    base: TypeId,
+    ty: TypeId,
+) {
+    if matches!(&parameter.ty, SignatureType::Partial(partial) if partial.node_id == node && partial.base == base)
+    {
+        parameter.ty = SignatureType::Resolved(ty);
+    }
+}

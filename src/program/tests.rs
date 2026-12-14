@@ -2,6 +2,8 @@ use super::*;
 use crate::ast::{HasSyntax, Identified, Scoped, Spanned};
 use std::collections::HashSet;
 
+mod types;
+
 fn cst(root: &str, input: &str) -> crate::cst::Node {
     let mut grammar = crate::grammar::Parser::new(include_str!("../corbo.ebnf"));
     grammar.parse().unwrap();
