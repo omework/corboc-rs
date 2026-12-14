@@ -49,7 +49,7 @@ fn builds_a_named_tree_and_preserves_input_hierarchy_and_metadata() {
         }),
         cst::Node::Tree(cst::Tree {
             production_name: "C".into(),
-            subtrees: vec![token('é', 26)],
+            subtrees: vec![token('é', 26)].into(),
             start: 25,
             end: 30,
             line: 5,
@@ -93,7 +93,7 @@ fn recognizes_terminal_text_on_both_char_and_word_inputs() {
     );
     let name = cst::Node::Tree(cst::Tree {
         production_name: "NAME".into(),
-        subtrees: vec![],
+        subtrees: vec![].into(),
         start: 8,
         end: 10,
         line: 1,
@@ -109,7 +109,7 @@ fn does_not_reparse_the_contents_of_a_tree_as_terminal_text() {
     let mut consumer = TreeConsumer::new(&grammar);
     let parsed = cst::Node::Tree(cst::Tree {
         production_name: "OTHER".into(),
-        subtrees: vec![token('a', 0)],
+        subtrees: vec![token('a', 0)].into(),
         start: 0,
         end: 1,
         line: 1,

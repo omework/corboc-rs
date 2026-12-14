@@ -368,7 +368,7 @@ impl<'a> Stages<'a> {
             end,
             line,
             column,
-            subtrees: vec![node],
+            subtrees: vec![node].into(),
         })
     }
 
@@ -473,7 +473,7 @@ impl<'a> Stages<'a> {
                     position,
                     cst::Node::Tree(cst::Tree {
                         production_name: name.clone(),
-                        subtrees: vec![],
+                        subtrees: vec![].into(),
                         start: offset,
                         end: offset,
                         line,
@@ -666,7 +666,7 @@ impl<'a> Stages<'a> {
         let cst::Node::Tree(tree) = node else {
             return;
         };
-        for child in &mut tree.subtrees {
+        for child in std::sync::Arc::make_mut(&mut tree.subtrees) {
             self.flatten(child, false);
         }
         if !root && tree.subtrees.len() == 1 {
@@ -688,12 +688,12 @@ impl<'a> Stages<'a> {
         let cst::Node::Tree(tree) = node else {
             return;
         };
-        for child in &mut tree.subtrees {
+        for child in std::sync::Arc::make_mut(&mut tree.subtrees) {
             self.trivia(child);
         }
         let mut children = vec![];
         let mut position = tree.start;
-        for child in std::mem::take(&mut tree.subtrees) {
+        for child in std::sync::Arc::unwrap_or_clone(std::mem::take(&mut tree.subtrees)) {
             let (start, end) = node_bound(&child);
             if let Some(trivia) = cst::Node::from_trivia(
                 self.input
@@ -720,6 +720,6 @@ impl<'a> Stages<'a> {
         ) {
             children.push(trivia);
         }
-        tree.subtrees = children;
+        tree.subtrees = children.into();
     }
 }

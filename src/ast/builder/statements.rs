@@ -24,6 +24,9 @@ impl Builder {
             annotations,
             statements,
             tail,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -39,6 +42,9 @@ impl Builder {
                     cursor.finish()?;
                     Statement::Expression(ExpressionStatement {
                         expression,
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: node.span(),
                     })
                 } else {
@@ -60,6 +66,9 @@ impl Builder {
                     }
                     Binding::Tuple(TupleBinding {
                         names,
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: opening.span().through(closing.span()),
                     })
                 } else {
@@ -74,6 +83,9 @@ impl Builder {
                         let closing = cursor.expect("RIGHT_PARENT")?;
                         Some(Type::Tuple(TupleType {
                             elements,
+                            syntax: node.clone(),
+                            node_id: None,
+                            scope_id: None,
                             span: opening.span().through(closing.span()),
                         }))
                     } else {
@@ -90,6 +102,9 @@ impl Builder {
                     binding,
                     ty,
                     initializer,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -117,9 +132,15 @@ impl Builder {
                     target,
                     operator: AssignmentOperator {
                         kind,
+                        syntax: operator.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: operator.span(),
                     },
                     value,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -134,6 +155,9 @@ impl Builder {
                 cursor.finish()?;
                 Statement::Return(ReturnInstruction {
                     value,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -143,9 +167,19 @@ impl Builder {
                 cursor.expect("SEMICOLON")?;
                 cursor.finish()?;
                 if is_break {
-                    Statement::Break(BreakInstruction { span: node.span() })
+                    Statement::Break(BreakInstruction {
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
+                        span: node.span(),
+                    })
                 } else {
-                    Statement::Continue(ContinueInstruction { span: node.span() })
+                    Statement::Continue(ContinueInstruction {
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
+                        span: node.span(),
+                    })
                 }
             }
             "question_instruction" => {
@@ -154,6 +188,9 @@ impl Builder {
                 cursor.finish()?;
                 Statement::Expression(ExpressionStatement {
                     expression,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -178,6 +215,9 @@ impl Builder {
                     condition,
                     body,
                     otherwise,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
@@ -189,6 +229,9 @@ impl Builder {
                 Statement::While(Box::new(WhileInstruction {
                     condition,
                     body,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
@@ -198,6 +241,9 @@ impl Builder {
                 cursor.finish()?;
                 Statement::Loop(LoopInstruction {
                     body,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -217,6 +263,9 @@ impl Builder {
                     binding,
                     iterator,
                     body,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
@@ -235,6 +284,9 @@ impl Builder {
                     arms.push(MatchArm {
                         pattern,
                         body,
+                        syntax: arm.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: arm.span(),
                     });
                     if cursor.take("COMMA").is_none() || cursor.is("RIGHT_BRACE") {
@@ -246,6 +298,9 @@ impl Builder {
                 Statement::Match(Box::new(MatchInstruction {
                     value,
                     arms,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
@@ -263,12 +318,18 @@ impl Builder {
                             contract: self.partial_contract(contract)?,
                             target,
                             fields: self.partial_fields(parts.expect("PARTIAL_FIELDS")?)?,
+                            syntax: binding.clone(),
+                            node_id: None,
+                            scope_id: None,
                             span: binding.span(),
                         })
                     } else if contract.production_name() == "PARAM_CONTRACT" {
                         WithBinding::Whole(WholeWithBinding {
                             contract: self.contract(contract)?,
                             target,
+                            syntax: binding.clone(),
+                            node_id: None,
+                            scope_id: None,
                             span: binding.span(),
                         })
                     } else {
@@ -285,6 +346,9 @@ impl Builder {
                 Statement::With(WithInstruction {
                     bindings,
                     body,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -294,6 +358,9 @@ impl Builder {
                 cursor.finish()?;
                 Statement::Unchecked(UncheckedInstruction {
                     body,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -309,6 +376,9 @@ impl Builder {
                 Statement::Conditional(ConditionalSection {
                     condition,
                     statements,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -321,6 +391,9 @@ impl Builder {
     pub(super) fn ownership_target(&self, node: &cst::Node) -> Result<OwnershipTarget> {
         if node.production_name() == "SELF" {
             Ok(OwnershipTarget::SelfValue(SelfExpression {
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             }))
         } else {
@@ -345,6 +418,9 @@ impl Builder {
             if let Some(dot) = cursor.take("DOT") {
                 let name = self.identifier(cursor.expect("NAME")?)?;
                 projections.push(PlaceProjection::Field(FieldProjection {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: dot.span().through(name.span),
                     name,
                 }));
@@ -357,6 +433,9 @@ impl Builder {
                 parts.finish()?;
                 projections.push(PlaceProjection::Index(IndexProjection {
                     index: value,
+                    syntax: index.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: index.span(),
                 }));
             }
@@ -364,6 +443,9 @@ impl Builder {
         Ok(PlaceExpression {
             base,
             projections,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -387,6 +469,9 @@ impl Builder {
             Ok(Condition::Let(LetCondition {
                 binding,
                 call,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             }))
         } else {
@@ -401,6 +486,7 @@ impl Builder {
             cursor.expect("RIGHT_PARENT")?;
             cursor.finish()?;
             range.span = node.span();
+            range.syntax = node.clone();
             return Ok(range);
         }
         let start = self.expression(cursor.next()?)?;
@@ -416,6 +502,9 @@ impl Builder {
             start,
             end,
             inclusive,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -436,6 +525,9 @@ impl Builder {
             return Ok(Pattern::Variant(VariantPattern {
                 path,
                 arguments,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             }));
         }
@@ -443,13 +535,24 @@ impl Builder {
         let mut cursor = Cursor::new(node);
         let first = cursor.next()?;
         let pattern = match first.production_name() {
-            "UNDERSCORE" => Pattern::Wildcard(WildcardPattern { span: first.span() }),
+            "UNDERSCORE" => Pattern::Wildcard(WildcardPattern {
+                syntax: first.clone(),
+                node_id: None,
+                scope_id: None,
+                span: first.span(),
+            }),
             "NAME" => Pattern::Binding(BindingPattern {
                 name: self.identifier(first)?,
+                syntax: first.clone(),
+                node_id: None,
+                scope_id: None,
                 span: first.span(),
             }),
             "LITERAL" => Pattern::Literal(LiteralPattern {
                 literal: self.literal(first)?,
+                syntax: first.clone(),
+                node_id: None,
+                scope_id: None,
                 span: first.span(),
             }),
             "variant_pattern" => self.pattern(first)?,
@@ -462,6 +565,9 @@ impl Builder {
                 };
                 Pattern::Negative(NegativePattern {
                     literal,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }

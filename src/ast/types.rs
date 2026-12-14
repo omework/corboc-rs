@@ -11,6 +11,9 @@ pub enum Type {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltinType {
     pub kind: BuiltinTypeKind,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -36,17 +39,26 @@ pub enum BuiltinTypeKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedType {
     pub path: Path,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelfType {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TupleType {
     pub elements: Vec<Type>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -55,6 +67,9 @@ pub struct TupleType {
 pub struct PartialType {
     pub base: PartialTypeBase,
     pub fields: PartialFields,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -67,27 +82,39 @@ pub enum PartialTypeBase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartialFields {
     pub paths: Vec<FieldPath>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldPath {
     pub segments: Vec<Identifier>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 /// `retain` forbids restitution; `read` forbids modification.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipContract {
     pub retain: bool,
     pub read: bool,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 /// Partial contracts require restitution and have no `retain` modifier.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartialContract {
     pub read: bool,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -102,6 +129,9 @@ pub struct WholeParameter {
     pub name: Identifier,
     pub ty: Type,
     pub contract: OwnershipContract,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -110,6 +140,9 @@ pub struct PartialParameter {
     pub name: Identifier,
     pub ty: PartialType,
     pub contract: PartialContract,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -122,6 +155,9 @@ pub enum SelfParameter {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WholeSelfParameter {
     pub contract: OwnershipContract,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -129,6 +165,9 @@ pub struct WholeSelfParameter {
 pub struct PartialSelfParameter {
     pub contract: PartialContract,
     pub fields: PartialFields,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -142,6 +181,9 @@ pub enum ClosureParameter {
 pub struct InferredParameter {
     pub name: Identifier,
     pub contract: OwnershipContract,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 

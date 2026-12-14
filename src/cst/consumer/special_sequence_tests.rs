@@ -67,7 +67,7 @@ fn word_and_tree_nodes_are_rejected_even_if_they_contain_one_matching_character(
             }),
             cst::Node::Tree(cst::Tree {
                 production_name: "LF".into(),
-                subtrees: vec![token('\n', 5)],
+                subtrees: vec![token('\n', 5)].into(),
                 start: 5,
                 end: 6,
                 line: 3,

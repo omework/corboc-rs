@@ -99,7 +99,7 @@ fn an_absent_optional_can_hand_a_word_or_tree_to_its_next_matcher_unchanged() {
         }),
         cst::Node::Tree(cst::Tree {
             production_name: "VALUE".into(),
-            subtrees: vec![token('é', 5)],
+            subtrees: vec![token('é', 5)].into(),
             start: 5,
             end: 10,
             line: 2,

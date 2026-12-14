@@ -875,3 +875,206 @@ fn typed_entrypoints_require_their_cst_component_names() {
     assert!(builder.parameter(&node).is_err());
     assert!(builder.partial_type(&node).is_err());
 }
+
+fn raw_syntax(node: &cst::Node) -> String {
+    match node.token_value() {
+        Some(cst::TokenValue::Char(value)) => value.to_string(),
+        Some(cst::TokenValue::Word(value)) => value.to_string(),
+        None => node.children().iter().map(raw_syntax).collect(),
+    }
+}
+
+fn find_syntax<'a>(node: &'a cst::Node, production: &str) -> &'a cst::Node {
+    fn find<'a>(node: &'a cst::Node, production: &str) -> Option<&'a cst::Node> {
+        if node.production_name() == production {
+            return Some(node);
+        }
+        node.children()
+            .iter()
+            .find_map(|child| find(child, production))
+    }
+    find(node, production).unwrap_or_else(|| panic!("missing CST production {production}"))
+}
+
+#[test]
+fn ast_and_detached_components_keep_syntax_after_inputs_are_dropped() {
+    let input = "// top\nfn main() { // body\n return 42; }\n";
+    let function = {
+        let original = cst("source_file", input);
+        let file = Builder::new().source_file(&original).unwrap();
+        assert_eq!(file.syntax, original);
+        assert!(std::ptr::eq(file.syntax.children(), original.children()));
+        drop(original);
+        assert_eq!(raw_syntax(file.syntax()), input);
+        let Item::Function(function) = file.items.into_iter().next().unwrap() else {
+            panic!()
+        };
+        function
+    };
+    assert_eq!(function.syntax.production_name(), "function_definition");
+    assert_eq!(function.header.name.text, "main");
+    assert!(raw_syntax(function.body.syntax()).contains("// body"));
+    let copy = function.clone();
+    assert!(std::ptr::eq(
+        copy.syntax.children(),
+        function.syntax.children()
+    ));
+    drop(function);
+    let Statement::Return(statement) = &copy.body.statements[0] else {
+        panic!()
+    };
+    assert_eq!(statement.syntax.production_name(), "return_instruction");
+    let value = statement.value.as_ref().unwrap();
+    assert_eq!(integer(value), "42");
+    assert_eq!(value.syntax().production_name(), "LITERAL_INT");
+    assert_eq!(raw_syntax(value.syntax()), "42");
+}
+
+#[test]
+fn nested_components_retain_their_own_existing_cst_productions() {
+    let original = cst(
+        "source_file",
+        "fn main(read value:u8) u8 {return value + 1;}",
+    );
+    let Node::SourceFile(file) = Builder::new().build(&original).unwrap() else {
+        panic!()
+    };
+    let Item::Function(function) = &file.items[0] else {
+        panic!()
+    };
+    let Parameter::Whole(parameter) = &function.header.parameters[0] else {
+        panic!()
+    };
+    let Statement::Return(statement) = &function.body.statements[0] else {
+        panic!()
+    };
+    let Expression::Binary(add) = statement.value.as_ref().unwrap() else {
+        panic!()
+    };
+    for (component, production) in [
+        (&file as &dyn HasSyntax, "source_file"),
+        (function, "function_definition"),
+        (&function.header, "function_header_definition"),
+        (&function.body, "bloc"),
+        (parameter, "METHOD_IDENTIFIER_PARAM"),
+        (&parameter.contract, "PARAM_CONTRACT"),
+        (&parameter.ty, "TYPE_U8"),
+        (statement, "return_instruction"),
+        (add, "additive_expression"),
+        (&add.operator, "ADDITIVE_OPERATOR"),
+    ] {
+        let expected = find_syntax(&original, production);
+        assert_eq!(component.syntax(), expected, "{production}");
+        if !expected.children().is_empty() {
+            assert!(
+                std::ptr::eq(component.syntax().children(), expected.children()),
+                "{production}"
+            );
+        }
+    }
+    assert_eq!(raw_syntax(&function.header.name.syntax), "main");
+    assert_eq!(raw_syntax(&parameter.name.syntax), "value");
+}
+
+#[test]
+fn folded_binary_nodes_keep_enclosing_syntax_and_their_precise_range() {
+    let original = cst("expression", "8 - 3 - 1");
+    let Expression::Binary(last) = Builder::new().expression(&original).unwrap() else {
+        panic!()
+    };
+    let Expression::Binary(first) = last.left.as_ref() else {
+        panic!()
+    };
+    let enclosing = find_syntax(&original, "additive_expression");
+    assert_eq!(&first.syntax, enclosing);
+    assert_eq!(&last.syntax, enclosing);
+    assert!(std::ptr::eq(
+        first.syntax.children(),
+        last.syntax.children()
+    ));
+    assert_eq!((first.span.start, first.span.end), (0, 5));
+    assert_eq!((last.span.start, last.span.end), (0, 9));
+    assert_eq!(raw_syntax(&first.operator.syntax), "-");
+    assert_eq!(raw_syntax(first.left.syntax()), "8");
+    assert_eq!(raw_syntax(first.right.syntax()), "3");
+}
+
+#[test]
+fn postfix_components_keep_existing_syntax_without_reconstructing_nodes() {
+    let original = cst("expression", "make().field");
+    let Expression::FieldAccess(field) = Builder::new().expression(&original).unwrap() else {
+        panic!()
+    };
+    let Expression::Call(call) = field.receiver.as_ref() else {
+        panic!()
+    };
+    let enclosing = find_syntax(&original, "reference_expression");
+    assert_eq!(&field.syntax, enclosing);
+    assert_eq!(&call.syntax, enclosing);
+    assert_eq!((call.span.start, call.span.end), (0, 6));
+    assert_eq!(raw_syntax(&field.field.syntax), "field");
+
+    let original = cst("expression", "obj[1].field[2]");
+    let Expression::Index(index) = Builder::new().expression(&original).unwrap() else {
+        panic!()
+    };
+    let Expression::FieldAccess(field) = index.receiver.as_ref() else {
+        panic!()
+    };
+    assert_eq!(index.syntax.production_name(), "indexed_place_expression");
+    assert_eq!(field.syntax, index.syntax);
+    assert_eq!(raw_syntax(index.index.syntax()), "2");
+    assert_eq!(raw_syntax(&field.field.syntax), "field");
+}
+
+#[test]
+fn tuple_parts_and_empty_contracts_retain_existing_enclosing_syntax() {
+    let original = cst("var_declaration", "let (x,y):(u8,u16)=foo();");
+    let Statement::Variable(variable) = Builder::new().statement(&original).unwrap() else {
+        panic!()
+    };
+    let Binding::Tuple(binding) = &variable.binding else {
+        panic!()
+    };
+    let Some(Type::Tuple(ty)) = &variable.ty else {
+        panic!()
+    };
+    assert_eq!(binding.syntax, original);
+    assert_eq!(ty.syntax, original);
+    assert_eq!((binding.span.start, binding.span.end), (4, 9));
+    assert_eq!((ty.span.start, ty.span.end), (10, 18));
+
+    let original = cst("METHOD_IDENTIFIER_PARAM", "value:u8");
+    let Parameter::Whole(parameter) = Builder::new().parameter(&original).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        &parameter.contract.syntax,
+        find_syntax(&original, "PARAM_CONTRACT")
+    );
+    assert_eq!(parameter.contract.span.start, parameter.contract.span.end);
+    assert!(!parameter.contract.retain && !parameter.contract.read);
+}
+
+#[test]
+fn builds_nested_call_arguments_without_recursing_through_each_forwarding_layer() {
+    let node = cst("source_file", "fn main() {return outer(inner(deep(42)));}");
+    let file = Builder::new().source_file(&node).unwrap();
+    let Item::Function(function) = &file.items[0] else {
+        panic!()
+    };
+    let Statement::Return(statement) = &function.body.statements[0] else {
+        panic!()
+    };
+    let mut value = statement.value.as_ref().unwrap();
+    for expected in ["outer", "inner", "deep"] {
+        let Expression::Call(call) = value else {
+            panic!()
+        };
+        assert_eq!(name(&call.callee), expected);
+        assert_eq!(call.arguments.len(), 1);
+        value = &call.arguments[0].value;
+    }
+    assert_eq!(integer(value), "42");
+    assert_eq!(value.span(), value.syntax().span());
+}

@@ -221,7 +221,7 @@ fn optional_preserves_an_existing_named_tree_and_its_bounds() {
     let mut matcher = OptionalMatcher::new(&grammar, &grammar::Node::ProductionName("BODY".into()));
     let tree = cst::Node::Tree(cst::Tree {
         production_name: "BODY".into(),
-        subtrees: vec![token('x', 6)],
+        subtrees: vec![token('x', 6)].into(),
         start: 5,
         end: 20,
         line: 1,

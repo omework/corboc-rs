@@ -14,6 +14,9 @@ impl Builder {
         }
         Ok(SourceFile {
             items,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -35,6 +38,9 @@ impl Builder {
                 cursor.finish()?;
                 Item::Import(Import {
                     path,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -46,6 +52,9 @@ impl Builder {
                 Item::Function(FunctionDefinition {
                     header,
                     body,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -69,6 +78,9 @@ impl Builder {
                 Item::Conditional(ConditionalPackageSection {
                     condition,
                     items,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -93,6 +105,9 @@ impl Builder {
                 parts.finish()?;
                 group = Some(ImportGroup {
                     paths,
+                    syntax: part.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: part.span(),
                 });
                 break;
@@ -103,6 +118,9 @@ impl Builder {
         Ok(ImportPath {
             segments,
             group,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -129,6 +147,9 @@ impl Builder {
             annotations,
             parameters,
             return_type,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -168,6 +189,9 @@ impl Builder {
             receiver,
             parameters,
             return_type,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -194,6 +218,9 @@ impl Builder {
         Ok(GenericTypeDeclaration {
             name,
             parameters,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -202,9 +229,15 @@ impl Builder {
         let mut cursor = Cursor::new(node);
         let header = cursor.expect("CONST_DEFINITION_HEADER")?;
         let mut parts = Cursor::new(header);
-        let configurable = parts
-            .take("CONFIGURABLE_ANNOTATION")
-            .map(|node| ConfigurableAnnotation { span: node.span() });
+        let configurable =
+            parts
+                .take("CONFIGURABLE_ANNOTATION")
+                .map(|node| ConfigurableAnnotation {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                });
         let visibility = visibility(&mut parts);
         parts.expect("CONST")?;
         let name = self.identifier(parts.expect("CONST_NAME")?)?;
@@ -216,6 +249,9 @@ impl Builder {
             visibility,
             ty,
             configurable,
+            syntax: header.clone(),
+            node_id: None,
+            scope_id: None,
             span: header.span(),
         };
         cursor.expect("EQUAL")?;
@@ -225,6 +261,9 @@ impl Builder {
         Ok(ConstantDefinition {
             header,
             value,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -255,6 +294,9 @@ impl Builder {
                         name,
                         visibility,
                         ty,
+                        syntax: member.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: member.span(),
                     })
                 }
@@ -266,6 +308,9 @@ impl Builder {
                     StructMember::Method(MethodDefinition {
                         header,
                         body,
+                        syntax: member.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: member.span(),
                     })
                 }
@@ -278,6 +323,9 @@ impl Builder {
             name,
             annotations,
             members,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -292,9 +340,15 @@ impl Builder {
         loop {
             let variant = cursor.expect("enum_variant")?;
             let mut parts = Cursor::new(variant);
-            let question = parts
-                .take("QUESTION_VARIANT_ANNOTATION")
-                .map(|node| QuestionVariantAnnotation { span: node.span() });
+            let question =
+                parts
+                    .take("QUESTION_VARIANT_ANNOTATION")
+                    .map(|node| QuestionVariantAnnotation {
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
+                        span: node.span(),
+                    });
             let name = self.identifier(parts.expect("STRUCT_NAME")?)?;
             let mut payload = vec![];
             if parts.take("LEFT_PARENT").is_some() {
@@ -309,6 +363,9 @@ impl Builder {
                 name,
                 payload,
                 question,
+                syntax: variant.clone(),
+                node_id: None,
+                scope_id: None,
                 span: variant.span(),
             });
             if cursor.take("COMMA").is_none() || cursor.is("RIGHT_BRACE") {
@@ -321,6 +378,9 @@ impl Builder {
             visibility,
             declaration,
             variants,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }

@@ -34,13 +34,18 @@ impl std::error::Error for BuildError {}
 type Result<T> = std::result::Result<T, BuildError>;
 
 /// The builder requires only a CST; source text and grammar are not inputs.
+/// Every returned component retains its CST origin and is independent of the
+/// lifetime of the input CST or the builder.
 ///
 /// ```
 /// use corboc_rs::{ast, cst, source::Span};
+/// use ast::HasSyntax;
 ///
 /// let span = Span { start: 10, end: 12, line: 3, column: 5 };
 /// let cst = cst::Node::from_word("LITERAL_INT", "42", span);
 /// let node = ast::Builder::new().build(&cst)?;
+/// drop(cst);
+/// assert_eq!(node.syntax().token_value(), Some(cst::TokenValue::Word("42")));
 /// assert!(matches!(node,
 ///     ast::Node::Expression(ast::Expression::Literal(ast::Literal::Integer(value)))
 ///     if value.digits == "42" && value.span == span
@@ -96,6 +101,9 @@ impl Builder {
         match node.production_name() {
             "NAME" | "STRUCT_NAME" | "CONST_NAME" | "TYPE_SELF" => Ok(Identifier {
                 text: text(node),
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             }),
             _ => Err(error(node, "expected an identifier")),

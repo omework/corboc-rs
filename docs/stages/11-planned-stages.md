@@ -1,0 +1,73 @@
+# Remaining stages — implementation boundary
+
+The following passes are planned. There are no implemented public APIs or
+validated output representations for them yet. The inputs below describe the
+data available to build on; they do not introduce new Rust types by implication.
+
+Before a complete language frontend is possible, lexical symbol resolution must
+also cover the currently unsupported imports, constants, types, qualified names
+and associated declaration forms listed in
+[Symbol resolution](10-symbol-resolution.md).
+
+## Type-name and generic resolution
+
+Available input is the typed AST, lexical scopes, declaration symbols and stored
+lexical usage bindings in `Program`.
+
+Work includes connecting named types to declarations, identifying generic type
+parameters, resolving specialized/qualified types and validating type arguments.
+Member lookup needs receiver-type information, so its final resolution will
+interact with expression type analysis.
+
+The current AST models type syntax, including builtins, named types, tuples,
+`Self` and partial types. It does not yet carry a canonical semantic type system,
+substitution environment or inferred expression types. The representation and
+IDs for those resources remain to be designed.
+
+## Expression type inference and checking
+
+This pass must determine expression types and check operators, assignments,
+call arguments, return values, tuple shapes and member/index access. It can reuse
+stored lexical bindings to reach declarations without repeating lexical lookup.
+
+Integer digits and float spellings are preserved in the AST, allowing numeric
+range/precision decisions after a target type is known. Current AST conversion
+does not make those decisions.
+
+Compile-time constant/annotation evaluation and control-flow validation are also
+pending. Their exact pass boundaries and result types have not been implemented.
+
+## Ownership and control-flow analysis
+
+The authoritative language model is described by
+[OWNERSHIP.md](../../OWNERSHIP.md), [RULES.md](../../RULES.md),
+[RULES_IMPLICATIONS.md](../../RULES_IMPLICATIONS.md) and
+[ERROR_HANDLING.md](../../ERROR_HANDLING.md).
+
+Checks must account for exclusive ownership, transfers, initialization,
+restitution, `retain`, `read`, partial transfers, destruction and control-flow
+paths. `retain` means no restitution; partial contracts prohibit it.
+The language model does not use the removed reference/`mut` permission model.
+
+The AST currently preserves these syntactic constructs and their CST origins.
+There is no implemented move-state analysis, flow graph, ownership proof,
+destruction schedule or error-composition analysis yet. Name resolution alone
+does not prove a value is available for use.
+
+## Backend preparation and C++ generation
+
+The compiler targets C++, as stated in the [project roadmap](../../README.md).
+Backend work requires validated type/name information and explicit decisions
+about ownership transfers, cleanup and supported runtime constructs.
+
+There is no lowering IR or C++ emitter in the current implementation. The backend
+must consume the completed frontend's representations and analysis resources;
+it must not call earlier stages to rebuild missing information.
+
+## Data contract for every future pass
+
+Each pass must specify its accepted input state, produced resources, mutation
+and error-publication behavior, ID ownership, source-origin retention and tests.
+That contract should be documented alongside the implementation when it exists.
+Proposed future resources should be distinguished from fields actually present
+on `Program`.

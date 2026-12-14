@@ -23,6 +23,9 @@ pub enum Annotation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataStackAnnotation {
     pub regions: Vec<DataStackRegionSpec>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -30,6 +33,9 @@ pub struct DataStackAnnotation {
 pub struct DataStackRegionSpec {
     pub property: DataStackProperty,
     pub value: SizeLiteral,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -45,6 +51,9 @@ pub enum DataStackProperty {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AsyncPoolAnnotation {
     pub configurations: Vec<AsyncPoolConfiguration>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -52,18 +61,27 @@ pub struct AsyncPoolAnnotation {
 pub struct AsyncPoolConfiguration {
     pub ty: NamedType,
     pub count: IntegerLiteral,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 /// The grammar's `thread(transfer=false)` annotation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadAnnotation {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeAnnotation {
     pub declaration: GenericTypeDeclaration,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -71,12 +89,18 @@ pub struct TypeAnnotation {
 pub struct FeatureTypeAnnotation {
     pub declaration: GenericTypeDeclaration,
     pub blocks: Vec<FeatureTypeBlock>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FeatureTypeBlock {
     pub members: Vec<FeatureTypeMember>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -88,22 +112,34 @@ pub enum FeatureTypeMember {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BranchAnnotation {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BranchJoinAnnotation {
     pub join: CallExpression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BranchAwaitJoinAnnotation {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LockAnnotation {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -111,16 +147,25 @@ pub struct LockAnnotation {
 pub struct LockOnAnnotation {
     pub target: OwnershipTarget,
     pub through_result: bool,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FreePagesAnnotation {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigurableAnnotation {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -128,12 +173,18 @@ pub struct ConfigurableAnnotation {
 pub struct StackRegionAnnotation {
     pub max_size: SizeLiteral,
     pub count: Option<IntegerLiteral>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConditionalAnnotation {
     pub condition: SystemCondition,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -149,6 +200,9 @@ pub struct SystemComparison {
     pub property: SystemProperty,
     pub operator: SystemEquality,
     pub value: SystemValue,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -178,18 +232,27 @@ pub enum SystemValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemAndCondition {
     pub operands: Vec<SystemCondition>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemOrCondition {
     pub operands: Vec<SystemCondition>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverrideAnnotation {
     pub overrides: Vec<OverrideEntry>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -197,11 +260,17 @@ pub struct OverrideAnnotation {
 pub struct OverrideEntry {
     pub target: Path,
     pub value: Expression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionVariantAnnotation {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 

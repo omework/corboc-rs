@@ -14,7 +14,13 @@ impl Builder {
                 let declaration =
                     self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
                 end(cursor)?;
-                Annotation::Type(TypeAnnotation { declaration, span })
+                Annotation::Type(TypeAnnotation {
+                    declaration,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "feature_type_annotation" => {
                 let mut cursor = prefix(node, "type", true)?;
@@ -47,6 +53,9 @@ impl Builder {
                     parts.finish()?;
                     blocks.push(FeatureTypeBlock {
                         members,
+                        syntax: block.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: block.span(),
                     });
                     if cursor.take("PIPE").is_none() {
@@ -57,28 +66,56 @@ impl Builder {
                 Annotation::FeatureType(FeatureTypeAnnotation {
                     declaration,
                     blocks,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span,
                 })
             }
             "BRANCH_ANNOTATION" => {
                 end(prefix(node, "branch", false)?)?;
-                Annotation::Branch(BranchAnnotation { span })
+                Annotation::Branch(BranchAnnotation {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "LOCK_ANNOTATION" => {
                 end(prefix(node, "lock", false)?)?;
-                Annotation::Lock(LockAnnotation { span })
+                Annotation::Lock(LockAnnotation {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "FREE_PAGES_ANNOTATION" => {
                 end(prefix(node, "free_pages", false)?)?;
-                Annotation::FreePages(FreePagesAnnotation { span })
+                Annotation::FreePages(FreePagesAnnotation {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "CONFIGURABLE_ANNOTATION" => {
                 end(prefix(node, "configurable", false)?)?;
-                Annotation::Configurable(ConfigurableAnnotation { span })
+                Annotation::Configurable(ConfigurableAnnotation {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "QUESTION_VARIANT_ANNOTATION" => {
                 end(prefix(node, "?", false)?)?;
-                Annotation::QuestionVariant(QuestionVariantAnnotation { span })
+                Annotation::QuestionVariant(QuestionVariantAnnotation {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "THREAD_ANNOTATION" => {
                 let mut cursor = prefix(node, "thread", true)?;
@@ -86,7 +123,12 @@ impl Builder {
                 cursor.expect("EQUAL")?;
                 cursor.word("false")?;
                 end(cursor)?;
-                Annotation::Thread(ThreadAnnotation { span })
+                Annotation::Thread(ThreadAnnotation {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "branch_with_result_join_annotation" => {
                 let mut cursor = prefix(node, "branch", true)?;
@@ -97,7 +139,13 @@ impl Builder {
                     _ => return Err(error(node, "join requires a call")),
                 };
                 end(cursor)?;
-                Annotation::BranchJoin(BranchJoinAnnotation { join, span })
+                Annotation::BranchJoin(BranchJoinAnnotation {
+                    join,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "BRANCH_WITH_AWAIT_JOIN_ANNOTATION" => {
                 let mut cursor = prefix(node, "branch", true)?;
@@ -107,7 +155,12 @@ impl Builder {
                 cursor.expect("DOT")?;
                 cursor.word("await")?;
                 end(cursor)?;
-                Annotation::BranchAwaitJoin(BranchAwaitJoinAnnotation { span })
+                Annotation::BranchAwaitJoin(BranchAwaitJoinAnnotation {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "LOCK_ON_ANNOTATION" => {
                 let mut cursor = prefix(node, "lock", true)?;
@@ -126,6 +179,9 @@ impl Builder {
                 Annotation::LockOn(LockOnAnnotation {
                     target,
                     through_result,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span,
                 })
             }
@@ -145,6 +201,9 @@ impl Builder {
                 Annotation::StackRegion(StackRegionAnnotation {
                     max_size,
                     count,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span,
                 })
             }
@@ -169,6 +228,9 @@ impl Builder {
                     regions.push(DataStackRegionSpec {
                         property,
                         value,
+                        syntax: spec.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: spec.span(),
                     });
                     if cursor.take("COMMA").is_none() {
@@ -176,7 +238,13 @@ impl Builder {
                     }
                 }
                 end(cursor)?;
-                Annotation::DataStack(DataStackAnnotation { regions, span })
+                Annotation::DataStack(DataStackAnnotation {
+                    regions,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "ASYNC_POOL_ANNOTATION" => {
                 let mut cursor = prefix(node, "async_pool", true)?;
@@ -194,6 +262,9 @@ impl Builder {
                     configurations.push(AsyncPoolConfiguration {
                         ty,
                         count,
+                        syntax: conf.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: conf.span(),
                     });
                     if cursor.take("COMMA").is_none() {
@@ -203,6 +274,9 @@ impl Builder {
                 end(cursor)?;
                 Annotation::AsyncPool(AsyncPoolAnnotation {
                     configurations,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span,
                 })
             }
@@ -218,6 +292,9 @@ impl Builder {
                     overrides.push(OverrideEntry {
                         target: path,
                         value: self.expression(value)?,
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: target.span().through(value.span()),
                     });
                     if cursor.take("COMMA").is_none() {
@@ -225,7 +302,13 @@ impl Builder {
                     }
                 }
                 end(cursor)?;
-                Annotation::Override(OverrideAnnotation { overrides, span })
+                Annotation::Override(OverrideAnnotation {
+                    overrides,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             _ => return Err(error(node, "unsupported annotation production")),
         })
@@ -237,6 +320,9 @@ impl Builder {
         end(cursor)?;
         Ok(ConditionalAnnotation {
             condition,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -266,11 +352,17 @@ impl Builder {
                 Ok(if is_or {
                     SystemCondition::Or(SystemOrCondition {
                         operands,
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: node.span(),
                     })
                 } else {
                     SystemCondition::And(SystemAndCondition {
                         operands,
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: node.span(),
                     })
                 })
@@ -312,6 +404,9 @@ impl Builder {
                     property,
                     operator,
                     value,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }

@@ -5,6 +5,9 @@ pub struct Block {
     pub annotations: Vec<Annotation>,
     pub statements: Vec<Statement>,
     pub tail: Option<Box<Expression>>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -34,6 +37,9 @@ pub struct VariableDeclaration {
     pub binding: Binding,
     pub ty: Option<Type>,
     pub initializer: Expression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -46,6 +52,9 @@ pub enum Binding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TupleBinding {
     pub names: Vec<Identifier>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -54,12 +63,18 @@ pub struct Assignment {
     pub target: PlaceExpression,
     pub operator: AssignmentOperator,
     pub value: Expression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssignmentOperator {
     pub kind: AssignmentOperatorKind,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -83,6 +98,9 @@ pub enum AssignmentOperatorKind {
 pub struct PlaceExpression {
     pub base: OwnershipTarget,
     pub projections: Vec<PlaceProjection>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -101,18 +119,27 @@ pub enum PlaceProjection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldProjection {
     pub name: Identifier,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexProjection {
     pub index: Expression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpressionStatement {
     pub expression: Expression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -126,6 +153,9 @@ pub enum Condition {
 pub struct LetCondition {
     pub binding: Identifier,
     pub call: CallExpression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -134,6 +164,9 @@ pub struct IfInstruction {
     pub condition: Condition,
     pub body: Block,
     pub otherwise: Option<ElseBranch>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -147,12 +180,18 @@ pub enum ElseBranch {
 pub struct WhileInstruction {
     pub condition: Condition,
     pub body: Block,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoopInstruction {
     pub body: Block,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -161,6 +200,9 @@ pub struct ForInstruction {
     pub binding: Identifier,
     pub iterator: ForIterator,
     pub body: Block,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -175,6 +217,9 @@ pub struct RangeExpression {
     pub start: Expression,
     pub end: Expression,
     pub inclusive: bool,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -182,6 +227,9 @@ pub struct RangeExpression {
 pub struct MatchInstruction {
     pub value: Expression,
     pub arms: Vec<MatchArm>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -189,22 +237,34 @@ pub struct MatchInstruction {
 pub struct MatchArm {
     pub pattern: Pattern,
     pub body: Block,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BreakInstruction {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContinueInstruction {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReturnInstruction {
     pub value: Option<Expression>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -212,6 +272,9 @@ pub struct ReturnInstruction {
 pub struct WithInstruction {
     pub bindings: Vec<WithBinding>,
     pub body: Block,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -225,6 +288,9 @@ pub enum WithBinding {
 pub struct WholeWithBinding {
     pub target: OwnershipTarget,
     pub contract: OwnershipContract,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -233,12 +299,18 @@ pub struct PartialWithBinding {
     pub target: OwnershipTarget,
     pub contract: PartialContract,
     pub fields: PartialFields,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UncheckedInstruction {
     pub body: Block,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -246,6 +318,9 @@ pub struct UncheckedInstruction {
 pub struct ConditionalSection {
     pub condition: ConditionalAnnotation,
     pub statements: Vec<Statement>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 

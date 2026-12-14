@@ -1,0 +1,281 @@
+//! Owned compilation data. This module never invokes the parser or AST builder.
+
+use crate::ast::{self, Component, NodeId, ScopeId};
+use crate::symbol::{ResolutionTable, SymbolId, SymbolKind, SymbolTable, SymbolTableError};
+use std::collections::HashMap;
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProgramError {
+    InvalidNode(NodeId),
+    DeclarationScopeMismatch {
+        declaration: NodeId,
+        existing: ScopeId,
+        requested: ScopeId,
+    },
+    Symbols(SymbolTableError),
+}
+
+impl From<SymbolTableError> for ProgramError {
+    fn from(error: SymbolTableError) -> Self {
+        Self::Symbols(error)
+    }
+}
+impl fmt::Display for ProgramError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidNode(id) => write!(out, "unknown AST node {}", id.index()),
+            Self::DeclarationScopeMismatch {
+                declaration,
+                existing,
+                requested,
+            } => write!(
+                out,
+                "declaration {} is registered in scope {}, cannot assign scope {}",
+                declaration.index(),
+                existing.index(),
+                requested.index(),
+            ),
+            Self::Symbols(error) => error.fmt(out),
+        }
+    }
+}
+impl std::error::Error for ProgramError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Symbols(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// An AST and its compilation resources. The structure of the owned AST is kept
+/// immutable so that node IDs and declaration links cannot become stale.
+///
+/// Construction indexes the existing AST and assigns its file scope. It does
+/// not collect declarations or resolve identifier usages.
+#[derive(Clone, Debug)]
+pub struct Program {
+    ast: ast::SourceFile,
+    symbols: SymbolTable,
+    nodes: Vec<IndexedNode>,
+    node_scopes: HashMap<NodeId, ScopeId>,
+    resolutions: ResolutionTable,
+}
+
+#[derive(Clone, Debug)]
+struct IndexedNode {
+    parent: Option<NodeId>,
+    child_index: usize,
+    children: Vec<NodeId>,
+    declared_symbols: Vec<SymbolId>,
+}
+
+impl Program {
+    /// Starts a fresh compilation. Any old node/scope assignments on the AST
+    /// are replaced because their IDs belonged to a different compilation.
+    pub fn new(mut ast: ast::SourceFile) -> Self {
+        let symbols = SymbolTable::new();
+        let mut nodes = Vec::new();
+        index(&mut ast, None, 0, &mut nodes);
+        ast.scope_id = Some(symbols.root_scope());
+        let node_scopes = HashMap::from([(NodeId::new(0), symbols.root_scope())]);
+        Self {
+            ast,
+            symbols,
+            nodes,
+            node_scopes,
+            resolutions: ResolutionTable::default(),
+        }
+    }
+
+    pub fn ast(&self) -> &ast::SourceFile {
+        &self.ast
+    }
+    pub fn symbols(&self) -> &SymbolTable {
+        &self.symbols
+    }
+    pub fn resolutions(&self) -> &ResolutionTable {
+        &self.resolutions
+    }
+    pub fn symbol_of(&self, usage: NodeId) -> Option<SymbolId> {
+        self.resolutions.get(usage)
+    }
+    pub fn resolved_declaration(&self, usage: NodeId) -> Option<&dyn Component> {
+        self.declaration(self.symbol_of(usage)?)
+    }
+    pub fn node_scopes(&self) -> &HashMap<NodeId, ScopeId> {
+        &self.node_scopes
+    }
+    pub fn root_node(&self) -> NodeId {
+        NodeId::new(0)
+    }
+    pub fn root_scope(&self) -> ScopeId {
+        self.symbols.root_scope()
+    }
+    pub fn node_ids(&self) -> impl ExactSizeIterator<Item = NodeId> {
+        (0..self.nodes.len()).map(NodeId::new)
+    }
+
+    /// Follows the indexed child path within the existing nested AST. Cost is
+    /// proportional to nesting depth; this does not scan the AST for an ID.
+    pub fn node(&self, id: NodeId) -> Option<&dyn Component> {
+        let path = self.path(id)?;
+        let mut node: &dyn Component = &self.ast;
+        for child in path {
+            node = node.child(child)?;
+        }
+        Some(node)
+    }
+
+    pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+        self.nodes.get(id.index())?.parent
+    }
+    pub fn children(&self, id: NodeId) -> Option<&[NodeId]> {
+        Some(&self.nodes.get(id.index())?.children)
+    }
+    pub fn scope_of(&self, node: NodeId) -> Option<ScopeId> {
+        self.node_scopes.get(&node).copied()
+    }
+    /// Symbols introduced by this declaration, distinct from resolved usages.
+    pub fn declared_symbols(&self, node: NodeId) -> Option<&[SymbolId]> {
+        Some(&self.nodes.get(node.index())?.declared_symbols)
+    }
+    pub fn create_scope(&mut self, parent: ScopeId) -> Result<ScopeId, ProgramError> {
+        Ok(self.symbols.create_scope(parent)?)
+    }
+
+    /// Records a scope assignment both on the AST component and in the map.
+    /// Descendants are assigned individually by the resolver when visited.
+    pub fn assign_scope(&mut self, node: NodeId, scope: ScopeId) -> Result<(), ProgramError> {
+        let path = self.path(node).ok_or(ProgramError::InvalidNode(node))?;
+        self.check_declaration_scope(node, scope)?;
+        let component = node_at_mut(&mut self.ast, &path).ok_or(ProgramError::InvalidNode(node))?;
+        component.set_scope_id(Some(scope));
+        self.node_scopes.insert(node, scope);
+        Ok(())
+    }
+
+    /// Registers an existing AST declaration and assigns its containing scope.
+    /// Validation failures leave the program unchanged.
+    pub fn declare(
+        &mut self,
+        scope: ScopeId,
+        name: impl Into<String>,
+        kind: SymbolKind,
+        declaration: NodeId,
+    ) -> Result<SymbolId, ProgramError> {
+        if self.nodes.get(declaration.index()).is_none() {
+            return Err(ProgramError::InvalidNode(declaration));
+        }
+        self.check_declaration_scope(declaration, scope)?;
+        let symbol = self.symbols.declare(scope, name, kind, declaration)?;
+        self.assign_scope(declaration, scope)?;
+        self.nodes[declaration.index()]
+            .declared_symbols
+            .push(symbol);
+        Ok(symbol)
+    }
+
+    /// Jumps from a symbol to its actual AST declaration, without copying it.
+    pub fn declaration(&self, symbol: SymbolId) -> Option<&dyn Component> {
+        self.node(self.symbols.symbol(symbol)?.declaration)
+    }
+
+    /// Installs a complete analysis of this existing AST, retaining its nodes,
+    /// IDs, values and CST origins. Failed resolver passes never call this.
+    pub(crate) fn install_resolution(
+        &mut self,
+        symbols: SymbolTable,
+        scopes: HashMap<NodeId, ScopeId>,
+        resolutions: ResolutionTable,
+    ) {
+        fn assign(node: &mut dyn Component, scopes: &HashMap<NodeId, ScopeId>) {
+            node.set_scope_id(node.node_id().and_then(|id| scopes.get(&id).copied()));
+            for child in node.children_mut() {
+                assign(child, scopes);
+            }
+        }
+        debug_assert_eq!(scopes.len(), self.nodes.len());
+        assign(&mut self.ast, &scopes);
+        for node in &mut self.nodes {
+            node.declared_symbols.clear();
+        }
+        for symbol in symbols.symbols() {
+            self.nodes[symbol.declaration.index()]
+                .declared_symbols
+                .push(symbol.id);
+        }
+        self.symbols = symbols;
+        self.node_scopes = scopes;
+        self.resolutions = resolutions;
+    }
+
+    fn check_declaration_scope(&self, node: NodeId, scope: ScopeId) -> Result<(), ProgramError> {
+        let entry = self
+            .nodes
+            .get(node.index())
+            .ok_or(ProgramError::InvalidNode(node))?;
+        if self.symbols.scope(scope).is_none() {
+            return Err(SymbolTableError::InvalidScope(scope).into());
+        }
+        for &id in &entry.declared_symbols {
+            if let Some(symbol) = self.symbols.symbol(id) {
+                if symbol.scope_id != scope {
+                    return Err(ProgramError::DeclarationScopeMismatch {
+                        declaration: node,
+                        existing: symbol.scope_id,
+                        requested: scope,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn path(&self, node: NodeId) -> Option<Vec<usize>> {
+        let mut path = Vec::new();
+        let mut current = self.nodes.get(node.index())?;
+        while let Some(parent) = current.parent {
+            path.push(current.child_index);
+            current = self.nodes.get(parent.index())?;
+        }
+        path.reverse();
+        Some(path)
+    }
+}
+
+fn index(
+    node: &mut dyn Component,
+    parent: Option<NodeId>,
+    child_index: usize,
+    nodes: &mut Vec<IndexedNode>,
+) -> NodeId {
+    let id = NodeId::new(nodes.len());
+    node.set_node_id(Some(id));
+    node.set_scope_id(None);
+    nodes.push(IndexedNode {
+        parent,
+        child_index,
+        children: Vec::new(),
+        declared_symbols: Vec::new(),
+    });
+    let children = node
+        .children_mut()
+        .into_iter()
+        .enumerate()
+        .map(|(position, child)| index(child, Some(id), position, nodes))
+        .collect();
+    nodes[id.index()].children = children;
+    id
+}
+
+fn node_at_mut<'a>(node: &'a mut dyn Component, path: &[usize]) -> Option<&'a mut dyn Component> {
+    match path.split_first() {
+        None => Some(node),
+        Some((&position, rest)) => node_at_mut(node.child_mut(position)?, rest),
+    }
+}
+
+#[cfg(test)]
+mod tests;

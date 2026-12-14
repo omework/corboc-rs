@@ -1,5 +1,7 @@
 pub mod consumer;
 
+use std::sync::Arc;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Char {
     value: char,
@@ -23,18 +25,85 @@ pub struct Word {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tree {
     production_name: String,
-    subtrees: Vec<Node>,
+    // Retaining a CST node in a later stage shares its existing children.
+    // Parser edits use copy-on-write and cannot change an already-built AST.
+    subtrees: Arc<Vec<Node>>,
     start: usize,
     end: usize,
     line: usize,
     column: usize,
 }
 
+/// An owned CST component. Cloning a tree shares its existing child storage.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Node {
     Char(Char),
     Word(Word),
     Tree(Tree),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::Span;
+
+    #[test]
+    fn retaining_a_node_shares_its_existing_subtrees() {
+        let span = Span {
+            start: 5,
+            end: 7,
+            line: 2,
+            column: 3,
+        };
+        let original = Node::from_tree(
+            "LITERAL",
+            vec![Node::from_word("LITERAL_INT", "42", span)],
+            span,
+        );
+        let retained = original.clone();
+        assert!(std::ptr::eq(original.children(), retained.children()));
+        drop(original);
+        assert_eq!(retained.span(), span);
+        assert_eq!(
+            retained.children()[0].token_value(),
+            Some(TokenValue::Word("42"))
+        );
+    }
+
+    #[test]
+    fn cst_edits_do_not_change_previously_retained_syntax() {
+        let span = Span {
+            start: 0,
+            end: 2,
+            line: 1,
+            column: 1,
+        };
+        let mut original = Node::from_tree(
+            "expression",
+            vec![Node::from_tree(
+                "LITERAL",
+                vec![Node::from_word("LITERAL_INT", "42", span)],
+                span,
+            )],
+            span,
+        );
+        let retained = original.clone();
+        let Node::Tree(tree) = &mut original else {
+            panic!()
+        };
+        let Node::Tree(child) = &mut Arc::make_mut(&mut tree.subtrees)[0] else {
+            panic!()
+        };
+        Arc::make_mut(&mut child.subtrees)[0] = Node::from_word("LITERAL_INT", "99", span);
+        assert_eq!(
+            original.children()[0].children()[0].token_value(),
+            Some(TokenValue::Word("99"))
+        );
+        assert_eq!(
+            retained.children()[0].children()[0].token_value(),
+            Some(TokenValue::Word("42"))
+        );
+    }
 }
 
 /// Primitive values already recognized by the CST stage.
@@ -92,7 +161,7 @@ impl Node {
     ) -> Self {
         Self::Tree(Tree {
             production_name: production_name.into(),
-            subtrees,
+            subtrees: subtrees.into(),
             start: span.start,
             end: span.end,
             line: span.line,

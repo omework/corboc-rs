@@ -316,7 +316,7 @@ fn accepted_named_tree_is_preserved_with_its_metadata_and_children() {
     let grammar = Grammar::new();
     let node = cst::Node::Tree(cst::Tree {
         production_name: "value".into(),
-        subtrees: vec![token('a', 7)],
+        subtrees: vec![token('a', 7)].into(),
         start: 7,
         end: 8,
         line: 3,
@@ -341,7 +341,7 @@ fn exclusion_checks_original_input_instead_of_the_rebuilt_cst() {
             let (start, end) = node_bound(node);
             self.0 = Some(cst::Node::Tree(cst::Tree {
                 production_name: "wrapped".into(),
-                subtrees: vec![node.clone()],
+                subtrees: vec![node.clone()].into(),
                 start,
                 end,
                 line: 1,

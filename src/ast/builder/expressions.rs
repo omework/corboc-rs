@@ -2,9 +2,8 @@ use super::*;
 
 impl Builder {
     pub fn expression(&self, node: &cst::Node) -> Result<Expression> {
-        let name = node.production_name();
-        match name {
-            "LITERAL" | "LITERAL_NUMERIC" => self.expression(single(node)?),
+        let node = expression_component(node)?;
+        match node.production_name() {
             "LITERAL_INT" | "LITERAL_FLOAT" | "LITERAL_BOOL" | "LITERAL_CHAR" | "LITERAL_STR"
             | "TRUE" | "FALSE" => Ok(Expression::Literal(self.literal(node)?)),
             "NAME" | "CONST_NAME" | "STRUCT_NAME" | "SELF_CONST" | "REMOTE_CONST"
@@ -12,10 +11,18 @@ impl Builder {
                 let path = self.path(node)?;
                 Ok(Expression::Name(NameExpression {
                     path,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
-            "SELF" => Ok(Expression::SelfValue(SelfExpression { span: node.span() })),
+            "SELF" => Ok(Expression::SelfValue(SelfExpression {
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
+                span: node.span(),
+            })),
             "reference_expression" => self.reference(node),
             "place_expression" | "indexed_place_expression" | "assignment_target" => {
                 let place = self.place(node)?;
@@ -27,6 +34,9 @@ impl Builder {
                     value = match projection {
                         PlaceProjection::Field(field) => {
                             Expression::FieldAccess(FieldAccessExpression {
+                                syntax: node.clone(),
+                                node_id: None,
+                                scope_id: None,
                                 span: value.span().through(field.span),
                                 receiver: Box::new(value),
                                 field: field.name,
@@ -34,6 +44,9 @@ impl Builder {
                             })
                         }
                         PlaceProjection::Index(index) => Expression::Index(IndexExpression {
+                            syntax: node.clone(),
+                            node_id: None,
+                            scope_id: None,
                             span: value.span().through(index.span),
                             receiver: Box::new(value),
                             index: Box::new(index.index),
@@ -50,29 +63,11 @@ impl Builder {
                 Ok(Expression::Call(CallExpression {
                     callee: Box::new(callee),
                     arguments,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
-            }
-            "call_target"
-            | "question_operand"
-            | "assignment_value"
-            | "expression"
-            | "arithmetical_operation"
-            | "boolean_operation"
-            | "const_expression"
-            | "const_arithmetical_operation"
-            | "SYSTEM_BOOL_OPERATION" => self.expression(single(node)?),
-            "primary_expression" | "const_numeric_operand" => {
-                let mut cursor = Cursor::new(node);
-                let child = if cursor.take("LEFT_PARENT").is_some() {
-                    let child = cursor.next()?;
-                    cursor.expect("RIGHT_PARENT")?;
-                    child
-                } else {
-                    cursor.next()?
-                };
-                cursor.finish()?;
-                self.expression(child)
             }
             "tuple_expression" => {
                 let mut cursor = Cursor::new(node);
@@ -88,6 +83,9 @@ impl Builder {
                 }
                 Ok(Expression::Tuple(TupleExpression {
                     elements,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
@@ -99,6 +97,9 @@ impl Builder {
                 Ok(Expression::Closure(ClosureExpression {
                     parameters,
                     body,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
@@ -116,6 +117,9 @@ impl Builder {
                     operand = Expression::Question(QuestionExpression {
                         operand: Box::new(operand),
                         suffix: self.question_suffix(suffix)?,
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span,
                     });
                     count += 1;
@@ -131,9 +135,6 @@ impl Builder {
             | "bool_not_expression" => {
                 let mut cursor = Cursor::new(node);
                 let first = cursor.next()?;
-                if cursor.peek().is_none() {
-                    return self.expression(first);
-                }
                 let kind = match text(first).as_str() {
                     "-" => UnaryOperatorKind::Negate,
                     "~" => UnaryOperatorKind::BitwiseNot,
@@ -145,9 +146,15 @@ impl Builder {
                 Ok(Expression::Unary(UnaryExpression {
                     operator: UnaryOperator {
                         kind,
+                        syntax: first.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: first.span(),
                     },
                     operand: Box::new(operand),
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
@@ -205,9 +212,15 @@ impl Builder {
                 left: Box::new(left),
                 operator: BinaryOperator {
                     kind,
+                    syntax: operator.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: operator.span(),
                 },
                 right: Box::new(self.expression(right)?),
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span,
             });
         }
@@ -225,7 +238,13 @@ impl Builder {
                 } else {
                     Cursor::new(node).children.into_iter().map(text).collect()
                 };
-                Literal::Float(FloatLiteral { spelling, span })
+                Literal::Float(FloatLiteral {
+                    spelling,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "LITERAL_BOOL" => return self.literal(single(node)?),
             "TRUE" | "FALSE" => {
@@ -234,10 +253,19 @@ impl Builder {
                     "false" => false,
                     _ => return Err(error(node, "invalid boolean value in CST")),
                 };
-                Literal::Boolean(BooleanLiteral { value, span })
+                Literal::Boolean(BooleanLiteral {
+                    value,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             "LITERAL_STR" => Literal::String(StringLiteral {
                 value: decoded(node, '"')?,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span,
             }),
             "LITERAL_CHAR" => {
@@ -252,7 +280,13 @@ impl Builder {
                         "character literal contains multiple characters",
                     ));
                 }
-                Literal::Character(CharacterLiteral { value, span })
+                Literal::Character(CharacterLiteral {
+                    value,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                })
             }
             _ => return Err(error(node, "expected a literal")),
         })
@@ -261,6 +295,9 @@ impl Builder {
     pub(super) fn integer(&self, node: &cst::Node) -> IntegerLiteral {
         IntegerLiteral {
             digits: text(node),
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         }
     }
@@ -285,6 +322,9 @@ impl Builder {
         Ok(SizeLiteral {
             digits: self.integer(number).digits,
             suffix,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -297,6 +337,9 @@ impl Builder {
             let argument = cursor.expect("call_argument")?;
             arguments.push(CallArgument {
                 value: self.expression(single(argument)?)?,
+                syntax: argument.clone(),
+                node_id: None,
+                scope_id: None,
                 span: argument.span(),
             });
             if cursor.take("COMMA").is_none() {
@@ -334,21 +377,34 @@ impl Builder {
         cursor.finish()?;
         Ok(QuestionSuffix {
             action,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
 
     fn name_value(&self, name: Identifier) -> Expression {
         let span = name.span;
+        let syntax = name.syntax.clone();
         Expression::Name(NameExpression {
             path: Path {
                 segments: vec![PathSegment {
                     name,
                     type_arguments: vec![],
+                    syntax: syntax.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span,
                 }],
+                syntax: syntax.clone(),
+                node_id: None,
+                scope_id: None,
                 span,
             },
+            syntax: syntax.clone(),
+            node_id: None,
+            scope_id: None,
             span,
         })
     }
@@ -357,7 +413,12 @@ impl Builder {
         let mut cursor = Cursor::new(node);
         let base = cursor.next()?;
         let mut value = if base.production_name() == "SELF" {
-            Expression::SelfValue(SelfExpression { span: base.span() })
+            Expression::SelfValue(SelfExpression {
+                syntax: base.clone(),
+                node_id: None,
+                scope_id: None,
+                span: base.span(),
+            })
         } else {
             let mut segments = vec![self.path_segment(base)?];
             let mut span = base.span();
@@ -367,13 +428,25 @@ impl Builder {
                 segments.push(self.path_segment(segment)?);
             }
             Expression::Name(NameExpression {
-                path: Path { segments, span },
+                path: Path {
+                    segments,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                },
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span,
             })
         };
         while cursor.peek().is_some() {
             if let Some(arguments) = cursor.take("call_arguments") {
                 value = Expression::Call(CallExpression {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: value.span().through(arguments.span()),
                     callee: Box::new(value),
                     arguments: self.call_arguments(arguments)?,
@@ -381,6 +454,9 @@ impl Builder {
             }
             while let Some(suffix) = cursor.take("question_suffix") {
                 value = Expression::Question(QuestionExpression {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: value.span().through(suffix.span()),
                     operand: Box::new(value),
                     suffix: self.question_suffix(suffix)?,
@@ -395,6 +471,9 @@ impl Builder {
                     (vec![], field.span)
                 };
             value = Expression::FieldAccess(FieldAccessExpression {
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: value.span().through(last),
                 receiver: Box::new(value),
                 field,
@@ -402,6 +481,67 @@ impl Builder {
             });
         }
         Ok(value)
+    }
+}
+
+/// Forwarding precedence layers carry no AST construction of their own. Walk
+/// them without growing the stack; recurse only for actual expression children.
+fn expression_component(mut node: &cst::Node) -> Result<&cst::Node> {
+    loop {
+        match node.production_name() {
+            "LITERAL"
+            | "LITERAL_NUMERIC"
+            | "call_target"
+            | "question_operand"
+            | "assignment_value"
+            | "expression"
+            | "arithmetical_operation"
+            | "boolean_operation"
+            | "const_expression"
+            | "const_arithmetical_operation"
+            | "SYSTEM_BOOL_OPERATION" => {
+                node = single(node)?;
+            }
+            "primary_expression" | "const_numeric_operand" => {
+                let mut cursor = Cursor::new(node);
+                let child = if cursor.take("LEFT_PARENT").is_some() {
+                    let child = cursor.next()?;
+                    cursor.expect("RIGHT_PARENT")?;
+                    child
+                } else {
+                    cursor.next()?
+                };
+                cursor.finish()?;
+                node = child;
+            }
+            "unary_numeric_expression"
+            | "const_unary_numeric_expression"
+            | "bool_not_expression"
+            | "bool_or_expression"
+            | "bool_and_expression"
+            | "equality_expression"
+            | "relational_expression"
+            | "bitwise_or_expression"
+            | "bitwise_xor_expression"
+            | "bitwise_and_expression"
+            | "shift_expression"
+            | "additive_expression"
+            | "multiplicative_expression"
+            | "const_bitwise_or_expression"
+            | "const_bitwise_xor_expression"
+            | "const_bitwise_and_expression"
+            | "const_shift_expression"
+            | "const_additive_expression"
+            | "const_multiplicative_expression" => {
+                let mut cursor = Cursor::new(node);
+                let first = cursor.next()?;
+                if cursor.peek().is_some() {
+                    return Ok(node);
+                }
+                node = first;
+            }
+            _ => return Ok(node),
+        }
     }
 }
 

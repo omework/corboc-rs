@@ -586,7 +586,7 @@ impl<'a> TreeConsumer<'a> {
         let end = node_bound(nodes.last()?).1;
         Some(cst::Node::Tree(cst::Tree {
             production_name: name.into(),
-            subtrees: nodes,
+            subtrees: nodes.into(),
             start,
             end,
             line,

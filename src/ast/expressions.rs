@@ -34,6 +34,9 @@ pub enum NumericLiteral {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntegerLiteral {
     pub digits: String,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -41,24 +44,36 @@ pub struct IntegerLiteral {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FloatLiteral {
     pub spelling: String,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BooleanLiteral {
     pub value: bool,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CharacterLiteral {
     pub value: char,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StringLiteral {
     pub value: String,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -66,6 +81,9 @@ pub struct StringLiteral {
 pub struct SizeLiteral {
     pub digits: String,
     pub suffix: SizeSuffix,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -80,11 +98,17 @@ pub enum SizeSuffix {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameExpression {
     pub path: Path,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelfExpression {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -92,12 +116,18 @@ pub struct SelfExpression {
 pub struct UnaryExpression {
     pub operator: UnaryOperator,
     pub operand: Box<Expression>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnaryOperator {
     pub kind: UnaryOperatorKind,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -113,12 +143,18 @@ pub struct BinaryExpression {
     pub left: Box<Expression>,
     pub operator: BinaryOperator,
     pub right: Box<Expression>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BinaryOperator {
     pub kind: BinaryOperatorKind,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -148,12 +184,18 @@ pub enum BinaryOperatorKind {
 pub struct CallExpression {
     pub callee: Box<Expression>,
     pub arguments: Vec<CallArgument>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallArgument {
     pub value: Expression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -162,6 +204,9 @@ pub struct FieldAccessExpression {
     pub receiver: Box<Expression>,
     pub field: Identifier,
     pub type_arguments: Vec<Type>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -169,12 +214,18 @@ pub struct FieldAccessExpression {
 pub struct IndexExpression {
     pub receiver: Box<Expression>,
     pub index: Box<Expression>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TupleExpression {
     pub elements: Vec<Expression>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -182,6 +233,9 @@ pub struct TupleExpression {
 pub struct ClosureExpression {
     pub parameters: Vec<ClosureParameter>,
     pub body: Block,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
@@ -189,12 +243,18 @@ pub struct ClosureExpression {
 pub struct QuestionExpression {
     pub operand: Box<Expression>,
     pub suffix: QuestionSuffix,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionSuffix {
     pub action: QuestionAction,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
 

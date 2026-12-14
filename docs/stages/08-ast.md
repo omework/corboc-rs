@@ -1,0 +1,108 @@
+# 08 — CST to typed AST
+
+Model: [ast/mod.rs](../../src/ast/mod.rs) and its declaration, expression,
+statement, type, pattern and annotation modules.
+Conversion: [ast/builder](../../src/ast/builder).
+
+## Interface and ownership
+
+```rust
+use corboc_rs::{ast, cst};
+
+pub fn build_file(cst: &cst::Node) -> Result<ast::SourceFile, ast::BuildError> {
+    ast::Builder::new().source_file(cst)
+}
+```
+
+`Builder` is stateless. `build(&cst::Node) -> Result<ast::Node, BuildError>`
+dispatches by production name. Typed entry points include `source_file`, `item`,
+`statement`, `block`, `expression`, `literal`, `ty`, `partial_type`, `parameter`,
+`place`, `pattern` and `annotation`.
+
+The builder borrows the CST only during conversion and returns owned AST data.
+It accepts neither source text nor `Grammar`, and never invokes the parser.
+Typed entry points validate the expected CST component shape; unknown production
+names or unexpected children are errors.
+
+## Node model and metadata
+
+`ast::Node` groups `SourceFile`, `Item`, `Statement`, `Expression`, `Type` and
+`Pattern`. These enums contain concrete structures with typed fields.
+Auxiliary components, such as parameters, annotations and partial types, have
+their own concrete structures without requiring a top-level `ast::Node` variant.
+
+Every concrete language component carries:
+
+| Field | Contract after AST construction |
+| --- | --- |
+| Typed fields | Owned semantic structure and values derived from the CST |
+| `syntax: cst::Node` | Originating existing CST component |
+| `span: Span` | Its existing source range, or a range composed from existing child spans |
+| `node_id: Option<NodeId>` | `None`; assigned by `Program` indexing |
+| `scope_id: Option<ScopeId>` | `None`; assigned during program setup/resolution |
+
+Values are copied into the typed representation while the CST origin remains
+available for syntax-sensitive checks and diagnostics. Tree-origin clones share
+existing CST child storage. No borrowed CST lifetime reaches the AST.
+
+Some AST nodes fold a portion of a CST production rather than correspond to a
+single grammar node. For `8 - 3 - 1`, the intermediate `8 - 3` binary node retains
+the enclosing additive production; its narrower `span` identifies its range.
+The retained `syntax.span()` can therefore be larger than the AST node's span.
+
+## Conversion mechanics
+
+- A cursor reads recognized CST children and skips only explicitly marked trivia.
+- Forwarding productions and no-operation precedence layers are traversed in a
+  loop. Recursion is reserved for actual expression children, avoiding stack
+  growth for every alias layer around a nested call.
+- Flat operator sequences fold left to right. The CST's precedence hierarchy
+  already determines operand grouping; the builder does not reparse precedence.
+- Names, call arguments, projections, declarations and control constructs become
+  their corresponding typed components.
+- Integer digits and float spellings remain strings until numeric type analysis.
+  Character/string escape decoding converts existing literal characters once.
+- Punctuation and trivia need not remain separate AST children because the CST
+  origin retains them. Parenthesized forwarding forms can collapse in the AST.
+
+The builder trusts grammar recognition for lexical validity. Manually labeling
+an arbitrary word `NAME` is not a request to lex or validate that spelling again.
+
+## Structural access
+
+| Trait/API | Use |
+| --- | --- |
+| `Spanned::span()` | Read the component's AST range |
+| `HasSyntax::syntax()` | Access its retained CST origin |
+| `Identified::node_id()` | Read its assigned program identity, if any |
+| `Scoped::scope_id()` | Read its assigned containing scope, if any |
+| `Component::child(i)` / `children()` | Read existing concrete AST children |
+| `Component::as_any()` | Downcast an indexed component to its concrete type |
+| Enum `as_component()` | View the concrete component behind an enum wrapper |
+
+Enum wrappers delegate metadata and do not receive additional identities.
+Child traversal excludes metadata and CST origins. `children()` allocates a
+temporary vector of references; `child(i)` directly selects an existing child.
+Mutable structural access is available on standalone AST components, while an
+indexed `Program` exposes its AST read-only to keep IDs valid.
+
+## Errors and boundary
+
+`BuildError` contains `production`, `span` and `message`. It implements `Display`
+and `std::error::Error`. Malformed child sequences, unsupported productions,
+unknown operators and invalid recognized literal representations are reported
+with the CST's stored location.
+
+This stage constructs representation. It does not resolve names or types, prove
+ownership, validate call signatures, or choose between ambiguous CSTs. The parser
+must already have produced one selected CST.
+
+## Tests
+
+[builder/tests.rs](../../src/ast/builder/tests.rs) covers declarations, control
+flow, ownership syntax, literals, operators, annotations, errors, nested calls,
+source locations and retained CST data after inputs are dropped.
+
+```sh
+cargo test ast::builder::tests
+```

@@ -23,11 +23,19 @@ impl Builder {
         if let Some(kind) = kind {
             return Ok(Type::Builtin(BuiltinType {
                 kind,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             }));
         }
         match node.production_name() {
-            "TYPE_SELF" => Ok(Type::SelfType(SelfType { span: node.span() })),
+            "TYPE_SELF" => Ok(Type::SelfType(SelfType {
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
+                span: node.span(),
+            })),
             "TYPE" | "NUMERIC_TYPE" => {
                 let mut cursor = Cursor::new(node);
                 if cursor.take("LEFT_PARENT").is_some() {
@@ -42,6 +50,9 @@ impl Builder {
                     }
                     Ok(Type::Tuple(TupleType {
                         elements,
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
                         span: node.span(),
                     }))
                 } else {
@@ -50,6 +61,9 @@ impl Builder {
             }
             "SPECIALIZED_STRUCT" | "REMOTE_TYPE" | "STRUCT_NAME" => Ok(Type::Named(NamedType {
                 path: self.path(node)?,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             })),
             _ => Err(error(node, "unsupported type production")),
@@ -69,6 +83,9 @@ impl Builder {
         Ok(PartialType {
             base,
             fields,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -89,12 +106,18 @@ impl Builder {
             Ok(PathSegment {
                 name,
                 type_arguments,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             })
         } else {
             Ok(PathSegment {
                 name: self.identifier(node)?,
                 type_arguments: vec![],
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             })
         }
@@ -106,6 +129,9 @@ impl Builder {
             "NAME" | "CONST_NAME" | "STRUCT_NAME" | "TYPE_SELF" | "SPECIALIZED_STRUCT" => {
                 Ok(Path {
                     segments: vec![self.path_segment(node)?],
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -118,6 +144,9 @@ impl Builder {
                 cursor.finish()?;
                 Ok(Path {
                     segments,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 })
             }
@@ -151,6 +180,9 @@ impl Builder {
             parts.finish()?;
             paths.push(FieldPath {
                 segments,
+                syntax: path.clone(),
+                node_id: None,
+                scope_id: None,
                 span: path.span(),
             });
             if cursor.take("COMMA").is_none() {
@@ -161,6 +193,9 @@ impl Builder {
         cursor.finish()?;
         Ok(PartialFields {
             paths,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -173,6 +208,9 @@ impl Builder {
         Ok(OwnershipContract {
             retain,
             read,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -183,6 +221,9 @@ impl Builder {
         cursor.finish()?;
         Ok(PartialContract {
             read,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
             span: node.span(),
         })
     }
@@ -200,6 +241,9 @@ impl Builder {
                 name,
                 ty: self.ty(ty)?,
                 contract: self.contract(contract)?,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             })),
             ("PARTIAL_PARAM_CONTRACT", "PARTIAL_TYPE") => {
@@ -207,6 +251,9 @@ impl Builder {
                     name,
                     ty: self.partial_type(ty)?,
                     contract: self.partial_contract(contract)?,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: node.span(),
                 }))
             }
@@ -225,11 +272,17 @@ impl Builder {
             SelfParameter::Partial(PartialSelfParameter {
                 contract: self.partial_contract(contract)?,
                 fields: self.partial_fields(cursor.expect("PARTIAL_FIELDS")?)?,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             })
         } else if contract.production_name() == "PARAM_CONTRACT" {
             SelfParameter::Whole(WholeSelfParameter {
                 contract: self.contract(contract)?,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
                 span: node.span(),
             })
         } else {
@@ -273,6 +326,9 @@ impl Builder {
                 parameters.push(ClosureParameter::Inferred(InferredParameter {
                     name,
                     contract: self.contract(first)?,
+                    syntax: parameter.clone(),
+                    node_id: None,
+                    scope_id: None,
                     span: parameter.span(),
                 }));
             }

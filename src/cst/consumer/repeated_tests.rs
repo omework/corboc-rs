@@ -336,7 +336,7 @@ fn existing_named_trees_remain_nested_and_keep_their_source_bounds() {
     for (start, end, value) in [(5, 9, 'a'), (10, 16, 'b')] {
         let node = cst::Node::Tree(cst::Tree {
             production_name: "ITEM".into(),
-            subtrees: vec![token(value, start)],
+            subtrees: vec![token(value, start)].into(),
             start,
             end,
             line: 1,

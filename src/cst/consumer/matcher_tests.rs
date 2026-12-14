@@ -381,7 +381,7 @@ fn group_preserves_existing_word_and_nested_tree_nodes() {
     });
     let tree = cst::Node::Tree(cst::Tree {
         production_name: "BODY".into(),
-        subtrees: vec![character('x', "X")],
+        subtrees: vec![character('x', "X")].into(),
         start: 6,
         end: 12,
         line: 2,
@@ -473,7 +473,7 @@ fn named_matcher_records_checks_including_failure_and_freezes_after_success() {
 
     let tree = cst::Node::Tree(cst::Tree {
         production_name: "A".into(),
-        subtrees: vec![],
+        subtrees: vec![].into(),
         start: 5,
         end: 20,
         line: 1,
@@ -497,7 +497,7 @@ fn terminal_matcher_records_tree_and_word_bounds_without_overwriting_a_match() {
 
     let tree = cst::Node::Tree(cst::Tree {
         production_name: "A".into(),
-        subtrees: vec![],
+        subtrees: vec![].into(),
         start: 5,
         end: 20,
         line: 1,

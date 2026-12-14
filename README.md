@@ -4,6 +4,13 @@ Corboc is the compiler for Corbo, a systems programming language designed for me
 
 The compiler is implemented in Rust and targets C++.
 
+## Technical documentation
+
+[Compiler stage contracts](docs/stages/README.md) documents the implemented
+grammar, source reader, consumers, matchers, parser, AST builder, program resources
+and lexical symbol resolver, including their APIs, state, invariants, errors and
+tests. Planned analysis and backend stages are identified separately.
+
 ## Roadmap to C++ code generation
 
 ### 1. Grammar and lexical analysis
@@ -33,7 +40,7 @@ The compiler is implemented in Rust and targets C++.
 ### 4. Memory and concurrency safety
 
 - [ ] Validate ownership, moves and initialization.
-- [ ] Validate references, mutable access and lifetimes.
+- [ ] Validate restitution contracts, read-only access and partial transfers.
 - [ ] Validate pool allocations and allocation lifetimes.
 - [ ] Validate stack regions and object lifetime guarantees.
 - [ ] Validate thread transfers and asynchronous safety.
