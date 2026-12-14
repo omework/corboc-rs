@@ -55,6 +55,15 @@ impl Program {
     pub fn has_deferred_features(&self) -> bool {
         self.features.deferred().next().is_some()
     }
+    pub fn expression_types(&self) -> &crate::types::ExpressionTypeTable {
+        &self.expressions
+    }
+    pub fn has_expression_types(&self) -> bool {
+        self.expressions_complete
+    }
+    pub fn has_deferred_expressions(&self) -> bool {
+        self.expressions.deferred().next().is_some()
+    }
     pub fn field_symbol(&self, node: NodeId, base: TypeId) -> Option<SymbolId> {
         Some(self.field_resolutions.field(node, base)?.symbol)
     }
@@ -97,6 +106,7 @@ impl Program {
         if self.types.get(ty).is_none() {
             return Err(crate::types::TypeTableError::InvalidType(ty).into());
         }
+        self.clear_expressions();
         self.node_types.insert(node, ty);
         self.symbol_types.clear();
         self.signatures = SignatureTable::default();
@@ -140,6 +150,7 @@ impl Program {
         symbol_types: HashMap<SymbolId, TypeId>,
         signatures: SignatureTable,
     ) {
+        self.clear_expressions();
         self.types = types;
         self.node_types = node_types;
         self.symbol_types = symbol_types;
@@ -170,12 +181,15 @@ impl Program {
     pub(crate) fn install_partial_types(
         &mut self,
         types: TypeTable,
-        node_types: HashMap<NodeId, TypeId>,
-        symbol_types: HashMap<SymbolId, TypeId>,
+        mut node_types: HashMap<NodeId, TypeId>,
+        mut symbol_types: HashMap<SymbolId, TypeId>,
         signatures: SignatureTable,
         generics: crate::types::GenericTable,
         fields: crate::types::FieldResolutionTable,
     ) {
+        self.expressions
+            .remove_bindings(&mut node_types, &mut symbol_types);
+        self.clear_expressions();
         self.types = types;
         self.node_types = node_types;
         self.symbol_types = symbol_types;
@@ -188,6 +202,7 @@ impl Program {
     fn clear_features(&mut self) {
         self.features = crate::types::FeatureTable::default();
         self.features_complete = false;
+        self.clear_expressions();
     }
     pub(crate) fn install_features(
         &mut self,
@@ -195,7 +210,31 @@ impl Program {
         features: crate::types::FeatureTable,
     ) {
         self.types = types;
+        self.clear_expressions();
         self.features = features;
         self.features_complete = true;
+    }
+    fn clear_expressions(&mut self) {
+        let previous = std::mem::take(&mut self.expressions);
+        previous.remove_bindings(&mut self.node_types, &mut self.symbol_types);
+        self.expressions_complete = false;
+    }
+    pub(crate) fn expression_inputs(&self) -> (HashMap<NodeId, TypeId>, HashMap<SymbolId, TypeId>) {
+        let mut nodes = self.node_types.clone();
+        let mut symbols = self.symbol_types.clone();
+        self.expressions.remove_bindings(&mut nodes, &mut symbols);
+        (nodes, symbols)
+    }
+    pub(crate) fn install_expression_types(
+        &mut self,
+        types: TypeTable,
+        expressions: crate::types::ExpressionTypeTable,
+    ) {
+        self.clear_expressions();
+        self.types = types;
+        self.node_types.extend(&expressions.added_nodes);
+        self.symbol_types.extend(&expressions.inferred_symbols);
+        self.expressions = expressions;
+        self.expressions_complete = true;
     }
 }

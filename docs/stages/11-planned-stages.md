@@ -10,6 +10,8 @@ substitutions and specialized nominal members/signatures.
 structs and records their contextual field types and declaration links.
 [Feature checking](21-feature-constraints.md) checks known signature promises
 within type resolution and retains explicit dependent obligations.
+[Basic expression typing](22-expression-types.md) now produces types for saved
+names, literals and tuples, inferring local bindings and retaining pending expressions.
 The inputs below describe data available to build on; the remaining passes do
 not have implemented public execution APIs yet.
 
@@ -46,17 +48,21 @@ declaration pass fills ordinary types and signatures; partial parameters/receive
 are completed by partial field resolution where the base types are known.
 Dependent generic selections remain deferred. Substitution
 environments and known specializations are now stored. Callable type representations
-and inferred expression types remain future work.
+and compound expression types remain future work. Basic expression and local
+binding types are now recorded by the expression typer.
 
 ## Expression type inference and checking
 
-This pass must determine expression types and check operators, assignments,
-call arguments, return values, tuple shapes and member/index access. It can reuse
-stored lexical bindings to reach declarations without repeating lexical lookup.
+The implemented basic pass types names/literals/tuples, propagates existing
+annotation/return expectations, checks supported type/tuple-shape compatibility,
+and infers local bindings. Numeric defaults are i64 and f64 after context
+propagation. Remaining passes must infer compound expressions and check operators,
+assignments, call arguments, return/control-flow behavior and member/index access.
+They reuse stored lexical bindings without repeating lexical lookup.
 
 Integer digits and float spellings are preserved in the AST, allowing numeric
-range/precision decisions after a target type is known. Current AST conversion
-does not make those decisions.
+range/precision decisions after a target type is known. Neither AST conversion
+nor the basic expression typer validates numeric magnitudes or runtime precision.
 
 Compile-time constant/annotation evaluation and control-flow validation are also
 pending. Their exact pass boundaries and result types have not been implemented.

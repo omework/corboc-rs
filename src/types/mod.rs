@@ -6,6 +6,11 @@ use crate::symbol::SymbolId;
 use std::collections::HashMap;
 use std::fmt;
 
+mod expressions;
+pub use expressions::{
+    DeferredExpression, ExpressionForm, ExpressionTypeTable, NumericLiteralKind,
+    NumericLiteralTyping, PendingExpression,
+};
 mod features;
 mod fields;
 pub use features::{

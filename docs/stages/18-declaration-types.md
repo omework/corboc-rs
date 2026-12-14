@@ -144,5 +144,7 @@ cargo test type_resolver::tests
 [Generic validation/substitution](19-generics.md) now consumes these results.
 [Partial-field resolution](20-partial-fields.md) completes known selections;
 [Feature checking](21-feature-constraints.md) compares known signatures.
-Dependent generic paths/constraints, callable value types, body inference,
-call/assignment/return checks, layout and ownership remain [subsequent work](11-planned-stages.md).
+[Basic expression typing](22-expression-types.md) now adds names, literals and
+tuples using these declarations. Dependent generic paths/constraints, callable
+value types, compound body inference, call/assignment/return checks, layout and
+ownership remain [subsequent work](11-planned-stages.md).

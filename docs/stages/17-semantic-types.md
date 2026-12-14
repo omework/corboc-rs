@@ -173,5 +173,7 @@ invalidates generic results, while interning an existing type preserves them.
 [Generic validation/substitution](19-generics.md) now builds known specializations;
 known partial fields are resolved by [their dedicated pass](20-partial-fields.md).
 [Feature checking](21-feature-constraints.md) now records proofs and obligations
-for known applications. Dependent selections/constraints, callable type representations,
-expression inference/checking and layout/ownership analysis remain separate work.
+for known applications. [Basic expression typing](22-expression-types.md) now
+adds names/literals/tuples and inferred local bindings. Dependent selections and
+constraints, callable type representations, compound expression checking and
+layout/ownership analysis remain separate work.

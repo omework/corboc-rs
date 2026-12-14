@@ -191,6 +191,7 @@ failure, clones, reruns and invalidation.
 cargo test feature_checker::tests
 ```
 
-Expression/member inference, calls, operators, control flow and ownership proofs
-remain later analysis. This pass checks feature signature promises, not method
+[Basic expression typing](22-expression-types.md) now follows this pass; feature
+publication invalidates its expression table and owned bindings. Compound/member
+inference, calls, operators, control flow and ownership proofs remain later analysis. This pass checks feature signature promises, not method
 bodies or runtime transfers.

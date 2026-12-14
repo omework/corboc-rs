@@ -114,6 +114,8 @@ pub struct Program {
     partial_types_complete: bool,
     features: crate::types::FeatureTable,
     features_complete: bool,
+    expressions: crate::types::ExpressionTypeTable,
+    expressions_complete: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -155,6 +157,8 @@ impl Program {
             partial_types_complete: false,
             features: crate::types::FeatureTable::default(),
             features_complete: false,
+            expressions: crate::types::ExpressionTypeTable::default(),
+            expressions_complete: false,
         }
     }
 

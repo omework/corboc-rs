@@ -48,6 +48,7 @@ or convert the typed AST to an arena.
 | `generics()` / `has_generic_types()` | Generic kind/application/specialization resources / publication status |
 | `field_resolutions()` / `has_partial_types()` | Contextual partial selection results / pass publication status |
 | `features()` / `has_feature_checks()` / `has_deferred_features()` | Feature proof/obligation table, pass status and pending-work query |
+| `expression_types()` / `has_expression_types()` / `has_deferred_expressions()` | Basic expression results, pass status and remaining expression obligations |
 | `field_symbol(node, base)` / `resolved_field_declaration(node, base)` | Contextual field symbol / existing AST declaration |
 
 `node(id)` follows stored child positions from the root, with cost proportional
@@ -192,6 +193,12 @@ resolution, publishes witnesses and dependent obligations without changing
 previous signatures or maps. All upstream changes, including partial-field
 publication, invalidate its table and flag. Completion can include pending
 obligations; `has_deferred_features()` distinguishes them from proved checks.
+[Basic expression typing](22-expression-types.md) publishes names, literals,
+tuples and newly inferred local bindings into the shared node/symbol type maps.
+Its own table retains pending expressions and numeric default origins. Upstream
+publication clears only its owned links while preserving prior declaration
+bindings. Manual type assignment validates, clears expression additions, then
+installs the requested new link. Completion does not mean full body checking.
 
 ## Tests
 

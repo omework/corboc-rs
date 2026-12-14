@@ -23,6 +23,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Generic resolver | Declaration-typed `Program` | Validated applications, substitutions and specialized members/signatures | [19 — Generics](19-generics.md) |
 | Partial field resolver | Generic-resolved `Program` | Canonical partial types, contextual field links and completed signatures | [20 — Partial fields](20-partial-fields.md) |
 | Feature checker (type-resolution pass) | Partial-resolved `Program` | Feature witnesses and explicit dependent obligations | [21 — Features](21-feature-constraints.md) |
+| Basic expression typer (type-resolution pass) | Feature-checked `Program` | Name/literal/tuple types, inferred local bindings and pending expressions | [22 — Expressions](22-expression-types.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)
@@ -62,6 +63,8 @@ flowchart LR
     PartialFields --> Selections[Program with resolved selections]
     Selections --> Features[Feature checker]
     Features --> Constrained[Program with feature proofs and obligations]
+    Constrained --> Expressions[Basic expression typer]
+    Expressions --> ExpressionTypes[Program with expression types and pending work]
 ```
 
 Each completed representation carries the data needed by later stages. Later
@@ -89,6 +92,7 @@ use corboc_rs::type_resolver::TypeResolver;
 use corboc_rs::generic_resolver::GenericResolver;
 use corboc_rs::partial_resolver::PartialFieldResolver;
 use corboc_rs::feature_checker::FeatureChecker;
+use corboc_rs::expression_typer::ExpressionTyper;
 
 pub fn compile_frontend(grammar_text: &str, text: &str) -> Result<Program, String> {
     let mut grammar_parser = grammar::Parser::new(grammar_text);
@@ -124,6 +128,10 @@ pub fn compile_frontend(grammar_text: &str, text: &str) -> Result<Program, Strin
         errors.into_iter().map(|error| error.to_string())
             .collect::<Vec<_>>().join("\n")
     })?;
+    ExpressionTyper::new().resolve(&mut program).map_err(|errors| {
+        errors.into_iter().map(|error| error.to_string())
+            .collect::<Vec<_>>().join("\n")
+    })?;
     Ok(program)
 }
 ```
@@ -133,10 +141,13 @@ function supports the resolver's current subset; successful parsing alone does
 not imply successful semantic analysis.
 Its resulting program has completed name lookup, declaration/signature typing,
 validation/specialization of known generic applications, known partial-field
-selection resolution, and feature checking for known applications. Dependent
+selection resolution, feature checking for known applications, and basic
+name/literal/tuple expression typing. Dependent
 generic selections/constraints, receiver-dependent applications and absent return
 annotations remain explicit. Builtin capability signatures and higher-kinded
-feature proofs remain pending; expression inference/checking remains later work.
+feature proofs remain pending. Compound expression/member/call inference and
+full body checking remain later work. Unconstrained integer and floating
+literals default to i64 and f64 after the currently supported contexts propagate.
 
 The current [CLI](../../src/main.rs) only loads the grammar and prints a
 production count. It does not yet invoke this complete library sequence.
