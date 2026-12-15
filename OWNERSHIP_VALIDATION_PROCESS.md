@@ -1146,7 +1146,7 @@ ordinary engine, preserving clean-before-children ordering. No concrete debt is
 folded into a type-only contract. The backend must eventually execute the saved
 contract over actual runtime storage. See [Stage 37](docs/stages/37-constants-recursive-contracts.md).
 
-### 10.6 Standard-library threads and memory-management hints
+### 10.6 Standard-library threads and memory planning
 
 Thread creation is implemented by std. Its contract requires captured values
 to satisfy `send` and initializes thread captures with `retain`.
@@ -1161,19 +1161,12 @@ precise checking belongs with that API's implementation. Ownership validation
 does not construct a separate concurrent ownership graph or prove scheduling
 and joins. General closures retain the default capture rules in section 10.3.
 
-The branch-family annotations (`Branch`, `BranchJoin`, `BranchAwaitJoin`) are
-hints for the compiler's later memory-management strategy. They remain on the
-indexed AST with their original payloads, IDs, scopes and source locations.
-Ownership validation neither rejects them nor lowers their payloads to runtime
-calls. They do not select capture contracts, initiate a thread, establish a
-restitution boundary or prove a join. Validate the annotated callable/block body
-normally using its actual operations and contracts.
-
-Memory planning may consume these hints alongside validated ownership effects
-when choosing storage and reclamation strategies. A hint cannot authorize
-invalid ownership or reclamation across live storage. Existing runtime lock
-effects and async callable execution still need their own explicit contracts;
-accepting branch hints supplies no such effects.
+Branch/join annotations are removed from the grammar and AST:
+`#(branch)`, `#(branch:join=call())` and `#(branch:join=result.await)` are rejected.
+There is no retained annotation payload or annotation-derived ownership effect.
+Memory planning uses validated ownership effects and ordinary std call contracts.
+Existing runtime lock effects and async callable execution still need their own
+explicit contracts.
 
 The `send` requirement is implemented as a parameter qualifier, alongside
 `retain` and `read`, rather than a trait. Use `value: retain send T` for a typed
@@ -1182,17 +1175,41 @@ closure parameter. Named qualifiers follow the colon in `retain read send`
 order. Partial parameters allow `read send` and continue to prohibit `retain`.
 The syntax and meaning of `with(retain value)` are unchanged.
 
-Types are send by default. `#(thread:transfer=false)` explicitly marks a struct
-or enum non-send. Stored fields, enum payloads, tuples and closure/bound-receiver
+Types are send by default. The definition syntax explicitly marks a
+struct or enum non-send, directly after its name:
+
+```corbo
+struct Local: !send {}
+enum LocalResult: !send { Success, Failure }
+```
+
+**Implemented.** This replaces `#(thread:transfer=false)`, which is now rejected.
+`StructDefinition::not_send` and `EnumDefinition::not_send` retain the optional
+`NonSendQualifier` component with its original CST, span, node ID and scope.
+Send validation reads that component's identity as the opt-out origin. No
+negative parameter qualifier is introduced by this declaration syntax.
+
+Stored fields, enum payloads, tuples and closure/bound-receiver
 captures propagate this property. Unused generic arguments and callable
 input/output types alone do not block send. Concrete requirements are validated
 by type analysis and stored in `Program::send_types()`; ownership consumes these
 saved contracts and capture types. `send` neither retains a value nor erases an
 existing restitution obligation. No thread-specific ownership primitive exists.
 
+Propagation is automatic and transitive. An outer type containing a non-send
+stored value is itself non-send even when its author omits `: !send`:
+
+```corbo
+struct Local: !send {}
+struct Outer { value: Local; }
+```
+
+`Outer` is non-send without an explicit marker. The same rule continues through
+further containing types, enum payloads, tuples and captured values. Leaving an
+outer declaration unqualified does not override a contained non-send restriction.
+
 The std runtime thread API remains to be supplied. The compiler provides the
-ordinary qualifiers and marker checks needed to express its contract; branch
-hints still affect no ownership contract. See
+ordinary qualifiers and marker checks needed to express its contract. See
 [Stage 38](docs/stages/38-parameter-qualifiers-send.md).
 
 ## 11. End-to-end analysis sequence

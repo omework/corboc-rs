@@ -116,9 +116,7 @@ Ce document détaille les conséquences, restrictions et contrats spécifiques a
 
 - **CON-003** — Les valeurs transférées restent indisponibles pour la branche appelante jusqu'à leur restitution effective.
 
-- **CON-004** — Une annotation déclarative indique au compilateur le point de synchronisation permettant de rétablir la disponibilité des valeurs restituées.
-
-- **CON-005** — Cette annotation ne déclenche pas la synchronisation et ne modifie pas le comportement à l'exécution.
+- **CON-004**, **CON-005** — Retirés : les annotations `branch` et `join` sont supprimées du langage et de l’AST. La création de threads relève des contrats ordinaires de la std (`retain` et `send`), décrits dans [la révision des implications](RULES_REVISION_IMPLICATIONS.md).
 
 - **MEM-001** — `unchecked` permet de sortir explicitement du cadre des garanties statiques ordinaires. L'implémentation assume la responsabilité des garanties non vérifiées.
 
@@ -178,7 +176,6 @@ Ce document détaille les conséquences, restrictions et contrats spécifiques a
 
 ## Décisions ouvertes (non normatives)
 
-- Validation de la véracité des annotations de synchronisation.
 - Nom définitif de l'opération de duplication (`clone` actuellement).
 - Éventuelle annotation distincte `#(error)`.
 - Représentation mémoire des unions cumulatives et des maillons de la chaîne causale.

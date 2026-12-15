@@ -268,6 +268,21 @@ impl Builder {
         })
     }
 
+    fn non_send_qualifier(&self, node: &cst::Node) -> Result<NonSendQualifier> {
+        require(node, "NON_SEND_QUALIFIER")?;
+        let mut cursor = Cursor::new(node);
+        cursor.expect("COLON")?;
+        cursor.expect("EXCLAMATION")?;
+        cursor.expect("SEND")?;
+        cursor.finish()?;
+        Ok(NonSendQualifier {
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
+            span: node.span(),
+        })
+    }
+
     pub(super) fn structure(&self, node: &cst::Node) -> Result<StructDefinition> {
         let mut cursor = Cursor::new(node);
         let mut annotations = vec![];
@@ -277,6 +292,10 @@ impl Builder {
         let struct_visibility = visibility(&mut cursor);
         cursor.expect("TYPE_STRUCT")?;
         let name = self.identifier(cursor.expect("STRUCT_NAME")?)?;
+        let not_send = cursor
+            .take("NON_SEND_QUALIFIER")
+            .map(|node| self.non_send_qualifier(node))
+            .transpose()?;
         cursor.expect("LEFT_BRACE")?;
         let mut members = vec![];
         while !cursor.is("RIGHT_BRACE") {
@@ -324,6 +343,7 @@ impl Builder {
             name,
             visibility: struct_visibility,
             annotations,
+            not_send,
             members,
             syntax: node.clone(),
             node_id: None,
@@ -334,13 +354,13 @@ impl Builder {
 
     pub(super) fn enumeration(&self, node: &cst::Node) -> Result<EnumDefinition> {
         let mut cursor = Cursor::new(node);
-        let mut annotations = vec![];
-        while let Some(annotation) = cursor.take("THREAD_ANNOTATION") {
-            annotations.push(self.annotation(annotation)?);
-        }
         let visibility = visibility(&mut cursor);
         cursor.expect("ENUM")?;
         let declaration = self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
+        let not_send = cursor
+            .take("NON_SEND_QUALIFIER")
+            .map(|node| self.non_send_qualifier(node))
+            .transpose()?;
         cursor.expect("LEFT_BRACE")?;
         let mut variants = vec![];
         loop {
@@ -381,7 +401,7 @@ impl Builder {
         cursor.expect("RIGHT_BRACE")?;
         cursor.finish()?;
         Ok(EnumDefinition {
-            annotations,
+            not_send,
             visibility,
             declaration,
             variants,

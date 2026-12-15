@@ -72,15 +72,6 @@ impl Builder {
                     span,
                 })
             }
-            "BRANCH_ANNOTATION" => {
-                end(prefix(node, "branch", false)?)?;
-                Annotation::Branch(BranchAnnotation {
-                    syntax: node.clone(),
-                    node_id: None,
-                    scope_id: None,
-                    span,
-                })
-            }
             "LOCK_ANNOTATION" => {
                 end(prefix(node, "lock", false)?)?;
                 Annotation::Lock(LockAnnotation {
@@ -111,51 +102,6 @@ impl Builder {
             "QUESTION_VARIANT_ANNOTATION" => {
                 end(prefix(node, "?", false)?)?;
                 Annotation::QuestionVariant(QuestionVariantAnnotation {
-                    syntax: node.clone(),
-                    node_id: None,
-                    scope_id: None,
-                    span,
-                })
-            }
-            "THREAD_ANNOTATION" => {
-                let mut cursor = prefix(node, "thread", true)?;
-                cursor.word("transfer")?;
-                cursor.expect("EQUAL")?;
-                cursor.word("false")?;
-                end(cursor)?;
-                Annotation::Thread(ThreadAnnotation {
-                    syntax: node.clone(),
-                    node_id: None,
-                    scope_id: None,
-                    span,
-                })
-            }
-            "branch_with_result_join_annotation" => {
-                let mut cursor = prefix(node, "branch", true)?;
-                cursor.word("join")?;
-                cursor.expect("EQUAL")?;
-                let join = match self.expression(cursor.expect("call")?)? {
-                    Expression::Call(call) => call,
-                    _ => return Err(error(node, "join requires a call")),
-                };
-                end(cursor)?;
-                Annotation::BranchJoin(BranchJoinAnnotation {
-                    join,
-                    syntax: node.clone(),
-                    node_id: None,
-                    scope_id: None,
-                    span,
-                })
-            }
-            "BRANCH_WITH_AWAIT_JOIN_ANNOTATION" => {
-                let mut cursor = prefix(node, "branch", true)?;
-                cursor.word("join")?;
-                cursor.expect("EQUAL")?;
-                cursor.word("result")?;
-                cursor.expect("DOT")?;
-                cursor.word("await")?;
-                end(cursor)?;
-                Annotation::BranchAwaitJoin(BranchAwaitJoinAnnotation {
                     syntax: node.clone(),
                     node_id: None,
                     scope_id: None,

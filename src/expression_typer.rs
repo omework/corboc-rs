@@ -236,8 +236,6 @@ impl<'a> Session<'a> {
                 self.expression(&instruction.value);
             } else if let Some(index) = any.downcast_ref::<ast::IndexProjection>() {
                 self.expression(&index.index);
-            } else if let Some(join) = any.downcast_ref::<ast::BranchJoinAnnotation>() {
-                self.call(&join.join);
             } else if let Some(entry) = any.downcast_ref::<ast::OverrideEntry>() {
                 self.expression(&entry.value);
             }

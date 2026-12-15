@@ -129,11 +129,22 @@ pub struct ConstantHeader {
     pub span: Span,
 }
 
+/// Explicit `: !send` source qualifier. Derived restrictions live in SendTable;
+/// they never synthesize qualifiers on unmarked outer AST definitions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NonSendQualifier {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructDefinition {
     pub name: Identifier,
     pub visibility: Visibility,
     pub annotations: Vec<Annotation>,
+    pub not_send: Option<NonSendQualifier>,
     pub members: Vec<StructMember>,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
@@ -161,7 +172,7 @@ pub struct StructFieldDefinition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumDefinition {
-    pub annotations: Vec<Annotation>,
+    pub not_send: Option<NonSendQualifier>,
     pub visibility: Visibility,
     pub declaration: GenericTypeDeclaration,
     pub variants: Vec<EnumVariant>,
@@ -193,6 +204,7 @@ pub struct ConditionalPackageSection {
 }
 
 component_spans!(
+    NonSendQualifier,
     SourceFile,
     Import,
     ImportPath,

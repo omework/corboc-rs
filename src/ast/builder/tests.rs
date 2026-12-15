@@ -462,11 +462,7 @@ fn builds_structs_enums_and_annotations() {
         .item(&cst("enum_definition", "enum Foo {Some(u8),#(?) None}"))
         .unwrap();
     assert!(matches!(item, Item::Enum(node) if node.variants[1].question.is_some()));
-    for (root, input) in [
-        ("BRANCH_ANNOTATION", "#(branch)"),
-        ("THREAD_ANNOTATION", "#(thread:transfer=false)"),
-        ("TYPE_ANNOTATION", "#(type:Foo<T>)"),
-    ] {
+    for (root, input) in [("TYPE_ANNOTATION", "#(type:Foo<T>)")] {
         builder.annotation(&cst(root, input)).unwrap();
     }
 }
@@ -643,7 +639,7 @@ fn copies_unicode_and_multiline_locations_from_cst_children() {
 }
 
 #[test]
-fn reads_configuration_and_join_annotations_from_cst_components() {
+fn reads_configuration_annotations_from_cst_components() {
     let builder = Builder::new();
     let annotation = builder
         .annotation(&cst(
@@ -660,24 +656,6 @@ fn reads_configuration_and_join_annotations_from_cst_components() {
     assert!(
         matches!(builder.annotation(&cst("LOCK_ON_ANNOTATION", "#(lock:on=value,through_result=true)")).unwrap(), Annotation::LockOn(node) if node.through_result)
     );
-    assert!(matches!(
-        builder
-            .annotation(&cst(
-                "branch_with_result_join_annotation",
-                "#(branch:join=foo())"
-            ))
-            .unwrap(),
-        Annotation::BranchJoin(_)
-    ));
-    assert!(matches!(
-        builder
-            .annotation(&cst(
-                "BRANCH_WITH_AWAIT_JOIN_ANNOTATION",
-                "#(branch:join=result.await)"
-            ))
-            .unwrap(),
-        Annotation::BranchAwaitJoin(_)
-    ));
     assert!(
         matches!(builder.annotation(&cst("ASYNC_POOL_ANNOTATION", "#(async_pool:pkg::Foo=2)")).unwrap(), Annotation::AsyncPool(node) if node.configurations[0].count.digits == "2")
     );
@@ -1210,4 +1188,93 @@ fn rejects_legacy_duplicate_and_misordered_parameter_qualifiers() {
     assert!(
         matches!(&closure.parameters[0], ClosureParameter::Inferred(p) if p.contract.read && p.contract.send)
     );
+}
+
+#[test]
+fn builds_inline_non_send_qualifiers_with_their_original_syntax_and_spans() {
+    for (production, source) in [
+        ("struct_definition", "pub struct Local: !send {}"),
+        ("enum_definition", "pub enum Local<T>: !send {Value(T)}"),
+    ] {
+        let syntax = cst(production, source);
+        let builder = Builder::new();
+        let qualifier = if production == "struct_definition" {
+            builder.structure(&syntax).unwrap().not_send.unwrap()
+        } else {
+            builder.enumeration(&syntax).unwrap().not_send.unwrap()
+        };
+        let start = source.chars().position(|c| c == ':').unwrap();
+        assert_eq!(qualifier.span.start, start);
+        assert_eq!(qualifier.span.end, start + ": !send".len());
+        assert_eq!(
+            qualifier.syntax,
+            find_syntax(&syntax, "NON_SEND_QUALIFIER").clone()
+        );
+        assert!(qualifier.node_id.is_none() && qualifier.scope_id.is_none());
+    }
+    let source = cst("struct_definition", "#(type:T)struct Box:!send{value:T;}");
+    let value = Builder::new().structure(&source).unwrap();
+    assert!(value.not_send.is_some());
+    assert!(matches!(value.annotations[0], Annotation::Type(_)));
+    assert!(
+        Builder::new()
+            .structure(&cst("struct_definition", "struct Plain{}"))
+            .unwrap()
+            .not_send
+            .is_none()
+    );
+    assert!(
+        Builder::new()
+            .enumeration(&cst("enum_definition", "enum Plain{Value}"))
+            .unwrap()
+            .not_send
+            .is_none()
+    );
+}
+
+#[test]
+fn rejects_old_send_annotations_and_malformed_definition_qualifiers() {
+    for source in [
+        "#(thread:transfer=false)struct Local{}",
+        "#(thread:transfer=false)enum Local{Value}",
+        "struct Local:send{}",
+        "struct Local:!{}",
+        "struct Local:!send:!send{}",
+        "enum Local:send{Value}",
+        "enum Local:!{Value}",
+        "enum Local:!send:!send{Value}",
+        "fn invalid(value:!send Local){}",
+    ] {
+        let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+        grammar.parse().unwrap();
+        let mut input = crate::cst::consumer::Source::new(source);
+        assert!(
+            crate::cst::consumer::Parser::new(grammar.grammar, &mut input)
+                .parse_production("source_file")
+                .is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn rejects_removed_branch_and_join_annotations() {
+    for annotation in [
+        "#(branch)",
+        "#(branch:join=foo())",
+        "#(branch:join=result.await)",
+    ] {
+        for input in [
+            format!("{annotation}fn run(){{}}"),
+            format!("struct S{{{annotation}fn run(self){{}}}}"),
+            format!("fn run(){{{annotation}{{}}}}"),
+        ] {
+            let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+            grammar.parse().unwrap();
+            let mut source = crate::cst::consumer::Source::new(&input);
+            let result = crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
+                .parse_production("source_file");
+            assert!(result.is_err(), "removed annotation accepted: {input}");
+        }
+    }
 }

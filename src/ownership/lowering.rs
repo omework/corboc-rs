@@ -97,8 +97,6 @@ impl<'a> Lowerer<'a> {
             if sig.is_async {
                 return Err(gap("asynchronous effects require a proved join contract"));
             }
-            // Branch annotations remain on the indexed AST as memory-planning
-            // hints. They introduce no ownership operations or capture policy.
             return_type = l.substitute(program.function_return_type(sig.symbol).unwrap())?;
             for p in sig.receiver.iter().chain(&sig.parameters) {
                 let ty = l.substitute(

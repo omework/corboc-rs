@@ -133,15 +133,14 @@ Le développeur personnalise le nettoyage ; le compilateur reste responsable de 
 
 ## 8. Branches concurrentes
 
-La création d'une branche d'exécution concurrente respecte les mêmes contrats de propriété que les appels synchrones.
+La création de threads appartient à la std. Son contrat exige des captures
+`send`, initialisées avec `retain`, et reçoit le descripteur de closure avec
+`retain`. Ces opérations utilisent les règles ordinaires de propriété ; les
+captures retenues ne sont pas restituées à leur source.
 
-- Sans `retain`, la restitution est obligatoire.
-- Avec `retain`, le transfert est définitif.
-- Les valeurs transférées restent indisponibles pour la branche appelante jusqu'à leur restitution effective.
-
-Une annotation déclarative permet d'indiquer au compilateur le point de synchronisation (`join`) afin qu'il puisse rétablir la disponibilité des valeurs restituées.
-
-Cette annotation ne provoque pas elle-même la synchronisation et ne modifie pas le comportement du programme à l'exécution.
+Les annotations `branch` et `join` sont supprimées de la grammaire et de l'AST.
+La gestion mémoire utilise les effets de propriété validés et les contrats de
+la std, sans annotation de synchronisation.
 
 ## 9. Ressources partagées et `unchecked`
 
@@ -163,7 +162,6 @@ Les cas particuliers découlant de ces règles constituent des cas de test du co
 
 ## 11. Points restant à préciser
 
-- Le mécanisme de validation des annotations déclaratives de synchronisation : la manière dont le compilateur établit leur véracité n'a pas encore été arrêtée.
 - Le nom définitif de l'opération de duplication : `clone` est retenu à ce stade, mais le vocabulaire reste ouvert.
 
 Les exemples de cette spécification illustrent la sémantique ; ils ne constituent pas une définition définitive de la grammaire.

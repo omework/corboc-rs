@@ -10,8 +10,13 @@ vers une position accessible, non initialisée et éligible.
 Les qualificateurs de paramètres se placent après le deux-points :
 `value: retain read send T`, dans cet ordre avec chaque qualificateur optionnel.
 `send` impose l'éligibilité au transfert entre threads, vérifiée sur les valeurs
-stockées et captures. Les types sont send par défaut ; `#(thread:transfer=false)`
-retire cette propriété à une struct ou enum. Le marqueur ne constitue pas un
+stockées et captures. Les types sont send par défaut ; `struct Local: !send {}`
+ou `enum Local: !send { Value }` retire cette propriété au type déclaré.
+Cette syntaxe remplace `#(thread:transfer=false)`, désormais rejetée par le
+compilateur. La restriction se propage automatiquement et
+transitivement aux types englobants : un type contenant une valeur non-send
+est lui-même non-send, même sans qualificateur explicite sur sa déclaration.
+Le marqueur ne constitue pas un
 trait et ne modifie pas les effets de read/retain. Voir
 `docs/stages/38-parameter-qualifiers-send.md`.
 

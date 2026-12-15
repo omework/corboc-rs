@@ -127,13 +127,10 @@ with `retain`. Capture initialization establishes definitive possession
 without restitution to the captured source. Memory planning consumes the
 validated ownership effects of this contract through the ordinary interfaces.
 
-The `branch` annotation family supplies hints for the compiler's memory
-management strategy. These annotations and their payloads remain on the indexed
-AST for this pass. They do not create a thread, execute a join payload, change
-capture contracts or establish restitution. The planner may use them to guide
-placement and reclamation strategy while preserving every validated lifetime
-and the cursor-reset invariant. Ownership validation checks the annotated body
-normally and accepts the hints without adding concurrency-specific effects.
+Branch/join annotations are removed from the language and AST. Memory planning
+uses validated ownership effects and ordinary std call contracts to choose
+storage and reclamation strategies while preserving every validated lifetime
+and the cursor-reset invariant.
 
 ### 4.1 Main datastack
 

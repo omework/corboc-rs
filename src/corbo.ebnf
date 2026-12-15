@@ -565,14 +565,11 @@ ASYNC_POOL_CONF
 ASYNC_POOL_ANNOTATION
     = SHARP, LEFT_PARENT, "async_pool", COLON, ASYNC_POOL_CONF, {COMMA, ASYNC_POOL_CONF}, RIGHT_PARENT;
 
-THREAD_ANNOTATION
-    = SHARP, LEFT_PARENT, "thread", COLON, "transfer", EQUAL, "false", RIGHT_PARENT;
+NON_SEND_QUALIFIER
+    = COLON, EXCLAMATION, SEND;
 
 TYPE_ANNOTATION
     = SHARP, LEFT_PARENT, "type", COLON, GENERIC_TYPE_DECLARATION, RIGHT_PARENT;
-
-BRANCH_ANNOTATION
-    = SHARP, LEFT_PARENT, "branch", RIGHT_PARENT;
 
 LOCK_ANNOTATION
     = SHARP, LEFT_PARENT, "lock", RIGHT_PARENT;
@@ -595,10 +592,6 @@ STACK_REGION_ANNOTATION
 
 CONDITIONAL_ANNOTATION
     = SHARP, LEFT_PARENT, IF, COLON, SYSTEM_BOOL_OPERATION, RIGHT_PARENT;
-
-BRANCH_WITH_AWAIT_JOIN_ANNOTATION
-    = SHARP, LEFT_PARENT, "branch", COLON,
-      "join", EQUAL, "result", DOT, "await", RIGHT_PARENT;
 
 QUESTION_VARIANT_ANNOTATION
     = SHARP, LEFT_PARENT, QUESTION, RIGHT_PARENT;
@@ -669,10 +662,7 @@ const_definition
 
 function_annotation
     = TYPE_ANNOTATION
-    | feature_type_annotation
-    | BRANCH_ANNOTATION
-    | branch_with_result_join_annotation
-    | BRANCH_WITH_AWAIT_JOIN_ANNOTATION;
+    | feature_type_annotation;
 
 function_definition
     = function_header_definition, bloc;
@@ -684,9 +674,6 @@ function_header_definition
 method_annotation
     = TYPE_ANNOTATION
     | feature_type_annotation
-    | BRANCH_ANNOTATION
-    | branch_with_result_join_annotation
-    | BRANCH_WITH_AWAIT_JOIN_ANNOTATION
     | LOCK_ON_ANNOTATION;
 
 method_header_definition
@@ -774,10 +761,6 @@ indexed_place_expression
 assignment_target
     = place_expression;
 
-branch_with_result_join_annotation
-    = SHARP, LEFT_PARENT, "branch", COLON,
-      "join", EQUAL, call, RIGHT_PARENT;
-
 
 arithmetical_operation
     = bitwise_or_expression;
@@ -859,11 +842,10 @@ var_declaration
 struct_annotation
     = TYPE_ANNOTATION
     | feature_type_annotation
-    | THREAD_ANNOTATION
     | LOCK_ANNOTATION;
 
 struct_definition
-    = { struct_annotation }, [ PUB ], TYPE_STRUCT, STRUCT_NAME, LEFT_BRACE, { const_definition
+    = { struct_annotation }, [ PUB ], TYPE_STRUCT, STRUCT_NAME, [ NON_SEND_QUALIFIER ], LEFT_BRACE, { const_definition
     | STRUCT_FIELD_DEFINITION
     | method_definition }, RIGHT_BRACE;
 
@@ -872,7 +854,7 @@ enum_variant
       [ LEFT_PARENT, TYPE, { COMMA, TYPE }, RIGHT_PARENT ];
 
 enum_definition
-    = { THREAD_ANNOTATION }, [ PUB ], ENUM, GENERIC_TYPE_DECLARATION, LEFT_BRACE,
+    = [ PUB ], ENUM, GENERIC_TYPE_DECLARATION, [ NON_SEND_QUALIFIER ], LEFT_BRACE,
       enum_variant, { COMMA, enum_variant }, [ COMMA ],
       RIGHT_BRACE;
 

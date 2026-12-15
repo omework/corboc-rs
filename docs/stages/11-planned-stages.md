@@ -42,8 +42,8 @@ captures initialized using `retain` and a retained closure descriptor. That std
 runtime API remains to be implemented. The `send` marker/parameter contract
 is checked by [Stage 38](38-parameter-qualifiers-send.md); ownership uses ordinary
 contract validation rather than a dedicated concurrency/join analysis.
-Branch-family annotations are accepted and retained on the indexed AST as
-memory-management planning hints; they add no ownership effects.
+Branch/join annotations are removed from the grammar and AST. Memory planning
+uses validated ownership effects and ordinary std contracts.
 Assignment operators and composite indexed replacement are implemented in
 [Stage 36](36-assignment-operators.md). Constants, recursive callable effects and
 recursive finalization are implemented in [Stage 37](37-constants-recursive-contracts.md);

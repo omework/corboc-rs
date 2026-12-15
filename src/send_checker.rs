@@ -221,20 +221,14 @@ impl Pass<'_> {
         };
         let declaration = self.program.symbols().symbol(symbol)?.declaration;
         let node = self.program.node(declaration)?.as_any();
-        let annotations = if let Some(node) = node.downcast_ref::<ast::StructDefinition>() {
-            &node.annotations
+        let qualifier = if let Some(node) = node.downcast_ref::<ast::StructDefinition>() {
+            node.not_send.as_ref()
         } else if let Some(node) = node.downcast_ref::<ast::EnumDefinition>() {
-            &node.annotations
+            node.not_send.as_ref()
         } else {
-            return None;
+            None
         };
-        annotations.iter().find_map(|annotation| {
-            if let ast::Annotation::Thread(marker) = annotation {
-                marker.node_id()
-            } else {
-                None
-            }
-        })
+        qualifier.and_then(Identified::node_id)
     }
 
     fn environment(&self, ty: TypeId) -> Substitution {

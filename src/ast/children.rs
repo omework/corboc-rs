@@ -246,14 +246,16 @@ component_children!(ConstantHeader {
     ty,
     configurable
 });
+component_children!(NonSendQualifier {});
 component_children!(StructDefinition {
     name,
     annotations,
+    not_send,
     members
 });
 component_children!(StructFieldDefinition { name, ty });
 component_children!(EnumDefinition {
-    annotations,
+    not_send,
     declaration,
     variants
 });
@@ -320,16 +322,12 @@ component_children!(DataStackAnnotation { regions });
 component_children!(DataStackRegionSpec { value });
 component_children!(AsyncPoolAnnotation { configurations });
 component_children!(AsyncPoolConfiguration { ty, count });
-component_children!(ThreadAnnotation {});
 component_children!(TypeAnnotation { declaration });
 component_children!(FeatureTypeAnnotation {
     declaration,
     blocks
 });
 component_children!(FeatureTypeBlock { members });
-component_children!(BranchAnnotation {});
-component_children!(BranchJoinAnnotation { join });
-component_children!(BranchAwaitJoinAnnotation {});
 component_children!(LockAnnotation {});
 component_children!(LockOnAnnotation { target });
 component_children!(FreePagesAnnotation {});

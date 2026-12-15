@@ -64,6 +64,9 @@ impl Pass {
         self.current_type = self.type_symbols[&id(structure)];
         let generics = self.annotations(&structure.annotations, context);
         self.owner_generics(&structure.name, id(structure), scope, generics);
+        if let Some(qualifier) = &structure.not_send {
+            self.visit(qualifier, context);
+        }
         for member in &structure.members {
             match member {
                 ast::StructMember::Method(method) => self.method(method, members, context),
@@ -125,10 +128,10 @@ impl Pass {
     }
 
     pub(super) fn enumeration(&mut self, enumeration: &ast::EnumDefinition, scope: ScopeId) {
-        for annotation in &enumeration.annotations {
-            self.visit(annotation.as_component(), scope);
+        let (context, members) = self.prepare_enum(enumeration, scope);
+        if let Some(qualifier) = &enumeration.not_send {
+            self.visit(qualifier, context);
         }
-        let (_, members) = self.prepare_enum(enumeration, scope);
         let previous_type = self.current_type;
         self.current_type = self.type_symbols[&id(enumeration)];
         for variant in &enumeration.variants {

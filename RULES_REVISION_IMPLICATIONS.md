@@ -268,23 +268,24 @@ soumises aux vérifications ordinaires de propriété ; le compilateur n'ajoute 
 de modèle distinct de concurrence dans la validation de propriété. Les closures
 ordinaires conservent leurs règles de capture par défaut.
 
-Les annotations de la famille `branch`, y compris les formes mentionnant un
-join, sont des indications pour la stratégie de gestion mémoire du compilateur.
-Elles sont conservées dans l'AST pour cette étape ultérieure. Elles ne déclenchent
-aucun thread, n'exécutent pas l'appel décrit dans leur payload, n'imposent aucun
-transfert et ne constituent pas une preuve de restitution au join. La validation
-de propriété vérifie normalement le corps annoté.
+Les annotations `branch` et `join` sont supprimées de la grammaire et de l'AST,
+y compris les formes avec appel de join et `result.await`. La stratégie mémoire
+s'appuie sur les effets de propriété validés et les contrats ordinaires de la std,
+sans métadonnée de branche ou de synchronisation.
 
 Le mutex applique l'exclusivité en contexte multithread. La restitution précède
 la libération du verrou ; ses effets de synchronisation nécessitent un contrat
 runtime explicite. L'API runtime de création de threads reste à fournir dans la
 std. Le compilateur vérifie déjà le marqueur `send`, exprimé dans les contrats
-par `value: retain send T`. Les types sont send par défaut ; l'annotation
-`#(thread:transfer=false)` retire cette propriété à une struct ou une enum, et
-les champs stockés, payloads et captures propagent cette restriction.
+par `value: retain send T`. Les types sont send par défaut ; la déclaration
+`struct Local: !send {}` ou `enum Local: !send { Value }` retire cette propriété
+au type déclaré. Cette syntaxe remplace `#(thread:transfer=false)`, désormais
+rejetée par le compilateur. Les champs stockés, payloads et captures propagent
+cette restriction automatiquement et transitivement, même si les déclarations
+englobantes ne portent aucun qualificateur explicite.
 
 ## 7. Périmètre et points ouverts
 
 `?`, `#(?)`, Error et ses API sont des features décrites dans `ERROR_HANDLING.md`, non des règles core ni des implications propres au modèle Zero Ref. `Mow`, `clean`, `read`, `clone`, la copie automatique des primitifs dans les affectations et drop sont également des mécanismes soumis aux invariants.
 
-Les exemples précédents constituent des cas de conception validés, non des tests exécutés ni une preuve de sûreté. Les choix de conception et de syntaxe restent révisables. La conservation de la destination effective d'un retour conditionnel et le suivi des obligations par composant sont définis ci-dessus ; leur encodage et leur transport concrets restent à concevoir. Les contrats de paramètres utilisent désormais `nom: retain read send Type`, avec des qualificateurs optionnels dans cet ordre. Les récepteurs utilisent `self: read send`, et les paramètres de closure inférés `|value: read send|`. Le marqueur `send` est vérifié lors de la résolution des types ; il ne constitue pas un trait et ne modifie pas les effets de retain/read. Les annotations `branch` ne sont pas des contrats de join à prouver par la validation de propriété. Les anciens documents de propriété doivent être alignés sur cette révision avant de servir de référence d'implémentation.
+Les exemples précédents constituent des cas de conception validés, non des tests exécutés ni une preuve de sûreté. Les choix de conception et de syntaxe restent révisables. La conservation de la destination effective d'un retour conditionnel et le suivi des obligations par composant sont définis ci-dessus ; leur encodage et leur transport concrets restent à concevoir. Les contrats de paramètres utilisent désormais `nom: retain read send Type`, avec des qualificateurs optionnels dans cet ordre. Les récepteurs utilisent `self: read send`, et les paramètres de closure inférés `|value: read send|`. Le marqueur `send` est vérifié lors de la résolution des types ; il ne constitue pas un trait et ne modifie pas les effets de retain/read. Les annotations `branch` et `join` sont supprimées du langage et de l’AST. Les anciens documents de propriété doivent être alignés sur cette révision avant de servir de référence d'implémentation.

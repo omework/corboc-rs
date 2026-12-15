@@ -13,12 +13,15 @@ explicitly to be challenged; keep that status visible in technical documentation
 Parameter qualifiers follow the colon in fixed `retain read send` order.
 Use `value: retain read send T`, `self: read send`, and `|value: read send|`;
 `with(retain value)` keeps its existing acquisition syntax. Types are send by
-default; `#(thread:transfer=false)` opts a struct or enum out. Stored fields,
-payloads and captures propagate non-send; unused generic arguments do not.
+default. The declaration opt-out is `struct Local: !send {}` or
+`enum Local: !send { Value }`, replacing `#(thread:transfer=false)`.
+The old annotation is rejected. Stored fields, payloads and captures propagate
+non-send automatically and transitively, even on unqualified outer declarations;
+unused generic arguments do not.
 Thread creation belongs to std: its contract requires `send` captures
-initialized with `retain`. Branch-family annotations are memory-management
-planning hints retained on the AST; do not treat them as ownership effects,
-infer capture contracts from them, or reject them as unsupported concurrency.
+initialized with `retain`. Branch/join annotations have been removed from the
+language and AST; do not reintroduce them as ownership effects or memory-planning
+hints. Thread contracts use the ordinary parameter qualifiers.
 The process specification defines the shared ownership representation and
 validation architecture; the revised rules define the language semantics.
 

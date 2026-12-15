@@ -35,7 +35,7 @@ fn rejected(source: &str) -> Vec<crate::type_analysis::TypeAnalysisError> {
     assert!(!p.has_type_resolution());
     errors
 }
-const LOCAL: &str = "#(thread:transfer=false)struct Local{}";
+const LOCAL: &str = "struct Local:!send{}";
 
 #[test]
 fn default_send_and_explicit_opt_out_are_saved_with_contracts() {
@@ -208,7 +208,7 @@ fn send_is_independent_of_restitution_and_read_restrictions() {
 
 #[test]
 fn enums_can_explicitly_opt_out_and_tuple_storage_propagates_the_marker() {
-    rejected("#(thread:transfer=false)enum Local{Value}fn take(value:send Local){}");
+    rejected("enum Local:!send{Value}fn take(value:send Local){}");
     rejected(&format!("{LOCAL}fn take(value:send (i64,Local)){{}}"));
     typed("fn take(value:send (i64,bool)){}");
 }
@@ -220,4 +220,60 @@ fn uninstantiated_generic_capture_types_remain_dependent_without_rebuilding() {
     );
     assert!(p.has_type_resolution());
     assert!(p.body_types().contexts().next().is_none());
+}
+
+#[test]
+fn unmarked_outer_types_and_captures_automatically_keep_the_inner_qualifier_origin() {
+    let source = "struct Local:!send{}struct Inner{value:Local;}struct Outer{value:Inner;}enum Result{Empty,Value(Outer)}fn run(value:Outer){let captured=|n:i64|{value};}";
+    let p = typed(source);
+    let local = p.symbols().lookup(p.root_scope(), "Local").unwrap();
+    let definition = p
+        .node(p.symbols().symbol(local).unwrap().declaration)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ast::StructDefinition>()
+        .unwrap();
+    let qualifier = definition.not_send.as_ref().unwrap();
+    let origin = qualifier.node_id().unwrap();
+    assert_eq!(p.node(origin).unwrap().syntax(), &qualifier.syntax);
+    assert_eq!(p.scope_of(origin), qualifier.scope_id);
+    assert!(p.scope_of(origin).is_some());
+    for name in ["Local", "Inner", "Outer", "Result"] {
+        let symbol = p.symbols().lookup(p.root_scope(), name).unwrap();
+        let ty = p.type_of_symbol(symbol).unwrap();
+        assert_eq!(
+            p.send_types().status(ty),
+            Some(&SendStatus::NotSend {
+                declaration: origin
+            })
+        );
+        if name != "Local" {
+            let node = p
+                .node(p.symbols().symbol(symbol).unwrap().declaration)
+                .unwrap()
+                .as_any();
+            if let Some(node) = node.downcast_ref::<ast::StructDefinition>() {
+                assert!(node.not_send.is_none());
+            }
+            if let Some(node) = node.downcast_ref::<ast::EnumDefinition>() {
+                assert!(node.not_send.is_none());
+            }
+        }
+    }
+    let closures: Vec<_> = p.types().iter().filter(|(_, ty)| matches!(ty, Type::Callable(c) if p.node(c.declaration).unwrap().as_any().is::<ast::ClosureExpression>())).collect();
+    assert!(!closures.is_empty());
+    for (ty, _) in closures {
+        assert_eq!(
+            p.send_types().status(ty),
+            Some(&SendStatus::NotSend {
+                declaration: origin
+            })
+        );
+    }
+    for outer in ["Outer", "Result"] {
+        let errors = rejected(&format!(
+            "struct Local:!send{{}}struct Inner{{value:Local;}}struct Outer{{value:Inner;}}enum Result{{Empty,Value(Outer)}}fn consume(value:send {outer}){{}}"
+        ));
+        assert!(errors.iter().any(|e| e.message.contains("non-send")));
+    }
 }

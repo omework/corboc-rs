@@ -190,7 +190,7 @@ one clone replaces that clone's token without invalidating the other clone's
 self-contained resource. Analysis-owned type extensions preserve all previous
 TypeIds and keep completion, then stamp the result with the extended generation.
 
-## Standard-library threads and branch planning hints
+## Standard-library threads and memory planning
 
 Thread creation is a std API contract: thread captures must satisfy
 `send` and are initialized with `retain`. Initialization establishes
@@ -202,21 +202,16 @@ Ordinary closures keep their current default capture behavior.
 
 Ownership validation uses the ordinary shared primitives for these contracts;
 it does not require a separate concurrent ownership graph or scheduling/join
-proof. See process [section 10.6](../../OWNERSHIP_VALIDATION_PROCESS.md#106-standard-library-threads-and-memory-management-hints).
+proof. See process [section 10.6](../../OWNERSHIP_VALIDATION_PROCESS.md#106-standard-library-threads-and-memory-planning).
 
-`Branch`, `BranchJoin` and `BranchAwaitJoin` annotations are memory-management
-planning hints. `Lowerer::compile` accepts them on functions/methods, and
-`Lowerer::body` accepts them in block annotation metadata. Lowering still checks
-every actual body operation. Hint payloads produce no `Invoke`, acquisition,
-scope boundary or restitution action and do not select retain captures.
-Annotations remain on Program's indexed AST with their source CST, locations,
-payloads, node IDs and scope links for the later memory-planning pass. No second
-hint table or re-parsing is required. The current grammar places branch hints on
-callable headers; accepting block AST metadata does not extend that grammar.
+Branch/join annotations are removed from the grammar, AST model, builders and
+expression traversal. The former spellings `#(branch)`,
+`#(branch:join=call())` and `#(branch:join=result.await)` are rejected.
+Memory planning uses validated ownership effects and ordinary std call contracts.
+No annotation payload or separate hint resource is stored in Program.
 
-Tests cover all three hint forms on functions, methods and block ASTs, retained
-annotation data, absence of hint-payload invocation, rejection of invalid body
-acquisitions, and ordinary closure capture/restoration despite a branch hint.
+Parser regressions reject all three forms on functions, methods and blocks.
+Ordinary closure capture/restitution remains covered independently of annotations.
 
 ## Explicit proof gaps and limits
 
@@ -229,7 +224,7 @@ in [Stage 37](37-constants-recursive-contracts.md). The constant policy remains
 rejection, rather than a missing-implementation diagnostic.
 
 - Async callable execution and runtime lock annotations still need explicit
-  effect/intrinsic contracts. A branch planning hint supplies no such effect.
+  effect/intrinsic contracts.
 - Missing concrete type/implementation/capture metadata or exploration exceeding
   the explicit state/schema/contract convergence bounds.
 

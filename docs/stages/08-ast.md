@@ -122,5 +122,6 @@ and ownership semantics.
 [Stage 38](38-parameter-qualifiers-send.md) moves parameter qualifiers after the
 colon and adds send. OwnershipContract retains read/retain/send; PartialContract
 retains read/send. Receiver/inferred contracts preserve their colon wrappers and
-original CST spans. Enum definitions also retain thread opt-out annotations.
+original CST spans. Struct and enum definitions retain optional `NonSendQualifier` components for
+`: !send`, with source CST/spans and indexed node/scope identities.
 `with(retain value)` keeps its existing acquisition syntax.

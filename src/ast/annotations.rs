@@ -4,12 +4,8 @@ use super::*;
 pub enum Annotation {
     DataStack(DataStackAnnotation),
     AsyncPool(AsyncPoolAnnotation),
-    Thread(ThreadAnnotation),
     Type(TypeAnnotation),
     FeatureType(FeatureTypeAnnotation),
-    Branch(BranchAnnotation),
-    BranchJoin(BranchJoinAnnotation),
-    BranchAwaitJoin(BranchAwaitJoinAnnotation),
     Lock(LockAnnotation),
     LockOn(LockOnAnnotation),
     FreePages(FreePagesAnnotation),
@@ -67,15 +63,6 @@ pub struct AsyncPoolConfiguration {
     pub span: Span,
 }
 
-/// The grammar's `thread(transfer=false)` annotation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ThreadAnnotation {
-    pub syntax: crate::cst::Node,
-    pub node_id: Option<NodeId>,
-    pub scope_id: Option<ScopeId>,
-    pub span: Span,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeAnnotation {
     pub declaration: GenericTypeDeclaration,
@@ -108,31 +95,6 @@ pub struct FeatureTypeBlock {
 pub enum FeatureTypeMember {
     Function(FunctionHeaderDefinition),
     Method(MethodHeaderDefinition),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BranchAnnotation {
-    pub syntax: crate::cst::Node,
-    pub node_id: Option<NodeId>,
-    pub scope_id: Option<ScopeId>,
-    pub span: Span,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BranchJoinAnnotation {
-    pub join: CallExpression,
-    pub syntax: crate::cst::Node,
-    pub node_id: Option<NodeId>,
-    pub scope_id: Option<ScopeId>,
-    pub span: Span,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BranchAwaitJoinAnnotation {
-    pub syntax: crate::cst::Node,
-    pub node_id: Option<NodeId>,
-    pub scope_id: Option<ScopeId>,
-    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,13 +241,9 @@ component_spans!(
     DataStackRegionSpec,
     AsyncPoolAnnotation,
     AsyncPoolConfiguration,
-    ThreadAnnotation,
     TypeAnnotation,
     FeatureTypeAnnotation,
     FeatureTypeBlock,
-    BranchAnnotation,
-    BranchJoinAnnotation,
-    BranchAwaitJoinAnnotation,
     LockAnnotation,
     LockOnAnnotation,
     FreePagesAnnotation,
@@ -302,12 +260,8 @@ component_spans!(
 variant_spans!(Annotation {
     DataStack,
     AsyncPool,
-    Thread,
     Type,
     FeatureType,
-    Branch,
-    BranchJoin,
-    BranchAwaitJoin,
     Lock,
     LockOn,
     FreePages,

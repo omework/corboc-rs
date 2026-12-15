@@ -1,5 +1,36 @@
 # Parameter qualifiers and send marker validation
 
+## Non-send type definitions
+
+The opt-out is placed directly after a type's name:
+
+```corbo
+struct Local: !send {}
+enum LocalResult: !send { Success, Failure }
+```
+
+This replaces `#(thread:transfer=false)`. It changes only the declaration spelling:
+default send eligibility and propagation through stored fields, payloads and
+captures are unchanged. No negative parameter-contract qualifier is added by
+this decision.
+
+Propagation is automatic and transitive, including when the outer declaration
+has no explicit qualifier:
+
+```corbo
+struct Local: !send {}
+struct Outer { value: Local; }
+```
+
+`Outer` is non-send because it stores Local. Its author does not need to repeat
+`: !send`. Omitting the outer marker never cancels a contained restriction.
+
+The syntax is implemented for both definitions, including public declarations,
+annotated structs and generic enums. The old annotation is rejected. The suffix
+is placed after the struct name or the enum's generic declaration and before
+its opening brace. Duplicate, dangling and positive `: send` definition suffixes
+are rejected, as is a negative parameter qualifier such as `value: !send T`.
+
 ## Source grammar and AST
 
 Parameters use `name: qualifiers Type`. Whole qualifiers have one order:
@@ -40,10 +71,21 @@ contracts retain their qualifier CST between the colon and underlying type.
 The qualifiers belong to the parameter contract, not to the underlying semantic
 TypeId. A T may be passed under different contracts.
 
-The existing opt-out `#(thread:transfer=false)` applies to structs and now also
-to enums. Enum annotations are retained as indexed AST children and receive
-resolver scope links. There is no trait, trait declaration or user implementation
-of send.
+The definition production is:
+
+```ebnf
+NON_SEND_QUALIFIER = COLON, EXCLAMATION, SEND;
+```
+
+Both struct and enum definitions accept one optional `NON_SEND_QUALIFIER` before
+`LEFT_BRACE`. The grammar no longer defines `THREAD_ANNOTATION` or accepts it in
+struct/enum prefixes. `Annotation::Thread` / `ThreadAnnotation` have been removed.
+
+`StructDefinition::not_send` and `EnumDefinition::not_send` are optional
+`NonSendQualifier` components. Each component owns its original CST and span;
+Program indexing assigns its NodeId and the resolver assigns the containing type
+context as its scope. The marker is a definition qualifier, not a trait or an
+annotation. Enum definitions no longer need the obsolete thread-annotation list.
 
 ## Saved semantic contracts
 
@@ -63,7 +105,7 @@ includes the flag through `ParameterContract`'s equality/hash representation.
 
 ## Send eligibility
 
-Types are send by default. A `ThreadAnnotation` on a struct or enum is the
+Types are send by default. A `NonSendQualifier` on a struct or enum is the
 explicit opt-out. Send depends on the values actually stored:
 
 - Structs follow stored fields under the existing generic substitution.
@@ -87,7 +129,7 @@ misleading empty capture descriptor. Concrete requirements must be proved.
 The initial concrete assumption is Send. Explicit opt-outs and dependent stored
 parameters propagate through the dependency graph until stable. Recursive type
 cycles without an opt-out are send; a reachable non-send stored type blocks the
-cycle. Diagnostics retain a stable originating opt-out annotation NodeId. Generic
+cycle. Diagnostics retain a stable originating opt-out qualifier NodeId. Generic
 prototypes retain dependent stored-field equations without repeatedly expanding
 type-changing recursive applications. Concrete instances use their actual saved
 types. Schema exploration has an explicit 4096-type limit; exceeding it fails
@@ -150,18 +192,23 @@ links and never executes an earlier compiler pass.
 The std can express a thread entry's argument as `task: retain send F` using
 ordinary contracts and the existing rules for its captured values. This change
 provides no special recognition of a thread API or concurrent ownership graph.
-The std runtime implementation is separate work. Branch annotations remain
-memory-management planning hints, with no ownership effect.
+The std runtime implementation is separate work. Branch/join annotations are
+removed from the grammar and AST; memory planning uses validated ownership
+effects and ordinary std contracts.
 
 ## Tests
 
 - [AST tests](../../src/ast/builder/tests.rs): all whole qualifier combinations,
   partial contracts, receivers, inferred closures, exact CST spans, migration
-  rejection, qualifier order/duplicates and unchanged with syntax.
+  rejection, qualifier order/duplicates, unchanged with syntax, definition suffixes
+  with original CST/spans, public/generic definitions and legacy-annotation rejection.
 - [Send tests](../../src/send_checker/tests.rs): defaults/opt-outs, stored fields,
   enum payloads, tuples, recursive cycles, generic substitution, unused arguments,
   selected partials, captures/bound receivers, contextual generic calls, saved
   contracts, exact feature compatibility, transactional failure, clone/rerun
-  behavior, invalidation and independence from read/retain effects.
+  behavior, invalidation and independence from read/retain effects. A transitive
+  propagation regression verifies unmarked outer structs, enum payloads and
+  closure captures keep the exact originating inner qualifier NodeId; no marker
+  is synthesized on an outer AST definition.
 - Existing parser, resolver, typing and ownership fixtures use the migrated
   syntax, exercising their original behaviors under the new representation.
