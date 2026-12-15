@@ -253,6 +253,7 @@ component_children!(StructDefinition {
 });
 component_children!(StructFieldDefinition { name, ty });
 component_children!(EnumDefinition {
+    annotations,
     declaration,
     variants
 });

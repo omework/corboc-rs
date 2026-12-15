@@ -28,6 +28,7 @@ impl SignatureType {
 pub struct ParameterContract {
     pub retain: bool,
     pub read: bool,
+    pub send: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

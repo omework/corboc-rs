@@ -7,6 +7,14 @@ Les effets des opérateurs d’affectation sont amendés par
 copiables et copie les scalaires ; `:=` établit une acquisition temporaire
 vers une position accessible, non initialisée et éligible.
 
+Les qualificateurs de paramètres se placent après le deux-points :
+`value: retain read send T`, dans cet ordre avec chaque qualificateur optionnel.
+`send` impose l'éligibilité au transfert entre threads, vérifiée sur les valeurs
+stockées et captures. Les types sont send par défaut ; `#(thread:transfer=false)`
+retire cette propriété à une struct ou enum. Le marqueur ne constitue pas un
+trait et ne modifie pas les effets de read/retain. Voir
+`docs/stages/38-parameter-qualifiers-send.md`.
+
 ## CORE-01 — Propriété exclusive
 
 Toute valeur vivante possède un unique propriétaire actif. Seul le label actif peut accéder à la valeur. Un label masqué ne peut pas être utilisé.

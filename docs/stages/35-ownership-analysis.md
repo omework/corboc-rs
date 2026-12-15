@@ -193,10 +193,11 @@ TypeIds and keep completion, then stamp the result with the extended generation.
 ## Standard-library threads and branch planning hints
 
 Thread creation is a std API contract: thread captures must satisfy
-`Transferrable` and are initialized with `retain`. Initialization establishes
+`send` and are initialized with `retain`. Initialization establishes
 definitive possession without restitution to the source; the thread entry
-also takes its closure descriptor with `retain`. The API, its capture policy
-selection and its capability checking remain std/compiler integration work.
+also takes its closure descriptor with `retain`. The std runtime API remains future work. The compiler now supplies the
+`send` parameter qualifier and marker checking in
+[Stage 38](38-parameter-qualifiers-send.md).
 Ordinary closures keep their current default capture behavior.
 
 Ownership validation uses the ordinary shared primitives for these contracts;

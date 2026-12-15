@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     Program,
-    ast::{self, NodeId},
+    ast::NodeId,
     symbol::{SymbolId, SymbolKind},
     types::{Substitution, Type, TypeId, TypeTable},
 };
@@ -177,6 +177,14 @@ impl<'a> ShapeBuilder<'a> {
                 shape.children = self.select_children(&base_shape, &paths)?;
             }
             Type::Callable(callable) => {
+                if let Some(captures) = self.program.send_types().captures(ty) {
+                    for &(symbol, capture) in captures {
+                        shape
+                            .children
+                            .insert(Component::Field(symbol), self.shape(capture)?);
+                    }
+                    return Ok(shape);
+                }
                 let mut substitution = Substitution::default();
                 for (symbol, argument) in callable.arguments {
                     substitution.insert(symbol, argument);
@@ -277,37 +285,12 @@ impl<'a> ShapeBuilder<'a> {
 
 /// Capture analysis reads existing source/symbol links once during lowering.
 pub(super) fn closure_captures(program: &Program, declaration: NodeId) -> Vec<SymbolId> {
-    if !program
-        .node(declaration)
-        .is_some_and(|node| node.as_any().is::<ast::ClosureExpression>())
-    {
-        return vec![];
+    for (ty, description) in program.types().iter() {
+        if matches!(description, Type::Callable(c) if c.declaration == declaration) {
+            if let Some(captures) = program.send_types().captures(ty) {
+                return captures.iter().map(|(symbol, _)| *symbol).collect();
+            }
+        }
     }
-    let mut pending = vec![declaration];
-    let mut nodes = HashSet::new();
-    let mut declared: HashSet<SymbolId> = HashSet::new();
-    while let Some(node) = pending.pop() {
-        nodes.insert(node);
-        declared.extend(
-            program
-                .declared_symbols(node)
-                .unwrap_or_default()
-                .iter()
-                .copied(),
-        );
-        pending.extend(program.children(node).unwrap_or_default());
-    }
-    let mut captures: Vec<_> = nodes
-        .into_iter()
-        .filter_map(|node| program.symbol_of(node))
-        .filter(|s| {
-            !declared.contains(s)
-                && program.symbols().symbol(*s).is_some_and(|data| {
-                    matches!(data.kind, SymbolKind::Variable | SymbolKind::Parameter)
-                })
-        })
-        .collect();
-    captures.sort();
-    captures.dedup();
-    captures
+    crate::send_checker::closure_captures(program, declaration)
 }

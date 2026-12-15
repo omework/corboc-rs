@@ -214,6 +214,7 @@ fn recursive_contract_mutation_respects_inherited_read_restrictions() {
     let readonly = h.take(
         Region::whole(root),
         ParameterContract {
+            send: false,
             read: true,
             retain: true,
         },

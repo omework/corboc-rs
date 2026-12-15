@@ -685,6 +685,7 @@ impl<'a> Engine<'a> {
                                 source: source.component(component),
                                 destination,
                                 contract: ParameterContract {
+                                    send: false,
                                     retain: false,
                                     read: false,
                                 },
@@ -804,6 +805,7 @@ impl<'a> Engine<'a> {
                                 source: selected,
                                 destination: label,
                                 contract: ParameterContract {
+                                    send: false,
                                     retain: false,
                                     read: *read,
                                 },

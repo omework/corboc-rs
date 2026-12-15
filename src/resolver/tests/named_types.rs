@@ -130,8 +130,9 @@ fn recursive_struct_and_enum_payload_types_resolve_without_expansion() {
 #[test]
 fn tuple_partial_closure_and_expression_type_arguments_are_traversed() {
     let builder = ast::Builder::new();
-    let mut ast =
-        file("struct Foo {}#(type:T) struct Box {value:T;}fn main(read value:Foo{data.config}) {}");
+    let mut ast = file(
+        "struct Foo {}#(type:T) struct Box {value:T;}fn main(value: read Foo{data.config}) {}",
+    );
     let ast::Item::Function(main) = &mut ast.items[2] else {
         panic!()
     };

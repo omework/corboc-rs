@@ -183,8 +183,9 @@ Recursive programs generating indefinitely many distinguishable ownership
 outcomes can therefore be rejected conservatively. Async execution, runtime
 lock/smart-pointer effects and explicit trusted unsafe effects still require
 their own saved contracts. Thread creation belongs to the std contract requiring
-`Transferrable` captures initialized with `retain`; its API/capability integration
-remains future work. Branch annotations are accepted memory-management planning
+`send` captures initialized with `retain`; its runtime API remains future
+work. Parameter qualifiers and send marker validation are implemented in
+[Stage 38](38-parameter-qualifiers-send.md). Branch annotations are accepted memory-management planning
 hints retained on the AST, as described in [Stage 35](35-ownership-analysis.md).
 They introduce no concurrency or ownership effect.
 

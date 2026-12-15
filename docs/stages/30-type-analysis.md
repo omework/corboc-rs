@@ -3,7 +3,8 @@
 `TypeAnalyzer::resolve(&mut Program)` requires completed symbol resolution. It
 orchestrates declaration typing, generic validation, partial selection, feature
 checking, basic expressions, operators, members, callable values, calls/closures,
-value protocols/body consistency, numeric values and concrete generic bodies.
+value protocols/body consistency, numeric values, concrete generic bodies and
+[send marker validation](38-parameter-qualifiers-send.md).
 The sequence is explicit; individual stages do not invoke previous stages to
 reconstruct inputs. The orchestrator invokes no parser, AST builder or lexical
 resolver.
@@ -26,7 +27,8 @@ not rebuilt or reassigned.
 status. Per-pass flags mean that pass processed its input, not that every later
 obligation is settled. Completion rejects unresolved concrete expressions/type
 equalities, nominal/tuple operators, missing numeric targets and unsupported
-concrete feature requirements. The supported builtin capability set is the
+concrete feature requirements, non-send contract arguments and unresolved
+concrete send requirements. The supported builtin capability set is the
 established scalar operator matrix; no nominal operator spelling or implicit
 builtin method namespace is invented.
 

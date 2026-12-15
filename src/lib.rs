@@ -1,20 +1,20 @@
-pub mod corbo;
-pub mod grammar;
-pub mod cst;
 pub mod ast;
-pub mod source;
-pub mod symbol;
+pub mod callable_resolver;
+pub mod corbo;
+pub mod cst;
+pub mod expression_typer;
+pub mod feature_checker;
+pub mod generic_resolver;
+pub mod grammar;
+pub mod member_resolver;
+pub mod operator_typer;
+pub mod partial_resolver;
 pub mod program;
 pub mod resolver;
-pub mod types;
+pub mod source;
+pub mod symbol;
 pub mod type_resolver;
-pub mod generic_resolver;
-pub mod partial_resolver;
-pub mod feature_checker;
-pub mod expression_typer;
-pub mod operator_typer;
-pub mod member_resolver;
-pub mod callable_resolver;
+pub mod types;
 
 pub use program::Program;
 
@@ -27,5 +27,7 @@ pub mod numeric_validator;
 pub mod body_typer;
 
 pub mod type_analysis;
+
+pub mod send_checker;
 
 pub mod ownership;

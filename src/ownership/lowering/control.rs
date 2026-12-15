@@ -334,6 +334,7 @@ impl Lowerer<'_> {
                 ast::WithBinding::Whole(w) => (
                     &w.target,
                     ParameterContract {
+                        send: false,
                         retain: w.contract.retain,
                         read: w.contract.read,
                     },
@@ -342,6 +343,7 @@ impl Lowerer<'_> {
                 ast::WithBinding::Partial(w) => (
                     &w.target,
                     ParameterContract {
+                        send: false,
                         retain: false,
                         read: w.contract.read,
                     },

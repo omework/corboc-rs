@@ -319,7 +319,7 @@ impl Builder {
                     let mut parts = Cursor::new(binding);
                     let contract = parts.next()?;
                     let target = self.ownership_target(parts.next()?)?;
-                    bindings.push(if contract.production_name() == "PARTIAL_PARAM_CONTRACT" {
+                    bindings.push(if contract.production_name() == "PARTIAL_WITH_CONTRACT" {
                         WithBinding::Partial(PartialWithBinding {
                             contract: self.partial_contract(contract)?,
                             target,
@@ -329,7 +329,7 @@ impl Builder {
                             scope_id: None,
                             span: binding.span(),
                         })
-                    } else if contract.production_name() == "PARAM_CONTRACT" {
+                    } else if contract.production_name() == "WITH_CONTRACT" {
                         WithBinding::Whole(WholeWithBinding {
                             contract: self.contract(contract)?,
                             target,

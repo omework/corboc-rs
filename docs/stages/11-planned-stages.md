@@ -37,9 +37,10 @@ Program, with upstream invalidation. The [flow worklist](34-ownership-flow.md)
 preserves distinct paths and checks loops modulo live identity renaming.
 
 Explicit remaining proof gaps include async execution, runtime lock and trusted
-intrinsic contracts. Thread creation belongs to std, with `Transferrable`
+intrinsic contracts. Thread creation belongs to std, with `send`
 captures initialized using `retain` and a retained closure descriptor. That std
-API/capability integration remains to be implemented; ownership uses ordinary
+runtime API remains to be implemented. The `send` marker/parameter contract
+is checked by [Stage 38](38-parameter-qualifiers-send.md); ownership uses ordinary
 contract validation rather than a dedicated concurrency/join analysis.
 Branch-family annotations are accepted and retained on the indexed AST as
 memory-management planning hints; they add no ownership effects.

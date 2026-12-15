@@ -311,7 +311,7 @@ fn self_expression() -> ast::Expression {
 
 #[test]
 fn whole_and_partial_method_receivers_resolve_self_in_the_method_body() {
-    for receiver in ["self", "read self{data}"] {
+    for receiver in ["self", "self: read{data}"] {
         let builder = ast::Builder::new();
         let mut file = builder.source_file(&cst("source_file", "")).unwrap();
         let mut item = builder

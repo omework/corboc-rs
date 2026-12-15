@@ -41,7 +41,7 @@ fn full_type_stage_covers_calls_members_closures_patterns_and_body_contexts() {
     let mut source = file(
         "fn main(value:Item)u8{let action=|n|{double(n)};let result:u8=action(2);return value[1]+result;}",
     );
-    let mut definitions = file("struct Item{value:u8;fn index(read self,pos:usize)u8{}}").items;
+    let mut definitions = file("struct Item{value:u8;fn index(self: read,pos:usize)u8{}}").items;
     definitions.extend(file("#(type:T)fn double(value:T)T{return value+value;}").items);
     definitions.append(&mut source.items);
     source.items = definitions;

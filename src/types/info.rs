@@ -11,6 +11,7 @@ use std::collections::HashMap;
 /// that Program's existing AST and symbols. Accessors read already-built data.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeInfo {
+    send: super::SendTable,
     generation: std::sync::Arc<()>,
     complete: bool,
     bodies: crate::body_typer::BodyTable,
@@ -39,6 +40,15 @@ pub struct TypeInfo {
     operators_complete: bool,
 }
 impl TypeInfo {
+    pub fn send_types(&self) -> &super::SendTable {
+        &self.send
+    }
+    pub(crate) fn install_send_types(&mut self, types: TypeTable, send: super::SendTable) {
+        self.install_type_extension(types);
+        self.send = send;
+        self.complete = false;
+        self.generation = std::sync::Arc::new(());
+    }
     pub(crate) fn generation(&self) -> &std::sync::Arc<()> {
         &self.generation
     }
@@ -59,6 +69,10 @@ impl TypeInfo {
         self.complete
     }
     pub(crate) fn mark_complete(&mut self) {
+        assert!(
+            self.send.is_complete(),
+            "send contracts must be validated before type completion"
+        );
         self.complete = true;
     }
     pub fn body_types(&self) -> &crate::body_typer::BodyTable {
@@ -74,6 +88,7 @@ impl TypeInfo {
     ) {
         self.types = types;
         self.bodies = bodies;
+        self.send = super::SendTable::default();
         self.complete = false;
         self.generation = std::sync::Arc::new(());
     }
@@ -89,6 +104,7 @@ impl TypeInfo {
     ) {
         self.numeric = values;
         self.bodies = crate::body_typer::BodyTable::default();
+        self.send = super::SendTable::default();
         self.complete = false;
         self.generation = std::sync::Arc::new(());
     }
@@ -310,6 +326,7 @@ impl TypeInfo {
         self.values = super::ValueTable::default();
         self.numeric = crate::numeric_validator::NumericTable::default();
         self.bodies = crate::body_typer::BodyTable::default();
+        self.send = super::SendTable::default();
         self.complete = false;
         self.generation = std::sync::Arc::new(());
     }

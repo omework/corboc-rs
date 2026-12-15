@@ -310,6 +310,7 @@ impl<'a> Pass<'a> {
                 (
                     SignatureType::Resolved(self.lower(parameter.ty.as_component())?),
                     ParameterContract {
+                        send: parameter.contract.send,
                         retain: parameter.contract.retain,
                         read: parameter.contract.read,
                     },
@@ -319,6 +320,7 @@ impl<'a> Pass<'a> {
                 (
                     self.partial_type(&parameter.ty)?,
                     ParameterContract {
+                        send: parameter.contract.send,
                         retain: false,
                         read: parameter.contract.read,
                     },
@@ -328,6 +330,7 @@ impl<'a> Pass<'a> {
                 (
                     SignatureType::Resolved(self.self_parameter_type(node)?),
                     ParameterContract {
+                        send: parameter.contract.send,
                         retain: parameter.contract.retain,
                         read: parameter.contract.read,
                     },
@@ -338,6 +341,7 @@ impl<'a> Pass<'a> {
                 (
                     self.partial(node, base, &parameter.fields),
                     ParameterContract {
+                        send: parameter.contract.send,
                         retain: false,
                         read: parameter.contract.read,
                     },

@@ -36,6 +36,7 @@ pub use features::{
 };
 mod generics;
 pub(crate) mod selection;
+mod send;
 mod signatures;
 pub use fields::{
     DeferredFieldPath, DeferredPartialType, FieldResolutionTable, PartialTypeResolution,
@@ -46,6 +47,7 @@ pub use generics::{
     DeferredGenericApplication, GenericApplication, GenericTable, Substitution, SubstitutionError,
     TypeKind, TypeSpecialization,
 };
+pub use send::{SendCheck, SendStatus, SendTable};
 pub use signatures::{
     FunctionSignature, ParameterContract, ParameterSignature, PartialTypeSignature, SignatureTable,
     SignatureType, VariantSignature,

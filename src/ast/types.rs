@@ -102,6 +102,7 @@ pub struct FieldPath {
 pub struct OwnershipContract {
     pub retain: bool,
     pub read: bool,
+    pub send: bool,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
     pub scope_id: Option<ScopeId>,
@@ -112,6 +113,7 @@ pub struct OwnershipContract {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartialContract {
     pub read: bool,
+    pub send: bool,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
     pub scope_id: Option<ScopeId>,

@@ -5,7 +5,7 @@ reads saved signatures, resolved names, specialized member selections and the
 pre-default inference graph. It invokes no preceding pass or syntax builder.
 
 `Type::Callable(CallableType)` records the original declaration NodeId, ordered
-parameter TypeIds, exact read/retain contracts, result TypeId, remaining generic
+parameter TypeIds, exact read/retain/send contracts, result TypeId, remaining generic
 binder SymbolIds, captured/specialized arguments and async flag. Dependent partial
 parameters keep their already-built source selection descriptors alongside base
 types until a concrete invocation resolves them. Declaration identity distinguishes callable

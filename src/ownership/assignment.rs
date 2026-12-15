@@ -255,6 +255,7 @@ impl Engine<'_> {
                 source: source.clone(),
                 destination: label,
                 contract: crate::types::ParameterContract {
+                    send: false,
                     retain: false,
                     read: false,
                 },
@@ -267,6 +268,7 @@ impl Engine<'_> {
                 source: source.clone(),
                 destination: label,
                 contract: crate::types::ParameterContract {
+                    send: false,
                     retain: true,
                     read: false,
                 },

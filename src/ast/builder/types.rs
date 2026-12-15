@@ -201,13 +201,15 @@ impl Builder {
     }
 
     pub(super) fn contract(&self, node: &cst::Node) -> Result<OwnershipContract> {
-        let mut cursor = Cursor::new(node);
+        let mut cursor = qualifier_cursor(node)?;
         let retain = cursor.take("RETAIN").is_some();
         let read = cursor.take("READ").is_some();
+        let send = node.production_name() != "WITH_CONTRACT" && cursor.take("SEND").is_some();
         cursor.finish()?;
         Ok(OwnershipContract {
             retain,
             read,
+            send,
             syntax: node.clone(),
             node_id: None,
             scope_id: None,
@@ -216,11 +218,14 @@ impl Builder {
     }
 
     pub(super) fn partial_contract(&self, node: &cst::Node) -> Result<PartialContract> {
-        let mut cursor = Cursor::new(node);
+        let mut cursor = qualifier_cursor(node)?;
         let read = cursor.take("READ").is_some();
+        let send =
+            node.production_name() != "PARTIAL_WITH_CONTRACT" && cursor.take("SEND").is_some();
         cursor.finish()?;
         Ok(PartialContract {
             read,
+            send,
             syntax: node.clone(),
             node_id: None,
             scope_id: None,
@@ -231,9 +236,9 @@ impl Builder {
     pub fn parameter(&self, node: &cst::Node) -> Result<Parameter> {
         require(node, "METHOD_IDENTIFIER_PARAM")?;
         let mut cursor = Cursor::new(node);
-        let contract = cursor.next()?;
         let name = self.identifier(cursor.expect("NAME")?)?;
         cursor.expect("COLON")?;
+        let contract = cursor.next()?;
         let ty = cursor.next()?;
         cursor.finish()?;
         match (contract.production_name(), ty.production_name()) {
@@ -266,9 +271,9 @@ impl Builder {
 
     pub(super) fn self_parameter(&self, node: &cst::Node) -> Result<SelfParameter> {
         let mut cursor = Cursor::new(node);
-        let contract = cursor.next()?;
         cursor.expect("SELF")?;
-        let parameter = if contract.production_name() == "PARTIAL_PARAM_CONTRACT" {
+        let contract = cursor.next()?;
+        let parameter = if contract.production_name() == "PARTIAL_SELF_CONTRACT" {
             SelfParameter::Partial(PartialSelfParameter {
                 contract: self.partial_contract(contract)?,
                 fields: self.partial_fields(cursor.expect("PARTIAL_FIELDS")?)?,
@@ -277,7 +282,7 @@ impl Builder {
                 scope_id: None,
                 span: node.span(),
             })
-        } else if contract.production_name() == "PARAM_CONTRACT" {
+        } else if contract.production_name() == "SELF_CONTRACT" {
             SelfParameter::Whole(WholeSelfParameter {
                 contract: self.contract(contract)?,
                 syntax: node.clone(),
@@ -321,11 +326,13 @@ impl Builder {
                 parts.finish()?;
                 parameters.push(ClosureParameter::Typed(self.parameter(first)?));
             } else {
-                let name = self.identifier(parts.expect("NAME")?)?;
+                require(first, "NAME")?;
+                let name = self.identifier(first)?;
+                let contract = parts.expect("INFERRED_PARAM_CONTRACT")?;
                 parts.finish()?;
                 parameters.push(ClosureParameter::Inferred(InferredParameter {
                     name,
-                    contract: self.contract(first)?,
+                    contract: self.contract(contract)?,
                     syntax: parameter.clone(),
                     node_id: None,
                     scope_id: None,
@@ -339,5 +346,33 @@ impl Builder {
         cursor.expect("PIPE")?;
         cursor.finish()?;
         Ok(parameters)
+    }
+}
+
+fn qualifier_cursor(node: &cst::Node) -> Result<Cursor<'_>> {
+    let mut cursor = Cursor::new(node);
+    if matches!(
+        node.production_name(),
+        "SELF_CONTRACT" | "PARTIAL_SELF_CONTRACT" | "INFERRED_PARAM_CONTRACT"
+    ) {
+        if cursor.take("COLON").is_none() {
+            if let Some(extra) = cursor.peek() {
+                return Err(error(extra, "parameter qualifiers require a colon"));
+            }
+            return Ok(cursor);
+        }
+        let inner = cursor.next()?;
+        let expected = if node.production_name() == "PARTIAL_SELF_CONTRACT" {
+            "NONEMPTY_PARTIAL_PARAM_CONTRACT"
+        } else {
+            "NONEMPTY_PARAM_CONTRACT"
+        };
+        if inner.production_name() != expected {
+            return Err(error(inner, "expected parameter qualifiers after colon"));
+        }
+        cursor.finish()?;
+        Ok(Cursor::new(inner))
+    } else {
+        Ok(cursor)
     }
 }

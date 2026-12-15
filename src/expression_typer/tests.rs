@@ -178,7 +178,7 @@ fn infers_nested_tuples_and_tuple_bindings_with_canonical_identity() {
 #[test]
 fn names_reuse_saved_bindings_including_shadowing_generic_parameters_and_receivers() {
     let mut ast = file(
-        "#(type:T)fn identity(value:T)T{let copy=value;return copy;}struct Foo{data:u8;fn whole(self)Foo{let own=0;return own;}fn part(read self{data})u8{let piece=0;return 1;}}fn shadow(value:u8)u8{let copied=value;{let value:f32=.5;let inner=value;}return copied;}",
+        "#(type:T)fn identity(value:T)T{let copy=value;return copy;}struct Foo{data:u8;fn whole(self)Foo{let own=0;return own;}fn part(self: read{data})u8{let piece=0;return 1;}}fn shadow(value:u8)u8{let copied=value;{let value:f32=.5;let inner=value;}return copied;}",
     );
     // SELF and NAME overlap in full expression parsing; isolate recognition.
     let ast::Item::Struct(owner) = &mut ast.items[1] else {
@@ -396,7 +396,7 @@ fn partial_tuple_bindings_keep_known_elements_when_other_elements_are_pending() 
 #[test]
 fn generic_partial_parameters_and_inferred_closure_parameters_remain_pending() {
     let p = resolve(
-        "#(type:T)fn partial(read value:T{data})u8{let copy=value;return 1;}fn main(){let closure=|parameter|{let local=parameter;};}",
+        "#(type:T)fn partial(value: read T{data})u8{let copy=value;return 1;}fn main(){let closure=|parameter|{let local=parameter;};}",
     );
     assert!(matches!(
         p.expression_types()

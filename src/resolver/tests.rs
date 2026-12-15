@@ -97,7 +97,7 @@ fn functions_support_forward_calls_recursion_and_direct_declaration_navigation()
 
 #[test]
 fn parameters_and_locals_are_registered_with_their_actual_ast_declarations() {
-    let program = resolve("fn main(read value:u8) u8 {let copy=value;return copy;}");
+    let program = resolve("fn main(value: read u8) u8 {let copy=value;return copy;}");
     let parameter = symbols_used(&program, "value")[0];
     let local = symbols_used(&program, "copy")[0];
     assert_eq!(parameter.kind, SymbolKind::Parameter);
@@ -267,7 +267,7 @@ fn duplicate_parameter_names_report_the_previous_parameter_declaration() {
 #[test]
 fn typed_and_inferred_closures_resolve_parameters_and_lexical_captures() {
     let program = resolve(
-        "fn main(outer:u8) {let first=|value|{value+outer};let second=|read value:u8|{value+outer};return first(second(1));}",
+        "fn main(outer:u8) {let first=|value|{value+outer};let second=|value: read u8|{value+outer};return first(second(1));}",
     );
     let captures = symbols_used(&program, "outer");
     assert_eq!(captures.len(), 2);
@@ -401,7 +401,7 @@ fn assignment_and_index_usages_resolve_bases_without_treating_fields_as_lexical_
 #[test]
 fn partial_parameter_and_with_contract_fields_are_labels_and_targets_are_usages() {
     let program = resolve(
-        "struct Foo {}fn main(read value:Foo{data.config}) {with(read value{data}) {return value;}}",
+        "struct Foo {}fn main(value: read Foo{data.config}) {with(read value{data}) {return value;}}",
     );
     let target = program
         .node_ids()

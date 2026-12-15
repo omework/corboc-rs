@@ -65,7 +65,7 @@ fn builtin(program: &Program, ty: TypeId, kind: ast::BuiltinTypeKind) {
 #[test]
 fn nested_paths_bind_existing_fields_and_finish_parameter_signatures() {
     let mut program = generic(Program::new(file(
-        "struct Config {enabled:bool;}struct Data {config:Config;count:u8;}struct Foo {data:Data;}fn process(read value:Foo{data.config}) u8 {return 1;}",
+        "struct Config {enabled:bool;}struct Data {config:Config;count:u8;}struct Foo {data:Data;}fn process(value: read Foo{data.config}) u8 {return 1;}",
     )));
     let before = program.clone();
     let source = program.signatures().partial_types().next().unwrap().clone();
@@ -149,7 +149,7 @@ fn nested_paths_bind_existing_fields_and_finish_parameter_signatures() {
 #[test]
 fn generic_paths_use_specialized_types_and_resolve_newly_encountered_member_types() {
     let program = resolve(
-        "#(type:T)struct Node {next:Node<Node<T>>;}#(type:T)struct Box {value:T;}fn process(read value:Box<Node<u8>>{value.next.next}) u8 {return 1;}",
+        "#(type:T)struct Node {next:Node<Node<T>>;}#(type:T)struct Box {value:T;}fn process(value: read Box<Node<u8>>{value.next.next}) u8 {return 1;}",
     );
     let source = program.signatures().partial_types().next().unwrap();
     let result = program
@@ -176,7 +176,7 @@ fn generic_paths_use_specialized_types_and_resolve_newly_encountered_member_type
 #[test]
 fn each_generic_instantiation_keeps_its_own_selection_types_and_receiver_signature() {
     let program = resolve(
-        "#(type:T)struct Box {value:T;fn get(read self{value}) u8 {return 1;}}fn first(value:Box<u8>) u8 {return 1;}fn second(value:Box<u16>) u8 {return 1;}",
+        "#(type:T)struct Box {value:T;fn get(self: read{value}) u8 {return 1;}}fn first(value:Box<u8>) u8 {return 1;}fn second(value:Box<u16>) u8 {return 1;}",
     );
     let source = program.signatures().partial_types().next().unwrap();
     let owner = root(&program, "Box");
@@ -222,7 +222,7 @@ fn each_generic_instantiation_keeps_its_own_selection_types_and_receiver_signatu
 #[test]
 fn dependent_generic_paths_remain_explicit_while_concrete_instantiations_resolve() {
     let program = resolve(
-        "struct Data {inner:u8;}#(type:T)struct Box {value:T;fn get(read self{value.inner}) u8 {return 1;}}fn process(value:Box<Data>) u8 {return 1;}",
+        "struct Data {inner:u8;}#(type:T)struct Box {value:T;fn get(self: read{value.inner}) u8 {return 1;}}fn process(value:Box<Data>) u8 {return 1;}",
     );
     let source = program.signatures().partial_types().next().unwrap();
     let pending = program
@@ -272,19 +272,19 @@ fn dependent_generic_paths_remain_explicit_while_concrete_instantiations_resolve
 fn missing_fields_non_fields_and_primitive_intermediates_report_saved_locations_transactionally() {
     for (source, expected) in [
         (
-            "struct Foo {}fn missing() u8 {return 1;}fn process(read value:Foo{missing}) u8 {return 1;}",
+            "struct Foo {}fn missing() u8 {return 1;}fn process(value: read Foo{missing}) u8 {return 1;}",
             "missing",
         ),
         (
-            "struct Foo {fn method(self) u8 {return 1;}}fn process(read value:Foo{method}) u8 {return 1;}",
+            "struct Foo {fn method(self) u8 {return 1;}}fn process(value: read Foo{method}) u8 {return 1;}",
             "method",
         ),
         (
-            "struct Foo {data:u8;}fn process(read value:Foo{data.inner}) u8 {return 1;}",
+            "struct Foo {data:u8;}fn process(value: read Foo{data.inner}) u8 {return 1;}",
             "primitive",
         ),
         (
-            "#(type:T)struct Node {next:Node<Node<T>>;}fn process(read value:Node<u8>{next.next.missing}) u8 {return 1;}",
+            "#(type:T)struct Node {next:Node<Node<T>>;}fn process(value: read Node<u8>{next.next.missing}) u8 {return 1;}",
             "missing",
         ),
     ] {
@@ -328,7 +328,7 @@ fn missing_fields_non_fields_and_primitive_intermediates_report_saved_locations_
 #[test]
 fn privacy_is_module_wide_and_checked_at_every_path_segment() {
     resolve(
-        "struct Foo {secret:u8;}struct Other {fn process(read value:Foo{secret}) u8 {return 1;}}",
+        "struct Foo {secret:u8;}struct Other {fn process(value: read Foo{secret}) u8 {return 1;}}",
     );
     for (module, selection, name) in [
         ("pub struct Foo {secret:u8;}", "secret", "secret"),
@@ -344,7 +344,7 @@ fn privacy_is_module_wide_and_checked_at_every_path_segment() {
         ),
     ] {
         let mut program = Program::new(file(&format!(
-            "use util::Foo;fn process(read value:Foo{{{selection}}}) u8 {{return 1;}}"
+            "use util::Foo;fn process(value: read Foo{{{selection}}}) u8 {{return 1;}}"
         )));
         let util = program.add_module("util", file(module)).unwrap();
         let mut program = generic(program);
@@ -370,7 +370,7 @@ fn privacy_is_module_wide_and_checked_at_every_path_segment() {
     program
         .add_module(
             "util",
-            file("pub struct Foo {secret:u8;pub fn get(read self{secret}) u8 {return 1;}}"),
+            file("pub struct Foo {secret:u8;pub fn get(self: read{secret}) u8 {return 1;}}"),
         )
         .unwrap();
     let mut program = generic(program);
@@ -381,7 +381,7 @@ fn privacy_is_module_wide_and_checked_at_every_path_segment() {
 #[test]
 fn equivalent_selections_share_a_type_but_keep_their_own_source_paths() {
     let program = resolve(
-        "struct Foo {first:u8;second:u16;}fn a(read value:Foo{second,first}) u8 {return 1;}fn b(read value:Foo{first,second}) u8 {return 1;}fn c(read value:Foo{first,first}) u8 {return 1;}fn d(read value:Foo{first}) u8 {return 1;}",
+        "struct Foo {first:u8;second:u16;}fn a(value: read Foo{second,first}) u8 {return 1;}fn b(value: read Foo{first,second}) u8 {return 1;}fn c(value: read Foo{first,first}) u8 {return 1;}fn d(value: read Foo{first}) u8 {return 1;}",
     );
     assert_eq!(
         partial_parameter(&program, "a").ty,
@@ -404,7 +404,7 @@ fn equivalent_selections_share_a_type_but_keep_their_own_source_paths() {
 #[test]
 fn missing_earlier_resources_are_reported_without_rebuilding_them() {
     let mut program = Program::new(file(
-        "struct Foo {data:u8;}fn process(read value:Foo{data}) u8 {return 1;}",
+        "struct Foo {data:u8;}fn process(value: read Foo{data}) u8 {return 1;}",
     ));
     Resolver::new().resolve(&mut program).unwrap();
     TypeResolver::new().resolve(&mut program).unwrap();
@@ -451,7 +451,7 @@ fn missing_earlier_resources_are_reported_without_rebuilding_them() {
 #[test]
 fn reruns_clones_and_upstream_changes_preserve_stage_contracts() {
     let mut program = resolve(
-        "#(type:T)struct Box {value:T;fn get(read self{value}) u8 {return 1;}}fn process(read value:Box<u8>{value}) u8 {return 1;}",
+        "#(type:T)struct Box {value:T;fn get(self: read{value}) u8 {return 1;}}fn process(value: read Box<u8>{value}) u8 {return 1;}",
     );
     let before = program.clone();
     PartialFieldResolver::new().resolve(&mut program).unwrap();
@@ -493,7 +493,7 @@ fn reruns_clones_and_upstream_changes_preserve_stage_contracts() {
 
 #[test]
 fn empty_partial_selections_fail_with_structured_errors() {
-    let mut ast = file("struct Foo {data:u8;}fn process(read value:Foo{data}) u8 {return 1;}");
+    let mut ast = file("struct Foo {data:u8;}fn process(value: read Foo{data}) u8 {return 1;}");
     let ast::Item::Function(function) = &mut ast.items[1] else {
         panic!()
     };
@@ -513,7 +513,7 @@ fn empty_partial_selections_fail_with_structured_errors() {
 
 #[test]
 fn unconstrained_parameter_bases_remain_deferred_without_a_false_complete_type() {
-    let program = resolve("#(type:T)fn process(read value:T{inner}) u8 {return 1;}");
+    let program = resolve("#(type:T)fn process(value: read T{inner}) u8 {return 1;}");
     let source = program.signatures().partial_types().next().unwrap();
     let pending = program
         .field_resolutions()
@@ -535,7 +535,7 @@ fn unconstrained_parameter_bases_remain_deferred_without_a_false_complete_type()
 
 #[test]
 fn excluded_selections_keep_their_source_without_field_bindings() {
-    let mut ast = file("struct Foo {data:u8;}fn process(read value:Foo{data}) u8 {return 1;}");
+    let mut ast = file("struct Foo {data:u8;}fn process(value: read Foo{data}) u8 {return 1;}");
     let span = Span::default();
     let syntax = cst::Node::from_tree("conditional_package_section", vec![], span);
     ast.items
@@ -555,7 +555,7 @@ fn excluded_selections_keep_their_source_without_field_bindings() {
                 scope_id: None,
                 span,
             },
-            items: file("fn excluded(read value:Foo{missing}) u8 {return 1;}").items,
+            items: file("fn excluded(value: read Foo{missing}) u8 {return 1;}").items,
             syntax,
             node_id: None,
             scope_id: None,

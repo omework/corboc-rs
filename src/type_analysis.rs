@@ -114,6 +114,20 @@ impl TypeAnalyzer {
                     })
                     .collect::<Vec<_>>()
             })?;
+        crate::send_checker::SendChecker::new()
+            .check(&mut draft)
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|e| TypeAnalysisError {
+                        node_id: e.node_id,
+                        span: e.span,
+                        stage: "send contracts",
+                        context: e.context.clone(),
+                        message: e.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+            })?;
         validate(&draft)?;
         draft.mark_type_resolution_complete();
         *program = draft;

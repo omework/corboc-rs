@@ -2,6 +2,12 @@ use super::*;
 use crate::types::{FunctionSignature, SignatureTable, Type, TypeId, TypeInfo, TypeTable};
 
 impl Program {
+    pub fn send_types(&self) -> &crate::types::SendTable {
+        self.typing.send_types()
+    }
+    pub(crate) fn install_send_types(&mut self, types: TypeTable, send: crate::types::SendTable) {
+        self.typing.install_send_types(types, send);
+    }
     /// The compilation's owned type-analysis resource. Reading it runs no pass.
     pub fn typing(&self) -> &TypeInfo {
         &self.typing

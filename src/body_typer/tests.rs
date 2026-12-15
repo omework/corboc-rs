@@ -104,7 +104,7 @@ fn instantiation_rechecks_generic_literals_conditions_and_member_lookup() {
 #[test]
 fn partial_parameter_selections_are_resolved_in_the_body_context() {
     let p = resolve(
-        "struct Item{x:u8;y:u16;}#(type:T)fn get(read value:T{x})u8{return value.x;}fn main(value:Item)u8{return get(value);}",
+        "struct Item{x:u8;y:u16;}#(type:T)fn get(value: read T{x})u8{return value.x;}fn main(value:Item)u8{return get(value);}",
     );
     let body = p.body_types().contexts().next().unwrap();
     assert_eq!(body.expressions.deferred().len(), 0);
@@ -126,7 +126,7 @@ fn nested_and_recursive_generic_calls_reuse_a_finite_context() {
 #[test]
 fn concrete_method_selection_does_not_reuse_the_requirement_item_identity() {
     let p = resolve(
-        "struct Item{fn get(read self)u8{return 1;}}#(type:T with {fn get(read self)u8;})fn run(value:T)u8{return value.get();}fn main(value:Item){let a=run(value);}",
+        "struct Item{fn get(self: read)u8{return 1;}}#(type:T with {fn get(self: read)u8;})fn run(value:T)u8{return value.get();}fn main(value:Item){let a=run(value);}",
     );
     let body = p
         .body_types()
@@ -225,10 +225,10 @@ fn generic_range_tuple_and_pattern_bindings_are_typed_in_the_instantiated_body()
 #[test]
 fn generic_methods_on_partial_receivers_keep_the_owner_instantiation() {
     let p = resolve(
-        "#(type:T)struct Item{value:T;fn get(read self{value})T{return 1;}}fn main(read value:Item<u8>{value})u8{return value.get();}",
+        "#(type:T)struct Item{value:T;fn get(self: read{value})T{return 1;}}fn main(value: read Item<u8>{value})u8{return value.get();}",
     );
     assert_eq!(p.body_types().contexts().len(), 1);
-    assert!(errors("#(type:T)struct Item{value:T;fn get(read self{value})T{return 256;}}fn main(read value:Item<u8>{value})u8{return value.get();}").iter().any(|e|matches!(e.kind,BodyErrorKind::Instantiation(_))));
+    assert!(errors("#(type:T)struct Item{value:T;fn get(self: read{value})T{return 256;}}fn main(value: read Item<u8>{value})u8{return value.get();}").iter().any(|e|matches!(e.kind,BodyErrorKind::Instantiation(_))));
 }
 #[test]
 fn dependent_static_paths_select_real_methods_variants_and_constants() {

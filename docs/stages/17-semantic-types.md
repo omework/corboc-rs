@@ -192,3 +192,11 @@ adds names/literals/tuples and inferred local bindings. Dependent selections and
 constraints and callable type representations remain separate work.
 [Operator typing](23-operator-types.md) now refines builtin unary/binary results.
 Call/member/index checking and layout/ownership analysis remain later work.
+
+## Send marker resources
+
+TypeInfo owns the [Stage 38](38-parameter-qualifiers-send.md) SendTable, exposed
+through `Program::send_types()`. It records type eligibility, contextual source
+requirements and captured symbol/type pairs. Upstream invalidation clears it.
+`ParameterContract` and callable identities include read, retain and send flags;
+these qualifiers do not produce distinct underlying value types.

@@ -10,7 +10,12 @@ initialization into an eligible uninitialized position. It supersedes earlier
 assignment examples and conventions.
 The constant policy in process section 6.6 is implemented but provisional and
 explicitly to be challenged; keep that status visible in technical documentation.
-Thread creation belongs to std: its contract requires `Transferrable` captures
+Parameter qualifiers follow the colon in fixed `retain read send` order.
+Use `value: retain read send T`, `self: read send`, and `|value: read send|`;
+`with(retain value)` keeps its existing acquisition syntax. Types are send by
+default; `#(thread:transfer=false)` opts a struct or enum out. Stored fields,
+payloads and captures propagate non-send; unused generic arguments do not.
+Thread creation belongs to std: its contract requires `send` captures
 initialized with `retain`. Branch-family annotations are memory-management
 planning hints retained on the AST; do not treat them as ownership effects,
 infer capture contracts from them, or reject them as unsupported concurrency.

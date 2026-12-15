@@ -179,6 +179,7 @@ pub(crate) fn resolve(
                             partial_parameters: vec![],
                             contracts: vec![
                                 ParameterContract {
+                                    send: false,
                                     retain: true,
                                     read: false
                                 };

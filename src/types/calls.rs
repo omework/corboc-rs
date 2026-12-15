@@ -6,6 +6,7 @@ pub struct CallTyping {
     pub callee: NodeId,
     pub declaration: NodeId,
     pub parameters: Vec<TypeId>,
+    pub contracts: Vec<super::ParameterContract>,
     pub return_type: TypeId,
     pub substitution: Substitution,
 }

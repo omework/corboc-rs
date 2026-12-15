@@ -356,9 +356,9 @@ fn analyzer_loop_converges_with_fresh_scoped_locals() {
 
 #[test]
 fn analyzer_reuses_read_effects_and_rejects_a_mutating_helper() {
-    let mut good = typed("fn inspect(x:i64){}fn run(read a:i64){inspect(a);}");
+    let mut good = typed("fn inspect(x:i64){}fn run(a: read i64){inspect(a);}");
     OwnershipAnalyzer::new().resolve(&mut good).unwrap();
-    let mut bad = typed("fn mutate(x:i64){x=1;}fn run(read a:i64){mutate(a);}");
+    let mut bad = typed("fn mutate(x:i64){x=1;}fn run(a: read i64){mutate(a);}");
     let errors = OwnershipAnalyzer::new().resolve(&mut bad).unwrap_err();
     assert!(
         errors
@@ -469,7 +469,7 @@ fn analyzer_copies_scalar_captures_at_creation_and_keeps_composite_captures_acqu
 
 #[test]
 fn analyzer_registers_and_applies_clean_effects_before_destroying_fields() {
-    let p = typed("struct S{a:i64;fn clean(self){}}fn run(retain s:S){}");
+    let p = typed("struct S{a:i64;fn clean(self){}}fn run(s: retain S){}");
     let assignment = typed("fn write(a:i64){a=1;}");
     let mut file = p.ast().clone();
     let ast::Item::Function(write) = &assignment.ast().items[0] else {
@@ -693,6 +693,7 @@ fn a_surviving_capture_bypasses_an_ending_descriptor_without_erasing_external_de
                 source: Region::whole(external),
                 destination: held,
                 contract: crate::types::ParameterContract {
+                    send: false,
                     retain: false,
                     read: false,
                 },
@@ -719,6 +720,7 @@ fn a_surviving_capture_bypasses_an_ending_descriptor_without_erasing_external_de
                 source: Region::whole(stored).component(Component::Field(capture)),
                 destination: result,
                 contract: crate::types::ParameterContract {
+                    send: false,
                     retain: false,
                     read: false,
                 },
@@ -765,7 +767,7 @@ fn uninstantiated_generic_templates_do_not_get_a_fictitious_ownership_proof() {
 #[test]
 fn bound_method_values_keep_their_captured_receiver_until_the_descriptor_ends() {
     let mut p = typed(
-        "struct S{fn get(read self)i64{return 1;}}fn run(value:S){let f=value.get;let n=f();}",
+        "struct S{fn get(self: read)i64{return 1;}}fn run(value:S){let f=value.get;let n=f();}",
     );
     OwnershipAnalyzer::new().resolve(&mut p).unwrap();
     assert!(p.has_ownership_validation());
@@ -782,7 +784,7 @@ fn recursive_regions_are_opaque_and_never_treated_as_empty_during_finalization()
         .get(named_type(&borrowed, "Node"))
         .unwrap();
     assert!(shape.children.values().next().unwrap().opaque);
-    let mut owned = typed("struct Node{next:Node;}fn take(retain value:Node){}");
+    let mut owned = typed("struct Node{next:Node;}fn take(value: retain Node){}");
     OwnershipAnalyzer::new().resolve(&mut owned).unwrap();
     let info = owned.ownership().unwrap();
     assert!(
@@ -1136,7 +1138,7 @@ fn constant_operands_remain_read_only_across_calls_and_returns() {
         "const TEXT:str=\"text\";fn inspect(x:str){let equal=x==\"text\";}fn run(){inspect(TEXT);inspect(TEXT);}",
         "const TEXT:str=\"text\";fn identity(x:str)str{return x;}fn run(){let equal=identity(TEXT)==\"text\";}",
         "const COUNT:i64=1;fn run(){let n=COUNT;let next=COUNT+1;}",
-        "const TEXT:str=\"text\";fn materialize(read data:str)str{return \"owned\";}fn run(){let owned=materialize(TEXT);}",
+        "const TEXT:str=\"text\";fn materialize(data: read str)str{return \"owned\";}fn run(){let owned=materialize(TEXT);}",
         "const COUNT:i64=1;fn get()i64{return COUNT;}fn run(){let n=get();}",
     ] {
         let mut p = typed_constant_fixture(source);
@@ -1146,7 +1148,7 @@ fn constant_operands_remain_read_only_across_calls_and_returns() {
         "const TEXT:str=\"text\";fn run(){let text=TEXT;}",
         "const TEXT:str=\"text\";fn identity(x:str)str{return x;}fn run(){let text=identity(TEXT);}",
         "const TEXT:str=\"text\";fn mutate(x:str){x=\"changed\";}fn run(){mutate(TEXT);}",
-        "const TEXT:str=\"text\";fn consume(retain x:str){}fn run(){consume(TEXT);}",
+        "const TEXT:str=\"text\";fn consume(x: retain str){}fn run(){consume(TEXT);}",
         "const COUNT:i64=1;fn mutate(x:i64){x=2;}fn run(){mutate(COUNT);}",
         "const COUNT:i64=1;fn run(){let n:=COUNT;}",
         "const COUNT:i64=1;fn get()i64{return COUNT;}fn mutate(n:i64){n=2;}fn run(){mutate(get());}",
@@ -1286,20 +1288,20 @@ fn recursive_contracts_reach_both_return_origins_without_a_depth_bound() {
 #[test]
 fn indirect_recursive_contracts_validate_nonreturning_input_restrictions() {
     let mut p = typed(
-        "fn first(a:i64){second(a);}fn second(a:i64){a=2;first(a);}fn run(read a:i64){first(a);}",
+        "fn first(a:i64){second(a);}fn second(a:i64){a=2;first(a);}fn run(a: read i64){first(a);}",
     );
     assert!(OwnershipAnalyzer::new().resolve(&mut p).is_err());
-    let mut p = typed("fn recur(a:str){recur(a);}fn run(read a:str){recur(a);}");
+    let mut p = typed("fn recur(a:str){recur(a);}fn run(a: read str){recur(a);}");
     OwnershipAnalyzer::new().resolve(&mut p).unwrap();
 }
 
 #[test]
 fn generated_finalizers_cover_mutual_recursion_and_recursive_enum_payloads() {
     for source in [
-        "struct First{next:Second;}struct Second{next:First;}fn destroy(retain first:First){}",
-        "enum List{End,Next(List)}fn destroy(retain list:List){}",
-        "struct Node{next:Node;fn clean(self){}}fn destroy(retain value:Node){}",
-        "#(type:T)struct Node{next:Node<T>;fn clean(self){}}fn destroy(retain value:Node<i64>){}",
+        "struct First{next:Second;}struct Second{next:First;}fn destroy(first: retain First){}",
+        "enum List{End,Next(List)}fn destroy(list: retain List){}",
+        "struct Node{next:Node;fn clean(self){}}fn destroy(value: retain Node){}",
+        "#(type:T)struct Node{next:Node<T>;fn clean(self){}}fn destroy(value: retain Node<i64>){}",
     ] {
         let mut p = typed(source);
         OwnershipAnalyzer::new().resolve(&mut p).unwrap();
@@ -1321,7 +1323,8 @@ fn generated_finalizers_cover_mutual_recursion_and_recursive_enum_payloads() {
 }
 
 fn recursive_clean_fixture(invalid: bool) -> Program {
-    let mut file = parsed("struct Node{next:Node;fn clean(self){}}fn destroy(retain value:Node){}");
+    let mut file =
+        parsed("struct Node{next:Node;fn clean(self){}}fn destroy(value: retain Node){}");
     let ast::Item::Struct(owner) = &mut file.items[0] else {
         panic!()
     };

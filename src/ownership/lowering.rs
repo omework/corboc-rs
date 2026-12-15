@@ -13,6 +13,7 @@ mod control;
 mod protocols;
 
 const TEMP: ParameterContract = ParameterContract {
+    send: false,
     retain: false,
     read: false,
 };

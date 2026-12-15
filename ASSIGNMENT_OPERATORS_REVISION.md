@@ -224,7 +224,7 @@ fn modify(data: Vector) {
     // Temporary acquisition by default; restitution is due.
 }
 
-fn consume(retain data: Vector) {
+fn consume(data: retain Vector) {
     // Definitive acquisition; no restitution to the caller.
 }
 ```

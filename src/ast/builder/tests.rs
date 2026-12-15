@@ -280,7 +280,7 @@ fn builds_tuples_closures_and_block_tail_expressions() {
 
 #[test]
 fn builds_complete_files_with_headers_contracts_and_statements() {
-    let input = "// comment\nuse foo;\npub async fn main(retain read value: u8) u16 { let x = 1; value += x; return x; }";
+    let input = "// comment\nuse foo;\npub async fn main(value: retain read u8) u16 { let x = 1; value += x; return x; }";
     let cst = cst("source_file", input);
     let file = Builder::new().source_file(&cst).unwrap();
     assert_eq!(file.span, cst.span());
@@ -342,7 +342,7 @@ fn builds_types_partial_parameters_and_self_contracts() {
     let parameter = Builder::new()
         .parameter(&cst(
             "METHOD_IDENTIFIER_PARAM",
-            "read value: Foo{data.config}",
+            "value: read Foo{data.config}",
         ))
         .unwrap();
     let Parameter::Partial(parameter) = parameter else {
@@ -358,7 +358,7 @@ fn builds_types_partial_parameters_and_self_contracts() {
         ["data", "config"]
     );
     let receiver = Builder::new()
-        .self_parameter(&cst("METHOD_SELF_PARAM", "read self{data}"))
+        .self_parameter(&cst("METHOD_SELF_PARAM", "self: read{data}"))
         .unwrap();
     assert!(matches!(
         receiver,
@@ -572,7 +572,7 @@ fn named_types_keep_qualified_paths_and_generic_arguments() {
 
 #[test]
 fn builds_typed_closure_parameters_and_tuple_bindings() {
-    let Expression::Closure(closure) = expression("|read value:u8|{value}") else {
+    let Expression::Closure(closure) = expression("|value: read u8|{value}") else {
         panic!()
     };
     assert!(
@@ -713,7 +713,7 @@ fn builds_feature_type_signatures_and_overrides() {
 
 #[test]
 fn does_not_construct_a_retaining_partial_parameter() {
-    let partial = cst("METHOD_IDENTIFIER_PARAM", "read value:Foo{data}");
+    let partial = cst("METHOD_IDENTIFIER_PARAM", "value: read Foo{data}");
     let mut children = partial.children().to_vec();
     let contract = children
         .iter()
@@ -935,7 +935,7 @@ fn ast_and_detached_components_keep_syntax_after_inputs_are_dropped() {
 fn nested_components_retain_their_own_existing_cst_productions() {
     let original = cst(
         "source_file",
-        "fn main(read value:u8) u8 {return value + 1;}",
+        "fn main(value: read u8) u8 {return value + 1;}",
     );
     let Node::SourceFile(file) = Builder::new().build(&original).unwrap() else {
         panic!()
@@ -1128,5 +1128,86 @@ fn assignment_revision_preserves_declaration_and_assignment_operator_nodes() {
     assert_eq!(
         assignment.operator.syntax.production_name(),
         "ASSIGNMENT_OPERATOR"
+    );
+}
+
+#[test]
+fn builds_post_colon_qualifiers_with_exact_contract_source() {
+    for (qualifiers, retain, read, send) in [
+        ("", false, false, false),
+        ("retain ", true, false, false),
+        ("read ", false, true, false),
+        ("send ", false, false, true),
+        ("retain read ", true, true, false),
+        ("retain send ", true, false, true),
+        ("read send ", false, true, true),
+        ("retain read send ", true, true, true),
+    ] {
+        let source = format!("value: {qualifiers}T");
+        let syntax = cst("METHOD_IDENTIFIER_PARAM", &source);
+        let Parameter::Whole(parameter) = Builder::new().parameter(&syntax).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            (
+                parameter.contract.retain,
+                parameter.contract.read,
+                parameter.contract.send
+            ),
+            (retain, read, send)
+        );
+        assert_eq!(parameter.contract.span.start, 7);
+        assert_eq!(parameter.contract.span.end, 7 + qualifiers.trim_end().len());
+        assert_eq!(parameter.syntax, syntax);
+    }
+    let Parameter::Partial(parameter) = Builder::new()
+        .parameter(&cst("METHOD_IDENTIFIER_PARAM", "value: read send S{field}"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(parameter.contract.read && parameter.contract.send);
+}
+
+#[test]
+fn rejects_legacy_duplicate_and_misordered_parameter_qualifiers() {
+    for (production, source) in [
+        ("METHOD_IDENTIFIER_PARAM", "read value:T"),
+        ("METHOD_IDENTIFIER_PARAM", "retain value:T"),
+        ("METHOD_IDENTIFIER_PARAM", "value:send read T"),
+        ("METHOD_IDENTIFIER_PARAM", "value:read retain T"),
+        ("METHOD_IDENTIFIER_PARAM", "value:send send T"),
+        ("METHOD_IDENTIFIER_PARAM", "value:retain send S{field}"),
+        ("METHOD_SELF_PARAM", "read self"),
+        ("METHOD_SELF_PARAM", "self:"),
+        ("METHOD_SELF_PARAM", "self:retain {field}"),
+        ("closure_expression", "|read value|{value}"),
+        ("with_instruction", "with(send value){}"),
+    ] {
+        let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+        grammar.parse().unwrap();
+        let mut source_input = crate::cst::consumer::Source::new(source);
+        assert!(
+            crate::cst::consumer::Parser::new(grammar.grammar, &mut source_input)
+                .parse_production(production)
+                .is_err(),
+            "{production}: {source}"
+        );
+    }
+    let self_parameter = Builder::new()
+        .self_parameter(&cst("METHOD_SELF_PARAM", "self:retain read send"))
+        .unwrap();
+    assert!(
+        matches!(self_parameter, SelfParameter::Whole(p) if p.contract.retain && p.contract.read && p.contract.send)
+    );
+    let partial = Builder::new()
+        .self_parameter(&cst("METHOD_SELF_PARAM", "self:read send{field}"))
+        .unwrap();
+    assert!(matches!(partial, SelfParameter::Partial(p) if p.contract.read && p.contract.send));
+    let Expression::Closure(closure) = expression("|value:read send|{value}") else {
+        panic!()
+    };
+    assert!(
+        matches!(&closure.parameters[0], ClosureParameter::Inferred(p) if p.contract.read && p.contract.send)
     );
 }

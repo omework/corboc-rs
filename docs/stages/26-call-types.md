@@ -53,3 +53,11 @@ tracked in the completion ledger; this pass alone is not stage completeness.
 Concrete generic-body validation follows in [stage 29](29-instantiated-bodies.md).
 Its contexts preserve lexical generic environments in closure identity and
 resolve dependent static paths without overwriting prototype links.
+
+## Qualifier preservation and send checking
+
+`CallTyping::contracts` retains resolved read/retain/send flags alongside argument
+TypeIds. Typed and inferred closure interfaces preserve post-colon qualifiers;
+receiver substitutions and feature comparisons retain them too. Final marker
+eligibility and captured-value requirements are checked by
+[Stage 38](38-parameter-qualifiers-send.md), after concrete body typing.

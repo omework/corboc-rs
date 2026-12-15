@@ -272,6 +272,7 @@ fn callable_interfaces_preserve_source_contracts_and_validate_children_transacti
         declaration: NodeId::new(4),
         parameters: vec![u8],
         contracts: vec![ParameterContract {
+            send: false,
             retain: true,
             read: false,
         }],

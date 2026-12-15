@@ -121,7 +121,7 @@ One allocation model does not prescribe that all threads share a
 single global memory instance. Thread-local and shared runtime
 memory arrangements are outside this revision.
 
-Thread creation belongs to std. Its contract requires `Transferrable`
+Thread creation belongs to std. Its contract requires `send`
 captured values initialized with `retain`, and takes the closure descriptor
 with `retain`. Capture initialization establishes definitive possession
 without restitution to the captured source. Memory planning consumes the

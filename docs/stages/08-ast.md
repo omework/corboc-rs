@@ -116,3 +116,11 @@ with its original CST/span. `AssignmentOperatorKind::Temporary` represents :=;
 Assign represents =. Declaration operators participate in the ordinary node and
 scope index. See [Stage 36](36-assignment-operators.md) for grammar, typed metadata
 and ownership semantics.
+
+## Post-colon contracts
+
+[Stage 38](38-parameter-qualifiers-send.md) moves parameter qualifiers after the
+colon and adds send. OwnershipContract retains read/retain/send; PartialContract
+retains read/send. Receiver/inferred contracts preserve their colon wrappers and
+original CST spans. Enum definitions also retain thread opt-out annotations.
+`with(retain value)` keeps its existing acquisition syntax.

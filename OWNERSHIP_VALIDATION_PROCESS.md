@@ -1149,14 +1149,14 @@ contract over actual runtime storage. See [Stage 37](docs/stages/37-constants-re
 ### 10.6 Standard-library threads and memory-management hints
 
 Thread creation is implemented by std. Its contract requires captured values
-to satisfy `Transferrable` and initializes thread captures with `retain`.
+to satisfy `send` and initializes thread captures with `retain`.
 That initialization establishes definitive possession: no restitution to the
 captured source is due. There is no requirement for the capture to exist as a
 definitive possession before initialization. The thread entry takes its closure
 descriptor with `retain` under the ordinary call contract.
 
 Use the common source-eligibility, acquisition, integrity and finalization
-primitives. `Transferrable` is the std API's type/capability requirement; its
+primitives. `send` is the std API's type/capability requirement; its
 precise checking belongs with that API's implementation. Ownership validation
 does not construct a separate concurrent ownership graph or prove scheduling
 and joins. General closures retain the default capture rules in section 10.3.
@@ -1175,10 +1175,25 @@ invalid ownership or reclamation across live storage. Existing runtime lock
 effects and async callable execution still need their own explicit contracts;
 accepting branch hints supplies no such effects.
 
-The std thread API, its retain-capture initialization path and its
-`Transferrable` capability checking are future implementation work. The current
-compiler change implements branch-hint acceptance/preservation in ownership
-validation; it does not silently change the capture policy of ordinary closures.
+The `send` requirement is implemented as a parameter qualifier, alongside
+`retain` and `read`, rather than a trait. Use `value: retain send T` for a typed
+parameter, `self: read send` for a receiver, and `|value: send|` for an inferred
+closure parameter. Named qualifiers follow the colon in `retain read send`
+order. Partial parameters allow `read send` and continue to prohibit `retain`.
+The syntax and meaning of `with(retain value)` are unchanged.
+
+Types are send by default. `#(thread:transfer=false)` explicitly marks a struct
+or enum non-send. Stored fields, enum payloads, tuples and closure/bound-receiver
+captures propagate this property. Unused generic arguments and callable
+input/output types alone do not block send. Concrete requirements are validated
+by type analysis and stored in `Program::send_types()`; ownership consumes these
+saved contracts and capture types. `send` neither retains a value nor erases an
+existing restitution obligation. No thread-specific ownership primitive exists.
+
+The std runtime thread API remains to be supplied. The compiler provides the
+ordinary qualifiers and marker checks needed to express its contract; branch
+hints still affect no ownership contract. See
+[Stage 38](docs/stages/38-parameter-qualifiers-send.md).
 
 ## 11. End-to-end analysis sequence
 

@@ -60,7 +60,7 @@ fn is_builtin(program: &Program, ty: TypeId, kind: ast::BuiltinTypeKind) {
 #[test]
 fn ordinary_substitution_specializes_fields_static_methods_self_and_partial_bases() {
     let mut ast = file(
-        "#(type:T)struct Box {value:T;fn set(retain read value:T) T {return value;}fn get(read self) u8 {return 1;}#(type:T)fn shadow(self) T {return;}fn part(read self{value}) u8 {return 1;}}fn usebox(value:Box<u8>) u8 {return 1;}",
+        "#(type:T)struct Box {value:T;fn set(value: retain read T) T {return value;}fn get(self: read) u8 {return 1;}#(type:T)fn shadow(self) T {return;}fn part(self: read{value}) u8 {return 1;}}fn usebox(value:Box<u8>) u8 {return 1;}",
     );
     let ast::Item::Struct(structure) = &mut ast.items[0] else {
         panic!()
@@ -92,6 +92,7 @@ fn ordinary_substitution_specializes_fields_static_methods_self_and_partial_base
     assert_eq!(
         set.parameters[0].contract,
         types::ParameterContract {
+            send: false,
             retain: true,
             read: true
         }

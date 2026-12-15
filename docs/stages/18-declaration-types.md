@@ -67,7 +67,7 @@ type-argument syntax are processed; expression result inference remains later wo
 generic TypeIds, an optional receiver, ordered parameters, optional return TypeId
 and the existing async flag. Definitions and feature requirement headers share
 this record. `ParameterSignature` holds declaration/symbol IDs, `SignatureType`
-and copied retain/read flags. Original contracts, spans and CSTs remain reachable
+and copied retain/read/send flags from post-colon qualifiers. Original contracts, spans and CSTs remain reachable
 from the declaration.
 
 For `fn is_adult(user:User) bool`, the parameter type is User and the return type

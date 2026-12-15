@@ -64,7 +64,7 @@ fn self_type() -> ast::Type {
 #[test]
 fn declarations_and_function_signatures_reuse_the_existing_ast_and_name_resources() {
     let named = named(Program::new(file(
-        "struct User {age:u8;}async fn is_adult(retain read user:User) bool {return 1==1;}fn main(value:User) bool {return is_adult(value);}",
+        "struct User {age:u8;}async fn is_adult(user: retain read User) bool {return 1==1;}fn main(value:User) bool {return is_adult(value);}",
     )));
     let before = named.clone();
     let program = typed(named);
@@ -78,6 +78,7 @@ fn declarations_and_function_signatures_reuse_the_existing_ast_and_name_resource
     assert_eq!(
         signature.parameters[0].contract,
         ParameterContract {
+            send: false,
             retain: true,
             read: true
         }
@@ -340,7 +341,7 @@ fn imported_types_constants_and_typed_tuple_locals_keep_symbol_specific_types() 
 #[test]
 fn partial_parameters_and_receivers_retain_explicit_deferred_selections() {
     let program = resolve(
-        "struct Foo {data:u8;fn get(read self{data}) u8 {return 1;}}fn take(read value:Foo{data.config}) u8 {return 1;}",
+        "struct Foo {data:u8;fn get(self: read{data}) u8 {return 1;}}fn take(value: read Foo{data.config}) u8 {return 1;}",
     );
     let take = program.signature(root(&program, "take")).unwrap();
     let parameter = &take.parameters[0];

@@ -21,7 +21,7 @@ fn ast(input: &str) -> ast::SourceFile {
 
 #[test]
 fn construction_indexes_owned_ast_without_collecting_or_resolving_symbols() {
-    let file = ast("fn main(read value:u8) u8 {let x=1;return value+x;}");
+    let file = ast("fn main(value: read u8) u8 {let x=1;return value+x;}");
     let original_span = file.span;
     let original_syntax = file.syntax.clone();
     assert!(file.node_id.is_none());

@@ -40,9 +40,10 @@ The next three points are implemented in [Stage 37](37-constants-recursive-contr
 Branch-family annotations are now accepted and preserved on the indexed AST as
 memory-management hints. Their payloads are not executed, and the annotated body
 still undergoes ordinary ownership checking. Thread creation belongs to std:
-its model requires `Transferrable` captures initialized with `retain` and takes
-the descriptor with `retain`. The std API and capability/capture integration
-remain to be implemented; a dedicated concurrency/join proof is outside the
+its model requires `send` captures initialized with `retain` and takes
+the descriptor with `retain`. [Stage 38](38-parameter-qualifiers-send.md)
+implements post-colon qualifiers and send marker checks. The std runtime API
+remains future work; a dedicated concurrency/join proof is outside the
 ownership validator's scope.
 
 Remaining unsupported ownership effects concern async callable execution,
@@ -50,7 +51,7 @@ runtime lock/smart-pointer and trusted intrinsic contracts. Explicit resource co
 limits fail validation; an incomplete proof is never published. Backend runtime
 execution and constant evaluation are separate work.
 
-Validation: `cargo test` passes 797 unit tests and 2 doctests, including 144
+Validation: `cargo test` passes 809 unit tests and 2 doctests, including 144
 ownership tests. Changed Rust modules pass targeted rustfmt checks; tracked
 changes pass `git diff --check`.
 

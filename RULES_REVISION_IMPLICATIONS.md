@@ -156,7 +156,7 @@ Les champs statiquement disjoints peuvent rester disponibles. Pour un accès dyn
 ### HashMap.get
 
 ```corbo
-fn get(self, read key: K) -> Option<V> {
+fn get(self, key: read K) -> Option<V> {
     let index = self.find_index(key)?;
     return Some(self.entries[index].value);
 }
@@ -261,7 +261,7 @@ Les valeurs définitivement possédées sont nettoyées et détruites automatiqu
 Le déréférencement de `Mow` est soumis au même contrôle d'acquisition exclusive. Cette acquisition reste active jusqu'à la restitution de la valeur ; le déréférencement ne contourne ni ce contrôle ni les obligations de durée de vie.
 
 La création de threads appartient à la std. Le contrat exige des captures
-`Transferrable`, initialisées avec `retain` : elles ne sont pas restituées à
+`send`, initialisées avec `retain` : elles ne sont pas restituées à
 leur source. Cette initialisation établit leur possession définitive. L'entrée
 de thread reçoit le descripteur de closure avec `retain`. Ces opérations restent
 soumises aux vérifications ordinaires de propriété ; le compilateur n'ajoute pas
@@ -277,11 +277,14 @@ de propriété vérifie normalement le corps annoté.
 
 Le mutex applique l'exclusivité en contexte multithread. La restitution précède
 la libération du verrou ; ses effets de synchronisation nécessitent un contrat
-runtime explicite. L'API de création de threads et la vérification de sa capacité
-`Transferrable` restent à implémenter dans le cadre du contrat de la std.
+runtime explicite. L'API runtime de création de threads reste à fournir dans la
+std. Le compilateur vérifie déjà le marqueur `send`, exprimé dans les contrats
+par `value: retain send T`. Les types sont send par défaut ; l'annotation
+`#(thread:transfer=false)` retire cette propriété à une struct ou une enum, et
+les champs stockés, payloads et captures propagent cette restriction.
 
 ## 7. Périmètre et points ouverts
 
 `?`, `#(?)`, Error et ses API sont des features décrites dans `ERROR_HANDLING.md`, non des règles core ni des implications propres au modèle Zero Ref. `Mow`, `clean`, `read`, `clone`, la copie automatique des primitifs dans les affectations et drop sont également des mécanismes soumis aux invariants.
 
-Les exemples précédents constituent des cas de conception validés, non des tests exécutés ni une preuve de sûreté. Les choix de conception et de syntaxe restent révisables. La conservation de la destination effective d'un retour conditionnel et le suivi des obligations par composant sont définis ci-dessus ; leur encodage et leur transport concrets restent à concevoir. Reste notamment à préciser la syntaxe définitive des captures retain explicites et le contrat de capacité `Transferrable` de la std. Les annotations `branch` ne sont pas des contrats de join à prouver par la validation de propriété. Les anciens documents de propriété doivent être alignés sur cette révision avant de servir de référence d'implémentation.
+Les exemples précédents constituent des cas de conception validés, non des tests exécutés ni une preuve de sûreté. Les choix de conception et de syntaxe restent révisables. La conservation de la destination effective d'un retour conditionnel et le suivi des obligations par composant sont définis ci-dessus ; leur encodage et leur transport concrets restent à concevoir. Les contrats de paramètres utilisent désormais `nom: retain read send Type`, avec des qualificateurs optionnels dans cet ordre. Les récepteurs utilisent `self: read send`, et les paramètres de closure inférés `|value: read send|`. Le marqueur `send` est vérifié lors de la résolution des types ; il ne constitue pas un trait et ne modifie pas les effets de retain/read. Les annotations `branch` ne sont pas des contrats de join à prouver par la validation de propriété. Les anciens documents de propriété doivent être alignés sur cette révision avant de servir de référence d'implémentation.

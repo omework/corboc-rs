@@ -51,8 +51,8 @@ fn errors(text: &str) -> Vec<CallError> {
 #[test]
 fn indexing_uses_nominal_and_generic_contracts_and_refines_positions() {
     for text in [
-        "struct Items{fn index(read self,position:usize)u8{}}fn main(items:Items)u8{return items[1];}",
-        "#(type:T with {fn index(read self,position:usize)u8;})fn main(items:T)u8{return items[1];}",
+        "struct Items{fn index(self: read,position:usize)u8{}}fn main(items:Items)u8{return items[1];}",
+        "#(type:T with {fn index(self: read,position:usize)u8;})fn main(items:T)u8{return items[1];}",
     ] {
         let p = resolve(text);
         let index = p.value_types().indices().next().unwrap();
@@ -64,10 +64,10 @@ fn indexing_uses_nominal_and_generic_contracts_and_refines_positions() {
         assert_eq!(p.type_of(index.node_id), Some(index.result));
         assert!(!p.has_deferred_expressions());
     }
-    assert!(errors("struct Items{fn index(read self,position:u8)u8{}}fn main(items:Items)u8{return items[1];}").iter().any(|e|matches!(e.kind,CallErrorKind::Value(_))));
+    assert!(errors("struct Items{fn index(self: read,position:u8)u8{}}fn main(items:Items)u8{return items[1];}").iter().any(|e|matches!(e.kind,CallErrorKind::Value(_))));
     // Isolate type semantics from the expensive general indexed-name parse.
     let mut source = file(
-        "struct Items{fn index(read self,position:usize)u8{}}fn main(items:Items)u8{return items[1];}",
+        "struct Items{fn index(self: read,position:usize)u8{}}fn main(items:Items)u8{return items[1];}",
     );
     let ast::Item::Function(main) = &mut source.items[1] else {
         unreachable!()
@@ -95,7 +95,7 @@ fn indexing_uses_nominal_and_generic_contracts_and_refines_positions() {
 #[test]
 fn loop_binding_uses_iter_next_contract_and_specialized_payload() {
     let p = resolve(
-        "enum Maybe<T>{Some(T),#(?)None}struct Iterator{fn next(self)Maybe<u8>{}}struct Items{fn iter(read self)Iterator{}}fn take(n:u8){}fn main(items:Items){for item in items{take(item);}}",
+        "enum Maybe<T>{Some(T),#(?)None}struct Iterator{fn next(self)Maybe<u8>{}}struct Items{fn iter(self: read)Iterator{}}fn take(n:u8){}fn main(items:Items){for item in items{take(item);}}",
     );
     assert!(!p.has_deferred_expressions());
     let for_id = p
@@ -109,7 +109,7 @@ fn loop_binding_uses_iter_next_contract_and_specialized_payload() {
         Some(&Type::Builtin(ast::BuiltinTypeKind::U8))
     );
     let p = resolve(
-        "enum Maybe<T>{Some(T),#(?)None}#(type:I with {fn next(self)Maybe<u8>;})#(type:T with {fn iter(read self)I;})fn main(items:T){for item in items{let copy=item;}}",
+        "enum Maybe<T>{Some(T),#(?)None}#(type:I with {fn next(self)Maybe<u8>;})#(type:T with {fn iter(self: read)I;})fn main(items:T){for item in items{let copy=item;}}",
     );
     assert!(!p.has_deferred_expressions());
 }
@@ -150,7 +150,7 @@ fn omitted_return_means_unit_and_conditions_require_bool() {
 #[test]
 fn reruns_and_upstream_publication_preserve_staging() {
     let mut p = resolve(
-        "struct Items{fn index(read self,position:usize)u8{}}fn main(items:Items)u8{return items[1];}",
+        "struct Items{fn index(self: read,position:usize)u8{}}fn main(items:Items)u8{return items[1];}",
     );
     let old = p.clone();
     ValueTyper::new().resolve(&mut p).unwrap();

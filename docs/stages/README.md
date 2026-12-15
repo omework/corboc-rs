@@ -32,6 +32,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Numeric validator | Value-typed Program | Literal range checks and target obligations | [28 — Numeric values](28-numeric-validation.md) |
 | Instantiated body typer | Saved prototypes and concrete substitutions | Contextual types, implementation links and body checks | [29 — Generic bodies](29-instantiated-bodies.md) |
 | Type-analysis orchestrator | Name-resolved Program | Transactional complete type-resolution resources | [30 — Completion](30-type-analysis.md) |
+| Parameter qualifiers and send markers | Completed body types and saved contracts/captures | Send eligibility, contextual marker obligations and immutable capture facts | [38 — Qualifiers and send](38-parameter-qualifiers-send.md) |
 | Ownership state primitives | Existing semantic IDs and explicit complete value shapes | Scope-local maps, ownership mirrors, stable links and independent path states | [31 — Ownership state](31-ownership-state.md) |
 | Ownership transition engine | Path state and primitive operations | Validated transactional state edits and ordered actions | [32 — Ownership transitions](32-ownership-transitions.md) |
 | Ownership boundary resolver | Ending positions and outgoing possessions | Restitution, rebased relationships, cleanup/destruction and parent effects | [33 — Ownership boundaries](33-ownership-boundaries.md) |
@@ -88,7 +89,8 @@ flowchart LR
     Calls --> Values[Protocols and body consistency]
     Values --> Numbers[Numeric validation]
     Numbers --> Bodies[Concrete generic bodies]
-    Bodies --> Complete[Type-resolution completion]
+    Bodies --> Send[Send marker validation]
+    Send --> Complete[Type-resolution completion]
 ```
 
 Each completed representation carries the data needed by later stages. Later

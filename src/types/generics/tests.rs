@@ -201,6 +201,7 @@ fn substitution_specializes_callable_interfaces_and_closes_replaced_binders() {
             declaration: NodeId::new(4),
             parameters: vec![t],
             contracts: vec![ParameterContract {
+                send: false,
                 retain: false,
                 read: true,
             }],

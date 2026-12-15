@@ -69,7 +69,7 @@ fn errors(text: &str) -> Vec<CallError> {
 #[test]
 fn function_calls_contextualize_arguments_and_aliases() {
     let p = resolve(
-        "fn take(read n:u8)u16{return 1;}fn main()u16{let n=1;let action=take;let result=action(n);return result;}",
+        "fn take(n: read u8)u16{return 1;}fn main()u16{let n=1;let action=take;let result=action(n);return result;}",
     );
     builtin(
         &p,
@@ -127,7 +127,7 @@ fn generic_inference_is_call_local_and_uses_results_and_nested_types() {
 #[test]
 fn methods_and_members_after_calls_use_saved_owner_types() {
     let p = resolve(
-        "struct Item{value:u8;fn get(read self)u8{return 1;}}fn make()Item{}fn main()u8{let item=make();let result=item.get();return result;}",
+        "struct Item{value:u8;fn get(self: read)u8{return 1;}}fn make()Item{}fn main()u8{let item=make();let result=item.get();return result;}",
     );
     builtin(
         &p,
@@ -204,11 +204,11 @@ fn reruns_preserve_outputs_and_upstream_publication_invalidates_calls() {
 }
 #[test]
 fn generic_receiver_calls_require_a_signature_present_in_each_alternative() {
-    let p = resolve("#(type:T with {fn get(read self)u8;})fn run(value:T)u8{return value.get();}");
+    let p = resolve("#(type:T with {fn get(self: read)u8;})fn run(value:T)u8{return value.get();}");
     assert!(!p.has_deferred_calls());
     assert!(!p.has_deferred_members());
     let mut p = prepared(Program::new(file(
-        "#(type:T with {fn get(read self)u8;}|{fn get(read self)u8;})fn run(value:T)u8{return value.get();}",
+        "#(type:T with {fn get(self: read)u8;}|{fn get(self: read)u8;})fn run(value:T)u8{return value.get();}",
     )));
     CallTyper::new().resolve(&mut p).unwrap();
     assert_eq!(
@@ -247,7 +247,7 @@ fn inferred_generics_check_feature_contracts_and_constructor_heads() {
 #[test]
 fn partial_calls_accept_whole_or_sufficient_projection_and_infer_the_base() {
     let p = resolve(
-        "struct Item{x:u8;y:u8;}#(type:T)fn take(read value:T{x})u8{}fn main(value:Item)u8{return take(value);}",
+        "struct Item{x:u8;y:u8;}#(type:T)fn take(value: read T{x})u8{}fn main(value:Item)u8{return take(value);}",
     );
     let call = p.call_types().resolved().next().unwrap();
     assert!(matches!(
@@ -255,15 +255,15 @@ fn partial_calls_accept_whole_or_sufficient_projection_and_infer_the_base() {
         Some(Type::Partial { .. })
     ));
     let p = resolve(
-        "struct Item{x:u8;y:u8;}fn take(read value:Item{x})u8{}fn main(read value:Item{x,y})u8{return take(value);}",
+        "struct Item{x:u8;y:u8;}fn take(value: read Item{x})u8{}fn main(value: read Item{x,y})u8{return take(value);}",
     );
     assert!(!p.has_deferred_calls());
-    assert!(errors("struct Item{x:u8;y:u8;}#(type:T)fn take(read value:T{x})u8{}fn main(read value:Item{y})u8{return take(value);}").iter().any(|e|matches!(e.kind,CallErrorKind::Constraint(_))));
+    assert!(errors("struct Item{x:u8;y:u8;}#(type:T)fn take(value: read T{x})u8{}fn main(value: read Item{y})u8{return take(value);}").iter().any(|e|matches!(e.kind,CallErrorKind::Constraint(_))));
 }
 #[test]
 fn call_member_chains_propagate_result_context_before_literal_defaults() {
     let p = resolve(
-        "#(type:T)struct Box{value:T;fn get(read self)T{}}#(type:T)fn make(value:T)Box<T>{}fn main(){let result:u8=make(1).get();}",
+        "#(type:T)struct Box{value:T;fn get(self: read)T{}}#(type:T)fn make(value:T)Box<T>{}fn main(){let result:u8=make(1).get();}",
     );
     builtin(
         &p,
@@ -287,7 +287,7 @@ fn call_member_chains_propagate_result_context_before_literal_defaults() {
 #[test]
 fn newly_selected_chain_members_are_reconstructed_from_saved_facts_on_rerun() {
     let mut p = resolve(
-        "#(type:T)struct Box{value:T;fn get(read self)T{}}#(type:T)fn make(value:T)Box<T>{}fn main(){let result:u8=make(1).get();}",
+        "#(type:T)struct Box{value:T;fn get(self: read)T{}}#(type:T)fn make(value:T)Box<T>{}fn main(){let result:u8=make(1).get();}",
     );
     let old = p.clone();
     CallTyper::new().resolve(&mut p).unwrap();
@@ -340,5 +340,5 @@ fn generic_enum_payload_constructors_infer_the_containing_enum_arguments() {
 }
 #[test]
 fn generic_retain_parameters_cannot_acquire_a_partial_type() {
-    assert!(errors("struct Item{x:u8;y:u8;}#(type:T)fn take(retain value:T){}fn main(read value:Item{x}){take(value);}").iter().any(|e|matches!(&e.kind,CallErrorKind::Constraint(message) if message.contains("retain is forbidden"))));
+    assert!(errors("struct Item{x:u8;y:u8;}#(type:T)fn take(value: retain T){}fn main(value: read Item{x}){take(value);}").iter().any(|e|matches!(&e.kind,CallErrorKind::Constraint(message) if message.contains("retain is forbidden"))));
 }

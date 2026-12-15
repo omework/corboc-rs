@@ -141,6 +141,7 @@ impl CallableResolver {
                             parameters: payload.clone(),
                             contracts: vec![
                                 ParameterContract {
+                                    send: false,
                                     retain: true,
                                     read: false
                                 };

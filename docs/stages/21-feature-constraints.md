@@ -21,9 +21,9 @@ an error instead of being reconstructed. Getters perform no analysis.
 For example:
 
 ```text
-#(type:T with {fn get(read self) u8;})
+#(type:T with {fn get(self: read) u8;})
 struct Box {value:T;}
-struct Foo {fn get(read self) u8 {return 1;}}
+struct Foo {fn get(self: read) u8 {return 1;}}
 fn usebox(value:Box<Foo>) u8 {return 1;}
 ```
 
@@ -67,7 +67,7 @@ The checker compares:
 
 - Async status, receiver presence, and ordered parameter count.
 - Receiver and parameter types after substitution, including canonical partials.
-- Exact `read` and `retain` contracts on receivers and ordinary parameters.
+- Exact `read`, `retain` and `send` contracts on receivers and ordinary parameters.
   `retain` means no restitution.
 - Return types after substitution; an omitted annotation denotes Unit.
 - Method generic binder count/kinds and their admissible bounds.
@@ -116,7 +116,7 @@ requirements do not acquire invented implementations.
 
 ## Partial signature contexts
 
-An original requirement such as `fn get(read self{data}) u8;` has a dependent
+An original requirement such as `fn get(self: read{data}) u8;` has a dependent
 selection on T. Checking Foo creates a new context for that selection on Foo.
 The checker first reuses saved field results. A genuinely new context uses the
 shared finite field-selection operation over saved namespaces, field types,

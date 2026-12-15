@@ -170,10 +170,10 @@ fn requires_async_return_parameter_and_receiver_compatibility() {
 #[test]
 fn read_and_retain_contracts_must_match_exactly() {
     for (required, provided) in [
-        ("read self", "self"),
-        ("self", "read self"),
-        ("retain self", "self"),
-        ("self", "retain self"),
+        ("self: read", "self"),
+        ("self", "self: read"),
+        ("self: retain", "self"),
+        ("self", "self: retain"),
     ] {
         assert!(
             failures(&base(
@@ -185,8 +185,8 @@ fn read_and_retain_contracts_must_match_exactly() {
         );
     }
     let program = check(&base(
-        "fn get(retain read self) u8;",
-        "fn get(retain read self) u8 {return 1;}",
+        "fn get(self: retain read) u8;",
+        "fn get(self: retain read) u8 {return 1;}",
     ));
     assert!(
         concrete_checks(&program)
@@ -310,7 +310,7 @@ fn method(member: &mut ast::FeatureTypeMember) -> &mut ast::MethodHeaderDefiniti
 #[test]
 fn self_and_generic_owner_types_are_substituted_without_changing_original_signatures() {
     let mut ast = file(
-        "#(type:T with {fn copy(read self) u8;})struct Box {value:T;}#(type:E)struct Foo {data:E;fn copy(read self) u8 {return 1;}}fn usebox(value:Box<Foo<u8>>) u8 {return 1;}",
+        "#(type:T with {fn copy(self: read) u8;})struct Box {value:T;}#(type:E)struct Foo {data:E;fn copy(self: read) u8 {return 1;}}fn usebox(value:Box<Foo<u8>>) u8 {return 1;}",
     );
     method(&mut feature(&mut ast).blocks[0].members[0]).return_type = Some(self_type());
     let ast::Item::Struct(owner) = &mut ast.items[1] else {
@@ -366,8 +366,8 @@ fn static_requirements_match_static_associated_methods() {
 #[test]
 fn partial_receiver_requirements_resolve_new_contexts_from_saved_type_data() {
     let mut program = program(&base(
-        "fn get(read self{data}) u8;",
-        "data:u8;fn get(read self{data}) u8 {return 1;}",
+        "fn get(self: read{data}) u8;",
+        "data:u8;fn get(self: read{data}) u8 {return 1;}",
     ));
     let requirement = program
         .signatures()
@@ -413,16 +413,16 @@ fn partial_receiver_requirements_resolve_new_contexts_from_saved_type_data() {
     );
     assert!(
         failures(&base(
-            "fn get(read self{missing}) u8;",
-            "data:u8;fn get(read self{data}) u8 {return 1;}"
+            "fn get(self: read{missing}) u8;",
+            "data:u8;fn get(self: read{data}) u8 {return 1;}"
         ))
         .iter()
         .any(|f| matches!(f.reason, MemberMismatch::PartialSelection { .. }))
     );
     assert!(
         failures(&base(
-            "fn get(read self{data}) u8;",
-            "data:u8;extra:u8;fn get(read self{extra}) u8 {return 1;}"
+            "fn get(self: read{data}) u8;",
+            "data:u8;extra:u8;fn get(self: read{extra}) u8 {return 1;}"
         ))
         .iter()
         .any(|f| f.reason == MemberMismatch::ParameterType)
@@ -551,7 +551,7 @@ fn a_pending_alternative_does_not_hide_a_complete_proof_or_prove_an_incomplete_o
 }
 #[test]
 fn failed_alternatives_do_not_publish_invalid_selection_prefixes() {
-    let text = "#(type:T with {fn bad(read self{data.missing})u8;}|{fn get(self)u8;})struct Box {value:T;}struct Inner {value:u8;}struct Foo {data:Inner;fn bad(read self{data})u8{return 1;}fn get(self)u8{return 1;}}fn usebox(value:Box<Foo>)u8{return 1;}";
+    let text = "#(type:T with {fn bad(self: read{data.missing})u8;}|{fn get(self)u8;})struct Box {value:T;}struct Inner {value:u8;}struct Foo {data:Inner;fn bad(self: read{data})u8{return 1;}fn get(self)u8{return 1;}}fn usebox(value:Box<Foo>)u8{return 1;}";
     let p = check(text);
     let foo = p.type_of_symbol(root(&p, "Foo")).unwrap();
     let selection = p

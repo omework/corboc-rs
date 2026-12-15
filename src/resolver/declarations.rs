@@ -125,6 +125,9 @@ impl Pass {
     }
 
     pub(super) fn enumeration(&mut self, enumeration: &ast::EnumDefinition, scope: ScopeId) {
+        for annotation in &enumeration.annotations {
+            self.visit(annotation.as_component(), scope);
+        }
         let (_, members) = self.prepare_enum(enumeration, scope);
         let previous_type = self.current_type;
         self.current_type = self.type_symbols[&id(enumeration)];

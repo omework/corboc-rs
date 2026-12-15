@@ -65,7 +65,7 @@ fn function_aliases_preserve_source_identity_and_omitted_result_is_unit() {
 #[test]
 fn generic_items_keep_binders_and_explicit_arguments_close_them() {
     let mut source = file(
-        "struct Box{#(type:T)fn identity(read self,read value:T)T{return value;}}fn main(value:Box){let open=value.identity;let closed=value.identity;}",
+        "struct Box{#(type:T)fn identity(self: read,value: read T)T{return value;}}fn main(value:Box){let open=value.identity;let closed=value.identity;}",
     );
     let ast::Item::Function(main) = &mut source.items[1] else {
         unreachable!()
@@ -94,6 +94,7 @@ fn generic_items_keep_binders_and_explicit_arguments_close_them() {
     assert_eq!(
         closed.contracts,
         vec![ParameterContract {
+            send: false,
             read: true,
             retain: false
         }]
@@ -107,7 +108,7 @@ fn generic_items_keep_binders_and_explicit_arguments_close_them() {
 #[test]
 fn bound_methods_remove_self_and_keep_owner_specialization() {
     let p = resolve(
-        "#(type:T)struct Box{value:T;fn get(read self)T{}}fn main(value:Box<u8>){let method=value.get;}",
+        "#(type:T)struct Box{value:T;fn get(self: read)T{}}fn main(value:Box<u8>){let method=value.get;}",
     );
     let value = p.callable_types().resolved().next().unwrap();
     assert!(value.receiver.is_some());

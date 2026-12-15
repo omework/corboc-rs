@@ -95,7 +95,7 @@ fn generic_recursive_paths_instantiate_only_visited_fields() {
 #[test]
 fn partial_projections_preserve_restricted_paths() {
     let p = resolve(
-        "struct Inner{x:u8;y:u8;}struct Outer{inner:Inner;extra:u8;}fn main(read value:Outer{inner.x})u8{return value.inner.x;}",
+        "struct Inner{x:u8;y:u8;}struct Outer{inner:Inner;extra:u8;}fn main(value: read Outer{inner.x})u8{return value.inner.x;}",
     );
     assert!(
         p.member_types()
@@ -103,7 +103,7 @@ fn partial_projections_preserve_restricted_paths() {
             .any(|m| matches!(p.types().get(m.ty.unwrap()), Some(Type::Partial { .. })))
     );
     let err = errors(
-        "struct Inner{x:u8;y:u8;}struct Outer{inner:Inner;}fn main(read value:Outer{inner.x})u8{return value.inner.y;}",
+        "struct Inner{x:u8;y:u8;}struct Outer{inner:Inner;}fn main(value: read Outer{inner.x})u8{return value.inner.y;}",
     );
     assert!(
         err.iter()
@@ -113,7 +113,7 @@ fn partial_projections_preserve_restricted_paths() {
 #[test]
 fn method_selection_reuses_specialized_signature_and_keeps_callable_type_pending() {
     let p = resolve(
-        "#(type:T)struct Box{value:T;fn get(read self)T{}}fn main(value:Box<u8>)u8{let method=value.get;return 1;}",
+        "#(type:T)struct Box{value:T;fn get(self: read)T{}}fn main(value:Box<u8>)u8{let method=value.get;return 1;}",
     );
     let node = initializer(&p, "method");
     let member = p.member_types().get(node).unwrap();

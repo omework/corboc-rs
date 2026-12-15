@@ -10,14 +10,17 @@ use crate::{
 use std::collections::BTreeMap;
 
 const TEMP: ParameterContract = ParameterContract {
+    send: false,
     read: false,
     retain: false,
 };
 const READ: ParameterContract = ParameterContract {
+    send: false,
     read: true,
     retain: false,
 };
 const RETAIN: ParameterContract = ParameterContract {
+    send: false,
     read: false,
     retain: true,
 };

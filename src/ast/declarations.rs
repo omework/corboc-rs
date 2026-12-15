@@ -161,6 +161,7 @@ pub struct StructFieldDefinition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumDefinition {
+    pub annotations: Vec<Annotation>,
     pub visibility: Visibility,
     pub declaration: GenericTypeDeclaration,
     pub variants: Vec<EnumVariant>,

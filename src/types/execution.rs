@@ -176,6 +176,7 @@ pub(crate) fn analyze_context(
                         ast::Parameter::Whole(p) => &p.contract,
                         ast::Parameter::Partial(p) => {
                             contracts.push(ParameterContract {
+                                send: p.contract.send,
                                 retain: false,
                                 read: p.contract.read,
                             });
@@ -189,6 +190,7 @@ pub(crate) fn analyze_context(
             s.provided.insert(symbol, (data.declaration, slot));
             params.push(slot);
             contracts.push(ParameterContract {
+                send: contract.send,
                 retain: contract.retain,
                 read: contract.read,
             });
@@ -703,6 +705,7 @@ pub(crate) fn analyze_context(
                     callee: id(&*call.callee),
                     declaration: invocation.declaration,
                     parameters: parameters.clone(),
+                    contracts: invocation.contracts.clone(),
                     return_type,
                     substitution,
                 },
