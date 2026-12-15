@@ -51,20 +51,6 @@ impl OwnershipAnalyzer {
                 lowering::gap("completed type resolution is required"),
             )]);
         }
-        if let Some(n) = program.node_ids().find(|&n| {
-            program.is_active(n) != Some(false)
-                && program
-                    .node(n)
-                    .is_some_and(|n| n.as_any().is::<crate::ast::ConstantDefinition>())
-        }) {
-            return Err(vec![report(
-                None,
-                Some(n),
-                lowering::gap(
-                    "constant initialization and access require a defined ownership-storage contract",
-                ),
-            )]);
-        }
         let mut types = program.types().clone();
         let mut shapes = ShapeTable::default();
         let mut keys = HashSet::new();
@@ -159,6 +145,35 @@ impl OwnershipAnalyzer {
                 .cmp(&b.declaration)
                 .then(a.arguments.cmp(&b.arguments))
         });
+        // Generate the finite schema equations before validating any body.
+        // In particular an empty retained-parameter body still needs its
+        // complete recursive finalization contract.
+        loop {
+            let pending: Vec<_> = types
+                .iter()
+                .filter_map(|(ty, _)| {
+                    (!dependent(&types, ty) && shapes.get(ty).is_none()).then_some(ty)
+                })
+                .collect();
+            if pending.is_empty() {
+                break;
+            }
+            if shapes.iter().len() + pending.len() > 4096 {
+                return Err(vec![report(
+                    None,
+                    None,
+                    lowering::gap("ownership schema convergence limit exceeded"),
+                )]);
+            }
+            let mut builder =
+                ShapeBuilder::with_table(program, &mut types, std::mem::take(&mut shapes));
+            for ty in pending {
+                builder
+                    .shape(ty)
+                    .map_err(|error| vec![report(None, None, error)])?;
+            }
+            shapes = builder.into_table();
+        }
         let mut effects = EffectTable::default();
         let mut errors = vec![];
         let mut queued: HashSet<_> = keys.iter().cloned().collect();
@@ -226,64 +241,118 @@ impl OwnershipAnalyzer {
         }
         let mut identities = OwnershipIdentities::new();
         let mut bodies = HashMap::new();
-        for key in keys {
-            let code = effects.entries[&key].clone();
-            let mut fault = key.declaration;
-            let proof = (|| {
-                let mut shape_builder =
-                    ShapeBuilder::with_table(program, &mut types, std::mem::take(&mut shapes));
-                let schemas = code
-                    .parameters
-                    .iter()
-                    .map(|p| shape_builder.shape(p.ty))
-                    .collect::<Result<Vec<_>, _>>();
-                shapes = shape_builder.into_table();
-                let schemas = schemas?;
-                let mut state = FlowState::new(PathState::new(program.symbols()));
-                let mut engine = Engine::new(&mut identities, program.symbols(), &types);
-                let mut sources = vec![];
-                for (p, shape) in code.parameters.iter().zip(schemas) {
-                    let label = engine.ids.fresh_label(p.origin);
-                    let pos = engine
-                        .apply(
-                            &mut state.path,
-                            &Operation::Create {
-                                destination: label,
-                                shape,
-                            },
-                        )?
-                        .value
-                        .unwrap();
-                    state.inputs.push(pos.address);
-                    sources.push(label);
-                }
-                engine.apply(
-                    &mut state.path,
-                    &Operation::EnterEffectScope(code.parameter_scope),
-                )?;
-                for (p, label) in code.parameters.iter().zip(sources) {
-                    let destination = engine.ids.fresh_label(p.origin);
-                    engine.apply(
+        let recursive = super::recursive::recursive_keys(&effects);
+        for key in &keys {
+            effects.contracts.insert(
+                key.clone(),
+                EffectContract {
+                    recursive: recursive.contains(key),
+                    ..EffectContract::default()
+                },
+            );
+        }
+        effects.generate_finalizers(&shapes);
+        // These are equations over the saved primitive graphs. Lowering/AST
+        // analysis has already finished; each round propagates contract facts.
+        loop {
+            let assumptions = effects.clone();
+            let mut changed = false;
+            for key in &keys {
+                let code = assumptions.entries[key].clone();
+                let proof = evaluate_equation(
+                    program,
+                    &mut types,
+                    &mut shapes,
+                    &mut identities,
+                    &assumptions,
+                    &code,
+                )
+                .map_err(|error| {
+                    vec![report(Some(key.declaration), Some(key.declaration), error)]
+                })?;
+                changed |= effects
+                    .contracts
+                    .get_mut(key)
+                    .unwrap()
+                    .absorb(&proof, &identities)
+                    .map_err(|error| {
+                        vec![report(Some(key.declaration), Some(key.declaration), error)]
+                    })?;
+            }
+            changed |= effects.generate_finalizers(&shapes);
+            if !changed {
+                break;
+            }
+        }
+        for contract in effects.contracts.values_mut() {
+            contract.proved = true;
+        }
+        // Discharge every generated finalizer hypothesis using the same engine,
+        // including clean callbacks, exact child loans, and recursive references.
+        for (&ty, finalizer) in &effects.finalizers {
+            if finalizer
+                .children
+                .values()
+                .any(|ty| !effects.finalizers.contains_key(ty))
+                || finalizer
+                    .cleanup
+                    .as_ref()
+                    .is_some_and(|key| !effects.contracts.get(key).is_some_and(|c| c.proved))
+            {
+                return Err(vec![report(
+                    None,
+                    None,
+                    lowering::gap("unresolved finalization contract dependency"),
+                )]);
+            }
+            let shape = shapes.get(ty).unwrap().clone();
+            let mut runner =
+                FlowRunner::new(Engine::new(&mut identities, program.symbols(), &types))
+                    .with_effects(&effects);
+            let state = FlowState::new(PathState::new(program.symbols()));
+            runner
+                .explore(&state, |runner, state| {
+                    let label = runner
+                        .engine
+                        .ids
+                        .fresh_label(LabelOrigin::Temporary(NodeId::new(0)));
+                    runner.engine.apply(
                         &mut state.path,
-                        &Operation::Transfer {
-                            source: Region::whole(label),
-                            destination,
-                            contract: p.contract,
+                        &Operation::Create {
+                            destination: label,
+                            shape: shape.clone(),
                         },
                     )?;
-                    state.bindings.insert(p.slot, destination);
-                }
-                let mut runner = FlowRunner::new(engine).with_effects(&effects);
-                runner.call_stack.push(key.clone());
-                runner.run(&code.graph, state).map_err(|e| {
-                    fault = e.node.unwrap_or(key.declaration);
-                    e.error
+                    runner.engine.apply(
+                        &mut state.path,
+                        &Operation::Finalize {
+                            source: Region::whole(label),
+                        },
+                    )
                 })
-            })();
+                .map_err(|error| vec![report(None, None, error)])?;
+        }
+        for finalizer in effects.finalizers.values_mut() {
+            finalizer.proved = true;
+        }
+        for key in keys {
+            let code = effects.entries[&key].clone();
+            let fault = key.declaration;
+            let proof = evaluate_equation(
+                program,
+                &mut types,
+                &mut shapes,
+                &mut identities,
+                &effects,
+                &code,
+            );
             match proof {
                 Ok(proof) => {
                     if proof.exits.iter().any(|e| match e.value {
                         None => !matches!(types.get(code.return_type), Some(Type::Unit)),
+                        Some(slot) if e.state.constants.contains_key(&slot) => {
+                            e.state.constants[&slot].0.ty != code.return_type
+                        }
                         Some(slot) => e
                             .state
                             .bindings
@@ -373,4 +442,59 @@ fn dependent(types: &TypeTable, t: crate::types::TypeId) -> bool {
         }
         _ => false,
     }
+}
+
+fn evaluate_equation(
+    program: &Program,
+    types: &mut TypeTable,
+    shapes: &mut ShapeTable,
+    identities: &mut OwnershipIdentities,
+    effects: &EffectTable,
+    code: &CallableEffects,
+) -> Result<FlowResult, ValidationError> {
+    let mut shape_builder = ShapeBuilder::with_table(program, types, std::mem::take(shapes));
+    let schemas = code
+        .parameters
+        .iter()
+        .map(|p| shape_builder.shape(p.ty))
+        .collect::<Result<Vec<_>, _>>();
+    *shapes = shape_builder.into_table();
+    let schemas = schemas?;
+    let mut state = FlowState::new(PathState::new(program.symbols()));
+    let mut engine = Engine::new(identities, program.symbols(), types);
+    let mut sources = vec![];
+    for (p, shape) in code.parameters.iter().zip(schemas) {
+        let label = engine.ids.fresh_label(p.origin);
+        let pos = engine
+            .apply(
+                &mut state.path,
+                &Operation::Create {
+                    destination: label,
+                    shape,
+                },
+            )?
+            .value
+            .unwrap();
+        state.inputs.push(pos.address);
+        sources.push(label);
+    }
+    engine.apply(
+        &mut state.path,
+        &Operation::EnterEffectScope(code.parameter_scope),
+    )?;
+    for (p, label) in code.parameters.iter().zip(sources) {
+        let destination = engine.ids.fresh_label(p.origin);
+        engine.apply(
+            &mut state.path,
+            &Operation::Transfer {
+                source: Region::whole(label),
+                destination,
+                contract: p.contract,
+            },
+        )?;
+        state.bindings.insert(p.slot, destination);
+    }
+    let mut runner = FlowRunner::new(engine).with_effects(effects);
+    runner.call_stack.push(code.key.clone());
+    runner.run(&code.graph, state).map_err(|e| e.error)
 }

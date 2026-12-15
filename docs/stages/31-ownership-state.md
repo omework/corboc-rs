@@ -233,7 +233,13 @@ Recursive schema boundaries carry an explicit `opaque` marker in ValueShape and
 OwnershipTree. It differs from an empty known leaf. Transfers preserve it,
 finite expansion can replace a represented layer, and definitive finalization
 without a recursive/intrinsic contract rejects a proof instead of silently
-omitting contained cleanup. Builtin/known leaves remain non-opaque.
+omitting contained cleanup. Generated recursive contracts and concrete-child
+reification are implemented in [Stage 37](37-constants-recursive-contracts.md).
+Builtin/known leaves remain non-opaque.
+
+Constants use a separate immutable operand environment with existing SymbolId
+and TypeId; they create no labels, owner stacks or restitution relationships.
+The constant policy is provisional and to be challenged; see Stage 37.
 
 ## Explicit initialization state
 

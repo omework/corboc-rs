@@ -37,6 +37,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Ownership boundary resolver | Ending positions and outgoing possessions | Restitution, rebased relationships, cleanup/destruction and parent effects | [33 — Ownership boundaries](33-ownership-boundaries.md) |
 | Ownership reachable paths | Primitive flow graph and initial ownership state | Validated reachable states, boundary effects, mutation facts and exits | [34 — Ownership flow](34-ownership-flow.md) |
 | Assignment operators | Parsed = / :=, type links and ownership positions | Explicit initialization state and shared definitive/temporary assignment validation | [36 — Assignment operators](36-assignment-operators.md) |
+| Constant operands and recursive contracts | Saved symbols, types, ownership graphs and shapes | Immutable constant operands, cyclic callable contracts and generated recursive finalizers | [37 — Constants and recursive contracts](37-constants-recursive-contracts.md) |
 | Ownership analyzer | Completed typed Program and saved concrete contexts | Immutable callable effects, all-reachable-exit proofs and transactional Program publication | [35 — Ownership analysis](35-ownership-analysis.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST

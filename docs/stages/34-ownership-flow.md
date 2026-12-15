@@ -124,3 +124,14 @@ explicit operator effect, while the engine validates the destination's actual
 initialization/accessibility state. Existing Bind/Move/Acquire remain available
 for internal construction and callable contracts; they are not implicit source
 assignment operators. Initialization state participates in canonicalization.
+
+## Contract constraints and replay
+
+[Stage 37](37-constants-recursive-contracts.md) records finite primitive witnesses
+in `FlowState::trace` and reachable requirements in `FlowResult::prefixes`.
+Neither traces nor action histories participate in live-graph equivalence.
+The contract solver propagates returning states and prefix requirements through
+saved effect equations; nonreturning paths still validate their operations.
+Replay uses the same engine on actual caller state and preserves nested loans,
+read restrictions and constant origins. `FlowState::constants` contains immutable
+operands and their binding depth, outside the mutable ownership maps.

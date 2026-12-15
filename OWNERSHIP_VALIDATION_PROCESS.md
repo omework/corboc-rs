@@ -553,7 +553,8 @@ smart-pointer acquisition checks are a separate mechanism where required.
 
 ### 6.6 Constants: immutable values and explicit materialization
 
-**Agreed design; not yet implemented.** A constant is an immutable value, not
+**Implemented policy — provisional, to be challenged.** The decisions in this
+section remain open to revision. A constant is an immutable value, not
 a runtime variable or an ownership position. Its existing declaration symbol
 identifies that value; it does not establish a LabelId, AddressId or OwnerStack.
 Physical placement of constant data belongs to backend storage planning.
@@ -598,7 +599,10 @@ directly remains forbidden. A call must not erase the origin to bypass this rule
 This does not make ordinary runtime `str` variables copyable, generate clone
 implementations, or change scalar argument/return acquisition contracts. It does
 not expand the grammar's allowed constant types or settle extra materialization
-syntax for scalar constants. Constant evaluation, dependency validity and cycles
+syntax for scalar constants. The implementation uses existing scalar `=` copying
+to materialize scalar constants; `:=` still rejects them because they have no
+restitution origin. This policy is included in the decisions to be challenged.
+Constant evaluation, dependency validity and cycles
 remain separate from ownership access semantics.
 
 ### 6.7 Assignment effects and position initialization
@@ -1058,7 +1062,7 @@ resolver. Do not implement separate closure ownership invariants.
 
 ### 10.4 Recursive callable effects
 
-**Agreed approach; not yet implemented.** Recursive calls obey the existing
+**Implemented.** Recursive calls obey the existing
 acquisition, read, retain and restitution rules. Supporting them does not add
 a user-facing ownership rule or require a new function annotation.
 
@@ -1091,13 +1095,18 @@ execution has no returning scope state to validate. Returning executions must
 satisfy their contracts for arbitrary recursion depth; validating a fixed
 number of expanded calls is insufficient.
 
-The current implementation still rejects recursive effect application. Recursive
-finalization uses the agreed contract-based direction described below and also
-remains to be implemented.
+Implementation: each typed body is lowered once into a saved primitive graph.
+Its return and prefix equations are solved to a least fixed point. Contracts
+retain distinct ownership graphs (including returned origins), input requirements,
+and finite primitive witnesses. Call sites apply those witnesses to their actual
+state through the shared engine; symbolic snapshots never replace caller mirrors.
+Prefix obligations are checked even for cycles with no returning execution.
+There is no call-depth cutoff. A contract/resource convergence failure rejects
+publication. See [Stage 37](docs/stages/37-constants-recursive-contracts.md).
 
 ### 10.5 Recursive finalization effects
 
-**Agreed approach; not yet implemented.** Apply the same reasoning as section
+**Implemented.** Apply the same reasoning as section
 10.4 to generated finalizers and their calls to user-defined clean effects.
 Validate the finite symbolic finalizer description using contracts at recursive
 dependencies, then discharge the constraints for the complete recursive cycle.
@@ -1130,7 +1139,12 @@ Runtime execution applies the validated finalizer to the actual structure.
 As with recursive call analysis, this is a contract proof for reachable effects
 and exits, not a proof of termination. An unproved or unavailable recursive or
 intrinsic contract remains an explicit implementation gap. The present compiler
-still rejects definitive finalization of opaque recursive storage.
+now validates generated type-finalization equations and clean callbacks before
+publishing their contracts. An unexpanded child emits a `FinalizeRecursive`
+contract action; concrete mirrored children/loans are reified and settled by the
+ordinary engine, preserving clean-before-children ordering. No concrete debt is
+folded into a type-only contract. The backend must eventually execute the saved
+contract over actual runtime storage. See [Stage 37](docs/stages/37-constants-recursive-contracts.md).
 
 ## 11. End-to-end analysis sequence
 

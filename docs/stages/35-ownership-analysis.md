@@ -193,19 +193,17 @@ TypeIds and keep completion, then stamp the result with the extended generation.
 ## Explicit proof gaps and limits
 
 The pass never treats an unknown effect as harmless. These cases currently fail
-with a source-linked `ImplementationGap` instead of publishing a certificate:
+with a source-linked `ImplementationGap` instead of publishing a certificate.
 
-- Constant initialization/access: the agreed immutable-value/read/materialization
-  model in process section 6.6 remains to be implemented. Active constants currently
-  reject validation; they are not silently skipped.
-- Reachable recursive effect application or finalization of opaque recursive
-  storage: no recursive/intrinsic summary is proved yet. Process sections 10.4
-  and 10.5 record the agreed symbolic body/finalizer analysis and cyclic-contract
-  validation approach; implementation is pending.
+Constants, recursive callable contracts and recursive finalization are implemented
+in [Stage 37](37-constants-recursive-contracts.md). The constant policy remains
+**provisional and to be challenged**. Static `str` assignment is a language-policy
+rejection, rather than a missing-implementation diagnostic.
+
 - Async, concurrent branch/join and runtime lock annotations: no intrinsic/join
   proof is assumed. The revised implications explicitly leave join verification open.
 - Missing concrete type/implementation/capture metadata or exploration exceeding
-  the explicit 4096-state/compilation bound.
+  the explicit state/schema/contract convergence bounds.
 
 Composite indexed replacement is implemented by [Stage 36](36-assignment-operators.md).
 Computed and read-only index results reject assignment as invalid destinations.

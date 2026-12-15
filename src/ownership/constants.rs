@@ -1,0 +1,70 @@
+//! Immutable operands have an origin and a type, never an ownership address.
+//! Materialization explicitly creates an independent value in owned storage.
+use super::*;
+use crate::symbol::{SymbolId, SymbolKind};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ConstantValue {
+    pub symbol: SymbolId,
+    pub ty: TypeId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operand {
+    Constant(ConstantValue),
+    Owned(Region),
+}
+
+impl Engine<'_> {
+    pub(super) fn check_constant_acquisition(
+        &self,
+        value: ConstantValue,
+        contract: crate::types::ParameterContract,
+    ) -> Result<(), ValidationError> {
+        self.check_constant(value)?;
+        if contract.retain {
+            return Err(ValidationError::ConstantReadOnly(value));
+        }
+        Ok(())
+    }
+    pub(super) fn check_constant_assignment(
+        &self,
+        value: ConstantValue,
+        effect: AssignmentEffect,
+    ) -> Result<(), ValidationError> {
+        self.check_constant(value)?;
+        if effect != AssignmentEffect::Definitive || !self.is_scalar(value.ty) {
+            return Err(ValidationError::ConstantAssignment(value));
+        }
+        Ok(())
+    }
+    pub(super) fn check_constant(&self, value: ConstantValue) -> Result<(), ValidationError> {
+        if self
+            .symbols
+            .symbol(value.symbol)
+            .is_none_or(|s| s.kind != SymbolKind::Constant)
+            || self.types.get(value.ty).is_none()
+        {
+            return Err(ValidationError::InvalidConstant(value));
+        }
+        Ok(())
+    }
+}
+
+impl FlowState {
+    pub fn operand(&self, place: &Place) -> Result<Operand, ValidationError> {
+        if let Some((constant, _)) = self.constants.get(&place.slot) {
+            if !place.path.is_empty() {
+                return Err(ValidationError::ConstantAssignment(*constant));
+            }
+            Ok(Operand::Constant(*constant))
+        } else {
+            self.region(place).map(Operand::Owned)
+        }
+    }
+
+    pub(super) fn bind_constant(&mut self, slot: SlotId, value: ConstantValue) {
+        self.constants
+            .insert(slot, (value, self.path.scopes().len()));
+    }
+}

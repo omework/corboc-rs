@@ -108,3 +108,15 @@ restitution origin. Produced results retain their contract during transport.
 The checks operate identically on bindings, fields and indexed places. Partial
 construction is tracked and settled recursively; ending uninitialized storage
 emits Release without treating it as a complete initialized value.
+
+## Constant operands and recursive finalization
+
+[Stage 37](37-constants-recursive-contracts.md) adds `AccessOperand` for owned
+regions or immutable constant values, and `Materialize` for explicit independent
+owned results. Constant reads perform no ownership mutation; writes/retain reject.
+The constant policy is provisional and to be challenged.
+
+`FinalizeRecursive` records the generated finalization contract for an unexpanded
+recursive region. Temporary possession still restores normally. Concrete mirrored
+children are reified and finalized through the ordinary engine so their exact
+relationships and clean-before-children ordering are preserved.

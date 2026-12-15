@@ -163,5 +163,8 @@ No assignment-specific restitution implementation or second obligation table exi
   pipeline behavior, returned acquisitions, temporary scalars, tuple destructuring,
   partial extraction, indexed replacement and unchanged argument contracts.
 
-The constant operand/materialization and recursive contract approaches documented
-in process sections 6.6 and 10.4–10.5 remain separate pending implementations.
+The constant operand/materialization and recursive contract implementations are
+covered by [Stage 37](37-constants-recursive-contracts.md). Scalar constants use
+explicit materialization under the existing scalar `=` rule; static `str`
+constants reject direct assignment, including after forwarding through calls.
+The constant policy is **provisional and to be challenged**.

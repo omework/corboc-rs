@@ -783,19 +783,36 @@ fn recursive_regions_are_opaque_and_never_treated_as_empty_during_finalization()
         .unwrap();
     assert!(shape.children.values().next().unwrap().opaque);
     let mut owned = typed("struct Node{next:Node;}fn take(retain value:Node){}");
-    let errors = OwnershipAnalyzer::new().resolve(&mut owned).unwrap_err();
-    assert!(errors.iter().any(|e|matches!(&e.error,ValidationError::ImplementationGap(m) if m.contains("recursive storage finalization"))));
-    assert!(!owned.has_ownership_validation());
+    OwnershipAnalyzer::new().resolve(&mut owned).unwrap();
+    let info = owned.ownership().unwrap();
+    assert!(
+        info.effects()
+            .finalizer(named_type(&owned, "Node"))
+            .unwrap()
+            .proved
+    );
+    assert!(info.bodies().flat_map(|b| &b.proof.exits).any(|e| {
+        e.state
+            .history
+            .iter()
+            .any(|a| a.kind == ActionKind::FinalizeRecursive)
+    }));
 }
 
 #[test]
-fn unknown_recursive_and_constant_effects_cannot_publish_a_partial_certificate() {
+fn nonreturning_recursion_and_unused_constants_have_complete_contracts() {
     let mut recursive = typed("fn recurse(value:i64){recurse(value);}");
-    assert!(OwnershipAnalyzer::new().resolve(&mut recursive).unwrap_err().iter().any(|e|matches!(&e.error,ValidationError::ImplementationGap(m) if m.contains("recursive ownership effects"))));
-    assert!(!recursive.has_ownership_validation());
+    OwnershipAnalyzer::new().resolve(&mut recursive).unwrap();
+    assert!(
+        recursive
+            .ownership()
+            .unwrap()
+            .bodies()
+            .all(|body| body.proof.exits.is_empty())
+    );
     let mut constant = typed("const COUNT:i64=1;");
-    assert!(OwnershipAnalyzer::new().resolve(&mut constant).unwrap_err().iter().any(|e|matches!(&e.error,ValidationError::ImplementationGap(m) if m.contains("constant initialization"))));
-    assert!(!constant.has_ownership_validation());
+    OwnershipAnalyzer::new().resolve(&mut constant).unwrap();
+    assert!(constant.has_ownership_validation());
 }
 
 #[test]
@@ -1111,4 +1128,303 @@ fn concrete_generic_initialization_keeps_the_operator_and_concrete_type() {
 fn a_stored_capture_remains_an_existing_origin_for_temporary_assignment() {
     let mut p = typed("fn run(){let a=1;let f=|n:i64|{let t:=a;t=2;};f(0);}");
     OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+}
+
+#[test]
+fn constant_operands_remain_read_only_across_calls_and_returns() {
+    for source in [
+        "const TEXT:str=\"text\";fn inspect(x:str){let equal=x==\"text\";}fn run(){inspect(TEXT);inspect(TEXT);}",
+        "const TEXT:str=\"text\";fn identity(x:str)str{return x;}fn run(){let equal=identity(TEXT)==\"text\";}",
+        "const COUNT:i64=1;fn run(){let n=COUNT;let next=COUNT+1;}",
+        "const TEXT:str=\"text\";fn materialize(read data:str)str{return \"owned\";}fn run(){let owned=materialize(TEXT);}",
+        "const COUNT:i64=1;fn get()i64{return COUNT;}fn run(){let n=get();}",
+    ] {
+        let mut p = typed_constant_fixture(source);
+        OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    }
+    for source in [
+        "const TEXT:str=\"text\";fn run(){let text=TEXT;}",
+        "const TEXT:str=\"text\";fn identity(x:str)str{return x;}fn run(){let text=identity(TEXT);}",
+        "const TEXT:str=\"text\";fn mutate(x:str){x=\"changed\";}fn run(){mutate(TEXT);}",
+        "const TEXT:str=\"text\";fn consume(retain x:str){}fn run(){consume(TEXT);}",
+        "const COUNT:i64=1;fn mutate(x:i64){x=2;}fn run(){mutate(COUNT);}",
+        "const COUNT:i64=1;fn run(){let n:=COUNT;}",
+        "const COUNT:i64=1;fn get()i64{return COUNT;}fn mutate(n:i64){n=2;}fn run(){mutate(get());}",
+    ] {
+        let mut p = typed_constant_fixture(source);
+        let errors = OwnershipAnalyzer::new().resolve(&mut p).unwrap_err();
+        assert!(
+            errors.iter().any(|e| matches!(
+                e.error,
+                ValidationError::ConstantAssignment(_) | ValidationError::ConstantReadOnly(_)
+            )),
+            "{source}: {errors:?}"
+        );
+        assert!(!p.has_ownership_validation());
+    }
+}
+
+// Whole-file constant references currently overlap NAME/CONST_NAME in the
+// grammar. Keep the fixture AST explicit, as the expression typing tests do.
+fn typed_constant_fixture(source: &str) -> Program {
+    let source = source
+        .replace("TEXT", "text")
+        .replace("COUNT", "count")
+        .replace("const text:", "const TEXT:")
+        .replace("const count:", "const COUNT:");
+    let mut file = parsed(&source);
+    for item in &mut file.items {
+        if let ast::Item::Constant(c) = item {
+            c.header.name.text = c.header.name.text.to_lowercase();
+        }
+    }
+    let mut p = Program::new(file);
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    crate::type_analysis::TypeAnalyzer::new()
+        .resolve(&mut p)
+        .unwrap();
+    p
+}
+
+fn recursive_file(swapped: bool) -> ast::SourceFile {
+    let mut file = parsed("fn choose(a:str)str{return a;}");
+    let mut branch = parsed("fn f(flag:bool){if flag {}}");
+    let ast::Item::Function(branch_fn) = &mut branch.items[0] else {
+        panic!()
+    };
+    let mut if_statement = branch_fn.body.statements.remove(0);
+    let ast::Item::Function(choose) = &mut file.items[0] else {
+        panic!()
+    };
+    let mut second = choose.header.parameters[0].clone();
+    let ast::Parameter::Whole(second_named) = &mut second else {
+        panic!()
+    };
+    second_named.name.text = "b".into();
+    choose.header.parameters.push(second);
+    choose
+        .header
+        .parameters
+        .insert(0, branch_fn.header.parameters[0].clone());
+    let base_return = choose.body.statements[0].clone();
+    let ast::Statement::If(if_instruction) = &mut if_statement else {
+        panic!()
+    };
+    if_instruction.body.statements.push(base_return);
+    choose.body.statements.insert(0, if_statement);
+    let ast::Statement::Return(ret) = &mut choose.body.statements[1] else {
+        panic!()
+    };
+    ret.value = Some(ownership_expression(
+        "call",
+        if swapped {
+            "choose(flag,b,a)"
+        } else {
+            "choose(flag,a,b)"
+        },
+    ));
+    file
+}
+fn recursive_fixture(swapped: bool) -> Program {
+    typed_ownership_file(recursive_file(swapped))
+}
+fn typed_ownership_file(file: ast::SourceFile) -> Program {
+    let mut p = Program::new(file);
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    crate::type_analysis::TypeAnalyzer::new()
+        .resolve(&mut p)
+        .unwrap();
+    p
+}
+fn ownership_expression(root: &str, source: &str) -> ast::Expression {
+    let mut grammar = crate::grammar::Parser::new(include_str!("../corbo.ebnf"));
+    grammar.parse().unwrap();
+    let mut source = crate::cst::consumer::Source::new(source);
+    let cst = crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
+        .parse_production(root)
+        .unwrap();
+    ast::Builder::new().expression(&cst).unwrap()
+}
+#[test]
+fn recursive_contracts_reach_both_return_origins_without_a_depth_bound() {
+    let mut p = recursive_fixture(true);
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let info = p.ownership().unwrap();
+    let contract = info
+        .effects()
+        .iter()
+        .filter_map(|code| info.effects().contract(&code.key))
+        .find(|c| c.recursive)
+        .unwrap();
+    assert!(contract.proved);
+    assert!(contract.returning_outcomes().len() >= 2);
+    let body = info
+        .bodies()
+        .find(|b| info.effects().contract(&b.effects.key).unwrap().recursive)
+        .unwrap();
+    let origins: std::collections::BTreeSet<_> = body
+        .proof
+        .exits
+        .iter()
+        .map(|exit| {
+            let slot = exit.value.unwrap();
+            let view = exit.state.path.lookup(exit.state.bindings[&slot]).unwrap();
+            let tree = view.owners.unwrap().stack.active().unwrap().tree();
+            let Possession::Temporary(target) = tree.possession() else {
+                panic!()
+            };
+            exit.state
+                .inputs
+                .iter()
+                .position(|a| *a == target.position.address)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(origins, std::collections::BTreeSet::from([1, 2]));
+}
+
+#[test]
+fn indirect_recursive_contracts_validate_nonreturning_input_restrictions() {
+    let mut p = typed(
+        "fn first(a:i64){second(a);}fn second(a:i64){a=2;first(a);}fn run(read a:i64){first(a);}",
+    );
+    assert!(OwnershipAnalyzer::new().resolve(&mut p).is_err());
+    let mut p = typed("fn recur(a:str){recur(a);}fn run(read a:str){recur(a);}");
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+}
+
+#[test]
+fn generated_finalizers_cover_mutual_recursion_and_recursive_enum_payloads() {
+    for source in [
+        "struct First{next:Second;}struct Second{next:First;}fn destroy(retain first:First){}",
+        "enum List{End,Next(List)}fn destroy(retain list:List){}",
+        "struct Node{next:Node;fn clean(self){}}fn destroy(retain value:Node){}",
+        "#(type:T)struct Node{next:Node<T>;fn clean(self){}}fn destroy(retain value:Node<i64>){}",
+    ] {
+        let mut p = typed(source);
+        OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+        let info = p.ownership().unwrap();
+        for (ty, _) in info.shapes().iter() {
+            assert!(
+                info.effects().finalizer(ty).is_some_and(|f| f.proved),
+                "{source}: {ty:?}"
+            );
+        }
+    }
+    let mut recursive_clean = recursive_clean_fixture(false);
+    OwnershipAnalyzer::new()
+        .resolve(&mut recursive_clean)
+        .unwrap();
+    let mut invalid = recursive_clean_fixture(true);
+    assert!(OwnershipAnalyzer::new().resolve(&mut invalid).is_err());
+    assert!(!invalid.has_ownership_validation());
+}
+
+fn recursive_clean_fixture(invalid: bool) -> Program {
+    let mut file = parsed("struct Node{next:Node;fn clean(self){}}fn destroy(retain value:Node){}");
+    let ast::Item::Struct(owner) = &mut file.items[0] else {
+        panic!()
+    };
+    let ast::StructMember::Method(method) = &mut owner.members[1] else {
+        panic!()
+    };
+    let this = ast::Expression::SelfValue(ast::SelfExpression {
+        syntax: method.syntax.clone(),
+        span: method.span,
+        node_id: None,
+        scope_id: None,
+    });
+    let mut template = parsed(if invalid {
+        "fn f(){let stolen=value;}"
+    } else {
+        "fn f(){value.clean();}"
+    });
+    let ast::Item::Function(template) = &mut template.items[0] else {
+        panic!()
+    };
+    let mut statement = template.body.statements.remove(0);
+    if let ast::Statement::Variable(v) = &mut statement {
+        v.initializer = this;
+    } else if let ast::Statement::Expression(e) = &mut statement {
+        let ast::Expression::Call(c) = &mut e.expression else {
+            panic!()
+        };
+        let ast::Expression::FieldAccess(f) = c.callee.as_mut() else {
+            panic!()
+        };
+        f.receiver = Box::new(this);
+    }
+    method.body.statements.push(statement);
+    let mut p = Program::new(file);
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    crate::type_analysis::TypeAnalyzer::new()
+        .resolve(&mut p)
+        .unwrap();
+    p
+}
+
+#[test]
+fn recursive_return_loans_reject_invalid_caller_and_callee_continuations() {
+    for inside_callee in [false, true] {
+        let mut file = recursive_file(true);
+        let mut extra = parsed(
+            "fn run(flag:bool){let a=\"a\";let b=\"b\";let result=\"placeholder\";let misuse:=a;}",
+        );
+        let ast::Item::Function(run) = &mut extra.items[0] else {
+            panic!()
+        };
+        let ast::Statement::Variable(v) = &mut run.body.statements[2] else {
+            panic!()
+        };
+        v.initializer = ownership_expression("call", "choose(flag,a,b)");
+        if inside_callee {
+            let ast::Item::Function(choose) = &mut file.items[0] else {
+                panic!()
+            };
+            let ret = choose.body.statements.pop().unwrap();
+            // Hold the recursive result, then attempt to acquire a suspended input.
+            choose
+                .body
+                .statements
+                .extend(run.body.statements[2..].iter().cloned());
+            let mut ret = ret;
+            let ast::Statement::Return(ret_value) = &mut ret else {
+                panic!()
+            };
+            ret_value.value = Some(ownership_expression("NAME", "result"));
+            choose.body.statements.push(ret);
+        } else {
+            file.items.append(&mut extra.items);
+        }
+        let mut p = typed_ownership_file(file);
+        assert!(OwnershipAnalyzer::new().resolve(&mut p).is_err());
+        assert!(!p.has_ownership_validation());
+    }
+}
+
+#[test]
+fn indirectly_recursive_returns_discharge_the_entire_cycle() {
+    let mut file = recursive_file(false);
+    let ast::Item::Function(first) = &mut file.items[0] else {
+        panic!()
+    };
+    let mut second = first.clone();
+    second.header.name.text = "second".into();
+    second.body.statements.remove(0);
+    let ast::Statement::Return(ret) = &mut first.body.statements[1] else {
+        panic!()
+    };
+    ret.value = Some(ownership_expression("call", "second(flag,a,b)"));
+    file.items.push(ast::Item::Function(second));
+    let mut p = typed_ownership_file(file);
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let info = p.ownership().unwrap();
+    assert_eq!(
+        info.effects()
+            .iter()
+            .filter(|c| info.effects().contract(&c.key).unwrap().recursive)
+            .count(),
+        2
+    );
+    assert!(info.bodies().all(|b| !b.proof.exits.is_empty()));
 }

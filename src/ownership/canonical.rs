@@ -27,6 +27,7 @@ pub(super) fn key(state: &FlowState, ids: &OwnershipIdentities) -> Result<String
         state.writes,
         state.reads
     ));
+    c.records.push(format!("constants:{:?}", state.constants));
     for (node, selection) in &state.selections {
         let selection = c.selection(*selection)?;
         c.records

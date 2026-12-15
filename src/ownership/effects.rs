@@ -83,6 +83,8 @@ pub struct CallableEffects {
 pub struct EffectTable {
     pub(super) entries: HashMap<BodyKey, Arc<CallableEffects>>,
     pub(super) cleanups: HashMap<TypeId, BodyKey>,
+    pub(super) contracts: HashMap<BodyKey, EffectContract>,
+    pub(super) finalizers: HashMap<TypeId, FinalizationContract>,
 }
 impl EffectTable {
     pub fn get(&self, key: &BodyKey) -> Option<&CallableEffects> {
@@ -93,6 +95,12 @@ impl EffectTable {
     }
     pub fn cleanup(&self, ty: TypeId) -> Option<&BodyKey> {
         self.cleanups.get(&ty)
+    }
+    pub fn contract(&self, key: &BodyKey) -> Option<&EffectContract> {
+        self.contracts.get(key)
+    }
+    pub fn finalizer(&self, ty: TypeId) -> Option<&FinalizationContract> {
+        self.finalizers.get(&ty)
     }
 }
 
@@ -136,6 +144,7 @@ impl OwnershipInfo {
 pub(super) struct Invocation {
     pub outcomes: Vec<(FlowState, Vec<Action>)>,
     pub steps: Vec<FlowStep>,
+    pub prefixes: Vec<FlowState>,
 }
 
 impl FlowRunner<'_> {
@@ -149,12 +158,51 @@ impl FlowRunner<'_> {
         output: SlotId,
         cleanup: &[SlotId],
     ) -> Result<Invocation, ValidationError> {
-        if self.call_stack.contains(key) || self.call_stack.len() >= 128 {
-            return Err(ValidationError::ImplementationGap(
-                "recursive ownership effects require a proved recursive summary".into(),
+        if let Some(contract) = self.effects.and_then(|table| table.contracts.get(key)) {
+            let mut invocation = Invocation {
+                outcomes: vec![],
+                steps: vec![],
+                prefixes: vec![],
+            };
+            for trace in contract.returns.values().chain(contract.prefixes.values()) {
+                let part = self.invoke_trace(
+                    caller,
+                    node,
+                    key,
+                    arguments,
+                    descriptor,
+                    output,
+                    cleanup,
+                    Some(trace),
+                )?;
+                invocation.outcomes.extend(part.outcomes);
+                invocation.steps.extend(part.steps);
+                invocation.prefixes.extend(part.prefixes);
+            }
+            return Ok(invocation);
+        }
+        if self.call_stack.contains(key) {
+            return Err(super::lowering::gap(
+                "recursive invocation is missing its compiled effect contract",
             ));
         }
-        if caller.bindings.contains_key(&output) {
+        self.invoke_trace(
+            caller, node, key, arguments, descriptor, output, cleanup, None,
+        )
+    }
+
+    pub(super) fn invoke_trace(
+        &mut self,
+        caller: &FlowState,
+        node: NodeId,
+        key: &BodyKey,
+        arguments: &[Place],
+        descriptor: Option<&Place>,
+        output: SlotId,
+        cleanup: &[SlotId],
+        trace: Option<&EffectTrace>,
+    ) -> Result<Invocation, ValidationError> {
+        if caller.bindings.contains_key(&output) || caller.constants.contains_key(&output) {
             return Err(ValidationError::ImplementationGap(
                 "call result slot is already live".into(),
             ));
@@ -178,6 +226,7 @@ impl FlowRunner<'_> {
             )?
             .actions;
         let mut bindings = std::collections::BTreeMap::new();
+        let mut constants = std::collections::BTreeMap::new();
         let mut argument = 0;
         for parameter in &code.parameters {
             let place = if parameter.descriptor {
@@ -191,6 +240,18 @@ impl FlowRunner<'_> {
                 argument += 1;
                 place
             };
+            if let Operand::Constant(value) = caller.operand(place)? {
+                if value.ty != parameter.ty {
+                    return Err(ValidationError::TypeMismatch {
+                        expected: parameter.ty,
+                        actual: value.ty,
+                    });
+                }
+                self.engine
+                    .check_constant_acquisition(value, parameter.contract)?;
+                constants.insert(parameter.slot, (value, state.path.scopes().len()));
+                continue;
+            }
             let region = caller.region(place)?;
             let (_, tree) = self.engine.resolve(&state.path, &region, false)?;
             let actual = self.engine.type_of(tree)?;
@@ -220,8 +281,10 @@ impl FlowRunner<'_> {
             ));
         }
         state.bindings = bindings;
+        state.constants = constants;
         state.selections.clear();
         state.history.clear();
+        state.trace = EffectTrace::default();
         let mut stack = self.call_stack.clone();
         stack.push(key.clone());
         let mut runner = FlowRunner::new(Engine::new(
@@ -232,15 +295,41 @@ impl FlowRunner<'_> {
         runner.effects = self.effects;
         runner.call_stack = stack;
         runner.max_states = self.max_states;
-        let mut proof = runner
-            .run(&code.graph, state)
-            .map_err(|error| error.error)?;
+        let mut proof = if let Some(trace) = trace {
+            runner.replay(trace, state)?
+        } else {
+            runner
+                .run(&code.graph, state)
+                .map_err(|error| error.error)?
+        };
         for step in &mut proof.steps {
             if step.context.is_none() {
                 step.context = Some(key.clone());
             }
         }
         let mut outcomes = vec![];
+        let call = FlowInstruction::Invoke {
+            callee: key.clone(),
+            arguments: arguments.to_vec(),
+            descriptor: descriptor.cloned(),
+            output,
+            cleanup: cleanup.to_vec(),
+        };
+        let prefixes = proof
+            .prefixes
+            .into_iter()
+            .map(|prefix| {
+                let mut next = caller.clone();
+                next.reads = prefix.reads;
+                next.writes = prefix.writes;
+                next.trace.steps.push(TraceStep::Call {
+                    node,
+                    instruction: call.clone(),
+                    body: Arc::new(prefix.trace),
+                });
+                next
+            })
+            .collect();
         for exit in proof.exits {
             if exit.state.path.scopes().len() != caller.path.scopes().len()
                 || exit.state.path.current_activation() != caller.path.current_activation()
@@ -254,10 +343,35 @@ impl FlowRunner<'_> {
             next.reads = exit.state.reads;
             next.writes = exit.state.writes;
             next.booleans = exit.state.booleans;
+            next.trace.steps.push(TraceStep::Call {
+                node,
+                instruction: call.clone(),
+                body: Arc::new(exit.state.trace.clone()),
+            });
             let label = self.engine.ids.fresh_label(LabelOrigin::Temporary(node));
             let mut actions = entry_actions.clone();
             actions.extend(exit.state.history);
             if let Some(value) = exit.value {
+                if let Some((constant, _)) = exit.state.constants.get(&value) {
+                    if constant.ty != code.return_type {
+                        return Err(ValidationError::TypeMismatch {
+                            expected: code.return_type,
+                            actual: constant.ty,
+                        });
+                    }
+                    actions.extend(
+                        self.engine
+                            .finish_positions(&mut next.path, &ending, &[])?
+                            .actions,
+                    );
+                    for slot in cleanup {
+                        next.bindings.remove(slot);
+                        next.constants.remove(slot);
+                    }
+                    next.bind_constant(output, *constant);
+                    outcomes.push((next, actions));
+                    continue;
+                }
                 let source = exit.state.bindings.get(&value).copied().ok_or_else(|| {
                     ValidationError::ImplementationGap("missing returned ownership position".into())
                 })?;
@@ -309,6 +423,7 @@ impl FlowRunner<'_> {
             );
             for slot in cleanup {
                 next.bindings.remove(slot);
+                next.constants.remove(slot);
             }
             next.bindings.insert(output, label);
             outcomes.push((next, actions));
@@ -316,6 +431,7 @@ impl FlowRunner<'_> {
         Ok(Invocation {
             outcomes,
             steps: proof.steps,
+            prefixes,
         })
     }
 }

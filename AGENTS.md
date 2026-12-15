@@ -8,6 +8,8 @@ Read `ASSIGNMENT_OPERATORS_REVISION.md` as the authoritative assignment
 amendment: `=` is definitive assignment/scalar copy; `:=` is temporary
 initialization into an eligible uninitialized position. It supersedes earlier
 assignment examples and conventions.
+The constant policy in process section 6.6 is implemented but provisional and
+explicitly to be challenged; keep that status visible in technical documentation.
 The process specification defines the shared ownership representation and
 validation architecture; the revised rules define the language semantics.
 

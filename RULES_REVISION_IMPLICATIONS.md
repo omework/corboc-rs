@@ -223,6 +223,10 @@ Pour les types complexes, `a.swap(b)` est une opération propre au type, qui acq
 
 ### 4.1 Constantes : lecture et matérialisation
 
+**Politique implémentée, provisoire — à challenger.** Les décisions de cette
+section restent ouvertes à révision, y compris la matérialisation des scalaires
+par `=` et l’interdiction d’affectation directe des constantes `str`.
+
 Une constante est une valeur immuable, toujours `read`, et non une variable
 ni une adresse de propriété. Son symbole identifie sa définition ; sa lecture
 ne crée aucun propriétaire, ne masque aucun label et n'impose aucune restitution.
@@ -241,7 +245,8 @@ Cette décision ne rend pas les variables `str` copiables et ne génère pas de
 clone implicite pour les types utilisateur. Le placement physique des données
 constantes et leur évaluation relèvent d'étapes distinctes. Les primitives
 envisagées sont décrites dans `OWNERSHIP_VALIDATION_PROCESS.md`, section 6.6 ;
-leur intégration reste à implémenter.
+leur intégration est implémentée et documentée dans
+`docs/stages/37-constants-recursive-contracts.md`.
 
 ## 5. Nettoyage et fin de vie (CORE-03, CORE-06)
 

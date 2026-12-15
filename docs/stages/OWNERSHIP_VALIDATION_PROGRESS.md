@@ -21,32 +21,28 @@ the common representation rather than add syntax-specific validation.
 
 The four requested implementation layers (B–E) are present. Stage E validates
 supported active concrete bodies and publishes immutable resources in Program.
-See [Stage 35](35-ownership-analysis.md) for supported lowering and explicit proof
-gaps: constant read/materialization integration, recursive storage/effect summaries, concurrent/intrinsic effects. The assignment amendment and composite indexed
-replacement are integrated in [Stage 36](36-assignment-operators.md). These produce errors; no partial proof is published.
-A completed architecture is not a claim that every future language intrinsic or
-currently ambiguous grammar form is accepted.
+See [Stage 35](35-ownership-analysis.md) for supported lowering. Assignment
+operators and indexed replacement are covered by [Stage 36](36-assignment-operators.md).
+The next three points are implemented in [Stage 37](37-constants-recursive-contracts.md):
 
-The constant design is now agreed in process section 6.6: immutable values,
-permanent read access without an ownership position, explicit materialization,
-and preserved constant origin through calls/returns. Direct static-string
-initialization/assignment is forbidden. This is a recorded design decision;
-the compiler still reports the constant implementation gap.
+- [x] Constants: immutable read operands without ownership addresses; explicit
+  independent materialization; origin forwarding through parameters/results;
+  rejection of direct static-string assignment and constant mutation/retain.
+  **This policy is provisional and to be challenged**, including scalar `=`
+  materialization. Constant execution/dependency analysis remains separate.
+- [x] Recursive calls: resolved dependency cycles, saved primitive equations,
+  fixed-point return origins and prefix requirements, checked continuations and
+  shared-engine instantiation of actual caller metadata. No expansion-depth proof.
+- [x] Recursive finalization: generated type equations, proved clean dependencies,
+  inherited mutation restrictions, runtime recursive contract actions and exact
+  settlement of concrete mirrored obligations. No implicit empty opaque regions.
 
-The recursive-call approach is agreed in process section 10.4: detect direct or
-indirect cycles; analyze each body symbolically once; apply full contracts at
-recursive calls without expanding their bodies; validate caller continuations
-and all reachable exits; then resolve and discharge the cyclic constraints,
-including returned ownership origins. No fixed expansion depth, termination
-proof or new ownership rule is required. Implementation remains pending.
+Remaining unsupported ownership effects concern concurrency/join/lock and
+runtime smart-pointer/trusted intrinsic contracts. Explicit resource convergence
+limits fail validation; an incomplete proof is never published. Backend runtime
+execution and constant evaluation are separate work.
 
-Recursive finalization is also agreed in process section 10.5: validate generated
-finalizer effects through the same recursive contracts, preserve all recorded
-obligations, and execute cleanup/restoration/destruction on the actual runtime
-structure. Opaque storage requires a proved contract rather than implicit empty
-contents or unbounded expansion. Implementation remains pending.
-
-Validation: `cargo test` passes 778 unit tests and 2 doctests, including 125
+Validation: `cargo test` passes 794 unit tests and 2 doctests, including 141
 ownership tests. Changed Rust modules pass targeted rustfmt checks; tracked
 changes pass `git diff --check`.
 

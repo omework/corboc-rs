@@ -1,4 +1,6 @@
 mod assignment;
+mod constants;
+mod finalizers;
 use super::*;
 use crate::{
     ast::{BuiltinTypeKind, NodeId, ScopeId},
@@ -1272,6 +1274,101 @@ mod flow {
         let mut table = EffectTable::default();
         table.entries.insert(key.clone(), Arc::new(code));
         (key, table)
+    }
+
+    #[test]
+    fn contract_replay_preserves_actual_nested_loans_instead_of_copying_a_symbolic_snapshot() {
+        use std::sync::Arc;
+        let mut h = Harness::new();
+        let original = h.create(h.text);
+        let loan = h.take(Region::whole(original), TEMP);
+        let own = h.create(h.text);
+        let wrapper = h.label();
+        h.apply(Operation::Compose {
+            destination: wrapper,
+            ty: h.pair,
+            components: BTreeMap::from([
+                (Component::Index(0), Region::whole(loan)),
+                (Component::Index(1), Region::whole(own)),
+            ]),
+        })
+        .unwrap();
+        let (key, mut table) = code(&mut h, false, true);
+        let mut callable = table.entries[&key].as_ref().clone();
+        callable.parameters[0].ty = h.pair;
+        callable.return_type = h.pair;
+        let mut trace = EffectTrace {
+            steps: callable.graph.blocks[0]
+                .instructions
+                .iter()
+                .cloned()
+                .map(TraceStep::Instruction)
+                .collect(),
+        };
+        trace.steps.push(TraceStep::Exit {
+            unwind: 2,
+            value: Some(SlotId(2)),
+        });
+        table.entries.insert(key.clone(), Arc::new(callable));
+        table.contracts.insert(
+            key.clone(),
+            EffectContract {
+                returns: BTreeMap::from([("return".into(), Arc::new(trace))]),
+                recursive: true,
+                proved: true,
+                ..EffectContract::default()
+            },
+        );
+        let state = seed(&h, &[(0, wrapper)]);
+        let graph = FlowGraph {
+            entry: BlockId(0),
+            blocks: vec![block(
+                vec![
+                    acquire(1, 0, TEMP),
+                    located(
+                        10,
+                        FlowInstruction::Invoke {
+                            callee: key,
+                            arguments: vec![Place::whole(SlotId(1))],
+                            descriptor: None,
+                            output: SlotId(3),
+                            cleanup: vec![SlotId(1)],
+                        },
+                    ),
+                    located(11, FlowInstruction::Finalize(Place::whole(SlotId(3)))),
+                    located(12, FlowInstruction::Finalize(Place::whole(SlotId(0)))),
+                ],
+                Terminator::Exit {
+                    unwind: 0,
+                    value: None,
+                },
+            )],
+        };
+        let proof = FlowRunner::new(Engine::new(&mut h.ids, &h.symbols, &h.types))
+            .with_effects(&table)
+            .run(&graph, state)
+            .unwrap();
+        let exit = &proof.exits[0].state;
+        let original_owner = exit
+            .path
+            .lookup(original)
+            .unwrap()
+            .owners
+            .unwrap()
+            .stack
+            .active()
+            .unwrap();
+        assert_eq!(original_owner.label(), original);
+        assert_eq!(
+            original_owner.tree().availability(),
+            Availability::Available
+        );
+        assert!(exit.path.obligations().is_empty());
+        assert!(
+            exit.history
+                .iter()
+                .any(|a| a.kind == ActionKind::Restore && a.ty == h.text)
+        );
     }
 
     #[test]

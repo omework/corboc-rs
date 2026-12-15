@@ -581,6 +581,18 @@ impl<'a> Lowerer<'a> {
                         ty,
                         owned: false,
                     })
+                } else if self
+                    .program
+                    .symbols()
+                    .symbol(symbol)
+                    .is_some_and(|s| s.kind == crate::symbol::SymbolKind::Constant)
+                {
+                    Ok(self.bind(
+                        n,
+                        LabelOrigin::Temporary(n),
+                        ValueInit::Constant(ConstantValue { symbol, ty }),
+                        ty,
+                    ))
                 } else if matches!(self.types.get(ty), Some(Type::Callable(_))) {
                     self.fresh(n, ty)
                 } else if self
@@ -599,9 +611,7 @@ impl<'a> Lowerer<'a> {
                     );
                     Ok(value)
                 } else {
-                    Err(gap(
-                        "constant storage semantics must be specified before acquisition",
-                    ))
+                    Err(gap("missing resolved runtime binding"))
                 }
             }
             ast::Expression::Unary(u) => {

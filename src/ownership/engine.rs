@@ -32,6 +32,15 @@ impl Region {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    AccessOperand {
+        source: Operand,
+        write: bool,
+    },
+    Materialize {
+        source: ConstantValue,
+        destination: LabelId,
+        shape: ValueShape,
+    },
     Reserve {
         destination: LabelId,
         shape: ValueShape,
@@ -128,6 +137,7 @@ pub enum Operation {
 pub enum ActionKind {
     Reserve,
     Create,
+    Materialize,
     Read,
     Mutate,
     Copy,
@@ -138,6 +148,7 @@ pub enum ActionKind {
     Clean,
     Destroy,
     Release,
+    FinalizeRecursive,
     SaveSelection,
     Rebase,
     Rebind,
@@ -151,6 +162,8 @@ pub struct Action {
     pub ty: TypeId,
     pub region: AddressId,
     pub guards: Vec<(OwnershipPosition, SymbolId)>,
+    /// Origin data for a materialized value; no fictitious source address.
+    pub constant: Option<ConstantValue>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -161,6 +174,9 @@ pub struct Transition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValidationError {
+    ConstantReadOnly(ConstantValue),
+    ConstantAssignment(ConstantValue),
+    InvalidConstant(ConstantValue),
     DestinationState {
         target: Region,
         state: PositionState,
@@ -423,6 +439,7 @@ impl<'a> Engine<'a> {
             ty: self.type_of(tree)?,
             region: tree.address(),
             guards,
+            constant: None,
         })
     }
 
@@ -433,6 +450,48 @@ impl<'a> Engine<'a> {
     ) -> Result<Transition, ValidationError> {
         let mut result = Transition::default();
         match operation {
+            Operation::AccessOperand {
+                source: Operand::Owned(source),
+                write,
+            } => {
+                return self.execute(
+                    state,
+                    &Operation::Access {
+                        source: source.clone(),
+                        write: *write,
+                    },
+                );
+            }
+            Operation::AccessOperand {
+                source: Operand::Constant(value),
+                write,
+            } => {
+                self.check_constant(*value)?;
+                if *write {
+                    return Err(ValidationError::ConstantReadOnly(*value));
+                }
+            }
+            Operation::Materialize {
+                source,
+                destination,
+                shape,
+            } => {
+                self.check_constant(*source)?;
+                let mut result = self.execute(
+                    state,
+                    &Operation::Create {
+                        destination: *destination,
+                        shape: shape.clone(),
+                    },
+                )?;
+                for action in &mut result.actions {
+                    if action.kind == ActionKind::Create {
+                        action.kind = ActionKind::Materialize;
+                        action.constant = Some(*source);
+                    }
+                }
+                return Ok(result);
+            }
             Operation::Reserve { destination, shape } => {
                 self.destination(state, *destination)?;
                 for ty in shape_types(shape) {
@@ -1280,10 +1339,7 @@ impl<'a> Engine<'a> {
             return self.restore(state, position, actions);
         }
         if tree.is_opaque() {
-            return Err(ValidationError::ImplementationGap(
-                "recursive storage finalization requires a proved recursive or intrinsic effect"
-                    .into(),
-            ));
+            return self.finalize_recursive(state, position, &tree, actions);
         }
         actions.push(self.action(ActionKind::Clean, position.clone(), None, &tree)?);
         self.run_cleanup(state, position, actions)?;
