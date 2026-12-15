@@ -38,7 +38,9 @@ or convert the typed AST to an arena.
 | `root_node()` / `node_ids()` | Root ID / all indexed IDs |
 | `node(id)` | Borrowed `&dyn ast::Component`, or `None` for an invalid ID |
 | `parent(id)` / `children(id)` | Indexed structural relationships |
-| `scope_of(id)` / `node_scopes()` | Assigned scope / all current assignments |
+| `scope_of(id)` / `node_scopes()` | Containing scope / all current assignments |
+| `introduced_scopes(id)` | Existing lexical scopes opened by this node, recorded by resolution even for empty blocks |
+| `ownership()` / `has_ownership_validation()` | Saved immutable ownership resource / valid completed proof for current upstream generation |
 | `declared_symbols(id)` | Symbols introduced by this declaration |
 | `declaration(symbol)` | Actual AST component declaring that symbol |
 | `symbol_of(usage)` | Previously resolved symbol for a value or named/Self type usage |
@@ -287,3 +289,12 @@ The AST, CST origins and original symbol/name tables remain source resources.
 `function_return_type(symbol)` reads the declaration pass's stored semantic result,
 including Unit for omission. `BodyTyping::return_type` stores its concrete result.
 Later stages do not need to normalize source annotation absence themselves.
+
+## Ownership analysis resource
+
+Program additionally stores `Option<Arc<ownership::OwnershipInfo>>`. Getters return
+saved information only. They never run validation. The accessor hides stale data
+after upstream invalidation using TypeInfo generation identity, and successful
+analysis publishes semantic extensions and the immutable result together. See
+[Ownership analysis](35-ownership-analysis.md) for proof granularity, clones,
+source origins, invalidation and explicit proof gaps.

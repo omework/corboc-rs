@@ -19,20 +19,28 @@ establish ownership, restitution, reachability or an all-path return proof.
 ## Ownership and control-flow analysis
 
 The authoritative language model is described by
-[OWNERSHIP.md](../../OWNERSHIP.md), [RULES.md](../../RULES.md),
-[RULES_IMPLICATIONS.md](../../RULES_IMPLICATIONS.md) and
+[RULES_REVISION.md](../../RULES_REVISION.md),
+[RULES_REVISION_IMPLICATIONS.md](../../RULES_REVISION_IMPLICATIONS.md) and
 [ERROR_HANDLING.md](../../ERROR_HANDLING.md).
+The implementation architecture is defined by
+[OWNERSHIP_VALIDATION_PROCESS.md](../../OWNERSHIP_VALIDATION_PROCESS.md).
 
 Checks must account for exclusive ownership, transfers, initialization,
 restitution, `retain`, `read`, partial transfers, destruction and control-flow
 paths. `retain` means no restitution; partial contracts prohibit it.
 The language model does not use the removed reference/`mut` permission model.
 
-The AST and typed body contexts preserve these constructs and CST origins.
-There is no implemented move-state analysis, flow graph, ownership proof,
-destruction schedule, match exhaustiveness/reachability, constant execution or
-cumulative Error-composition analysis yet. Name resolution alone
-does not prove a value is available for use.
+The [ownership analyzer](35-ownership-analysis.md) now lowers typed constructs to
+shared transactional primitives and validates reachable exits. It stores semantic
+shapes, callable effect programs, boundary/cleanup actions and body proofs in
+Program, with upstream invalidation. The [flow worklist](34-ownership-flow.md)
+preserves distinct paths and checks loops modulo live identity renaming.
+
+Explicit remaining proof gaps include constant storage policy, recursive effect
+summaries, concurrency/join/intrinsic contracts and composite indexed replacement.
+They fail validation rather than receive a partial certificate. General match
+exhaustiveness, constant execution, backend layout and cumulative Error composition
+remain separate work. See the analyzer page for its exact supported contract.
 
 ## Backend preparation and C++ generation
 

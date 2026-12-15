@@ -1,0 +1,376 @@
+//! Transactional publication of ownership proofs from completed semantic data.
+use super::*;
+use crate::{
+    Program,
+    ast::{NodeId, Span},
+    body_typer::BodyKey,
+    types::{Type, TypeTable},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    sync::Arc,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnershipError {
+    pub declaration: Option<NodeId>,
+    pub node: Option<NodeId>,
+    pub span: Option<Span>,
+    pub error: ValidationError,
+}
+impl fmt::Display for OwnershipError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(s) = self.span {
+            write!(f, "{}:{}: ", s.line, s.column)?;
+        }
+        write!(f, "ownership validation: {:?}", self.error)
+    }
+}
+impl std::error::Error for OwnershipError {}
+
+#[derive(Default)]
+pub struct OwnershipAnalyzer;
+impl OwnershipAnalyzer {
+    pub fn new() -> Self {
+        Self
+    }
+    /// Reads existing semantic data only. Failure leaves Program unchanged and
+    /// cannot expose a partial proof or invalidate a prior successful result.
+    pub fn resolve(&self, program: &mut Program) -> Result<(), Vec<OwnershipError>> {
+        let report = |declaration, node, error| OwnershipError {
+            declaration,
+            node,
+            span: node.and_then(|n| program.node(n)).map(|n| n.span()),
+            error,
+        };
+        if !program.has_type_resolution() {
+            return Err(vec![report(
+                None,
+                None,
+                lowering::gap("completed type resolution is required"),
+            )]);
+        }
+        if let Some(n) = program.node_ids().find(|&n| {
+            program.is_active(n) != Some(false)
+                && program
+                    .node(n)
+                    .is_some_and(|n| n.as_any().is::<crate::ast::ConstantDefinition>())
+        }) {
+            return Err(vec![report(
+                None,
+                Some(n),
+                lowering::gap(
+                    "constant initialization and access require a defined ownership-storage contract",
+                ),
+            )]);
+        }
+        let mut types = program.types().clone();
+        let mut shapes = ShapeTable::default();
+        let mut keys = HashSet::new();
+        for signature in program.signatures().functions() {
+            if program.is_active(signature.declaration) == Some(false) {
+                continue;
+            }
+            if signature.generic_parameters.is_empty()
+                && signature
+                    .receiver
+                    .iter()
+                    .chain(&signature.parameters)
+                    .all(|p| p.ty.type_id().is_some_and(|t| !dependent(&types, t)))
+                && !dependent(
+                    &types,
+                    program.function_return_type(signature.symbol).unwrap(),
+                )
+            {
+                keys.insert(BodyKey {
+                    declaration: signature.declaration,
+                    arguments: vec![],
+                });
+            }
+        }
+        for c in program.body_types().contexts() {
+            keys.insert(c.key.clone());
+        }
+        for signature in program.signatures().variants() {
+            if !dependent(&types, signature.enum_type) {
+                keys.insert(BodyKey {
+                    declaration: signature.declaration,
+                    arguments: vec![],
+                });
+            }
+        }
+        for call in program.call_types().resolved().chain(
+            program
+                .body_types()
+                .contexts()
+                .flat_map(|c| c.calls.resolved()),
+        ) {
+            if !call
+                .parameters
+                .iter()
+                .chain(std::iter::once(&call.return_type))
+                .any(|&t| dependent(&types, t))
+            {
+                let mut arguments: Vec<_> = call.substitution.iter().collect();
+                arguments.sort_by_key(|x| x.0);
+                keys.insert(super::effects::callable_key(
+                    program,
+                    call.declaration,
+                    arguments,
+                ));
+            }
+        }
+        for (_, t) in program.types().iter() {
+            if let Type::Callable(c) = t {
+                if c.generic_parameters.is_empty()
+                    && c.parameters
+                        .iter()
+                        .chain(std::iter::once(&c.return_type))
+                        .all(|&t| !dependent(&types, t))
+                    && program
+                        .node(c.declaration)
+                        .is_some_and(|n| n.as_any().is::<crate::ast::ClosureExpression>())
+                {
+                    let mut arguments = c.arguments.clone();
+                    arguments.sort_by_key(|x| x.0);
+                    keys.insert(BodyKey {
+                        declaration: c.declaration,
+                        arguments,
+                    });
+                }
+            }
+        }
+        let mut keys: Vec<_> = keys
+            .into_iter()
+            .filter(|key| {
+                super::effects::callable_parameters(program, key.declaration)
+                    .iter()
+                    .all(|symbol| {
+                        key.arguments
+                            .iter()
+                            .find(|(s, _)| s == symbol)
+                            .is_some_and(|(_, ty)| !dependent(&types, *ty))
+                    })
+            })
+            .collect();
+        keys.sort_by(|a, b| {
+            a.declaration
+                .cmp(&b.declaration)
+                .then(a.arguments.cmp(&b.arguments))
+        });
+        let mut effects = EffectTable::default();
+        let mut errors = vec![];
+        let mut queued: HashSet<_> = keys.iter().cloned().collect();
+        let mut cursor = 0;
+        for key in cleanup_keys(program, &types) {
+            if queued.insert(key.clone()) {
+                keys.push(key);
+            }
+        }
+        while cursor < keys.len() {
+            let key = keys[cursor].clone();
+            cursor += 1;
+            if cursor > 4096 {
+                return Err(vec![report(
+                    Some(key.declaration),
+                    Some(key.declaration),
+                    lowering::gap("ownership effect compilation limit exceeded"),
+                )]);
+            }
+            match lowering::Lowerer::compile(program, &mut types, &mut shapes, key.clone()) {
+                Ok(code) => {
+                    for block in &code.graph.blocks {
+                        for instruction in &block.instructions {
+                            if let FlowInstruction::Invoke { callee, .. } = &instruction.instruction
+                            {
+                                if queued.insert(callee.clone()) {
+                                    keys.push(callee.clone());
+                                }
+                            }
+                        }
+                    }
+                    effects.entries.insert(key.clone(), Arc::new(code));
+                }
+                Err(error) => {
+                    errors.push(report(Some(key.declaration), Some(key.declaration), error))
+                }
+            }
+            for key in cleanup_keys(program, &types) {
+                if queued.insert(key.clone()) {
+                    keys.push(key);
+                }
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        for (key, code) in &effects.entries {
+            if let Some(signature) = program.signature_of(key.declaration) {
+                if signature.receiver.is_some()
+                    && program.symbols().symbol(signature.symbol).unwrap().name == "clean"
+                {
+                    if code.parameters.len() != 1
+                        || code.parameters[0].contract.retain
+                        || !matches!(types.get(code.return_type), Some(Type::Unit))
+                    {
+                        errors.push(report(Some(key.declaration),Some(key.declaration),lowering::gap("clean must temporarily acquire self, accept no arguments and return unit")));
+                    } else {
+                        effects.cleanups.insert(code.parameters[0].ty, key.clone());
+                    }
+                }
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let mut identities = OwnershipIdentities::new();
+        let mut bodies = HashMap::new();
+        for key in keys {
+            let code = effects.entries[&key].clone();
+            let mut fault = key.declaration;
+            let proof = (|| {
+                let mut shape_builder =
+                    ShapeBuilder::with_table(program, &mut types, std::mem::take(&mut shapes));
+                let schemas = code
+                    .parameters
+                    .iter()
+                    .map(|p| shape_builder.shape(p.ty))
+                    .collect::<Result<Vec<_>, _>>();
+                shapes = shape_builder.into_table();
+                let schemas = schemas?;
+                let mut state = FlowState::new(PathState::new(program.symbols()));
+                let mut engine = Engine::new(&mut identities, program.symbols(), &types);
+                let mut sources = vec![];
+                for (p, shape) in code.parameters.iter().zip(schemas) {
+                    let label = engine.ids.fresh_label(p.origin);
+                    let pos = engine
+                        .apply(
+                            &mut state.path,
+                            &Operation::Create {
+                                destination: label,
+                                shape,
+                            },
+                        )?
+                        .value
+                        .unwrap();
+                    state.inputs.push(pos.address);
+                    sources.push(label);
+                }
+                engine.apply(
+                    &mut state.path,
+                    &Operation::EnterEffectScope(code.parameter_scope),
+                )?;
+                for (p, label) in code.parameters.iter().zip(sources) {
+                    let destination = engine.ids.fresh_label(p.origin);
+                    engine.apply(
+                        &mut state.path,
+                        &Operation::Transfer {
+                            source: Region::whole(label),
+                            destination,
+                            contract: p.contract,
+                        },
+                    )?;
+                    state.bindings.insert(p.slot, destination);
+                }
+                let mut runner = FlowRunner::new(engine).with_effects(&effects);
+                runner.call_stack.push(key.clone());
+                runner.run(&code.graph, state).map_err(|e| {
+                    fault = e.node.unwrap_or(key.declaration);
+                    e.error
+                })
+            })();
+            match proof {
+                Ok(proof) => {
+                    if proof.exits.iter().any(|e| match e.value {
+                        None => !matches!(types.get(code.return_type), Some(Type::Unit)),
+                        Some(slot) => e
+                            .state
+                            .bindings
+                            .get(&slot)
+                            .and_then(|label| e.state.path.lookup(*label))
+                            .and_then(|v| v.owners)
+                            .and_then(|v| v.stack.active())
+                            .and_then(|o| identities.address(o.tree().address()))
+                            .is_none_or(|a| a.ty != code.return_type),
+                    }) {
+                        errors.push(report(
+                            Some(key.declaration),
+                            Some(key.declaration),
+                            lowering::gap("reachable exit lacks the declared return value"),
+                        ));
+                    } else {
+                        bodies.insert(
+                            key,
+                            BodyOwnership {
+                                effects: code,
+                                proof,
+                            },
+                        );
+                    }
+                }
+                Err(error) => errors.push(report(Some(key.declaration), Some(fault), error)),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        program.install_ownership(
+            types,
+            OwnershipInfo {
+                type_generation: Arc::new(()),
+                identities,
+                shapes,
+                effects,
+                bodies,
+                complete: true,
+            },
+        );
+        Ok(())
+    }
+}
+
+fn cleanup_keys(program: &Program, types: &TypeTable) -> Vec<BodyKey> {
+    let mut keys = vec![];
+    for (ty, description) in types.iter() {
+        if dependent(types, ty) {
+            continue;
+        }
+        if let Type::Struct { symbol, arguments } = description {
+            let data = program.symbols().symbol(*symbol).unwrap();
+            if let Some(clean) = data
+                .member_scope
+                .and_then(|scope| program.symbols().lookup_local(scope, "clean"))
+                .and_then(|s| program.signature(s))
+            {
+                keys.push(super::effects::callable_key(
+                    program,
+                    clean.declaration,
+                    data.generic_parameters
+                        .iter()
+                        .copied()
+                        .zip(arguments.iter().copied()),
+                ));
+            }
+        }
+    }
+    keys
+}
+
+fn dependent(types: &TypeTable, t: crate::types::TypeId) -> bool {
+    match types.get(t) {
+        Some(Type::Parameter { .. }) => true,
+        Some(
+            Type::Struct { arguments, .. } | Type::Enum { arguments, .. } | Type::Tuple(arguments),
+        ) => arguments.iter().any(|&t| dependent(types, t)),
+        Some(Type::Partial { base, .. }) => dependent(types, *base),
+        Some(Type::Callable(c)) => {
+            !c.generic_parameters.is_empty()
+                || c.parameters
+                    .iter()
+                    .chain(std::iter::once(&c.return_type))
+                    .any(|&t| dependent(types, t))
+        }
+        _ => false,
+    }
+}

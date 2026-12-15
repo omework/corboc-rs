@@ -1,0 +1,864 @@
+//! Reachable-path worklist over ownership primitives, independent of AST syntax.
+use super::*;
+use crate::body_typer::BodyKey;
+use crate::symbol::SymbolId;
+use crate::{
+    ast::{NodeId, ScopeId},
+    types::{ParameterContract, TypeId},
+};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SlotId(pub usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BlockId(pub usize);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Projection {
+    Static(Component),
+    Saved(NodeId),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub slot: SlotId,
+    pub path: Vec<Projection>,
+}
+impl Place {
+    pub fn whole(slot: SlotId) -> Self {
+        Self { slot, path: vec![] }
+    }
+    pub fn component(&self, component: Component) -> Self {
+        let mut place = self.clone();
+        place.path.push(Projection::Static(component));
+        place
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValueInit {
+    Fresh(ValueShape),
+    Boolean(ValueShape, bool),
+    Copy(Place),
+    Move(Place),
+    Acquire {
+        source: Place,
+        contract: ParameterContract,
+    },
+    View {
+        source: Place,
+        shape: ValueShape,
+        read: bool,
+    },
+    Aggregate {
+        ty: TypeId,
+        components: BTreeMap<Component, Place>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FlowInstruction {
+    Bind {
+        slot: SlotId,
+        origin: LabelOrigin,
+        value: ValueInit,
+    },
+    Rebind {
+        slot: SlotId,
+        origin: LabelOrigin,
+        value: ValueInit,
+    },
+    Access {
+        source: Place,
+        write: bool,
+    },
+    Write {
+        target: Place,
+        source: Place,
+    },
+    Replace {
+        target: Place,
+        source: Place,
+    },
+    Expand {
+        source: Place,
+        shape: ValueShape,
+    },
+    Unpack {
+        source: Place,
+        components: Vec<(Component, SlotId, LabelOrigin)>,
+    },
+    RestrictAlternatives {
+        source: Place,
+        allowed: BTreeSet<SymbolId>,
+    },
+    Finish {
+        slots: Vec<SlotId>,
+        survivors: Vec<Place>,
+    },
+    Invoke {
+        callee: BodyKey,
+        arguments: Vec<Place>,
+        descriptor: Option<Place>,
+        output: SlotId,
+        cleanup: Vec<SlotId>,
+    },
+    Finalize(Place),
+    Select {
+        source: Place,
+        selection: NodeId,
+        shape: ValueShape,
+    },
+    EnterScope(ScopeId),
+    LeaveScope {
+        carry: Option<SlotId>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocatedInstruction {
+    pub node: NodeId,
+    pub instruction: FlowInstruction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Truth {
+    True,
+    False,
+    Unknown,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edge {
+    pub target: BlockId,
+    pub unwind: usize,
+    pub carry: Option<SlotId>,
+}
+impl Edge {
+    pub fn direct(target: BlockId) -> Self {
+        Self {
+            target,
+            unwind: 0,
+            carry: None,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Terminator {
+    Jump(Edge),
+    Branch {
+        truth: Truth,
+        yes: Edge,
+        no: Edge,
+    },
+    Choice(Vec<Edge>),
+    TestAlternative {
+        source: Place,
+        alternative: SymbolId,
+        yes: Edge,
+        no: Edge,
+    },
+    TestBoolean {
+        source: Place,
+        yes: Edge,
+        no: Edge,
+    },
+    Exit {
+        unwind: usize,
+        value: Option<SlotId>,
+    },
+    Halt,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowBlock {
+    pub instructions: Vec<LocatedInstruction>,
+    pub terminator: Terminator,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowGraph {
+    pub entry: BlockId,
+    pub blocks: Vec<FlowBlock>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InputRegion {
+    pub parameter: usize,
+    pub path: Vec<Component>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowState {
+    pub path: PathState,
+    pub bindings: BTreeMap<SlotId, LabelId>,
+    pub selections: BTreeMap<NodeId, SelectionId>,
+    pub inputs: Vec<AddressId>,
+    pub writes: BTreeSet<InputRegion>,
+    pub reads: BTreeSet<InputRegion>,
+    /// Two-bit abstract domain: 1 = false, 2 = true. Missing means either.
+    pub booleans: BTreeMap<AddressId, u8>,
+    /// Ordered effects on this path. Excluded from convergence equivalence:
+    /// history is evidence, not a mutable ownership fact.
+    pub history: Vec<Action>,
+}
+impl FlowState {
+    pub fn new(path: PathState) -> Self {
+        Self {
+            path,
+            bindings: BTreeMap::new(),
+            selections: BTreeMap::new(),
+            inputs: vec![],
+            writes: BTreeSet::new(),
+            reads: BTreeSet::new(),
+            booleans: BTreeMap::new(),
+            history: vec![],
+        }
+    }
+    pub fn region(&self, place: &Place) -> Result<Region, ValidationError> {
+        let label = *self.bindings.get(&place.slot).ok_or_else(|| {
+            ValidationError::ImplementationGap(format!("unbound ownership slot {:?}", place.slot))
+        })?;
+        let path = place
+            .path
+            .iter()
+            .map(|projection| match projection {
+                Projection::Static(component) => Ok(*component),
+                Projection::Saved(node) => self
+                    .selections
+                    .get(node)
+                    .copied()
+                    .map(Component::Selected)
+                    .ok_or_else(|| {
+                        ValidationError::ImplementationGap(format!(
+                            "missing saved selection {}",
+                            node.index()
+                        ))
+                    }),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Region { label, path })
+    }
+
+    fn prune_bindings(&mut self) {
+        self.bindings
+            .retain(|_, label| self.path.lookup(*label).is_some());
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowStep {
+    pub block: BlockId,
+    pub before: FlowState,
+    pub after: FlowState,
+    pub actions: Vec<(NodeId, Action)>,
+    pub instruction: Option<usize>,
+    pub context: Option<BodyKey>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowExit {
+    pub block: BlockId,
+    pub state: FlowState,
+    pub value: Option<SlotId>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlowResult {
+    pub exits: Vec<FlowExit>,
+    pub steps: Vec<FlowStep>,
+    pub visited_states: usize,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowError {
+    pub block: BlockId,
+    pub node: Option<NodeId>,
+    pub error: ValidationError,
+}
+
+enum Constraint {
+    Alternative(Place, SymbolId, bool),
+    Boolean(Place, bool),
+}
+
+pub struct FlowRunner<'a> {
+    pub engine: Engine<'a>,
+    pub max_states: usize,
+    pub(super) effects: Option<&'a EffectTable>,
+    pub(super) call_stack: Vec<BodyKey>,
+}
+impl<'a> FlowRunner<'a> {
+    pub fn new(engine: Engine<'a>) -> Self {
+        Self {
+            engine,
+            max_states: 4096,
+            effects: None,
+            call_stack: vec![],
+        }
+    }
+
+    pub fn with_effects(mut self, effects: &'a EffectTable) -> Self {
+        self.effects = Some(effects);
+        self
+    }
+
+    /// All reachable states must pass. Equivalent live ownership graphs converge
+    /// modulo fresh identities; resource exhaustion is an explicit failed proof.
+    pub fn run(&mut self, graph: &FlowGraph, seed: FlowState) -> Result<FlowResult, FlowError> {
+        let checkpoint = self.engine.ids.checkpoint();
+        match self.run_inner(graph, seed) {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                self.engine.ids.rollback(checkpoint);
+                Err(error)
+            }
+        }
+    }
+
+    fn run_inner(&mut self, graph: &FlowGraph, seed: FlowState) -> Result<FlowResult, FlowError> {
+        let mut pending = VecDeque::from([(graph.entry, 0usize, seed)]);
+        let mut seen = HashSet::new();
+        let mut result = FlowResult::default();
+        while let Some((id, index, state)) = pending.pop_front() {
+            let fail = |node, error| FlowError {
+                block: id,
+                node,
+                error,
+            };
+            let block = graph.blocks.get(id.0).ok_or_else(|| {
+                fail(
+                    None,
+                    ValidationError::ImplementationGap("invalid ownership graph successor".into()),
+                )
+            })?;
+            let key = super::canonical::key(&state, self.engine.ids).map_err(|e| fail(None, e))?;
+            if !seen.insert((id, index, key)) {
+                continue;
+            }
+            if seen.len() > self.max_states {
+                return Err(fail(
+                    None,
+                    ValidationError::ImplementationGap(
+                        "ownership state convergence limit exceeded; no proof published".into(),
+                    ),
+                ));
+            }
+            if index == 0 {
+                result.visited_states += 1;
+            }
+            let before = state.clone();
+            if let Some(located) = block.instructions.get(index) {
+                if let FlowInstruction::Invoke {
+                    callee,
+                    arguments,
+                    descriptor,
+                    output,
+                    cleanup,
+                } = &located.instruction
+                {
+                    let invocations = self
+                        .explore(&state, |runner, state| {
+                            runner.invoke(
+                                state,
+                                located.node,
+                                callee,
+                                arguments,
+                                descriptor.as_ref(),
+                                *output,
+                                cleanup,
+                            )
+                        })
+                        .map_err(|e| fail(Some(located.node), e))?;
+                    for (_, invocation) in invocations {
+                        result.steps.extend(invocation.steps);
+                        for (mut next, actions) in invocation.outcomes {
+                            self.record_effects(&mut next, &actions);
+                            result.steps.push(FlowStep {
+                                block: id,
+                                before: before.clone(),
+                                after: next.clone(),
+                                actions: actions.into_iter().map(|a| (located.node, a)).collect(),
+                                instruction: Some(index),
+                                context: None,
+                            });
+                            pending.push_back((id, index + 1, next));
+                        }
+                    }
+                } else {
+                    let outcomes = self
+                        .explore(&state, |runner, state| {
+                            runner.execute(state, &located.instruction)
+                        })
+                        .map_err(|e| fail(Some(located.node), e))?;
+                    for (mut state, actions) in outcomes {
+                        self.record_effects(&mut state, &actions);
+                        result.steps.push(FlowStep {
+                            block: id,
+                            before: before.clone(),
+                            after: state.clone(),
+                            actions: actions.into_iter().map(|a| (located.node, a)).collect(),
+                            instruction: Some(index),
+                            context: None,
+                        });
+                        pending.push_back((id, index + 1, state));
+                    }
+                }
+                continue;
+            }
+            let edges = match &block.terminator {
+                Terminator::Jump(edge) => vec![(edge.clone(), None)],
+                Terminator::Branch { truth, yes, no } => match truth {
+                    Truth::True => vec![(yes.clone(), None)],
+                    Truth::False => vec![(no.clone(), None)],
+                    Truth::Unknown => vec![(yes.clone(), None), (no.clone(), None)],
+                },
+                Terminator::Choice(edges) => edges.iter().cloned().map(|e| (e, None)).collect(),
+                Terminator::TestAlternative {
+                    source,
+                    alternative,
+                    yes,
+                    no,
+                } => vec![
+                    (
+                        yes.clone(),
+                        Some(Constraint::Alternative(source.clone(), *alternative, true)),
+                    ),
+                    (
+                        no.clone(),
+                        Some(Constraint::Alternative(source.clone(), *alternative, false)),
+                    ),
+                ],
+                Terminator::TestBoolean { source, yes, no } => vec![
+                    (yes.clone(), Some(Constraint::Boolean(source.clone(), true))),
+                    (no.clone(), Some(Constraint::Boolean(source.clone(), false))),
+                ],
+                Terminator::Exit { unwind, value } => {
+                    let outcomes = self
+                        .explore(&state, |runner, state| {
+                            let mut actions = vec![];
+                            for _ in 0..*unwind {
+                                actions.extend(runner.leave_scope(state, *value)?);
+                            }
+                            Ok(actions)
+                        })
+                        .map_err(|e| fail(None, e))?;
+                    for (mut state, actions) in outcomes {
+                        self.record_effects(&mut state, &actions);
+                        result.steps.push(FlowStep {
+                            block: id,
+                            before: before.clone(),
+                            after: state.clone(),
+                            actions: actions.into_iter().map(|a| (NodeId::new(0), a)).collect(),
+                            instruction: None,
+                            context: None,
+                        });
+                        result.exits.push(FlowExit {
+                            block: id,
+                            state,
+                            value: *value,
+                        });
+                    }
+                    continue;
+                }
+                Terminator::Halt => {
+                    result.steps.push(FlowStep {
+                        block: id,
+                        before,
+                        after: state,
+                        actions: vec![],
+                        instruction: None,
+                        context: None,
+                    });
+                    continue;
+                }
+            };
+            for (edge, constraint) in edges {
+                let mut next = state.clone();
+                let mut actions = vec![];
+                if let Some(Constraint::Alternative(source, alternative, included)) = &constraint {
+                    let source = next.region(&source).map_err(|e| fail(None, e))?;
+                    let (_, tree) = self
+                        .engine
+                        .resolve(&next.path, &source, false)
+                        .map_err(|e| fail(None, e))?;
+                    let mut allowed = self.engine.variant_tags(tree).map_err(|e| fail(None, e))?;
+                    allowed.retain(|tag| (*tag == *alternative) == *included);
+                    match self.engine.apply(
+                        &mut next.path,
+                        &Operation::RestrictAlternatives { source, allowed },
+                    ) {
+                        Err(ValidationError::ImpossibleAlternative) => continue,
+                        Err(error) => return Err(fail(None, error)),
+                        Ok(transition) => actions.extend(transition.actions),
+                    }
+                }
+                if let Some(Constraint::Boolean(source, value)) = constraint {
+                    let source = next.region(&source).map_err(|e| fail(None, e))?;
+                    let (_, tree) = self
+                        .engine
+                        .resolve(&next.path, &source, false)
+                        .map_err(|e| fail(None, e))?;
+                    let address = tree.address();
+                    let allowed = if value { 2 } else { 1 };
+                    if next.booleans.get(&address).copied().unwrap_or(3) & allowed == 0 {
+                        continue;
+                    }
+                    next.booleans.insert(address, allowed);
+                }
+                let initial_actions = actions;
+                let outcomes = self
+                    .explore(&next, |runner, next| {
+                        let mut actions = initial_actions.clone();
+                        for _ in 0..edge.unwind {
+                            actions.extend(runner.leave_scope(next, edge.carry)?);
+                        }
+                        Ok(actions)
+                    })
+                    .map_err(|e| fail(None, e))?;
+                for (mut next, actions) in outcomes {
+                    self.record_effects(&mut next, &actions);
+                    result.steps.push(FlowStep {
+                        block: id,
+                        before: before.clone(),
+                        after: next.clone(),
+                        actions: actions.into_iter().map(|a| (NodeId::new(0), a)).collect(),
+                        instruction: None,
+                        context: None,
+                    });
+                    pending.push_back((edge.target, 0, next));
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn bind(
+        &mut self,
+        state: &mut FlowState,
+        slot: SlotId,
+        origin: LabelOrigin,
+        value: &ValueInit,
+    ) -> Result<Vec<Action>, ValidationError> {
+        if state.bindings.contains_key(&slot) {
+            return Err(ValidationError::ImplementationGap(
+                "ownership slot must end before rebinding".into(),
+            ));
+        }
+        let destination = self.engine.ids.fresh_label(origin);
+        let operation = match value {
+            ValueInit::Fresh(shape) | ValueInit::Boolean(shape, _) => Operation::Create {
+                destination,
+                shape: shape.clone(),
+            },
+            ValueInit::Copy(place) => Operation::Copy {
+                source: state.region(place)?,
+                destination,
+            },
+            ValueInit::Move(place) => Operation::Move {
+                source: state.region(place)?,
+                destination,
+            },
+            ValueInit::Acquire { source, contract } => Operation::Transfer {
+                source: state.region(source)?,
+                destination,
+                contract: *contract,
+            },
+            ValueInit::View {
+                source,
+                shape,
+                read,
+            } => Operation::AcquireView {
+                source: state.region(source)?,
+                destination,
+                shape: shape.clone(),
+                read: *read,
+            },
+            ValueInit::Aggregate { ty, components } => Operation::Compose {
+                destination,
+                ty: *ty,
+                components: components
+                    .iter()
+                    .map(|(c, p)| Ok((*c, state.region(p)?)))
+                    .collect::<Result<_, ValidationError>>()?,
+            },
+        };
+        let fact = match value {
+            ValueInit::Boolean(_, v) => Some(if *v { 2 } else { 1 }),
+            ValueInit::Copy(place) => {
+                let r = state.region(place)?;
+                let (_, t) = self.engine.resolve(&state.path, &r, false)?;
+                state.booleans.get(&t.address()).copied()
+            }
+            _ => None,
+        };
+        let result = self.engine.apply(&mut state.path, &operation)?;
+        if let (Some(fact), Some(position)) = (fact, &result.value) {
+            state.booleans.insert(position.address, fact);
+        }
+        state.bindings.insert(slot, destination);
+        Ok(result.actions)
+    }
+
+    fn execute(
+        &mut self,
+        state: &mut FlowState,
+        instruction: &FlowInstruction,
+    ) -> Result<Vec<Action>, ValidationError> {
+        let operation = match instruction {
+            FlowInstruction::Unpack { source, components } => {
+                let mut destinations = BTreeMap::new();
+                let mut bindings = vec![];
+                for &(component, slot, origin) in components {
+                    if state.bindings.contains_key(&slot) {
+                        return Err(super::lowering::gap("unpack destination is live"));
+                    }
+                    let label = self.engine.ids.fresh_label(origin);
+                    destinations.insert(component, label);
+                    bindings.push((slot, label));
+                }
+                let source = state.region(source)?;
+                let result = self.engine.apply(
+                    &mut state.path,
+                    &Operation::Unpack {
+                        source,
+                        destinations,
+                    },
+                )?;
+                state.bindings.extend(bindings);
+                state.prune_bindings();
+                return Ok(result.actions);
+            }
+            FlowInstruction::Bind {
+                slot,
+                origin,
+                value,
+            } => return self.bind(state, *slot, *origin, value),
+            FlowInstruction::Rebind {
+                slot,
+                origin,
+                value,
+            } => {
+                let region = state.region(&Place::whole(*slot))?;
+                let activation = state
+                    .path
+                    .lookup(region.label)
+                    .and_then(|v| v.owners)
+                    .and_then(|v| v.stack.active())
+                    .and_then(|o| o.activation())
+                    .ok_or(ValidationError::UnresolvedExit)?;
+                let mut actions = self
+                    .engine
+                    .apply(&mut state.path, &Operation::Finalize { source: region })?
+                    .actions;
+                state.bindings.remove(slot);
+                actions.extend(self.bind(state, *slot, *origin, value)?);
+                if activation != state.path.current_activation() {
+                    let source = state.region(&Place::whole(*slot))?;
+                    actions.extend(
+                        self.engine
+                            .apply(&mut state.path, &Operation::Relocate { source, activation })?
+                            .actions,
+                    );
+                }
+                return Ok(actions);
+            }
+            FlowInstruction::Access { source, write } => Operation::Access {
+                source: state.region(source)?,
+                write: *write,
+            },
+            FlowInstruction::Write { target, source } => {
+                let target = state.region(target)?;
+                let source = state.region(source)?;
+                let (_, t) = self.engine.resolve(&state.path, &target, false)?;
+                let address = t.address();
+                let (_, t) = self.engine.resolve(&state.path, &source, false)?;
+                let fact = state.booleans.get(&t.address()).copied();
+                let result = self
+                    .engine
+                    .apply(&mut state.path, &Operation::Write { target, source })?;
+                if let Some(fact) = fact {
+                    state.booleans.insert(address, fact);
+                } else {
+                    state.booleans.remove(&address);
+                }
+                return Ok(result.actions);
+            }
+            FlowInstruction::Replace { target, source } => Operation::Replace {
+                target: state.region(target)?,
+                source: state.region(source)?,
+            },
+            FlowInstruction::Expand { source, shape } => Operation::Expand {
+                source: state.region(source)?,
+                shape: shape.clone(),
+            },
+            FlowInstruction::RestrictAlternatives { source, allowed } => {
+                Operation::RestrictAlternatives {
+                    source: state.region(source)?,
+                    allowed: allowed.clone(),
+                }
+            }
+            FlowInstruction::Finish { slots, survivors } => {
+                let ending = Self::ending_owners(state, slots);
+                let survivors = survivors
+                    .iter()
+                    .map(|p| state.region(p))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut actions = self
+                    .engine
+                    .finish_positions(&mut state.path, &ending, &survivors)?
+                    .actions;
+                for slot in slots {
+                    state.bindings.remove(slot);
+                }
+                actions.extend(
+                    self.engine
+                        .apply(&mut state.path, &Operation::PruneSelections)?
+                        .actions,
+                );
+                return Ok(actions);
+            }
+            FlowInstruction::Invoke { .. } => {
+                return Err(ValidationError::ImplementationGap(
+                    "invocation must execute through the effect-program dispatcher".into(),
+                ));
+            }
+            FlowInstruction::Finalize(source) => {
+                let region = state.region(source)?;
+                let actions = self
+                    .engine
+                    .apply(&mut state.path, &Operation::Finalize { source: region })?
+                    .actions;
+                state.bindings.remove(&source.slot);
+                return Ok(actions);
+            }
+            FlowInstruction::Select {
+                source,
+                selection,
+                shape,
+            } => {
+                let source = state.region(source)?;
+                let token = self.engine.ids.fresh_selection(*selection);
+                let result = self.engine.apply(
+                    &mut state.path,
+                    &Operation::Select {
+                        source,
+                        selection: token,
+                        shape: shape.clone(),
+                    },
+                )?;
+                state.selections.insert(*selection, token);
+                return Ok(result.actions);
+            }
+            FlowInstruction::EnterScope(scope) => Operation::EnterScope(*scope),
+            FlowInstruction::LeaveScope { carry } => return self.leave_scope(state, *carry),
+        };
+        Ok(self.engine.apply(&mut state.path, &operation)?.actions)
+    }
+
+    fn leave_scope(
+        &mut self,
+        state: &mut FlowState,
+        carry: Option<SlotId>,
+    ) -> Result<Vec<Action>, ValidationError> {
+        let mut survivors = vec![];
+        let mut carried = None;
+        if let Some(slot) = carry {
+            let source = state.region(&Place::whole(slot))?;
+            let origin = self
+                .engine
+                .ids
+                .label_origin(source.label)
+                .ok_or(StateError::InvalidLabel(source.label))?;
+            let destination = self.engine.ids.fresh_label(origin);
+            survivors.push(Survivor {
+                source,
+                destination,
+            });
+            carried = Some((slot, destination));
+        }
+        let effect = self.engine.exit_scope(&mut state.path, &survivors)?;
+        if let Some((slot, label)) = carried {
+            state.bindings.insert(slot, label);
+        }
+        state.prune_bindings();
+        Ok(effect.actions)
+    }
+
+    pub(super) fn ending_owners(state: &FlowState, slots: &[SlotId]) -> Vec<OwnerId> {
+        slots
+            .iter()
+            .filter_map(|slot| {
+                let label = state.bindings.get(slot)?;
+                let view = state.path.lookup(*label)?.owners?;
+                view.stack
+                    .entries()
+                    .iter()
+                    .find(|owner| owner.label() == *label)
+                    .map(Owner::id)
+            })
+            .collect()
+    }
+
+    fn record_effects(&self, state: &mut FlowState, actions: &[Action]) {
+        state.history.extend_from_slice(actions);
+        for action in actions.iter().filter(|a| {
+            matches!(
+                a.kind,
+                ActionKind::Read
+                    | ActionKind::Mutate
+                    | ActionKind::Acquire
+                    | ActionKind::Retain
+                    | ActionKind::Rebind
+            )
+        }) {
+            let mut input = None;
+            let mut root = action.position.clone();
+            root.path.clear();
+            if let Some(tree) = state.path.position(&root) {
+                let end = action
+                    .position
+                    .path
+                    .len()
+                    .saturating_sub(usize::from(action.kind == ActionKind::Rebind));
+                for depth in (0..=end).rev() {
+                    if let Some(node) = tree.at(&action.position.path[..depth]) {
+                        if let Some(parameter) =
+                            state.inputs.iter().position(|a| *a == node.address())
+                        {
+                            input = Some(InputRegion {
+                                parameter,
+                                path: action.position.path[depth..].to_vec(),
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
+            if input.is_none() && action.kind != ActionKind::Rebind {
+                let mut address = action.region;
+                let mut path = vec![];
+                loop {
+                    if let Some(parameter) = state.inputs.iter().position(|a| *a == address) {
+                        path.reverse();
+                        input = Some(InputRegion { parameter, path });
+                        break;
+                    }
+                    let Some((parent, component)) =
+                        self.engine.ids.address(address).and_then(|a| a.parent)
+                    else {
+                        break;
+                    };
+                    address = parent;
+                    path.push(component);
+                }
+            }
+            if let Some(mut region) = input {
+                if let Some(i) = region
+                    .path
+                    .iter()
+                    .position(|c| matches!(c, Component::Selected(_)))
+                {
+                    region.path.truncate(i);
+                }
+                state.reads.insert(region.clone());
+                if matches!(action.kind, ActionKind::Mutate | ActionKind::Rebind) {
+                    state.writes.insert(region);
+                }
+            }
+        }
+    }
+}

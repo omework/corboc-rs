@@ -96,12 +96,14 @@ pub struct Program {
     symbols: SymbolTable,
     nodes: Vec<IndexedNode>,
     node_scopes: HashMap<NodeId, ScopeId>,
+    introduced_scopes: HashMap<NodeId, Vec<ScopeId>>,
     resolutions: ResolutionTable,
     modules: Vec<Module>,
     target: Option<Target>,
     inactive_nodes: HashSet<NodeId>,
     resolution_complete: bool,
     typing: TypeInfo,
+    ownership: Option<std::sync::Arc<crate::ownership::OwnershipInfo>>,
 }
 
 #[derive(Clone, Debug)]
@@ -127,17 +129,42 @@ impl Program {
             symbols,
             nodes,
             node_scopes,
+            introduced_scopes: HashMap::new(),
             resolutions: ResolutionTable::default(),
             modules: Vec::new(),
             target: None,
             inactive_nodes: HashSet::new(),
             resolution_complete: false,
             typing: TypeInfo::new(),
+            ownership: None,
         }
     }
 
     pub fn ast(&self) -> &ast::SourceFile {
         &self.ast
+    }
+
+    /// Saved ownership analysis only. Stale results are inaccessible after any
+    /// upstream type/name/scope/module/target publication or invalidation.
+    pub fn ownership(&self) -> Option<&crate::ownership::OwnershipInfo> {
+        self.ownership.as_deref().filter(|info| {
+            self.has_type_resolution()
+                && std::sync::Arc::ptr_eq(&info.type_generation, self.typing.generation())
+        })
+    }
+
+    pub fn has_ownership_validation(&self) -> bool {
+        self.ownership().is_some_and(|info| info.is_complete())
+    }
+
+    pub(crate) fn install_ownership(
+        &mut self,
+        types: crate::types::TypeTable,
+        mut info: crate::ownership::OwnershipInfo,
+    ) {
+        self.typing.install_type_extension(types);
+        info.type_generation = self.typing.generation().clone();
+        self.ownership = Some(std::sync::Arc::new(info));
     }
     pub fn symbols(&self) -> &SymbolTable {
         &self.symbols
@@ -183,6 +210,19 @@ impl Program {
     }
     pub fn scope_of(&self, node: NodeId) -> Option<ScopeId> {
         self.node_scopes.get(&node).copied()
+    }
+
+    /// Existing scopes opened by this AST component, recorded by resolution.
+    /// Different from scope_of(node), which is the containing scope.
+    pub fn introduced_scopes(&self, node: NodeId) -> &[ScopeId] {
+        self.introduced_scopes
+            .get(&node)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn install_introduced_scopes(&mut self, scopes: HashMap<NodeId, Vec<ScopeId>>) {
+        self.introduced_scopes = scopes;
     }
     /// Symbols introduced by this declaration, distinct from resolved usages.
     pub fn declared_symbols(&self, node: NodeId) -> Option<&[SymbolId]> {
@@ -267,6 +307,7 @@ impl Program {
                 .push(symbol.id);
         }
         self.symbols = symbols;
+        self.introduced_scopes.clear();
         self.node_scopes = scopes;
         self.resolutions = resolutions;
         self.inactive_nodes = inactive;

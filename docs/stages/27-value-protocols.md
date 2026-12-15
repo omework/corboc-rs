@@ -59,3 +59,12 @@ iter/next with generic payload specialization and feature constraints, let
 bindings, variant arity/type bindings, Unit returns, bool conditions, transactional
 errors, reruns and invalidation. The completion ledger records remaining dependent
 cases; a successful pass is not by itself final type-stage completeness.
+
+## Ownership-lowering metadata
+
+Let conditions now retain their already selected success/failure variant IDs,
+source type and payload type as `ValueTable::question(condition_node)`. Partial
+`with` bindings retain the resolved selection type as
+`ValueTable::with_view(binding_node)`. Selection runs in this type pass using the
+existing semantic field-selection operation; later ownership analysis only reads
+these results. Concrete body contexts retain their own contextual table.

@@ -27,6 +27,7 @@ pub struct ValueTable {
     pub(crate) bindings: HashMap<NodeId, TypeId>,
     pub(crate) questions: HashMap<NodeId, QuestionTyping>,
     pub(crate) iterations: HashMap<NodeId, IterationTyping>,
+    pub(crate) with_views: HashMap<NodeId, TypeId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionTyping {
@@ -52,6 +53,9 @@ pub struct AssignmentTyping {
     pub operator: ast::AssignmentOperatorKind,
 }
 impl ValueTable {
+    pub fn with_view(&self, node: NodeId) -> Option<TypeId> {
+        self.with_views.get(&node).copied()
+    }
     pub fn variant(&self, node: NodeId) -> Option<SymbolId> {
         self.variants.get(&node).copied()
     }
@@ -374,10 +378,59 @@ fn control(
             if matches!(s.types.get(source), Some(Type::Parameter { .. })) {
                 continue;
             }
-            let (_, _, payload, _) = question_parts(s, node, source)?;
+            let (success, failure, payload, _) = question_parts(s, node, source)?;
             let value = payload_type(s, &payload);
             provide(s, output, id(&c.binding), value)?;
             s.add_node(node, value);
+            output.questions.insert(
+                node,
+                QuestionTyping {
+                    node_id: node,
+                    source,
+                    value,
+                    success,
+                    failure,
+                },
+            );
+        } else if let Some(binding) = any.downcast_ref::<ast::PartialWithBinding>() {
+            let symbol = program
+                .symbol_of(node)
+                .ok_or((node, "with target is unresolved".into()))?;
+            let base = s
+                .symbols
+                .get(&symbol)
+                .and_then(|&slot| s.graph.resolve(slot, &mut s.types))
+                .or_else(|| s.base_symbols.get(&symbol).copied())
+                .or_else(|| program.type_of_symbol(symbol));
+            let Some(base) = base else {
+                continue;
+            };
+            let base = s.contextual_type(base);
+            let partial = super::PartialTypeSignature {
+                node_id: node,
+                base,
+                fields: id(&binding.fields),
+            };
+            let selected = super::selection::resolve_selection(
+                program,
+                &mut s.types,
+                &mut members.selections,
+                partial,
+            )
+            .map_err(|errors| {
+                (
+                    node,
+                    errors
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            })?;
+            let Some(selected) = selected else {
+                continue;
+            };
+            output.with_views.insert(node, selected);
         } else if let Some(f) = any.downcast_ref::<ast::ForInstruction>() {
             let (source, element, iter, next) = match &f.iterator {
                 ast::ForIterator::Range(range) => {

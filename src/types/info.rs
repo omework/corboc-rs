@@ -11,6 +11,7 @@ use std::collections::HashMap;
 /// that Program's existing AST and symbols. Accessors read already-built data.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeInfo {
+    generation: std::sync::Arc<()>,
     complete: bool,
     bodies: crate::body_typer::BodyTable,
     numeric: crate::numeric_validator::NumericTable,
@@ -38,6 +39,19 @@ pub struct TypeInfo {
     operators_complete: bool,
 }
 impl TypeInfo {
+    pub(crate) fn generation(&self) -> &std::sync::Arc<()> {
+        &self.generation
+    }
+
+    /// Append-only type-data extension produced by a later pass. Existing type
+    /// identities and previously validated type bindings must remain unchanged.
+    pub(crate) fn install_type_extension(&mut self, types: TypeTable) {
+        assert!(self.types.iter().all(|(id, ty)| types.get(id) == Some(ty)));
+        if self.types.len() != types.len() {
+            self.generation = std::sync::Arc::new(());
+            self.types = types;
+        }
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -61,6 +75,7 @@ impl TypeInfo {
         self.types = types;
         self.bodies = bodies;
         self.complete = false;
+        self.generation = std::sync::Arc::new(());
     }
     pub fn numeric_values(&self) -> &crate::numeric_validator::NumericTable {
         &self.numeric
@@ -75,6 +90,7 @@ impl TypeInfo {
         self.numeric = values;
         self.bodies = crate::body_typer::BodyTable::default();
         self.complete = false;
+        self.generation = std::sync::Arc::new(());
     }
     pub fn value_types(&self) -> &super::ValueTable {
         &self.values
@@ -295,6 +311,7 @@ impl TypeInfo {
         self.numeric = crate::numeric_validator::NumericTable::default();
         self.bodies = crate::body_typer::BodyTable::default();
         self.complete = false;
+        self.generation = std::sync::Arc::new(());
     }
     pub(crate) fn expression_inputs(&self) -> (HashMap<NodeId, TypeId>, HashMap<SymbolId, TypeId>) {
         let mut nodes = self.node_types.clone();

@@ -1,0 +1,225 @@
+# 35 — Ownership analysis and callable effects
+
+Implementation: [analysis.rs](../../src/ownership/analysis.rs),
+[lowering.rs](../../src/ownership/lowering.rs),
+[control.rs](../../src/ownership/lowering/control.rs),
+[protocols.rs](../../src/ownership/lowering/protocols.rs),
+[effects.rs](../../src/ownership/effects.rs),
+[cleanup.rs](../../src/ownership/cleanup.rs), and
+[shapes.rs](../../src/ownership/shapes.rs).
+
+## Pass contract
+
+```rust
+OwnershipAnalyzer::new().resolve(&mut program)?;
+let info = program.ownership().unwrap();
+assert!(program.has_ownership_validation());
+```
+
+Input must have `Program::has_type_resolution() == true`. The analyzer reads the
+indexed AST, existing symbols/scopes, saved type tables, contextual member/call
+links and concrete `BodyTyping` resources. It never invokes a parser, AST builder,
+resolver, inference session or earlier analysis pass. Missing data is a failed
+proof, not a request to reconstruct that data.
+
+The pass owns draft type/shape tables, one ownership identity allocator, compiled
+callable effects and body proofs. Publication is transactional: any compile,
+transition, boundary or path error leaves Program unchanged. Successful analysis
+installs one immutable `Arc<OwnershipInfo>` resource. It contains:
+
+| Resource | Meaning |
+| --- | --- |
+| `identities()` | One session's label/address/owner/selection identities and origins. |
+| `shapes()` | Cached complete finite ownership schemas generated from semantic types. |
+| `effects()` | Reusable callable primitive graphs and resolved clean implementations. |
+| `body(&BodyKey)` / `bodies()` | Effects plus symbolic entry/all-reachable-exit proof per concrete callable context. |
+| `is_complete()` | Successful validation of the supported active concrete program; never a partial publication. |
+
+`OwnershipError` preserves the declaration, failing source `NodeId` when known,
+its existing span and the structured primitive validation error. Failed proofs
+have no published mutable ownership state. Raw temporary IDs in an error belong
+to the failed analysis; use its source origin for diagnostics/navigation.
+
+## Semantic shapes and scope identities
+
+`ShapeBuilder` reads existing field symbols/types, specialized members, enum
+variant signatures, tuple types, partial field selections and resolved captures.
+Substitution is a pure operation on saved semantic types. It may append canonical
+concrete/subgroup types to a draft `TypeTable`; existing IDs and entries are
+preserved. Successful publication appends those types without rerunning typing.
+
+A sum's children use `Component::Alternative(variant_symbol, payload_index)`.
+They are guarded by the actual variant. An acquisition group uses fields for
+captured variables or selected fields. Tuples use static index components.
+Recursive nominal graphs stop at a finite boundary marked `ValueShape::opaque`.
+That marker survives in the ownership mirror and participates in canonicalization;
+it is not a known empty value. `Expand` can materialize the next statically known
+layer when selected. Whole temporary acquisition/restitution does not need to
+finalize opaque contents. Definitive recursive finalization without a proved
+recursive/intrinsic contract rejects the proof. Existing sibling loans do not
+prevent an existing schema lookup. Expansion never grants an unselected field of
+a partial view.
+
+The resolver now publishes `Program::introduced_scopes(node)`. This distinguishes
+a node's containing `scope_of(node)` from scopes it opens, including empty blocks,
+callable headers, closure headers, for bindings, let bindings and match arms.
+Ownership lowering consumes these saved IDs; it creates no lexical scope tree.
+
+Each invocation has an `ActivationId`. Invoking the same lexical scope recursively
+or from a same-scope caller does not make the caller's possessions callee locals.
+Normal block entry checks the lexical parent. Effect entry opens an invocation
+frame for an existing semantic scope without asserting a lexical caller/callee
+parent relationship.
+
+## Lowering and shared primitives
+
+Only lowering dispatches on AST syntax. Every availability, exclusivity, read,
+retain, restitution and integrity decision uses the shared engine/boundary
+resolver. The graphs contain existing semantic/source IDs and primitive templates,
+not callbacks into AST analysis.
+
+- Names/self/fields become places. Existing static member symbols identify fields.
+- Fresh literals establish storage. Scalar initialization copies; composite
+  initialization acquires a named place or moves an owned expression result.
+- Scalar writes preserve the target's current identity and restitution debt.
+  Compound builtin writes read operands and produce a value of the saved result
+  type. Composite rebinding first ends the previous possession. `Relocate` keeps
+  a parent binding's new possession in its original activation across nested
+  evaluation scopes. Field replacement uses the same finalization machinery.
+- Tuple/enum construction and closure descriptors compose existing possessions.
+  Enum payload construction copies scalar initialization values and preserves
+  composite loans. Empty variants construct a fresh value without an argument call.
+- `Unpack` atomically consumes a definitive structural wrapper, moving selected
+  components with their existing debt/read state and finalizing remaining active
+  components. If the wrapper is temporary, selection acquires components and
+  preserves the wrapper's restitution obligation. This is consumption of the
+  whole wrapper, not retain of a selected field.
+- `AcquireView` constructs one partial acquisition group from a saved partial
+  type. Nested selected leaves acquire exact source positions. It never permits
+  partial retain or converts unselected fields to accessible fields.
+- If/while/loop/for/match, let conditions, `?`, return, break and continue become
+  primitive blocks and edges with unwind counts. All exits share the same scope
+  settlement. Pattern tests precede binding acquisitions. Enum branches refine
+  the saved variant domain before accessing a payload.
+- Range iteration conservatively models zero or more iterations. Nominal
+  iter/next/index operations use saved selected method symbols and contracts,
+  then invoke their compiled effect graphs. They are not assumed ownership-neutral.
+- Whole and partial `with` scopes acquire positions under their declared
+  contracts. Partial selections are supplied by the value-typing pass.
+
+No constant execution or general match exhaustiveness pass is introduced here.
+Boolean contents have a two-bit abstract domain; copies/writes/call results carry
+that domain by storage identity. Boolean tests and enum tests prune impossible
+edges. Numeric/character/string pattern comparisons remain conservative unknown
+conditions; every potentially reachable successor is checked. Arithmetic values
+are not evaluated by the ownership pass.
+
+## Callable effect programs
+
+`CallableEffects` stores a `BodyKey`, the existing parameter scope, typed parameter
+slots/contracts, return type, graph, source origins and captured symbol IDs.
+Graphs are compiled once, then interpreted against actual ownership metadata.
+This preserves operation order, field replacement, exact return destinations and
+path-dependent behavior that a set of read/write names alone cannot represent.
+
+Arguments are evaluated and acquired immediately from left to right. The receiver
+or callable descriptor is acquired before later arguments. Arguments and returns
+use temporary acquisition even for scalars. At invocation, the dispatcher moves
+already acquired receipts into a fresh callee activation. It does not recopy them
+or consult the callee AST. Actual inherited `read` restrictions are therefore
+checked through every nested operation, including an unannotated helper.
+
+All reachable returned states are instantiated separately. Header/body
+intermediates disappear through common boundary rebasing. Non-returned parameters
+are restored or cleaned according to their existing contract. Outgoing debt keeps
+its exact caller destination. The receiving scalar assignment may subsequently
+copy and end the returned acquisition; the return itself does not copy.
+
+A closure captures at descriptor initialization. Scalars copy then; composites
+acquire then. Its body accesses those stored capture positions. Invocation borrows
+the descriptor and does not recreate or recopy captures. Bound methods use the
+same descriptor model for their stored receiver. Acquisitions remain stored between
+calls until their descriptor ends. A surviving value can bypass an ending stored
+capture/view position using that position's existing predecessor; an independent
+stored definitive capture may be carried by a permitted outgoing value. This does
+not allow retaining an arbitrary subfield of a user aggregate.
+
+Concrete generic bodies use saved `BodyTyping` contexts and normalized `BodyKey`s.
+Only formal bindings visible at the declaration are retained in a key. Uninstantiated
+templates get no fictitious proof. New concrete upstream contexts invalidate the
+saved result and must be validated before compilation can use it again.
+
+## Effectful cleanup and transaction exploration
+
+A clean implementation is selected from saved struct members/signatures and stored
+by concrete receiver `TypeId`. Its contract must take only temporary self and
+return Unit. Default clean is a no-op.
+
+The shared finalizer emits Clean, applies the compiled clean effect program to a
+temporary receiver, then rereads the resulting ownership mirror before finalizing
+its components. A replaced old field and its replacement are finalized exactly
+once at their respective lifetimes. Clean never implicitly discards an external
+debt, bypasses `read`, or runs on a temporary possession being restituted.
+
+Clean may branch. A choice tape explores its returned metadata outcomes inside
+the same primitive/boundary transaction. Each alternative replays from the original
+state, including preceding dependency restorations and survivor relocation.
+Only a complete successful transaction is published. This prevents committing a
+half-ended boundary or resuming from an already relocated survivor. A cleanup
+with no reachable return contributes no continuation. Each outcome's ordered
+history is retained; mutually exclusive cleanup paths are not flattened into one
+unconditional destruction list. Histories are evidence and do not participate in
+loop convergence.
+
+## Invalidation
+
+`TypeInfo` owns an immutable generation token. Every successful upstream
+invalidation/publication affecting analysis changes that token. Ownership storage
+captures it. `Program::ownership()` returns a result only when type resolution is
+still complete and token identity matches. Interning an existing type does not
+invalidate a proof; failed upstream edits do not invalidate it either.
+
+Cloned Programs may share an immutable ownership result. An upstream change in
+one clone replaces that clone's token without invalidating the other clone's
+self-contained resource. Analysis-owned type extensions preserve all previous
+TypeIds and keep completion, then stamp the result with the extended generation.
+
+## Explicit proof gaps and limits
+
+The pass never treats an unknown effect as harmless. These cases currently fail
+with a source-linked `ImplementationGap` instead of publishing a certificate:
+
+- Constant initialization/access: fresh-use versus persistent immutable storage
+  needs the outstanding language decision. Active constants are not silently skipped.
+- Reachable recursive effect application or finalization of opaque recursive
+  storage: no recursive/intrinsic summary is proved yet.
+- Async, concurrent branch/join and runtime lock annotations: no intrinsic/join
+  proof is assumed. The revised implications explicitly leave join verification open.
+- Composite replacement through a root returned by `index`: a writable-cell effect
+  contract is needed. Scalar indexed writes and field writes through an acquired
+  indexed aggregate use the existing typed method effect and restitution link.
+- Missing concrete type/implementation/capture metadata or exploration exceeding
+  the explicit 4096-state/compilation bound.
+
+`unchecked` currently retains ownership accounting and validates the primitives
+this frontend can express. It does not turn unknown unsafe operations into an
+assumed no-op; an opaque unsafe effect needs an explicit representation/contract.
+Runtime smart-pointer intrinsics and backend runtime guards are not supplied by
+this pass. A successful ownership proof is not a C++ memory-layout/codegen proof.
+
+## Tests
+
+[validation_tests.rs](../../src/ownership/validation_tests.rs) tests primitive
+transactions, boundaries, dynamic destinations, loops, effect application,
+read propagation, scalar return acquisitions, wrapper unpacking, cleanup field
+replacement and cleanup branching without parsing source.
+
+[integration_tests.rs](../../src/ownership/integration_tests.rs) additionally
+covers semantic shapes, saved opened scopes, calls, captures/descriptors, partial
+contracts, constructors, let/question extraction, matching, range iteration,
+parent rebinding, concrete generic contexts and Program publication/invalidation.
+Some fixtures compose parsed AST components to isolate ownership from existing
+grammar ambiguities; they still run the normal resolver and full type-analysis
+pipeline before ownership. The analyzer itself never runs those earlier stages.
+
+Run `cargo test ownership`, then `cargo test` for the whole compiler.

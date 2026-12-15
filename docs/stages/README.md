@@ -32,6 +32,11 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Numeric validator | Value-typed Program | Literal range checks and target obligations | [28 — Numeric values](28-numeric-validation.md) |
 | Instantiated body typer | Saved prototypes and concrete substitutions | Contextual types, implementation links and body checks | [29 — Generic bodies](29-instantiated-bodies.md) |
 | Type-analysis orchestrator | Name-resolved Program | Transactional complete type-resolution resources | [30 — Completion](30-type-analysis.md) |
+| Ownership state primitives | Existing semantic IDs and explicit complete value shapes | Scope-local maps, ownership mirrors, stable links and independent path states | [31 — Ownership state](31-ownership-state.md) |
+| Ownership transition engine | Path state and primitive operations | Validated transactional state edits and ordered actions | [32 — Ownership transitions](32-ownership-transitions.md) |
+| Ownership boundary resolver | Ending positions and outgoing possessions | Restitution, rebased relationships, cleanup/destruction and parent effects | [33 — Ownership boundaries](33-ownership-boundaries.md) |
+| Ownership reachable paths | Primitive flow graph and initial ownership state | Validated reachable states, boundary effects, mutation facts and exits | [34 — Ownership flow](34-ownership-flow.md) |
+| Ownership analyzer | Completed typed Program and saved concrete contexts | Immutable callable effects, all-reachable-exit proofs and transactional Program publication | [35 — Ownership analysis](35-ownership-analysis.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)
@@ -168,6 +173,8 @@ cargo test
 ```
 
 Each stage page links to the relevant test modules. The technical contracts here
-describe the code, while [OWNERSHIP.md](../../OWNERSHIP.md),
-[ERROR_HANDLING.md](../../ERROR_HANDLING.md), and [RULES.md](../../RULES.md)
-describe language behavior that later checks must enforce.
+describe the code, while [RULES_REVISION.md](../../RULES_REVISION.md),
+[RULES_REVISION_IMPLICATIONS.md](../../RULES_REVISION_IMPLICATIONS.md), and
+[ERROR_HANDLING.md](../../ERROR_HANDLING.md) describe language behavior that later
+checks must enforce. The [ownership process](../../OWNERSHIP_VALIDATION_PROCESS.md)
+defines the validation architecture; state storage alone is not a proof.

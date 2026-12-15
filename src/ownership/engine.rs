@@ -1,0 +1,1265 @@
+//! Shared, transactional ownership transitions. No AST construct is recognized here.
+use super::*;
+use crate::symbol::{SymbolId, SymbolKind};
+use crate::{
+    ast::{BuiltinTypeKind, ScopeId},
+    symbol::SymbolTable,
+    types::{ParameterContract, Type, TypeId, TypeTable},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Region {
+    pub label: LabelId,
+    pub path: Vec<Component>,
+}
+impl Region {
+    pub fn whole(label: LabelId) -> Self {
+        Self {
+            label,
+            path: vec![],
+        }
+    }
+    pub fn component(&self, component: Component) -> Self {
+        let mut region = self.clone();
+        region.path.push(component);
+        region
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Create {
+        destination: LabelId,
+        shape: ValueShape,
+    },
+    Access {
+        source: Region,
+        write: bool,
+    },
+    Write {
+        target: Region,
+        source: Region,
+    },
+    Copy {
+        source: Region,
+        destination: LabelId,
+    },
+    RestrictAlternatives {
+        source: Region,
+        allowed: BTreeSet<SymbolId>,
+    },
+    Transfer {
+        source: Region,
+        destination: LabelId,
+        contract: ParameterContract,
+    },
+    /// One metadata group of selected acquisitions, never a partial retain.
+    AcquireView {
+        source: Region,
+        destination: LabelId,
+        shape: ValueShape,
+        read: bool,
+    },
+    /// Atomic consumption of an aggregate wrapper, or projection acquisitions
+    /// when the wrapper itself owes restitution. No field is retained alone.
+    Unpack {
+        source: Region,
+        destinations: BTreeMap<Component, LabelId>,
+    },
+    /// Keep a rebound binding in its existing activation, even when its value
+    /// was initialized in a nested evaluation scope.
+    Relocate {
+        source: Region,
+        activation: ActivationId,
+    },
+    Move {
+        source: Region,
+        destination: LabelId,
+    },
+    Replace {
+        target: Region,
+        source: Region,
+    },
+    Expand {
+        source: Region,
+        shape: ValueShape,
+    },
+    PruneSelections,
+    Compose {
+        destination: LabelId,
+        ty: TypeId,
+        components: BTreeMap<Component, Region>,
+    },
+    Select {
+        source: Region,
+        selection: SelectionId,
+        shape: ValueShape,
+    },
+    Restore {
+        source: Region,
+    },
+    Destroy {
+        source: Region,
+    },
+    Finalize {
+        source: Region,
+    },
+    EnterScope(ScopeId),
+    EnterEffectScope(ScopeId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionKind {
+    Create,
+    Read,
+    Mutate,
+    Copy,
+    Acquire,
+    Retain,
+    Move,
+    Restore,
+    Clean,
+    Destroy,
+    SaveSelection,
+    Rebase,
+    Rebind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub kind: ActionKind,
+    pub position: OwnershipPosition,
+    pub related: Option<OwnershipPosition>,
+    pub ty: TypeId,
+    pub region: AddressId,
+    pub guards: Vec<(OwnershipPosition, SymbolId)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Transition {
+    pub value: Option<OwnershipPosition>,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValidationError {
+    State(StateError),
+    UnknownLabel(LabelId),
+    Inactive(Region),
+    Unavailable(Region),
+    ReadOnly(Region),
+    NotScalar(TypeId),
+    InvalidType(TypeId),
+    PartialRetain(Region),
+    ExistingObligation(OwnershipPosition),
+    NoRestitution(OwnershipPosition),
+    DanglingTarget(OwnershipPosition),
+    InvalidLink(OwnershipPosition),
+    TypeMismatch {
+        expected: TypeId,
+        actual: TypeId,
+    },
+    OverlappingRegions,
+    SelfAssignment,
+    ImpossibleAlternative,
+    /// Internal unreachable continuation: clean has no reachable return.
+    DivergingCleanup,
+    RootRequired,
+    RootScopeExit,
+    UnresolvedExit,
+    EscapingLocalTarget(OwnershipPosition),
+    ImplementationGap(String),
+}
+impl From<StateError> for ValidationError {
+    fn from(e: StateError) -> Self {
+        Self::State(e)
+    }
+}
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ownership: {self:?}")
+    }
+}
+impl std::error::Error for ValidationError {}
+
+pub struct Engine<'a> {
+    pub(super) ids: &'a mut OwnershipIdentities,
+    pub(super) symbols: &'a SymbolTable,
+    pub(super) types: &'a TypeTable,
+    pub(super) cleanup: Option<super::cleanup::CleanupChoice<'a>>,
+}
+
+impl<'a> Engine<'a> {
+    pub fn new(
+        ids: &'a mut OwnershipIdentities,
+        symbols: &'a SymbolTable,
+        types: &'a TypeTable,
+    ) -> Self {
+        Self {
+            ids,
+            symbols,
+            types,
+            cleanup: None,
+        }
+    }
+
+    /// Path state, IDs and action publication all commit together.
+    pub fn apply(
+        &mut self,
+        state: &mut PathState,
+        operation: &Operation,
+    ) -> Result<Transition, ValidationError> {
+        let checkpoint = self.ids.checkpoint();
+        let mut draft = state.clone();
+        match self.execute(&mut draft, operation) {
+            Ok(result) => {
+                *state = draft;
+                Ok(result)
+            }
+            Err(error) => {
+                self.ids.rollback(checkpoint);
+                Err(error)
+            }
+        }
+    }
+
+    pub fn is_scalar(&self, ty: TypeId) -> bool {
+        matches!(self.types.get(ty), Some(Type::Builtin(kind)) if *kind != BuiltinTypeKind::Str)
+    }
+
+    pub(super) fn type_of(&self, tree: &OwnershipTree) -> Result<TypeId, ValidationError> {
+        let ty = self
+            .ids
+            .address(tree.address())
+            .ok_or(StateError::InvalidAddress(tree.address()))?
+            .ty;
+        self.types.get(ty).ok_or(ValidationError::InvalidType(ty))?;
+        Ok(ty)
+    }
+
+    pub(super) fn resolve<'s>(
+        &self,
+        state: &'s PathState,
+        region: &Region,
+        write: bool,
+    ) -> Result<(OwnershipPosition, &'s OwnershipTree), ValidationError> {
+        let view = state
+            .lookup(region.label)
+            .ok_or(ValidationError::UnknownLabel(region.label))?;
+        let owner = view
+            .owners
+            .and_then(|v| v.stack.active())
+            .filter(|o| o.label() == region.label)
+            .ok_or_else(|| ValidationError::Inactive(region.clone()))?;
+        if owner.tree().effective_availability(&region.path)? != Availability::Available {
+            return Err(ValidationError::Unavailable(region.clone()));
+        }
+        if write && owner.tree().effective_read(&region.path)? {
+            return Err(ValidationError::ReadOnly(region.clone()));
+        }
+        let mut node = owner.tree();
+        for component in &region.path {
+            if let Component::Alternative(tag, _) = component {
+                if !node
+                    .alternatives()
+                    .is_some_and(|tags| tags.len() == 1 && tags.contains(tag))
+                {
+                    return Err(ValidationError::ImplementationGap(
+                        "alternative presence requires a control-flow proof".into(),
+                    ));
+                }
+            }
+            node = node
+                .children()
+                .get(component)
+                .ok_or_else(|| StateError::UnknownPath(region.path.clone()))?;
+        }
+        let mut position = owner.position();
+        position.path = region.path.clone();
+        Ok((position, owner.tree().at(&region.path).unwrap()))
+    }
+
+    pub(super) fn destination(
+        &self,
+        state: &PathState,
+        label: LabelId,
+    ) -> Result<(), ValidationError> {
+        if self.ids.label_origin(label).is_none() {
+            return Err(StateError::InvalidLabel(label).into());
+        }
+        if state.lookup(label).is_some() {
+            return Err(StateError::LabelAlreadyBound(label).into());
+        }
+        Ok(())
+    }
+
+    fn insert_owner(
+        &mut self,
+        state: &mut PathState,
+        label: LabelId,
+        tree: OwnershipTree,
+    ) -> Result<OwnershipPosition, ValidationError> {
+        let address = tree.address();
+        let mut owner = self.ids.owner(state.current_scope(), label, tree)?;
+        owner.activation = Some(state.current_activation());
+        let position = owner.position();
+        if state.stack(address).is_some() {
+            state.materialize_stack(address)?;
+        } else {
+            state
+                .current_mut()
+                .set_stack(address, OwnerStack::new(address))?;
+        }
+        state
+            .current_mut()
+            .stack_mut(address)
+            .unwrap()
+            .push(owner)?;
+        state.current_mut().bind(label, address)?;
+        Ok(position)
+    }
+
+    pub(super) fn owner_tree_mut<'s>(
+        &self,
+        state: &'s mut PathState,
+        position: &OwnershipPosition,
+    ) -> Result<&'s mut OwnershipTree, ValidationError> {
+        let inherited = state
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|frame| {
+                frame
+                    .ownership
+                    .owners
+                    .get(&position.address)?
+                    .get(position.owner)
+                    .filter(|o| o.scope() == position.scope)
+                    .cloned()
+            })
+            .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?;
+        state.materialize_stack(position.address)?;
+        if state.current().owners[&position.address]
+            .get(position.owner)
+            .is_none()
+        {
+            state
+                .current_mut()
+                .stack_mut(position.address)
+                .unwrap()
+                .prepend(inherited)?;
+        }
+        let owner = state
+            .current_mut()
+            .stack_mut(position.address)
+            .unwrap()
+            .get_mut(position.owner)
+            .filter(|o| o.scope() == position.scope)
+            .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?;
+        Ok(owner.tree_mut())
+    }
+
+    pub(super) fn guard_path(path: &[Component]) -> &[Component] {
+        if let Some(index) = path
+            .iter()
+            .position(|c| matches!(c, Component::Selected(_)))
+        {
+            &path[..index]
+        } else {
+            path
+        }
+    }
+
+    pub(super) fn action(
+        &self,
+        kind: ActionKind,
+        position: OwnershipPosition,
+        related: Option<OwnershipPosition>,
+        tree: &OwnershipTree,
+    ) -> Result<Action, ValidationError> {
+        let guards = position
+            .path
+            .iter()
+            .enumerate()
+            .filter_map(|(i, component)| {
+                if let Component::Alternative(tag, _) = component {
+                    let mut parent = position.clone();
+                    parent.path.truncate(i);
+                    Some((parent, *tag))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        Ok(Action {
+            kind,
+            position,
+            related,
+            ty: self.type_of(tree)?,
+            region: tree.address(),
+            guards,
+        })
+    }
+
+    fn execute(
+        &mut self,
+        state: &mut PathState,
+        operation: &Operation,
+    ) -> Result<Transition, ValidationError> {
+        let mut result = Transition::default();
+        match operation {
+            Operation::Create { destination, shape } => {
+                self.destination(state, *destination)?;
+                for ty in shape_types(shape) {
+                    self.types.get(ty).ok_or(ValidationError::InvalidType(ty))?;
+                }
+                let tree = self.ids.tree(shape);
+                let action_tree = tree.clone();
+                let position = self.insert_owner(state, *destination, tree)?;
+                result.actions.push(self.action(
+                    ActionKind::Create,
+                    position.clone(),
+                    None,
+                    &action_tree,
+                )?);
+                result.value = Some(position);
+            }
+            Operation::Access { source, write } => {
+                let (position, tree) = self.resolve(state, source, *write)?;
+                result.actions.push(self.action(
+                    if *write {
+                        ActionKind::Mutate
+                    } else {
+                        ActionKind::Read
+                    },
+                    position.clone(),
+                    None,
+                    tree,
+                )?);
+                result.value = Some(position);
+            }
+            Operation::Write { target, source } => {
+                let (target_position, target_tree) = self.resolve(state, target, true)?;
+                let (source_position, source_tree) = self.resolve(state, source, false)?;
+                let expected = self.type_of(target_tree)?;
+                let actual = self.type_of(source_tree)?;
+                if expected != actual {
+                    return Err(ValidationError::TypeMismatch { expected, actual });
+                }
+                if !self.is_scalar(expected) {
+                    return Err(ValidationError::NotScalar(expected));
+                }
+                if target_tree.address() == source_tree.address() {
+                    return Err(ValidationError::SelfAssignment);
+                }
+                result.actions.push(self.action(
+                    ActionKind::Read,
+                    source_position,
+                    None,
+                    source_tree,
+                )?);
+                result.actions.push(self.action(
+                    ActionKind::Mutate,
+                    target_position.clone(),
+                    None,
+                    target_tree,
+                )?);
+                result.value = Some(target_position);
+            }
+            Operation::RestrictAlternatives { source, allowed } => {
+                let (position, tree) = self.resolve(state, source, false)?;
+                let mut possible = self.variant_tags(tree)?;
+                possible.retain(|tag| allowed.contains(tag));
+                if possible.is_empty() {
+                    return Err(ValidationError::ImpossibleAlternative);
+                }
+                let action = self.action(ActionKind::Read, position.clone(), None, tree)?;
+                self.owner_tree_mut(state, &position)?
+                    .set_alternatives(&source.path, possible)?;
+                result.actions.push(action);
+                result.value = Some(position);
+            }
+            Operation::Copy {
+                source,
+                destination,
+            } => {
+                self.destination(state, *destination)?;
+                let (source_position, tree) = self.resolve(state, source, false)?;
+                let ty = self.type_of(tree)?;
+                let read = self.action(ActionKind::Read, source_position.clone(), None, tree)?;
+                if !self.is_scalar(ty) {
+                    return Err(ValidationError::NotScalar(ty));
+                }
+                let tree = self.ids.tree(&ValueShape::leaf(ty));
+                let action_tree = tree.clone();
+                let position = self.insert_owner(state, *destination, tree)?;
+                result.actions.push(self.action(
+                    ActionKind::Copy,
+                    position.clone(),
+                    Some(source_position),
+                    &action_tree,
+                )?);
+                result.actions.insert(0, read);
+                result.value = Some(position);
+            }
+            Operation::Relocate { source, activation } => {
+                if !source.path.is_empty() {
+                    return Err(ValidationError::RootRequired);
+                }
+                let frame = state
+                    .scopes
+                    .iter()
+                    .position(|f| f.activation == *activation)
+                    .ok_or(ValidationError::UnresolvedExit)?;
+                let (old, tree) = self.resolve(state, source, false)?;
+                let tree = tree.clone();
+                let mut owner =
+                    self.ids
+                        .owner(state.scopes[frame].scope, source.label, tree.clone())?;
+                owner.activation = Some(*activation);
+                let position = owner.position();
+                self.retarget_tree(state, &old, &position, &tree)?;
+                let stack = state.materialize_stack(old.address)?;
+                stack.remove(old.owner);
+                stack.push(owner)?;
+                for f in &mut state.scopes {
+                    f.ownership.labels.remove(&source.label);
+                }
+                state.scopes[frame]
+                    .ownership
+                    .bind(source.label, old.address)?;
+                result.actions.push(self.action(
+                    ActionKind::Move,
+                    position.clone(),
+                    Some(old),
+                    &tree,
+                )?);
+                result.value = Some(position);
+            }
+            Operation::Unpack {
+                source,
+                destinations,
+            } => {
+                if !source.path.is_empty() {
+                    return Err(ValidationError::RootRequired);
+                }
+                let (position, tree) = self.resolve(state, source, false)?;
+                let tree = tree.clone();
+                if tree.is_opaque() {
+                    return Err(ValidationError::ImplementationGap(
+                        "unpacking recursive storage requires a represented structural layer"
+                            .into(),
+                    ));
+                }
+                if !matches!(
+                    self.types.get(self.type_of(&tree)?),
+                    Some(
+                        Type::Tuple(_)
+                            | Type::Enum { .. }
+                            | Type::Callable(_)
+                            | Type::Partial { .. }
+                    )
+                ) {
+                    return Err(ValidationError::ImplementationGap(
+                        "unpack requires a structural aggregate or acquisition group".into(),
+                    ));
+                }
+                for (&component, &label) in destinations {
+                    self.destination(state, label)?;
+                    self.resolve(state, &source.component(component), false)?;
+                }
+                if matches!(tree.possession(), Possession::Temporary(_)) {
+                    for (&component, &destination) in destinations {
+                        let transition = self.execute(
+                            state,
+                            &Operation::Transfer {
+                                source: source.component(component),
+                                destination,
+                                contract: ParameterContract {
+                                    retain: false,
+                                    read: false,
+                                },
+                            },
+                        )?;
+                        if result.value.is_none() {
+                            result.value = transition.value;
+                        }
+                        result.actions.extend(transition.actions);
+                    }
+                } else {
+                    result.actions.push(self.action(
+                        ActionKind::Clean,
+                        position.clone(),
+                        None,
+                        &tree,
+                    )?);
+                    self.run_cleanup(state, &position, &mut result.actions)?;
+                    let current = state
+                        .position(&position)
+                        .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?
+                        .clone();
+                    for (&component, &destination) in destinations {
+                        let mut child = current.children()[&component].clone();
+                        child.set_read(&[], tree.is_read() || child.is_read())?;
+                        let mut old = position.clone();
+                        old.path.push(component);
+                        let new = self.insert_owner(state, destination, child.clone())?;
+                        self.retarget_tree(state, &old, &new, &child)?;
+                        self.owner_tree_mut(state, &position)?
+                            .remove_component(&[], component)?;
+                        result.actions.push(self.action(
+                            ActionKind::Move,
+                            new.clone(),
+                            Some(old),
+                            &child,
+                        )?);
+                        if result.value.is_none() {
+                            result.value = Some(new);
+                        }
+                    }
+                    // The shared finalizer handles every remaining possession;
+                    // the wrapper clean already ran and must not run twice.
+                    let remaining = state.position(&position).unwrap().clone();
+                    for &component in remaining.children().keys().rev() {
+                        if let Component::Alternative(tag, _) = component {
+                            if remaining.alternatives().is_some_and(|s| !s.contains(&tag)) {
+                                continue;
+                            }
+                        }
+                        let mut child = position.clone();
+                        child.path.push(component);
+                        self.finalize(state, &child, &mut result.actions)?;
+                    }
+                    result.actions.push(self.action(
+                        ActionKind::Destroy,
+                        position.clone(),
+                        None,
+                        &remaining,
+                    )?);
+                    state
+                        .materialize_stack(position.address)?
+                        .remove(position.owner);
+                }
+            }
+            Operation::AcquireView {
+                source,
+                destination,
+                shape,
+                read,
+            } => {
+                self.destination(state, *destination)?;
+                let Some(Type::Partial { base, .. }) = self.types.get(shape.ty) else {
+                    return Err(ValidationError::ImplementationGap(
+                        "acquisition view requires a partial semantic type".into(),
+                    ));
+                };
+                let view = state
+                    .lookup(source.label)
+                    .ok_or(ValidationError::UnknownLabel(source.label))?;
+                let owner = view
+                    .owners
+                    .and_then(|v| v.stack.active())
+                    .filter(|o| o.label() == source.label)
+                    .ok_or_else(|| ValidationError::Inactive(source.clone()))?;
+                let tree = owner
+                    .tree()
+                    .at(&source.path)
+                    .ok_or_else(|| StateError::UnknownPath(source.path.clone()))?;
+                let actual = self.type_of(tree)?;
+                let actual_base = match self.types.get(actual) {
+                    Some(Type::Partial { base, .. }) => *base,
+                    _ => actual,
+                };
+                if *base != actual_base {
+                    return Err(ValidationError::TypeMismatch {
+                        expected: *base,
+                        actual: actual_base,
+                    });
+                }
+                let mut components = BTreeMap::new();
+                for (&component, child) in &shape.children {
+                    let label = self
+                        .ids
+                        .fresh_label(self.ids.label_origin(*destination).unwrap());
+                    let selected = source.component(component);
+                    let operation =
+                        if matches!(self.types.get(child.ty), Some(Type::Partial { .. })) {
+                            Operation::AcquireView {
+                                source: selected,
+                                destination: label,
+                                shape: child.clone(),
+                                read: *read,
+                            }
+                        } else {
+                            Operation::Transfer {
+                                source: selected,
+                                destination: label,
+                                contract: ParameterContract {
+                                    retain: false,
+                                    read: *read,
+                                },
+                            }
+                        };
+                    result
+                        .actions
+                        .extend(self.execute(state, &operation)?.actions);
+                    components.insert(component, Region::whole(label));
+                }
+                let composed = self.execute(
+                    state,
+                    &Operation::Compose {
+                        destination: *destination,
+                        ty: shape.ty,
+                        components,
+                    },
+                )?;
+                result.value = composed.value;
+                result.actions.extend(composed.actions);
+            }
+            Operation::Transfer {
+                source,
+                destination,
+                contract,
+            } => {
+                self.destination(state, *destination)?;
+                let (source_position, tree) = self.resolve(state, source, false)?;
+                if contract.retain
+                    && (!source.path.is_empty()
+                        || matches!(
+                            self.types.get(self.type_of(tree)?),
+                            Some(Type::Partial { .. })
+                        ))
+                {
+                    return Err(ValidationError::PartialRetain(source.clone()));
+                }
+                if contract.retain && matches!(tree.possession(), Possession::Temporary(_)) {
+                    return Err(ValidationError::ExistingObligation(source_position));
+                }
+                let mut tree = tree.clone();
+                let inherited_read = state.position(&source_position).is_some_and(|_| {
+                    state
+                        .stack(source_position.address)
+                        .unwrap()
+                        .stack
+                        .get(source_position.owner)
+                        .unwrap()
+                        .tree()
+                        .effective_read(&source.path)
+                        .unwrap()
+                });
+                tree.set_read(&[], inherited_read || contract.read)?;
+                tree.set_possession(
+                    &[],
+                    if contract.retain {
+                        Possession::Definitive
+                    } else {
+                        Possession::Temporary(RestitutionTarget {
+                            position: source_position.clone(),
+                        })
+                    },
+                )?;
+                let action_tree = tree.clone();
+                let position = self.insert_owner(state, *destination, tree.clone())?;
+                self.owner_tree_mut(state, &source_position)?
+                    .mark_unavailable(
+                        &source.path,
+                        if contract.retain {
+                            None
+                        } else {
+                            Some(position.clone())
+                        },
+                    )?;
+                if Self::guard_path(&source.path) != source.path {
+                    self.owner_tree_mut(state, &source_position)?
+                        .mark_unavailable(Self::guard_path(&source.path), None)?;
+                }
+                self.retarget_children(state, &source_position, &position, &tree)?;
+                result.actions.push(self.action(
+                    if contract.retain {
+                        ActionKind::Retain
+                    } else {
+                        ActionKind::Acquire
+                    },
+                    position.clone(),
+                    Some(source_position),
+                    &action_tree,
+                )?);
+                result.value = Some(position);
+            }
+            Operation::Move {
+                source,
+                destination,
+            } => {
+                if !source.path.is_empty() {
+                    return Err(ValidationError::RootRequired);
+                }
+                self.destination(state, *destination)?;
+                let (old, tree) = self.resolve(state, source, false)?;
+                let tree = tree.clone();
+                let position = self.insert_owner(state, *destination, tree.clone())?;
+                self.retarget_tree(state, &old, &position, &tree)?;
+                state.materialize_stack(old.address)?.remove(old.owner);
+                result.actions.push(self.action(
+                    ActionKind::Move,
+                    position.clone(),
+                    Some(old),
+                    &tree,
+                )?);
+                result.value = Some(position);
+            }
+            Operation::Replace { target, source } => {
+                if target.path.is_empty() || !source.path.is_empty() {
+                    return Err(ValidationError::RootRequired);
+                }
+                let (target_position, old) = self.resolve(state, target, false)?;
+                let (source_position, replacement) = self.resolve(state, source, false)?;
+                let replacement = replacement.clone();
+                let expected = self.type_of(old)?;
+                let actual = self.type_of(&replacement)?;
+                if expected != actual {
+                    return Err(ValidationError::TypeMismatch { expected, actual });
+                }
+                let mut parent = target.clone();
+                parent.path.pop();
+                let view = state.lookup(parent.label).unwrap().owners.unwrap();
+                if view
+                    .stack
+                    .active()
+                    .unwrap()
+                    .tree()
+                    .effective_read(&parent.path)?
+                {
+                    return Err(ValidationError::ReadOnly(target.clone()));
+                }
+                if old.address() == replacement.address() {
+                    return Err(ValidationError::SelfAssignment);
+                }
+                result.actions.push(self.action(
+                    ActionKind::Rebind,
+                    target_position.clone(),
+                    None,
+                    old,
+                )?);
+                self.finalize(state, &target_position, &mut result.actions)?;
+                self.retarget_tree(state, &source_position, &target_position, &replacement)?;
+                self.owner_tree_mut(state, &target_position)?
+                    .replace(&target.path, replacement.clone())?;
+                state
+                    .materialize_stack(source_position.address)?
+                    .remove(source_position.owner);
+                result.actions.push(self.action(
+                    ActionKind::Move,
+                    target_position.clone(),
+                    Some(source_position),
+                    &replacement,
+                )?);
+                result.value = Some(target_position);
+            }
+            Operation::Expand { source, shape } => {
+                // Looking up an existing schema is not an access to the whole
+                // aggregate: available siblings of a partial value stay usable.
+                let view = state
+                    .lookup(source.label)
+                    .ok_or(ValidationError::UnknownLabel(source.label))?;
+                let owner = view
+                    .owners
+                    .and_then(|v| v.stack.active())
+                    .filter(|o| o.label() == source.label)
+                    .ok_or_else(|| ValidationError::Inactive(source.clone()))?;
+                let mut position = owner.position();
+                position.path = source.path.clone();
+                let tree = owner
+                    .tree()
+                    .at(&source.path)
+                    .ok_or_else(|| StateError::UnknownPath(source.path.clone()))?;
+                if matches!(self.types.get(self.type_of(tree)?),Some(Type::Partial{base,..}) if *base==shape.ty)
+                {
+                    result.value = Some(position);
+                    return Ok(result);
+                }
+                if self.type_of(tree)? != shape.ty {
+                    return Err(ValidationError::TypeMismatch {
+                        expected: self.type_of(tree)?,
+                        actual: shape.ty,
+                    });
+                }
+                let address = tree.address();
+                let missing: Vec<_> = shape
+                    .children
+                    .iter()
+                    .filter(|(component, _)| !tree.children().contains_key(component))
+                    .map(|(component, child)| (*component, child.clone()))
+                    .collect();
+                if !missing.is_empty() {
+                    self.resolve(state, source, false)?;
+                }
+                for (component, child) in missing {
+                    let tree = self.ids.component_tree(address, component, &child)?;
+                    self.owner_tree_mut(state, &position)?
+                        .insert(&source.path, component, tree)?;
+                }
+                if !shape.opaque {
+                    self.owner_tree_mut(state, &position)?
+                        .set_opaque(&source.path, false)?;
+                }
+                result.value = Some(position);
+            }
+            Operation::PruneSelections => {
+                for owner in super::boundary::effective_owners(state) {
+                    let mut paths = vec![];
+                    collect_unused_selections(owner.tree(), &mut vec![], &mut paths);
+                    for (path, component) in paths {
+                        self.owner_tree_mut(state, &owner.position())?
+                            .remove_component(&path, component)?;
+                    }
+                }
+            }
+            Operation::Compose {
+                destination,
+                ty,
+                components,
+            } => {
+                self.destination(state, *destination)?;
+                self.types
+                    .get(*ty)
+                    .ok_or(ValidationError::InvalidType(*ty))?;
+                let mut sources = vec![];
+                for (&component, region) in components {
+                    if !region.path.is_empty() {
+                        return Err(ValidationError::RootRequired);
+                    }
+                    let (position, tree) = self.resolve(state, region, false)?;
+                    if sources.iter().any(
+                        |(_, p, _): &(Component, OwnershipPosition, OwnershipTree)| {
+                            p.address == position.address
+                        },
+                    ) {
+                        return Err(ValidationError::OverlappingRegions);
+                    }
+                    sources.push((component, position, tree.clone()));
+                }
+                let tree = self.ids.compose(
+                    *ty,
+                    sources.iter().map(|(c, _, t)| (*c, t.clone())).collect(),
+                )?;
+                let action_tree = tree.clone();
+                let position = self.insert_owner(state, *destination, tree)?;
+                for (component, source, tree) in sources {
+                    let mut field = position.clone();
+                    field.path.push(component);
+                    self.retarget_tree(state, &source, &field, &tree)?;
+                    state
+                        .materialize_stack(source.address)?
+                        .remove(source.owner);
+                    result.actions.push(self.action(
+                        ActionKind::Move,
+                        field,
+                        Some(source),
+                        &tree,
+                    )?);
+                }
+                result.actions.push(self.action(
+                    ActionKind::Create,
+                    position.clone(),
+                    None,
+                    &action_tree,
+                )?);
+                result.value = Some(position);
+            }
+            Operation::Select {
+                source,
+                selection,
+                shape,
+            } => {
+                self.ids.selection_origin(*selection).ok_or_else(|| {
+                    ValidationError::ImplementationGap("unknown saved selection".into())
+                })?;
+                let (position, tree) = self.resolve(state, source, false)?;
+                let tree = self.ids.component_tree(
+                    tree.address(),
+                    Component::Selected(*selection),
+                    shape,
+                )?;
+                self.owner_tree_mut(state, &position)?.insert(
+                    &source.path,
+                    Component::Selected(*selection),
+                    tree.clone(),
+                )?;
+                let mut selected = position;
+                selected.path.push(Component::Selected(*selection));
+                result.actions.push(self.action(
+                    ActionKind::SaveSelection,
+                    selected.clone(),
+                    None,
+                    &tree,
+                )?);
+                result.value = Some(selected);
+            }
+            Operation::Restore { source } => {
+                let (position, _) = self.resolve(state, source, false)?;
+                self.restore(state, &position, &mut result.actions)?;
+            }
+            Operation::Destroy { source } | Operation::Finalize { source } => {
+                if !source.path.is_empty() {
+                    return Err(ValidationError::RootRequired);
+                }
+                let (position, tree) = self.resolve(state, source, false)?;
+                if matches!(operation, Operation::Destroy { .. })
+                    && matches!(tree.possession(), Possession::Temporary(_))
+                {
+                    return Err(ValidationError::ExistingObligation(position));
+                }
+                self.finalize(state, &position, &mut result.actions)?;
+            }
+            Operation::EnterScope(scope) => state.enter_scope(self.symbols, *scope)?,
+            Operation::EnterEffectScope(scope) => state.enter_effect_scope(self.symbols, *scope)?,
+        }
+        Ok(result)
+    }
+
+    fn retarget_children(
+        &mut self,
+        state: &mut PathState,
+        from: &OwnershipPosition,
+        to: &OwnershipPosition,
+        tree: &OwnershipTree,
+    ) -> Result<(), ValidationError> {
+        for (&component, child) in tree.children() {
+            let mut old = from.clone();
+            old.path.push(component);
+            let mut new = to.clone();
+            new.path.push(component);
+            self.retarget_tree(state, &old, &new, child)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn retarget_tree(
+        &mut self,
+        state: &mut PathState,
+        from: &OwnershipPosition,
+        to: &OwnershipPosition,
+        tree: &OwnershipTree,
+    ) -> Result<(), ValidationError> {
+        if let Possession::Temporary(target) = tree.possession() {
+            let root = self.owner_tree_mut(state, &target.position)?;
+            let guard = &target.position.path;
+            let node = root
+                .at(guard)
+                .ok_or_else(|| ValidationError::DanglingTarget(target.position.clone()))?;
+            if node.transfer() != Some(from) {
+                return Err(ValidationError::InvalidLink(target.position.clone()));
+            }
+            root.mark_unavailable(guard, Some(to.clone()))?;
+        }
+        self.retarget_children(state, from, to, tree)
+    }
+
+    pub(super) fn restore(
+        &mut self,
+        state: &mut PathState,
+        holder: &OwnershipPosition,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), ValidationError> {
+        let tree = state
+            .position(holder)
+            .ok_or_else(|| ValidationError::DanglingTarget(holder.clone()))?
+            .clone();
+        if tree.availability() != Availability::Available {
+            return Err(ValidationError::InvalidLink(holder.clone()));
+        }
+        let Possession::Temporary(target) = tree.possession() else {
+            return Err(ValidationError::NoRestitution(holder.clone()));
+        };
+        let target = target.position.clone();
+        let predecessor = state
+            .position(&target)
+            .ok_or_else(|| ValidationError::DanglingTarget(target.clone()))?
+            .clone();
+        let expected = self.type_of(&predecessor)?;
+        let actual = self.type_of(&tree)?;
+        if expected != actual {
+            return Err(ValidationError::TypeMismatch { expected, actual });
+        }
+        if state.position(&target).and_then(OwnershipTree::transfer) != Some(holder) {
+            return Err(ValidationError::InvalidLink(target));
+        }
+        self.retarget_children(state, holder, &target, &tree)?;
+        let mut replacement = tree.clone();
+        replacement.set_possession(&[], predecessor.possession().clone())?;
+        replacement.set_read(&[], predecessor.is_read())?;
+        self.owner_tree_mut(state, &target)?
+            .replace(&target.path, replacement)?;
+        self.refresh_selection_guards(state, &target)?;
+        if holder.path.is_empty() {
+            state
+                .materialize_stack(holder.address)?
+                .remove(holder.owner);
+        } else {
+            self.owner_tree_mut(state, holder)?
+                .mark_unavailable(&holder.path, None)?;
+        }
+        actions.push(self.action(ActionKind::Restore, holder.clone(), Some(target), &tree)?);
+        Ok(())
+    }
+
+    pub(super) fn refresh_selection_guards(
+        &self,
+        state: &mut PathState,
+        target: &OwnershipPosition,
+    ) -> Result<(), ValidationError> {
+        let root = self.owner_tree_mut(state, target)?;
+        for index in (0..target.path.len()).rev() {
+            if !matches!(target.path[index], Component::Selected(_)) {
+                continue;
+            }
+            let path = &target.path[..index];
+            let node = root
+                .at(path)
+                .ok_or_else(|| ValidationError::DanglingTarget(target.clone()))?;
+            let blocked = node.children().iter().any(|(c, n)| {
+                matches!(c, Component::Selected(_)) && n.availability() != Availability::Available
+            });
+            if blocked {
+                root.mark_unavailable(path, None)?;
+            } else {
+                root.clear_unavailable(path)?;
+                let prune: Vec<_> = root
+                    .at(path)
+                    .unwrap()
+                    .children()
+                    .iter()
+                    .filter(|(c, n)| {
+                        matches!(c, Component::Selected(_))
+                            && n.nodes()
+                                .all(|n| matches!(n.possession(), Possession::Definitive))
+                    })
+                    .map(|(c, _)| *c)
+                    .collect();
+                for component in prune {
+                    root.remove_component(path, component)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finalize(
+        &mut self,
+        state: &mut PathState,
+        position: &OwnershipPosition,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), ValidationError> {
+        let tree = state
+            .position(position)
+            .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?
+            .clone();
+        if tree.availability() != Availability::Available {
+            return Err(ValidationError::InvalidLink(position.clone()));
+        }
+        if matches!(tree.possession(), Possession::Temporary(_)) {
+            return self.restore(state, position, actions);
+        }
+        if tree.is_opaque() {
+            return Err(ValidationError::ImplementationGap(
+                "recursive storage finalization requires a proved recursive or intrinsic effect"
+                    .into(),
+            ));
+        }
+        actions.push(self.action(ActionKind::Clean, position.clone(), None, &tree)?);
+        self.run_cleanup(state, position, actions)?;
+        let tree = state
+            .position(position)
+            .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?
+            .clone();
+        if tree.availability() != Availability::Available {
+            return Err(ValidationError::InvalidLink(position.clone()));
+        }
+        for (&component, _) in tree.children().iter().rev() {
+            if let Component::Alternative(tag, _) = component {
+                if tree
+                    .alternatives()
+                    .is_some_and(|allowed| !allowed.contains(&tag))
+                {
+                    continue;
+                }
+            }
+            let mut child = position.clone();
+            child.path.push(component);
+            self.finalize(state, &child, actions)?;
+        }
+        actions.push(self.action(ActionKind::Destroy, position.clone(), None, &tree)?);
+        if position.path.is_empty() {
+            state
+                .materialize_stack(position.address)?
+                .remove(position.owner);
+        } else {
+            self.owner_tree_mut(state, position)?
+                .mark_unavailable(&position.path, None)?;
+        }
+        Ok(())
+    }
+    pub(super) fn variant_tags(
+        &self,
+        tree: &OwnershipTree,
+    ) -> Result<BTreeSet<SymbolId>, ValidationError> {
+        if let Some(tags) = tree.alternatives() {
+            return Ok(tags.clone());
+        }
+        let ty = self.type_of(tree)?;
+        let Some(Type::Enum { symbol, .. }) = self.types.get(ty) else {
+            return Err(ValidationError::ImplementationGap(
+                "alternative constraint requires a semantic sum type".into(),
+            ));
+        };
+        let namespace = self
+            .symbols
+            .symbol(*symbol)
+            .and_then(|s| s.member_scope)
+            .ok_or_else(|| {
+                ValidationError::ImplementationGap("missing alternative namespace".into())
+            })?;
+        Ok(self
+            .symbols
+            .scope(namespace)
+            .unwrap()
+            .symbols()
+            .iter()
+            .copied()
+            .filter(|s| self.symbols.symbol(*s).unwrap().kind == SymbolKind::Variant)
+            .collect())
+    }
+}
+
+fn shape_types(shape: &ValueShape) -> Vec<TypeId> {
+    let mut result = vec![shape.ty];
+    for child in shape.children.values() {
+        result.extend(shape_types(child));
+    }
+    result
+}
+
+fn collect_unused_selections(
+    tree: &OwnershipTree,
+    path: &mut Vec<Component>,
+    out: &mut Vec<(Vec<Component>, Component)>,
+) {
+    for (&component, child) in tree.children() {
+        if matches!(component, Component::Selected(_))
+            && child.availability() == Availability::Available
+            && child
+                .nodes()
+                .all(|node| matches!(node.possession(), Possession::Definitive))
+        {
+            out.push((path.clone(), component));
+        } else {
+            path.push(component);
+            collect_unused_selections(child, path, out);
+            path.pop();
+        }
+    }
+}

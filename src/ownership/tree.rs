@@ -1,0 +1,304 @@
+use super::{AddressId, Component, OwnerId, StateError};
+use crate::symbol::SymbolId;
+use crate::{ast::ScopeId, types::TypeId};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A finite, complete description of statically identifiable components.
+/// Leaves also represent opaque/runtime-sized storage and indirect boundaries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValueShape {
+    pub ty: TypeId,
+    pub children: BTreeMap<Component, ValueShape>,
+    /// Recursive semantic boundary whose contained finalization is not yet
+    /// represented. It is not equivalent to a known empty value.
+    pub opaque: bool,
+}
+
+impl ValueShape {
+    pub fn leaf(ty: TypeId) -> Self {
+        Self {
+            ty,
+            children: BTreeMap::new(),
+            opaque: false,
+        }
+    }
+    pub fn opaque(ty: TypeId) -> Self {
+        Self {
+            opaque: true,
+            ..Self::leaf(ty)
+        }
+    }
+}
+
+/// A stable logical position, independent of vector offsets or source names.
+/// `scope` is the owner's origin scope, even when its state is overlaid locally.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OwnershipPosition {
+    pub scope: ScopeId,
+    pub owner: OwnerId,
+    pub address: AddressId,
+    pub path: Vec<Component>,
+}
+
+/// Exact predecessor destination. A Selected component refers to the saved
+/// selection, while a conservative availability mark may cover its container.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RestitutionTarget {
+    pub position: OwnershipPosition,
+}
+
+/// One authoritative relation per possession; no separate mutable debt copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Possession {
+    Definitive,
+    Temporary(RestitutionTarget),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    Partial,
+    Transferred,
+}
+
+/// Complete mirror of one owner region. Availability is cached at each ancestor.
+/// State edits below record facts, not permission to perform language operations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnershipTree {
+    address: AddressId,
+    state: Availability,
+    unavailable: bool,
+    transfer: Option<OwnershipPosition>,
+    possession: Possession,
+    read: bool,
+    opaque: bool,
+    alternatives: Option<BTreeSet<SymbolId>>,
+    children: BTreeMap<Component, OwnershipTree>,
+}
+
+impl OwnershipTree {
+    pub(super) fn new(address: AddressId, children: BTreeMap<Component, Self>) -> Self {
+        let state = if children
+            .values()
+            .any(|child| child.state != Availability::Available)
+        {
+            Availability::Partial
+        } else {
+            Availability::Available
+        };
+        Self {
+            address,
+            state,
+            unavailable: false,
+            transfer: None,
+            possession: Possession::Definitive,
+            read: false,
+            opaque: false,
+            alternatives: None,
+            children,
+        }
+    }
+
+    pub fn address(&self) -> AddressId {
+        self.address
+    }
+    pub fn availability(&self) -> Availability {
+        self.state
+    }
+    pub fn transfer(&self) -> Option<&OwnershipPosition> {
+        self.transfer.as_ref()
+    }
+    pub fn possession(&self) -> &Possession {
+        &self.possession
+    }
+    pub fn is_read(&self) -> bool {
+        self.read
+    }
+    pub fn is_opaque(&self) -> bool {
+        self.opaque
+    }
+    pub(super) fn set_opaque(
+        &mut self,
+        path: &[Component],
+        opaque: bool,
+    ) -> Result<(), StateError> {
+        self.edit(path, |n| n.opaque = opaque)
+    }
+    pub fn alternatives(&self) -> Option<&BTreeSet<SymbolId>> {
+        self.alternatives.as_ref()
+    }
+
+    pub fn set_alternatives(
+        &mut self,
+        path: &[Component],
+        alternatives: BTreeSet<SymbolId>,
+    ) -> Result<(), StateError> {
+        self.edit(path, |node| node.alternatives = Some(alternatives))
+    }
+    pub fn children(&self) -> &BTreeMap<Component, Self> {
+        &self.children
+    }
+
+    pub fn at(&self, path: &[Component]) -> Option<&Self> {
+        let mut node = self;
+        for component in path {
+            node = node.children.get(component)?;
+        }
+        Some(node)
+    }
+
+    /// A transferred ancestor blocks descendants even if their own marks remain
+    /// Available. Partial ancestors still permit individually available children.
+    pub fn effective_availability(&self, path: &[Component]) -> Result<Availability, StateError> {
+        let mut node = self;
+        let mut blocked = node.state == Availability::Transferred;
+        for component in path {
+            node = node
+                .children
+                .get(component)
+                .ok_or_else(|| StateError::UnknownPath(path.to_vec()))?;
+            blocked |= node.state == Availability::Transferred;
+        }
+        Ok(if blocked {
+            Availability::Transferred
+        } else {
+            node.state
+        })
+    }
+
+    pub fn effective_read(&self, path: &[Component]) -> Result<bool, StateError> {
+        let mut node = self;
+        let mut read = node.read;
+        for component in path {
+            node = node
+                .children
+                .get(component)
+                .ok_or_else(|| StateError::UnknownPath(path.to_vec()))?;
+            read |= node.read;
+        }
+        Ok(read)
+    }
+
+    /// Record a direct unavailable mark. None represents consumption/destruction,
+    /// not absence of state. The transition engine will validate such changes.
+    pub fn mark_unavailable(
+        &mut self,
+        path: &[Component],
+        transfer: Option<OwnershipPosition>,
+    ) -> Result<(), StateError> {
+        self.edit(path, |node| {
+            node.unavailable = true;
+            node.transfer = transfer;
+        })
+    }
+
+    /// Clears only this direct mark. Other missing components remain unavailable.
+    pub fn clear_unavailable(&mut self, path: &[Component]) -> Result<(), StateError> {
+        self.edit(path, |node| {
+            node.unavailable = false;
+            node.transfer = None;
+        })
+    }
+
+    pub fn set_possession(
+        &mut self,
+        path: &[Component],
+        possession: Possession,
+    ) -> Result<(), StateError> {
+        self.edit(path, |node| node.possession = possession)
+    }
+
+    pub fn set_read(&mut self, path: &[Component], read: bool) -> Result<(), StateError> {
+        self.edit(path, |node| node.read = read)
+    }
+
+    fn edit(&mut self, path: &[Component], edit: impl FnOnce(&mut Self)) -> Result<(), StateError> {
+        // Check the entire path first so malformed edits are transactional.
+        if self.at(path).is_none() {
+            return Err(StateError::UnknownPath(path.to_vec()));
+        }
+        self.edit_known(path, edit);
+        Ok(())
+    }
+
+    pub(super) fn replace(
+        &mut self,
+        path: &[Component],
+        replacement: Self,
+    ) -> Result<(), StateError> {
+        self.edit(path, |node| *node = replacement)
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        path: &[Component],
+        component: Component,
+        child: Self,
+    ) -> Result<(), StateError> {
+        self.edit(path, |node| {
+            node.children.insert(component, child);
+        })
+    }
+
+    pub(super) fn remove_component(
+        &mut self,
+        path: &[Component],
+        component: Component,
+    ) -> Result<(), StateError> {
+        self.edit(path, |node| {
+            node.children.remove(&component);
+        })
+    }
+
+    fn edit_known(&mut self, path: &[Component], edit: impl FnOnce(&mut Self)) {
+        if let Some((head, tail)) = path.split_first() {
+            self.children.get_mut(head).unwrap().edit_known(tail, edit);
+        } else {
+            edit(self);
+        }
+        self.state = if self.unavailable {
+            Availability::Transferred
+        } else if self
+            .children
+            .values()
+            .any(|child| child.state != Availability::Available)
+        {
+            Availability::Partial
+        } else {
+            Availability::Available
+        };
+    }
+
+    pub fn nodes(&self) -> impl Iterator<Item = &Self> {
+        let mut pending = vec![self];
+        std::iter::from_fn(move || {
+            let node = pending.pop()?;
+            pending.extend(node.children.values().rev());
+            Some(node)
+        })
+    }
+
+    pub(super) fn obligations<'a>(
+        &'a self,
+        root: &OwnershipPosition,
+        descend: bool,
+        result: &mut Vec<super::RestitutionObligation<'a>>,
+    ) {
+        if let Possession::Temporary(target) = &self.possession {
+            result.push(super::RestitutionObligation {
+                holder: root.clone(),
+                target,
+            });
+        }
+        // A suspended/transferred region keeps its own predecessor obligation,
+        // but the receiving mirror carries the region's contained possessions.
+        if !descend || self.state == Availability::Transferred {
+            return;
+        }
+        for (&component, child) in &self.children {
+            let mut position = root.clone();
+            position.path.push(component);
+            child.obligations(&position, true, result);
+        }
+    }
+}

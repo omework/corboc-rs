@@ -1,0 +1,1213 @@
+# Corbo — Ownership Validation Process
+
+**Status:** Implementation specification for the compiler ownership analysis.
+
+**Scope:** Exclusive ownership, scope-local ownership state, restitution,
+cleanup and destruction, and validation of all reachable exits.
+
+**Supersedes:** The earlier `OWNERSHIP_VALIDATION.md` architecture wherever
+it describes a global ownership map. The two maps and their associated
+OwnerStacks are now local to each scope.
+
+**Relationship to language specifications:** The current repository's
+ownership rules and implications remain normative. This document describes
+how to implement their validation; it does not add rules to Corbo.
+Examples are schematic Corbo code; use the actual grammar and existing
+type-resolution APIs when implementing them.
+
+## 1. Objective and non-goals
+
+Implement one ownership validation mechanism, driven by elementary state
+transitions, instead of implementing ownership checks separately for
+assignments, function calls, returns, closures, iterators, fields, loops,
+or other syntax.
+
+The compiler must maintain explicit ownership information and check
+invariants on that information. It must not repeatedly rediscover
+ownership relationships from the AST.
+
+Priorities, in order:
+
+1. Correct and comprehensible state transitions.
+2. A single implementation of each invariant.
+3. Explicit, inspectable state and straightforward tests.
+4. Integration with the existing Program, AST, scope hierarchy, and
+   type-resolution results.
+5. Optimization only after correctness and measurement.
+
+Do not redesign the language, regenerate the AST, introduce borrowing or
+lifetimes into Corbo, or build an additional global ownership system.
+Do not optimize the representation into a sparse tree in the first
+implementation.
+
+## 2. The two central invariants
+
+### 2.1 Exclusivity — validated at transitions
+
+A live, initialized storage region has one active owner. A suspended owner
+cannot independently access or transfer that region.
+
+Independent active possessions must not overlap. Structural containment
+is not itself a second independent possession: an owner of a whole
+available aggregate also owns its components.
+
+An aggregate cannot be used as a whole if any contained region is
+unavailable. An independently distinguishable available component may
+still be used.
+
+If the compiler cannot distinguish a selected component of a container,
+the container becomes unavailable as a whole for the duration of the
+transfer. The actual component to restore must still be identifiable
+by the restitution mechanism.
+
+### 2.2 Restitution — validated at scope boundaries
+
+For each scope, construct its reachable exit states.
+
+**Every possible reachable exit state must satisfy the restitution
+contract of that scope.**
+
+A scope can have one exit state, several possible exit states, or no
+reachable exit state. It does not need a different restitution validator
+for each kind of exit.
+
+Restitution means restoring a valid value of the required type to the
+appropriate ownership position. It does not require restoring the
+original content of the value. A temporary owner may modify the value
+unless its contract prohibits modification.
+
+A contract is satisfied if the required restitution is performed at the
+boundary, or if the existing language rules permit the obligation to
+survive that boundary and the obligation is carried forward to a valid
+destination. Merely returning an owned object is not proof of restitution.
+
+### 2.3 Scope finalization: restitution or destruction
+
+At the end of a possession's lifetime, there are two terminal outcomes:
+restitute the value if restitution is due; otherwise clean and destroy it
+if it is definitively owned. A possession that legitimately survives
+the boundary is not ending and must be carried forward instead.
+
+Failure to satisfy or validly propagate an outstanding restitution
+obligation is a validation error. Destruction is not a fallback.
+
+Cleanup and destruction are integral to scope exit resolution, not a
+separate ownership analysis or an additional invariant. The same
+representation determines the outcome for each ending ownership position.
+
+These invariants are not additional user-facing language rules.
+
+## 3. Integration with Program
+
+Reuse the existing semantic scope hierarchy in Program. Each semantic
+scope already has a relationship to its parent.
+
+Conceptually:
+
+```text
+Program
+  AST
+  Symbols
+  Type resolutions
+  Existing scope hierarchy
+  Ownership analysis resources
+```
+
+Ownership analysis resources are separate from the AST. Do not copy
+semantic definitions into unrelated new systems.
+
+The existing scope relationship is a lexical identity; ownership state is
+an analysis-time state associated with a scope on a particular execution
+path. The same lexical scope can be analyzed with multiple possible
+incoming states, including repeated loop iterations.
+
+Do not store one mutable, path-independent ownership snapshot on the
+lexical scope and use it for all branches.
+
+### 3.1 Responsibilities
+
+| Component | Responsibility |
+| --- | --- |
+| Symbol/type resolution | Resolve the identity of bindings, types, field paths and callable contracts. |
+| Control flow | Determine reachable paths, instructions, scope entries/exits and successors. |
+| Ownership transition engine | Maintain ownership metadata as operations are performed. |
+| Exclusivity validator | Check that the operation has an active, available owner. |
+| Scope boundary resolver | Resolve restitution, cleanup and destruction for exiting scopes and prepare outgoing effects. |
+| Restitution validator | Check every reachable exit against the same contract. |
+
+Syntax-specific code may lower a construction to operations. It must not
+contain independent ownership rule implementations.
+
+## 4. Representation: every scope owns its ownership state
+
+### 4.1 The two maps
+
+The original ownership representation is retained, but is local to each
+scope:
+
+```rust
+struct ScopeOwnership {
+    labels: HashMap<LabelId, AddressId>,
+    owners: HashMap<AddressId, OwnerStack>,
+}
+```
+
+The following is an illustrative analysis frame, not a mandated Rust API:
+
+```rust
+struct ScopeFrame {
+    scope: ScopeId,
+    ownership: ScopeOwnership,
+    contract: RestitutionContract,
+}
+
+struct PathState {
+    scopes: Vec<ScopeFrame>,
+}
+```
+
+Use the existing parent-scope relationship in Program to identify the
+enclosing scope. A stack of active analysis frames can represent the
+currently active path through this hierarchy. Do not introduce a second
+lexical scope tree.
+
+Each frame owns its maps. There is no global map from addresses to
+owner stacks with a separate per-scope inventory.
+
+An empty newly entered scope does not need to copy the entire parent's
+state. It may read inherited ownership information through its parent.
+A local change creates or updates the authoritative local view for the
+affected identity. This local view must include all information needed
+to check availability, including inherited partial restrictions.
+
+For the initial implementation, ordinary independent clones of analysis
+states are acceptable when forking paths. Sharing immutable information
+such as type metadata is fine; sharing mutable path-state information
+between alternative paths is not.
+
+### 4.2 LabelId
+
+A LabelId identifies a resolved ownership position or binding instance,
+not a string name.
+
+- Two bindings named x in distinct scopes are not the same label.
+- A temporarily suspended label remains associated with its address.
+- A retained/destroyed binding must not become usable because its
+  association happens to be visible in an enclosing scope.
+- Rebinding must distinguish successive ownership positions where
+  required by the existing assignment/shadowing rules.
+
+Use the symbols and resolution information already available in Program.
+
+### 4.3 AddressId
+
+An AddressId is an identity of abstract storage known by the compiler.
+It is not a physical pointer, a numerical runtime address, a content
+hash, or an identity based on the spelling of a label.
+
+A temporary transfer preserves the tracked region identity across
+successive owners. Independent scalar copies and independently created
+values establish independent ownership identities.
+
+Canonicalize distinguishable field and index identities. If two
+resolved expressions designate the same component, they must refer to
+the same logical region.
+
+The address of an outer aggregate and the address of a contained region
+are distinct but structurally related.
+
+For allocation sites reached repeatedly, especially in loops, avoid
+incorrectly identifying distinct simultaneously live instances. The
+concrete abstract identity scheme must be compatible with the existing
+control-flow analysis.
+
+### 4.4 OwnerStack
+
+For each address present in a scope's ownership view:
+
+```rust
+struct OwnerStack {
+    entries: Vec<Owner>,
+}
+
+struct Owner {
+    id: OwnerId,
+    label: LabelId,
+    tree: OwnershipTree,
+    restitution_to: Option<RestitutionTarget>,
+}
+```
+
+These structures are illustrative. Owner records are editable and
+contain rich state, not just label names.
+
+A stack is ordered from the oldest suspended owner to the current
+owner. The top may perform a complete transfer when its entire region
+is available, or a partial transfer of an available component.
+
+The stack is local to the scope. A transfer crossing a scope boundary
+can link to a predecessor in an ancestor scope rather than copying all
+ancestor owners into the local stack.
+
+### 4.5 Owner-tree: complete structural mirror
+
+Each Owner has a complete tree mirror of its statically identifiable
+value structure. The tree tracks availability, not actual runtime data.
+
+```rust
+enum Availability {
+    Available,
+    Partial,
+    Transferred,
+}
+
+struct OwnershipNode {
+    address: AddressId,
+    state: Availability,
+    children: /* keyed child tree nodes */,
+    transfer: /* optional direct ownership/restitution link */,
+}
+```
+
+The initial implementation must represent all statically known
+distinguishable components, even when they are available.
+
+- Available: the entire region is usable, subject to the owner being
+  active and all traversed ancestors being accessible.
+- Partial: the whole region is not usable, but distinguishable
+  available children can be accessed.
+- Transferred: no access to the region through this owner is allowed;
+  descendants are also unavailable through this owner.
+
+Parent states are updated when a component is transferred or restored.
+The validator reads those states instead of recomputing all descendant
+availability on every access.
+
+For a runtime-sized or opaque container, the full tree represents its
+statically knowable structure, not an enumeration of every runtime
+element. Model distinguishable selected elements only where the language
+and compiler's evidence allow it. Do not infinitely expand indirect or
+recursive object graphs.
+
+### 4.6 Stable restitution links
+
+A restitution target identifies the exact predecessor ownership
+position, with its scope, owner identity and component identity when
+applicable.
+
+It can cross:
+
+- Ownership stack boundaries.
+- Structural containment boundaries.
+- Scope boundaries.
+
+Use stable identifiers or an equivalent stable representation. Do not
+store unprotected indices into a Vec that may subsequently be compacted.
+
+The target must distinguish the actual destination from a conservative
+container-level availability mark. For a runtime index, the exact
+destination must be preserved through whatever runtime representation
+is used; re-evaluating a changed index on restoration is not equivalent.
+
+The compiler records a relationship at the moment it is established.
+It must not rediscover it later by scanning names, types or the AST.
+
+## 5. Effective state within nested scopes
+
+### 5.1 Lookup
+
+To validate an access in scope S:
+
+1. Resolve the label to its abstract address using S, then its
+   ancestors if needed.
+2. Resolve the authoritative ownership stack for that address using
+   S, then its ancestors if needed.
+3. Check that the requesting owner is the active top of that stack.
+4. Check its structural mirror and applicable access restrictions.
+
+The two map lookups are the fundamental resolution mechanism. No
+additional global blacklist is necessary.
+
+The closest ownership entry for the address takes precedence over an
+ancestor entry. An explicitly unavailable or consumed identity must not
+be mistaken for a missing entry and trigger fallback to the ancestor.
+
+If a child scope modifies a component of an inherited aggregate, also
+maintain the effective mirror of its ancestor region in the child
+scope. Otherwise a lookup of the aggregate could incorrectly fall back
+to an unchanged Available state in the parent.
+
+An inherited owner represented in a local view is the same logical
+owner, not an extra active owner.
+
+### 5.2 Complete transfer across a boundary
+
+```corbo
+let a = Vector::new();
+
+{
+    let b = a;
+    let c = b;
+}
+```
+
+At the deepest point:
+
+```text
+Scope A
+  labels: a -> @1
+  owners: @1 -> [a]
+
+Scope B
+  labels: b -> @1, c -> @1
+  owners: @1 -> [b, c]
+  b.restitution_to -> Scope A / a
+  c.restitution_to -> Scope B / b
+```
+
+The parent representation remains the incoming state while Scope B is
+being analyzed. In the effective state of this path, Scope B's local
+stack prevails. a and b are unavailable; c is available.
+
+At Scope B exit, restore c to b and b to a, unless an allowed outgoing
+transfer changes the path of the obligation. Apply the validated effect
+to the parent and remove the child frame.
+
+```text
+Scope A
+  labels: a -> @1
+  owners: @1 -> [a]
+  effective state: a available
+```
+
+The same process applies to arbitrary scope nesting.
+
+### 5.3 Partial transfer across a boundary
+
+```corbo
+let person = Person::new();
+
+{
+    let city = person.address.city;
+}
+```
+
+The child scope's effective ownership view must represent:
+
+```text
+person: Partial
+  name: Available
+  age: Available
+  address: Partial
+    street: Available
+    city: Transferred -> city stack
+    zip: Available
+
+@person.address.city -> [city]
+city.restitution_to -> exact person.address.city ownership position
+```
+
+The current scope cannot access person as a whole or address as a
+whole. It can access age and address.street. On restitution, update
+the affected node and ancestors. On scope exit, the outgoing effect
+restores the appropriate parent state.
+
+Do not create a syntax-specific field validator.
+
+## 6. Common ownership operations
+
+An internal operation vocabulary allows all syntax to use the same
+engine. The enum and function names below are illustrative and can be
+adapted to existing code.
+
+```text
+Create
+Access / Mutate
+Copy
+Transfer
+Restore
+Retain
+Destroy
+EnterScope
+ExitScope
+```
+
+A whole transfer is a Transfer whose selected region is the root.
+A partial transfer is a Transfer with a component selector. Both share
+the same availability check and transfer machinery.
+
+A scope-boundary resolver may need to relocate owner records or
+reconnect restitution links internally. Such bookkeeping is not a
+new language operation or rule.
+
+### 6.1 Validation before mutation
+
+Each elementary transition validates its preconditions before committing
+its effects:
+
+- Resolve the source and verify active ownership.
+- Check availability of the requested region.
+- Check any applicable contract restrictions (e.g. read).
+- Determine the destination and obligations.
+- Apply the update to the local path state.
+
+A failed operation must not leave the analysis state partly updated.
+
+### 6.2 Complete transfer
+
+For a complete transfer, validate that the source is the active owner
+and the mirror root is Available.
+
+Establish the new owner at the top of the local stack and preserve the
+source as a restitution target for a temporary transfer. Across a scope
+boundary, establish a direct link to the predecessor in the enclosing
+state if necessary.
+
+### 6.3 Partial transfer
+
+For a partial transfer:
+
+1. Resolve the source owner and the requested structural path.
+2. Verify active ownership and availability of that exact region.
+3. Mark the source region Transferred.
+4. Update its ancestor marks to Partial as appropriate.
+5. Establish the recipient owner and a link to the exact source position.
+
+A Partial ancestor does not itself block an available sibling; a
+Transferred ancestor blocks access through it.
+
+If the selected component is not distinguishable, make the smallest
+identifiable containing region unavailable as a whole. Store the exact
+restitution destination separately from that mark.
+
+This does not authorize dynamic partial transfers that the current
+language specification otherwise prohibits. Apply those restrictions
+before performing the operation.
+
+### 6.4 Restore
+
+Restoration is a transition with a known destination, not a search.
+
+- Validate that the restoring owner has the value available in full
+  for the region that must be returned.
+- Validate the destination, type and outstanding contract.
+- Satisfy the obligation and remove/deactivate the restoring owner.
+- Reactivate the predecessor or clear the relevant component mark.
+- Update parent mirror states and any cross-scope effects.
+
+Restoring one component must not mark the entire aggregate Available
+if another component is still outstanding.
+
+When a temporary owner ends, restitution replaces destruction of the
+transferred value. Do not call its cleanup merely because the temporary
+ownership position disappears.
+
+### 6.5 Retain, destruction and copies
+
+Retain is an explicit contract that the acquired value will not be
+restituted to its previous owner. It must not silently erase an existing
+obligation that remains due to another owner. In particular, keep the
+existing restriction on retain of partial transfers.
+
+A definitively owned value that reaches its end of life must be cleaned
+and destroyed. This is the default finalization outcome when there is
+no restitution obligation and the possession does not survive the
+boundary. Validate that required regions are available before cleanup.
+
+Under the existing Corbo clean contract:
+
+1. Invoke the type's clean implementation (the compiler supplies a
+   default no-op implementation when none is provided).
+2. The clean invocation temporarily acquires and restitutes its receiver;
+   it does not retain or destroy it itself.
+3. The compiler then finalizes the contained possessions using their
+   ownership relationships: restitute those with an obligation and
+   clean/destroy those definitively owned.
+4. Release the ending value's storage when its required finalization is
+   complete. The storage release strategy belongs to later memory planning.
+
+A temporary acquisition is restituted without calling clean on that
+acquired value. A returned or otherwise surviving value must not be
+cleaned at this boundary. A consumed or already finalized ownership
+position must not trigger a second cleanup.
+
+Use the same ownership finalization machinery for an implicit scope
+exit or an explicitly permitted early drop. The resolver prepares
+ordered cleanup/restitution actions for code generation; it does not
+execute user-defined clean code at compile time.
+
+For implicit scalar copies on assignment or initialization, create an
+independent value identity. This includes scalar capture initialization
+in a closure descriptor (see section 10.3). Do not treat scalar function
+arguments or returns as implicit copies: they obey the same
+transfer/restitution contracts as other arguments and returned values.
+
+Explicit clone and smart-pointer operations obey their existing
+language specifications. Do not model multiple handles as independent
+active owners of the same access-controlled underlying value. Runtime
+smart-pointer acquisition checks are a separate mechanism where required.
+
+## 7. Restitution contracts
+
+### 7.1 Build the contract at the point of acquisition
+
+A temporary acquisition establishes an obligation. The information
+required for its resolution is known when the transfer occurs.
+
+Record the source ownership position, recipient, affected region, and
+required valid destination. A contract also identifies any restrictions
+already imposed by language semantics, such as read or retain.
+
+Illustrative representation:
+
+```rust
+struct RestitutionObligation {
+    id: ObligationId,
+    source: OwnershipPosition,
+    holder: OwnerId,
+    region: AddressId,
+    target: RestitutionTarget,
+}
+
+struct RestitutionContract {
+    obligations: /* keyed obligations and applicable contract effects */,
+}
+```
+
+Use one authoritative representation for each obligation. An owner
+link may reference the obligation or the target directly; do not
+maintain multiple independent versions that can disagree.
+
+The contract belongs to the scope/path state. An obligation inherited
+from an enclosing scope may be identified locally without being
+duplicated as a new independent debt.
+
+When ownership is transferred again, the original underlying
+obligation must remain accounted for, even if intermediate restitution
+links are introduced.
+
+### 7.2 Local versus external ownership
+
+At scope exit classify possessions by their actual ownership relation,
+not by the spelling of the variable, whether the variable is a
+parameter, or the syntax of its initializer.
+
+Use a single finalization decision for each live possession:
+
+```text
+Does the possession legitimately survive the boundary?
+  yes -> carry it forward with all required obligations
+  no  -> does it owe restitution?
+           yes -> restore; reject if this cannot be satisfied
+           no  -> clean and destroy the definitively owned value
+```
+
+Already consumed/suspended ownership records are not additional
+independently owned values. Resolve their links/effects without
+duplicating destruction. Apply the decision recursively to contained
+possessions when their owning aggregate is finalized.
+
+| Relation | Required treatment |
+| --- | --- |
+| Local definitive possession, not carried out | Clean and destroy. |
+| Temporary possession ending here | Restore to its valid destination. |
+| Local definitive possession carried in a return | Transfer definitively according to the existing return rule. |
+| Temporary possession carried in a return | Preserve the obligation when this is permitted by the contract and destination remains valid. |
+| Transferred or retained-away position | Do not destroy the value a second time; preserve the unavailable/dead effect. |
+
+For a returned value, inspect its complete structural mirror and the
+ownership links of its components. A local wrapper may contain
+externally acquired values. The wrapper's definitive ownership does
+not automatically make its components definitive.
+
+The existing return rule applies to definitively owned local values
+contained in the return. It does not implicitly retain temporary or
+partial acquisitions. Do not invent a special return rule to force
+an otherwise invalid escape to pass.
+
+### 7.3 Obligations that survive a scope
+
+A return can carry a temporary acquisition when the existing language
+contract allows it. Intermediate local ownership positions may expire
+while the active possession survives.
+
+In that situation:
+
+- Preserve the original live external destination.
+- Remove or bypass expired intermediates without satisfying an
+  obligation prematurely.
+- Relocate the active owner and relevant links to the receiving
+  context.
+- Preserve the suspended state of the original source until actual
+  restitution.
+- Reject an escape that leaves an outstanding obligation without a
+  valid destination. Do not silently drop a restitution link.
+
+Use the established relationships to determine what has to survive.
+Do not infer that every returned value is a permanent transfer.
+
+### 7.4 Example: an iterator containing temporarily acquired self
+
+```corbo
+fn iter(self: Vector) -> Iterator {
+    let result = Iterator::new(self);
+    return result;
+}
+
+let data = Vector::new();
+let iterator = data.iter();
+```
+
+Schematic example assuming the constructor and return contract expose
+the intended temporary acquisition.
+
+The iterator is a locally constructed return value. The vector carried
+inside it originates from the caller's data. The outgoing ownership
+effect must preserve that origin.
+
+After the call:
+
+```text
+iterator: available
+data: unavailable
+iterator's ownership relationship -> data's restitution destination
+```
+
+When the iterator reaches its valid end of life, restore the vector to
+data. Until then, accessing data is invalid.
+
+There is no iterator-specific ownership validator. This is a general
+instance of an acquired value being carried inside a returned
+aggregate.
+
+At an interprocedural boundary, represent incoming parameter origins
+symbolically and instantiate the outgoing ownership effects against
+the caller's actual arguments. Do not store a live Rust reference to a
+caller's analysis frame inside a reusable function contract.
+
+## 8. Scope lifecycle and exit-state processing
+
+### 8.1 Enter scope
+
+For a given incoming path state:
+
+1. Identify the semantic scope and parent through Program.
+2. Push its analysis frame with local maps.
+3. Establish the entry contract and inherited context.
+4. Process its instructions using the common transition engine.
+
+Local maps receive authoritative views of affected inherited regions
+as necessary. The parent context persists for resolution.
+
+### 8.2 Build exit states
+
+Control-flow analysis is responsible for constructing reachable
+possible exits from the current scope.
+
+Each candidate exit state contains, directly or by stable reference:
+
+- The path-specific local scope ownership state.
+- The effective enclosing context for that path.
+- The outstanding obligations and contractual effects.
+- Any value or ownership relationships that are carried out.
+- The successor/receiver to which the valid exit effect is applied.
+
+Control flow may attach source positions and exit kinds for diagnostics
+and routing. The restitution validator must not select different
+ownership rules based on the exit kind.
+
+A normal block exit, return, break, continue, or propagation operator
+can require ending one or more scopes. The control-flow builder
+determines which scopes actually end. The scope resolver operates on
+one ending scope at a time, innermost first.
+
+### 8.3 Resolve one exit
+
+Run the same resolver for every reachable exit state.
+
+The resolver works on a candidate state, not by immediately mutating
+the shared Program.
+
+1. Determine the possessions and obligations that must survive this
+   boundary, including those contained in the outgoing value.
+2. Verify their permitted destinations and preserve the required links.
+3. Resolve ending local ownership positions in dependency-compatible
+   order: restitute temporary possessions, clean/destroy definitive
+   local values, and account for previously consumed positions.
+4. Check that every due obligation is satisfied or has an explicitly
+   permitted, valid continuation.
+5. Check that no remaining link points into a destroyed scope/frame.
+6. Build the resulting parent/receiver state and any cleanup or
+   restitution actions.
+7. Verify finalization completeness: every ending definitive possession
+   is scheduled for cleanup/destruction exactly once; every ending
+   temporary possession is scheduled for required restitution; no active
+   surviving possession is scheduled for finalization.
+8. Only on success, emit the outgoing state and discard the ending
+   scope frame from that path.
+
+The ordering in step 3 must respect dependencies: a parent owner
+cannot be destroyed before a required component is restored, and an
+intermediate temporary owner cannot be restored before it receives
+the value it must forward. A deterministic simple ordering or
+dependency traversal is acceptable. Reject an unresolvable exit,
+rather than looping indefinitely or losing an obligation.
+
+A surviving value must not be cleaned as an ending local value. A
+temporarily acquired value must be restituted rather than destroyed.
+Cleanup, destruction and restitution are resolved together, using the
+same dependency information and scope-exit processing. Emit a single
+ordered finalization effect for the boundary; later code generation
+consumes it rather than deciding ownership again.
+
+### 8.4 Validate every exit
+
+```rust
+// Conceptual pseudocode.
+fn validate_scope(scope: ScopeId, exits: Vec<ExitState>)
+    -> Result<Vec<OutgoingState>, OwnershipError>
+{
+    let mut outgoing = Vec::new();
+
+    for exit in exits {
+        outgoing.push(resolve_and_validate_exit(scope, exit)?);
+    }
+
+    Ok(outgoing)
+}
+```
+
+resolve_and_validate_exit is the single implementation of scope
+boundary validation. It is not a dispatcher to specialized return,
+break, or loop restitution validators.
+
+The scope is valid only when **all reachable candidate exit states
+pass**. An analysis that has not accounted for a possible path must
+not report success by treating the omitted path as unreachable.
+
+A genuinely unreachable exit need not be checked. A scope with no
+reachable exit produces no outgoing states; this does not excuse
+invalid accesses on reachable instructions inside that scope.
+
+## 9. Control-flow integration
+
+Control flow builds possible states; ownership checks those states.
+
+Use path-specific ownership state at instructions and at scope exits.
+A simple initial implementation may preserve separate distinct states.
+Equivalent states may be deduplicated without changing their meaning.
+
+For a condition that cannot be decided statically, analyze both
+reachable successors. For a statically established condition, only
+its reachable successor contributes.
+
+At a join, an access is valid only if admissible on every reachable
+incoming state. Do not union available owners in a way that turns
+a possibly suspended label into an available one. Preserve correlated
+ownership and restitution relationships, especially when different
+paths carry different destinations.
+
+Example, assuming consume has a retain contract:
+
+```corbo
+let data = Vector::new();
+
+if condition {
+    consume(data);
+}
+
+use(data);
+```
+
+Two reachable states reach use(data):
+
+- data was retained away and is unavailable.
+- data is still available.
+
+The access is rejected by the ordinary availability check across
+the incoming states; no special conditional rule is needed.
+
+For loops, every reachable iteration/back edge and exit must be
+represented soundly. Use the existing control-flow machinery where
+available. A fixpoint or equivalent sound representation is needed
+for unbounded iterations; do not simply analyze the first iteration
+and assume the state is stable. If the current implementation cannot
+prove a case, report that limitation rather than accepting it without
+proof.
+
+The ownership engine does not evaluate conditions itself or decide
+which scopes break/continue/return exits. That is control flow's job.
+
+## 10. Function contracts and local analysis
+
+Validate a function body against its own contract using symbolic
+parameter ownership origins. Function calls elsewhere must rely on
+the validated contract and its ownership effects rather than
+reanalysing the entire function body for each call.
+
+A call contract must provide sufficient information for the caller
+to determine, for each reachable result/effect:
+
+- Which argument regions are acquired.
+- Which restrictions apply to their use.
+- Which are restored when the call completes.
+- Which are retained definitively.
+- Which permitted obligations survive in a returned value and how
+  they correspond to input ownership positions.
+
+Use existing function contract syntax and semantics. Where ownership
+effects needed by the validator are not yet represented in Program,
+add internal metadata derived from the existing rules. Do not silently
+change the user-facing function contract model.
+
+Recursive or unresolved contract effects require sound handling.
+If this is not yet possible with the existing analysis, raise an
+explicit implementation gap rather than assuming an unknown effect
+is harmless.
+
+### 10.1 Argument evaluation and acquisition
+
+Evaluate arguments from left to right. Immediately after evaluating
+each argument expression, acquire its resulting value according to
+the call contract before evaluating the next argument. Do not first
+evaluate every argument and then acquire their values as a separate
+phase. Begin executing the callee only after every argument evaluation
+and acquisition has succeeded.
+
+Earlier acquisitions remain effective while later arguments are
+evaluated and during the call, until restitution or a permitted
+outgoing transfer. Every later access must therefore respect the
+availability and restrictions established by earlier arguments.
+
+For a composite `a`, this is invalid:
+
+```corbo
+f(a, inspect(a));
+```
+
+The first argument acquires and masks `a` before `inspect(a)` is
+evaluated. Explicit sequencing can perform the inspection first:
+
+```corbo
+let info = inspect(a);
+f(a, info);
+```
+
+Here `inspect` returns a scalar or an independent value. Its temporary
+acquisition of `a` has been restored by the end of the initialization;
+when the result is a scalar, initialization copies it and restores any
+temporary acquisition carried by that result. A result that still
+holds an acquisition of `a` would not make this sequencing valid.
+
+Lower this ordering into the common ownership transitions. Do not
+introduce an independent argument-specific ownership validator.
+
+### 10.2 Propagation of effective read restrictions
+
+`read` propagates through temporary acquisitions, nested calls and
+captured acquisitions. A nested call cannot grant write access to a
+region acquired read-only, including its descendants.
+
+An unannotated helper may receive an effectively read-only argument
+when its validated ownership/effect summary proves that it does not
+modify the acquired region. For example, an `outer` function with a
+`read` parameter may pass that parameter to an unannotated `inspect`
+helper whose validated effects are read-only. The helper does not
+have to repeat the `read` annotation merely to preserve this effective
+restriction.
+
+Instantiate the helper's validated effects against the actual argument
+ownership positions. Reject the call if any reachable effect, including
+an effect through a nested call, may modify the acquired region or its
+descendants through that acquisition. Do not reanalyse the helper's
+AST at each call site. Unknown or unresolved effects are not proof of
+read-only behavior; report an explicit implementation gap if the
+analysis cannot establish compatibility.
+
+An independent scalar copy is a new value, not a continuation of the
+source acquisition. Do not propagate the source's effective `read`
+restriction onto that independent value. These call-site rules do not
+change the exact `read`/`retain` contract matching required for feature
+signature compatibility.
+
+### 10.3 Closure initialization and captured ownership
+
+A closure is a descriptor containing its captured values. Creating the
+closure initializes those capture fields and establishes their
+ownership at that moment, before any invocation:
+
+- A composite capture is temporarily acquired at closure creation.
+  Mask its previous owner immediately and preserve its actual origin,
+  restitution destination and effective restrictions, including `read`.
+- A scalar capture is copied during descriptor initialization. Give
+  the copy an independent identity; its source remains available and
+  unchanged. The copied scalar carries no restitution obligation to
+  that source. This initialization rule does not introduce implicit
+  copying for ordinary function arguments or returns.
+
+Invocation uses the descriptor's existing captured ownership positions.
+Any temporary acquisition needed by the invocation is restored to
+those positions according to the call contract. Ending an invocation
+does not release the stored captures back to their original owners:
+their acquisitions remain held between calls until the capture's
+possession ends or a valid outgoing transfer carries it further.
+
+Likewise, ending a temporary acquisition of the closure restores the
+closure as a whole; it does not destroy its descriptor or finalize its
+captures. When the descriptor is finally destroyed, use the common
+recursive aggregate finalizer: restore temporary captures and
+clean/destroy definitive captures, exactly once.
+
+Moving or returning a closure preserves the external obligations of
+its captured values. Reject an escape that would outlive an actual
+restitution destination. Lower capture initialization into the existing
+Create/Copy/Transfer operations, invocation into the existing access
+and acquisition operations, and finalization into the shared boundary
+resolver. Do not implement separate closure ownership invariants.
+
+## 11. End-to-end analysis sequence
+
+```text
+Program (AST + symbols + types + semantic scope hierarchy)
+    |
+    v
+Control-flow traversal / reachable states
+    |
+    v
+Lower individual instructions to common ownership operations
+    |
+    v
+Scope-local path state
+    labels -> addresses -> OwnerStacks -> complete OwnerTrees
+    |
+    +-- Each transition: validate exclusivity and maintain state
+    |
+    +-- Each scope exit: resolve restitution, cleanup and destruction
+    |                    for every reachable exit state
+    |
+    v
+Validated outgoing states and boundary effects
+    |
+    v
+Continue at the actual successor with the resulting state
+    |
+    v
+Diagnostics + validated ownership/cleanup information
+```
+
+A failed invariant produces a diagnostic. Successful validation can
+provide ownership and cleanup information for future memory planning
+and code generation; do not intertwine those later optimization
+passes with ownership correctness.
+
+## 12. Complexity and optimization policy
+
+The objective is a simple verifier, not a blanket O(1) bound.
+
+| Operation | Expected cost |
+| --- | --- |
+| Label/address lookup inside one scope | O(1) average per hash lookup |
+| Ancestor lookup | Depends on scope depth |
+| Top of an already resolved owner stack | O(1) |
+| Complete availability check of a resolved active owner | O(1) |
+| Stack push/pop itself | O(1) amortized |
+| Direct restitution target identification | O(1) with stable direct indexing; otherwise depends on its lookup |
+| Component traversal / ancestor mark update | Depends on structure depth and child representation |
+| Complete mirror creation or path-state copying | Depends on mirror/state size |
+| Restitution over a scope exit | Depends on affected possessions and links |
+| Multiple control-flow paths | Depends on reachable abstract states |
+
+Do not add caches, sparse trees, or global indexes merely to achieve
+constant-time claims.
+
+**Deferred optimization: sparse owner trees.** Once full-tree tests
+pass and profiling demonstrates a need, evaluate representing only
+branches affected by ownership changes. An absent branch would mean
+available only when its ancestors permit it. Preserve all validation
+semantics and reuse the same tests.
+
+## 13. Implementation plan and acceptance criteria
+
+Implement these stages in order, keeping the previous test suite green.
+
+### Stage A — State representation
+
+- Reuse the Program scope IDs and parent links.
+- Implement identities, two scope-local maps, rich owner stack entries,
+  full owner mirrors, and stable links.
+- Implement effective ancestor lookup including local precedence and
+  explicit unavailable states.
+- Add debug representations for complete states.
+
+Acceptance: tests can construct and inspect independent nested scope
+states without invoking the parser or running control flow.
+
+Implemented by `src/ownership`: identities, explicit complete shapes, composition
+of existing regions, scope-local maps, cached mirrors, independent path forks,
+ancestor lookup and stable per-region restitution relations. See
+[the technical state contract](docs/stages/31-ownership-state.md) for APIs,
+construction preconditions, tests and the boundary with later stages. This is
+state construction alone; the integrated analyzer publishes validated results
+separately after the remaining layers succeed.
+
+### Stage B — Common transitions and exclusivity
+
+- Implement Create, Access, Transfer and Restore with whole and partial
+  selectors through the common API.
+- Maintain ancestor availability marks and conservative container
+  restrictions.
+- Implement copy/permanent consumption/destruction using the current
+  language rules and the same state operations.
+
+Acceptance: positive and negative transition tests assert exact state
+effects, not only success/failure. Failed operations leave state
+unchanged.
+
+Implemented by the shared [transition engine](docs/stages/32-ownership-transitions.md).
+Dynamic selection uses exact per-region links plus conservative container guards.
+
+### Stage C — Scope contracts and restitution
+
+- Establish obligations when temporary acquisitions occur.
+- Implement one resolver for scope exit and dependency-compatible
+  restitution, cleanup and destruction. Apply the finalization decision
+  to every ending possession, including contained values.
+- Preserve permitted outgoing relationships and reject invalid escapes.
+- Apply validated effects to the receiving state.
+
+Acceptance: scope-exit tests exercise multiple local owners, parent
+restoration, outgoing composites, and live destinations without any
+syntax-specific restitution implementation.
+
+Implemented by [boundary settlement](docs/stages/33-ownership-boundaries.md).
+`Rebase` is a common relationship primitive that bypasses an ending intermediate
+owner while preserving its effective mirror and outgoing component links. A
+partial rebase transfers the existing unavailability to the surviving predecessor;
+it does not assert full restitution of outstanding regions. The same settlement
+algorithm accepts explicit ending possession IDs for call lifetimes, without
+inventing lexical scope IDs or an independent call-side validator.
+
+### Stage D — Reachable paths
+
+- Connect to the existing control-flow traversal and scope boundaries.
+- Produce all reachable candidate exit states and validate every one.
+- Preserve distinct effects at joins and account for loop back edges.
+
+Acceptance: a scope with one invalid reachable exit fails even if
+every other exit succeeds. Unreachable invalid examples do not cause
+false failures, provided unreachability is proven.
+
+Implemented by the [primitive flow worklist](docs/stages/34-ownership-flow.md).
+Loop convergence compares complete live ownership graphs modulo fresh identity
+renaming; it preserves aliases, predecessor links, restrictions and input mutation
+facts. Exceeding the explicit convergence resource limit is a failed proof, never
+successful validation of a truncated path set.
+
+### Stage E — Typed AST / contract integration
+
+- Lower the supported language constructs into shared operations.
+- Integrate callable ownership effects with type-resolved arguments.
+- Preserve immediate left-to-right argument acquisitions and check
+  inherited read restrictions against validated callable effects.
+- Lower closure descriptor initialization, invocation and finalization
+  through the same operations, distinguishing scalar copies from
+  composite capture acquisitions.
+- Add end-to-end parsing-to-ownership tests and diagnostics.
+
+Acceptance: the ownership validator itself contains no separate
+implementation of its invariants for each AST construction.
+
+Implemented by the [ownership analyzer](docs/stages/35-ownership-analysis.md).
+Typed AST lowering produces shared primitive graphs once. Invocation instantiates
+those saved graphs without consulting the callee AST or rerunning typing.
+Clean effect programs update the same metadata before component finalization;
+branching cleanup is explored transactionally. Program stores immutable proofs
+and hides them after upstream invalidation. The technical contract lists explicit
+unproved effects that reject validation; successful storage is never a certificate
+for skipped or unknown runtime behavior.
+
+## 14. Required test matrix
+
+Tests should challenge the model, not mirror implementation details.
+For each state-level test, assert the verdict, active owners, affected
+mirror marks, remaining obligations and scope effects where relevant.
+
+| Scenario | Expected validation / effect |
+| --- | --- |
+| Fresh non-scalar | Available, one active owner. |
+| a -> b -> c in one scope | Only c active; ordered restoration. |
+| Transfer outer a into local b | Outer a unavailable in effective child state. |
+| Restore b at child exit | Parent a available again. |
+| Child performs permanent allowed consumption of outer value | No fallback resurrects a. |
+| Distinct bindings with same spelling | Independent resolved identities. |
+| Nested field transfer | Reject whole aggregate; allow available sibling. |
+| Two disjoint field transfers | Both tracked; first restoration does not clear second. |
+| Partial transfer in child scope | Parent's effective mirror within child is correctly marked. |
+| Attempt complete transfer of partial aggregate | Reject. |
+| Distinguishable container components | Apply normal partial ownership checks where permitted. |
+| Indistinguishable container access | Conservative container unavailable; exact destination preserved. |
+| Fully transferred ancestor | Descendant unavailable through that owner. |
+| Scalar assignment | Independent copied possession. |
+| Scalar function parameter | Transfer and restore according to contract. |
+| Earlier argument acquires a composite used by a later argument expression | Reject the later access; acquisition happens before evaluating that expression. |
+| Inspect a composite into an independent result before passing the composite | Allow after the inspection acquisition has been restored. |
+| Read-only acquisition passed to an unannotated helper with validated read-only effects | Allow; preserve the effective restriction through the call. |
+| Read-only acquisition passed to a helper that may modify it or its descendants | Reject, including mutation through nested calls. |
+| Unknown helper effects with a read-only argument | No silent acceptance; report an implementation gap if compatibility cannot be established. |
+| Independent scalar copy of a read-only source | Independent value; no inherited read restriction on the copy. |
+| Composite captured at closure creation | Source masked immediately; preserve origin, restitution target and restrictions. |
+| Scalar captured at closure creation | Independent copied capture; source remains available and unchanged. |
+| Closure invocation completes while its descriptor remains alive | Stored composite captures remain acquired between calls. |
+| Temporary acquisition of a closure ends | Restore the whole closure without finalizing its captures. |
+| Closure descriptor is finally destroyed | Common finalizer restores temporary captures and cleans/destroys definitive captures exactly once. |
+| Escaping closure whose capture targets a dead restitution destination | Reject; moving the descriptor does not erase captured obligations. |
+| Return locally constructed definitive value | Value survives; not cleaned in exiting scope. |
+| Return aggregate containing external temporary possession | Preserve permitted external obligation; original unavailable until restoration. |
+| Outgoing value with obligation targeting a dead scope | Reject unless existing rules resolve the obligation without a dead destination. |
+| Illegal retain of a partial acquisition | Reject without deleting obligation. |
+| Clean an incomplete aggregate | Reject if required missing region cannot be restored before cleanup. |
+| Ending temporary owner | Restitution, not cleanup/destruction of underlying value. |
+| Ending definitive local owner | Invoke clean and destroy exactly once. |
+| Definitive wrapper with a temporary component | Clean the wrapper, preserve and resolve the component's restitution obligation instead of destroying the acquired component. |
+| Value carried out of scope | Do not clean/destroy it at this boundary. |
+| Explicit permitted early drop | Apply the same finalization logic; no second cleanup at scope exit. |
+| Unsatisfied restitution obligation | Reject; destruction is not a fallback. |
+| Branches with different valid exits | Each independently validated. |
+| One reachable invalid exit | Reject scope. |
+| Unreachable exit | Ignore only when unreachability is established. |
+| Conditional permanent consumption then access | Reject access if any reachable incoming state is unavailable. |
+| Early exits crossing multiple scopes | Apply common resolver innermost first. |
+| Loop with ownership effect on back edge | Validate all reachable iteration states. |
+| Failed transition or exit | No partial state mutation leaks to alternate paths. |
+| Contract reused across calls | Instantiate independent origins correctly. |
+
+## 15. Instructions to the implementer
+
+- Start from the existing Program structures and current repository
+  specifications. Inspect them before changing code.
+- Favor explicit structs, maps, complete trees and straightforward
+  functions. The code names in this document are suggestions, not
+  instructions to create duplicate representations.
+- Keep scope-local ownership as the architectural source of truth.
+- Do not introduce a new rule to fix a difficult test. First determine
+  whether the existing rules, ownership transitions or contract
+  representation already settle it.
+- Do not silently choose semantics when the current language specs
+  leave a case genuinely undecided. Report the exact example, the
+  competing interpretations, and what decision is required.
+- Do not claim complete validation based on passing a limited test
+  matrix. List supported constructs and remaining analysis gaps.
+- Do not prematurely optimize paths, owner trees or scope lookup.
+- Do not proceed to memory planning or code generation until the
+  common validator and its tests are established.
+
+The implementation choices not prescribed by the discussions (exact
+Rust structs, representation of path snapshots, stable ID strategy,
+operation names, dependency traversal, and test harness) are engineering
+choices. Choose the simplest sound implementation consistent with the
+existing code.
+
+**Final principle:** Maintain ownership information explicitly within
+each scope, use one transition engine to enforce exclusivity, and use
+one scope-exit resolver to check restitution and account for cleanup
+and destruction for every reachable exit state.

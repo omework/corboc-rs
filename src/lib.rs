@@ -27,3 +27,5 @@ pub mod numeric_validator;
 pub mod body_typer;
 
 pub mod type_analysis;
+
+pub mod ownership;

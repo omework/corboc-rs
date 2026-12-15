@@ -138,7 +138,7 @@ impl Pass {
         self.mark(method, members);
         self.mark(&method.header, members);
         self.mark_only(&method.header.name, members);
-        let scope = self.new_scope(context);
+        let scope = self.new_scope_for(id(method), context);
         let previous_receiver = self.current_receiver;
         self.current_receiver = None;
         let generics = self.annotations(&method.header.annotations, scope);

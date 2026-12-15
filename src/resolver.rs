@@ -100,6 +100,7 @@ impl Resolver {
             return Err(pass.errors);
         }
         program.install_resolution(pass.symbols, pass.scopes, pass.resolutions, pass.inactive);
+        program.install_introduced_scopes(pass.introduced_scopes);
         Ok(())
     }
 }
@@ -107,6 +108,7 @@ impl Resolver {
 struct Pass {
     symbols: SymbolTable,
     scopes: HashMap<NodeId, ScopeId>,
+    introduced_scopes: HashMap<NodeId, Vec<ScopeId>>,
     resolutions: ResolutionTable,
     errors: Vec<ResolutionError>,
     // Includes failed predeclarations so a later visit does not report the same
@@ -129,6 +131,7 @@ impl Pass {
         Self {
             symbols: SymbolTable::new(),
             scopes: HashMap::new(),
+            introduced_scopes: HashMap::new(),
             resolutions: ResolutionTable::default(),
             errors: Vec::new(),
             type_symbols: HashMap::new(),
@@ -166,6 +169,12 @@ impl Pass {
         self.symbols
             .create_scope(parent)
             .expect("parent scope was created by this pass")
+    }
+
+    fn new_scope_for(&mut self, node: NodeId, parent: ScopeId) -> ScopeId {
+        let scope = self.new_scope(parent);
+        self.introduced_scopes.entry(node).or_default().push(scope);
+        scope
     }
 
     fn declare(
@@ -382,7 +391,7 @@ impl Pass {
             self.visit(&instruction.body, body_scope);
         } else if let Some(instruction) = value.downcast_ref::<ast::ForInstruction>() {
             self.visit(instruction.iterator.as_component(), scope);
-            let body_scope = self.new_scope(scope);
+            let body_scope = self.new_scope_for(id(instruction), scope);
             self.mark_only(&instruction.binding, body_scope);
             self.declare(
                 &instruction.binding,
@@ -392,7 +401,7 @@ impl Pass {
             );
             self.visit(&instruction.body, body_scope);
         } else if let Some(arm) = value.downcast_ref::<ast::MatchArm>() {
-            let arm_scope = self.new_scope(scope);
+            let arm_scope = self.new_scope_for(id(arm), scope);
             self.pattern(&arm.pattern, arm_scope);
             self.visit(&arm.body, arm_scope);
         } else if let Some(structure) = value.downcast_ref::<ast::StructDefinition>() {
@@ -415,7 +424,7 @@ impl Pass {
     }
 
     fn function(&mut self, function: &ast::FunctionDefinition, scope: ScopeId) {
-        let function_scope = self.new_scope(scope);
+        let function_scope = self.new_scope_for(id(function), scope);
         self.mark(&function.header, scope);
         self.mark_only(&function.header.name, scope);
         let generics = self.annotations(&function.header.annotations, function_scope);
@@ -439,7 +448,7 @@ impl Pass {
     }
 
     fn block(&mut self, block: &ast::Block, parent: ScopeId) {
-        let scope = self.new_scope(parent);
+        let scope = self.new_scope_for(id(block), parent);
         for annotation in &block.annotations {
             self.visit(annotation.as_component(), scope);
         }
@@ -485,7 +494,7 @@ impl Pass {
     }
 
     fn closure(&mut self, closure: &ast::ClosureExpression, parent: ScopeId) {
-        let scope = self.new_scope(parent);
+        let scope = self.new_scope_for(id(closure), parent);
         for parameter in &closure.parameters {
             match parameter {
                 ast::ClosureParameter::Typed(parameter) => self.parameter(parameter, scope),
@@ -507,7 +516,7 @@ impl Pass {
             ast::Condition::Let(condition) => {
                 self.mark(condition, scope);
                 self.visit(&condition.call, scope);
-                let body_scope = self.new_scope(scope);
+                let body_scope = self.new_scope_for(id(condition), scope);
                 self.mark_only(&condition.binding, body_scope);
                 self.declare(
                     &condition.binding,

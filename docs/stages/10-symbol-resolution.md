@@ -282,3 +282,13 @@ owner symbol and tail segment IDs. It does not invent a member or merge feature
 alternatives. Concrete [body typing](29-instantiated-bodies.md) supplies the
 namespace, checks visibility and stores actual symbols in its StaticResolution
 records. Ordinary/type/import path lookup keeps its existing strict rules.
+
+## Opened-scope metadata for later passes
+
+Alongside the containing node scope, resolution publishes
+`Program::introduced_scopes(node)`: callable and closure parameter scopes, block
+scopes, for binding scopes, let-condition binding scopes and match-arm scopes.
+Empty blocks have entries too. This records the actual scopes allocated by this
+pass; ownership lowering can navigate them without scanning children for an
+inferred scope or building another lexical hierarchy. Failed resolution publishes
+none of the draft map; a new successful resolution replaces it.
