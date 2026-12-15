@@ -62,6 +62,22 @@ pub enum ValueInit {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowInstruction {
+    /// Compose stored operands using common ownership trees; immutable constants
+    /// remain value operands without fictitious ownership addresses.
+    Capture {
+        ty: TypeId,
+        operands: Vec<Place>,
+        output: SlotId,
+        origin: LabelOrigin,
+    },
+    OpenCapture {
+        source: Place,
+        outputs: Vec<SlotId>,
+        origin: LabelOrigin,
+    },
+    /// A checkpoint preserves the running state and validates its destruction.
+    Suspend,
+
     Reserve {
         slot: SlotId,
         origin: LabelOrigin,
@@ -215,6 +231,7 @@ pub struct FlowState {
     pub reads: BTreeSet<InputRegion>,
     /// Two-bit abstract domain: 1 = false, 2 = true. Missing means either.
     pub booleans: BTreeMap<AddressId, u8>,
+    pub constant_fields: BTreeMap<AddressId, BTreeMap<usize, ConstantValue>>,
     /// Ordered effects on this path. Excluded from convergence equivalence:
     /// history is evidence, not a mutable ownership fact.
     pub history: Vec<Action>,
@@ -231,6 +248,7 @@ impl FlowState {
             writes: BTreeSet::new(),
             reads: BTreeSet::new(),
             booleans: BTreeMap::new(),
+            constant_fields: BTreeMap::new(),
             history: vec![],
         }
     }
@@ -283,12 +301,19 @@ pub struct FlowExit {
     pub state: FlowState,
     pub value: Option<SlotId>,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuspensionProof {
+    pub node: NodeId,
+    pub state: FlowState,
+    pub destruction: Vec<(FlowState, Vec<Action>)>,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FlowResult {
     pub prefixes: Vec<FlowState>,
     pub exits: Vec<FlowExit>,
     pub steps: Vec<FlowStep>,
     pub visited_states: usize,
+    pub suspensions: Vec<SuspensionProof>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlowError {
@@ -307,6 +332,7 @@ pub struct FlowRunner<'a> {
     pub max_states: usize,
     pub(super) effects: Option<&'a EffectTable>,
     pub(super) call_stack: Vec<BodyKey>,
+    pub(super) suspension_base: Option<usize>,
 }
 impl<'a> FlowRunner<'a> {
     pub fn new(engine: Engine<'a>) -> Self {
@@ -315,6 +341,7 @@ impl<'a> FlowRunner<'a> {
             max_states: 4096,
             effects: None,
             call_stack: vec![],
+            suspension_base: None,
         }
     }
 
@@ -394,6 +421,7 @@ impl<'a> FlowRunner<'a> {
                     for (_, invocation) in invocations {
                         result.prefixes.extend(invocation.prefixes);
                         result.steps.extend(invocation.steps);
+                        result.suspensions.extend(invocation.suspensions);
                         for (mut next, actions) in invocation.outcomes {
                             self.record_effects(&mut next, &actions);
                             result.steps.push(FlowStep {
@@ -408,6 +436,12 @@ impl<'a> FlowRunner<'a> {
                         }
                     }
                 } else {
+                    if matches!(located.instruction, FlowInstruction::Suspend) {
+                        result.suspensions.push(
+                            self.check_suspension(&state, located.node)
+                                .map_err(|e| fail(Some(located.node), e))?,
+                        );
+                    }
                     let mut prefix = state.clone();
                     prefix
                         .trace
@@ -723,6 +757,18 @@ impl<'a> FlowRunner<'a> {
         instruction: &FlowInstruction,
     ) -> Result<Vec<Action>, ValidationError> {
         let operation = match instruction {
+            FlowInstruction::Capture {
+                ty,
+                operands,
+                output,
+                origin,
+            } => return self.capture_operands(state, *ty, operands, *output, *origin),
+            FlowInstruction::OpenCapture {
+                source,
+                outputs,
+                origin,
+            } => return self.open_capture(state, source, outputs, *origin),
+            FlowInstruction::Suspend => return Ok(vec![]),
             FlowInstruction::CheckTemporarySource(source) => Operation::CheckTemporarySource {
                 source: match state.operand(source)? {
                     Operand::Owned(r) => r,

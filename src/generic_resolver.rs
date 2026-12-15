@@ -225,7 +225,7 @@ impl Pass<'_> {
                 valid &= self.validate(base, TypeKind::Type, node);
                 TypeKind::Type
             }
-            Some(Type::Callable(callable)) => {
+            Some(Type::Callable(callable) | Type::Future(callable)) => {
                 for parameter in callable
                     .parameters
                     .into_iter()

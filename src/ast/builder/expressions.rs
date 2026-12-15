@@ -103,6 +103,26 @@ impl Builder {
                     span: node.span(),
                 }))
             }
+            "await_expression" => {
+                let mut cursor = Cursor::new(node);
+                let operand = if cursor.take("LEFT_PARENT").is_some() {
+                    let operand = self.expression(cursor.expect("expression")?)?;
+                    cursor.expect("RIGHT_PARENT")?;
+                    operand
+                } else {
+                    self.expression(cursor.next()?)?
+                };
+                cursor.expect("DOT")?;
+                cursor.expect("AWAIT")?;
+                cursor.finish()?;
+                Ok(Expression::Await(AwaitExpression {
+                    operand: Box::new(operand),
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                }))
+            }
             "question_expression" => {
                 let mut cursor = Cursor::new(node);
                 let mut operand = self.expression(cursor.expect("question_operand")?)?;

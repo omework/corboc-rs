@@ -36,6 +36,7 @@ mod canonical;
 mod cleanup;
 mod constants;
 pub use constants::{ConstantValue, Operand};
+mod deferred;
 mod effects;
 mod finalizers;
 mod recursive;
@@ -50,7 +51,7 @@ mod flow;
 pub use flow::{
     BlockId, Edge, FlowBlock, FlowError, FlowExit, FlowGraph, FlowInstruction, FlowResult,
     FlowRunner, FlowState, FlowStep, InputRegion, LocatedInstruction, Place, Projection, SlotId,
-    Terminator, Truth, ValueInit,
+    SuspensionProof, Terminator, Truth, ValueInit,
 };
 mod engine;
 pub use boundary::{BoundaryEffect, Survivor};

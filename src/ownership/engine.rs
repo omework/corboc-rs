@@ -666,6 +666,7 @@ impl<'a> Engine<'a> {
                         Type::Tuple(_)
                             | Type::Enum { .. }
                             | Type::Callable(_)
+                            | Type::Future(_)
                             | Type::Partial { .. }
                     )
                 ) {

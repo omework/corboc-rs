@@ -21,11 +21,16 @@ pub struct SendCheck {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SendTable {
     pub(crate) complete: bool,
+    pub(crate) future_fields: BTreeMap<TypeId, Vec<(NodeId, TypeId)>>,
     pub(crate) types: BTreeMap<TypeId, SendStatus>,
     pub(crate) checks: Vec<SendCheck>,
     pub(crate) captures: BTreeMap<TypeId, Vec<(SymbolId, TypeId)>>,
 }
 impl SendTable {
+    /// Typed stored components across the future's initial/suspension states.
+    pub fn future_fields(&self, ty: TypeId) -> Option<&[(NodeId, TypeId)]> {
+        self.future_fields.get(&ty).map(Vec::as_slice)
+    }
     pub fn is_complete(&self) -> bool {
         self.complete
     }

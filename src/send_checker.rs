@@ -273,6 +273,138 @@ impl Pass<'_> {
             .map_err(|e| e.to_string())
     }
 
+    fn stored_future_fields(
+        &mut self,
+        ty: TypeId,
+        future: &crate::types::CallableType,
+    ) -> Result<Vec<TypeId>, String> {
+        let mut children = vec![];
+
+        let inputs =
+            crate::types::asynchronous::capture_types(self.program, &mut self.types, future)?;
+        children.extend(inputs.iter().copied());
+        let mut stored: Vec<_> = inputs.iter().map(|&ty| (future.declaration, ty)).collect();
+        // Named locals whose lexical lifetime spans a suspension are
+        // stored fields, including values needed only for destruction.
+        let mut env = Substitution::default();
+        for &(s, t) in &future.arguments {
+            env.insert(s, t);
+        }
+        let context = self.program.body_types().contexts().find(|c| {
+            c.key.declaration == future.declaration
+                && c.key.arguments.iter().all(|(s, t)| env.get(*s) == Some(*t))
+        });
+        for node in self.program.node_ids() {
+            if self.program.is_active(node) == Some(false) {
+                continue;
+            }
+            let any = self.program.node(node).unwrap().as_any();
+            if !any.is::<ast::AwaitExpression>() && !any.is::<ast::YieldInstruction>() {
+                continue;
+            }
+            let mut ancestor = self.program.parent(node);
+            let mut scopes = vec![];
+            let mut belongs = false;
+            while let Some(n) = ancestor {
+                if n == future.declaration {
+                    belongs = true;
+                    break;
+                }
+                if self
+                    .program
+                    .node(n)
+                    .unwrap()
+                    .as_any()
+                    .is::<ast::ClosureExpression>()
+                    || self.program.signature_of(n).is_some()
+                {
+                    break;
+                }
+                if let Some(scope) = self.program.scope_of(n) {
+                    scopes.push(scope);
+                }
+                scopes.extend(self.program.introduced_scopes(n).iter().copied());
+                ancestor = self.program.parent(n);
+            }
+            if !belongs {
+                continue;
+            }
+            let saved_type = |n: NodeId| {
+                context
+                    .and_then(|c| c.type_of(n))
+                    .or_else(|| self.program.type_of(n))
+            };
+            let mut live = vec![];
+            if let Some(a) = any.downcast_ref::<ast::AwaitExpression>() {
+                live.push(id(&*a.operand));
+            }
+            // Previously evaluated operands stay prepared while a later
+            // operand suspends. Their saved types are also state fields.
+            let mut child = node;
+            let mut parent = self.program.parent(child);
+            while let Some(p) = parent {
+                if p == future.declaration {
+                    break;
+                }
+                let value = self.program.node(p).unwrap().as_any();
+                if let Some(call) = value.downcast_ref::<ast::CallExpression>() {
+                    if let Some(index) = call.arguments.iter().position(|a| id(a) == child) {
+                        live.push(id(&*call.callee));
+                        live.extend(call.arguments[..index].iter().map(|a| id(&a.value)));
+                    }
+                } else if let Some(tuple) = value.downcast_ref::<ast::TupleExpression>() {
+                    if let Some(index) = tuple.elements.iter().position(|v| id(v) == child) {
+                        live.extend(tuple.elements[..index].iter().map(id));
+                    }
+                } else if let Some(index) = value.downcast_ref::<ast::IndexExpression>() {
+                    if id(&*index.index) == child {
+                        live.push(id(&*index.receiver));
+                    }
+                } else if let Some(binary) = value.downcast_ref::<ast::BinaryExpression>() {
+                    if id(&*binary.right) == child {
+                        live.push(id(&*binary.left));
+                    }
+                }
+                child = p;
+                parent = self.program.parent(p);
+            }
+            for n in live {
+                if let Some(ty) = saved_type(n) {
+                    let ty = env.apply(&mut self.types, ty).map_err(|e| e.to_string())?;
+                    children.push(ty);
+                    stored.push((n, ty));
+                }
+            }
+            if let Some(scope) = self.program.scope_of(node) {
+                scopes.push(scope);
+            }
+            for symbol in self.program.symbols().symbols() {
+                if symbol.declaration.index() >= node.index() || !scopes.contains(&symbol.scope_id)
+                {
+                    continue;
+                }
+                if !matches!(
+                    symbol.kind,
+                    crate::symbol::SymbolKind::Variable | crate::symbol::SymbolKind::Parameter
+                ) {
+                    continue;
+                }
+                if let Some(ty) = context
+                    .and_then(|c| c.type_of_symbol(symbol.id))
+                    .or_else(|| self.program.type_of_symbol(symbol.id))
+                {
+                    let ty = env.apply(&mut self.types, ty).map_err(|e| e.to_string())?;
+                    children.push(ty);
+                    stored.push((symbol.declaration, ty));
+                }
+            }
+        }
+        stored.sort();
+        stored.dedup();
+        self.table.future_fields.insert(ty, stored);
+        Ok(children)
+    }
+
     fn marker_node(&mut self, ty: TypeId) -> Result<MarkerNode, String> {
         let mut direct = self
             .opt_out(ty)
@@ -339,6 +471,7 @@ impl Pass<'_> {
                     children.push(current);
                 }
             }
+            Type::Future(future) => children = self.stored_future_fields(ty, &future)?,
             Type::Callable(callable) => {
                 let mut environment = Substitution::default();
                 for &(s, t) in &callable.arguments {
@@ -571,6 +704,10 @@ pub(crate) fn closure_captures(
     captures.sort();
     captures.dedup();
     captures
+}
+
+fn id<T: Identified + ?Sized>(node: &T) -> NodeId {
+    node.node_id().expect("indexed AST")
 }
 
 #[cfg(test)]

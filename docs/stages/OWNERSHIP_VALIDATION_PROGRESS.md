@@ -45,14 +45,27 @@ or planning hint remains. Thread creation belongs to std: its model requires
 send marker checks. The std runtime API remains future work; a dedicated
 concurrency/join proof is outside the ownership validator's scope.
 
-Remaining unsupported ownership effects concern async callable execution,
-runtime lock/smart-pointer and trusted intrinsic contracts. Explicit resource convergence
+Async lifecycle validation is implemented in [Stage 39](39-async-validation.md):
+lazy acquired inputs, consuming await, saved suspension/destruction proofs,
+named generated future types and send propagation over stored components.
+
+Remaining unsupported ownership effects concern runtime lock/smart-pointer
+and trusted intrinsic contracts. Explicit resource convergence
 limits fail validation; an incomplete proof is never published. Backend runtime
 execution and constant evaluation are separate work.
 
-Validation: `cargo test` passes 811 unit tests and 2 doctests, including 142
-ownership tests. Changed Rust modules pass targeted rustfmt checks; tracked
-changes pass `git diff --check`.
+The synchronization support check runs before draft shape/effect construction.
+It rejects every active `LockAnnotation`/`LockOnAnnotation` component, including
+struct declarations, method headers and unused generic declaration annotations.
+This closes the previous bypass where only block metadata was checked. Errors
+retain the annotation's own NodeId/span and enclosing declaration. Saved target
+exclusion is respected. This does not define locking semantics; its runtime
+effect contract remains unavailable. Async validation is described separately
+in Stage 39.
+
+Validation: **838 unit tests and 2 doctests pass**, including 167 ownership
+tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
+`git diff --check`.
 
 Non-send definitions are implemented as `struct Local: !send {}` and
 `enum Local: !send { Value }`. The old annotation is rejected. AST definitions

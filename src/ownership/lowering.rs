@@ -9,6 +9,7 @@ use crate::{
     types::{self, ParameterContract, Substitution, Type, TypeId, TypeTable},
 };
 use std::collections::{BTreeMap, HashMap};
+mod asynchronous;
 mod control;
 mod protocols;
 
@@ -94,9 +95,6 @@ impl<'a> Lowerer<'a> {
         let mut parameters = vec![];
         let mut captures = vec![];
         if let Some(sig) = program.signature_of(key.declaration) {
-            if sig.is_async {
-                return Err(gap("asynchronous effects require a proved join contract"));
-            }
             return_type = l.substitute(program.function_return_type(sig.symbol).unwrap())?;
             for p in sig.receiver.iter().chain(&sig.parameters) {
                 let ty = l.substitute(
@@ -214,6 +212,7 @@ impl<'a> Lowerer<'a> {
                 graph: l.graph,
                 origins: l.origins,
                 captures,
+                is_async: false,
             });
         } else {
             return Err(gap("callable kind has no compiled effect program"));
@@ -226,6 +225,9 @@ impl<'a> Lowerer<'a> {
                 value: None,
             });
         }
+        let is_async = program
+            .signature_of(key.declaration)
+            .is_some_and(|s| s.is_async);
         Ok(CallableEffects {
             key,
             parameter_scope,
@@ -234,6 +236,7 @@ impl<'a> Lowerer<'a> {
             graph: l.graph,
             origins: l.origins,
             captures,
+            is_async,
         })
     }
     fn substitute(&mut self, ty: TypeId) -> Result<TypeId, ValidationError> {
@@ -480,14 +483,6 @@ impl<'a> Lowerer<'a> {
         Ok(target.place)
     }
     fn body(&mut self, b: &ast::Block, return_tail: bool) -> Result<(), ValidationError> {
-        if b.annotations
-            .iter()
-            .any(|a| matches!(a, ast::Annotation::Lock(_) | ast::Annotation::LockOn(_)))
-        {
-            return Err(gap(
-                "runtime synchronization annotation requires a validated intrinsic effect contract",
-            ));
-        }
         let scope = self.opened(id(b))?;
         self.emit(id(b), FlowInstruction::EnterScope(scope));
         self.depth += 1;
@@ -532,6 +527,7 @@ impl<'a> Lowerer<'a> {
         let n = id(e);
         let ty = self.ty(n)?;
         match e {
+            ast::Expression::Await(a) => self.await_value(a),
             ast::Expression::Literal(ast::Literal::Boolean(b)) => {
                 let shape = self.shape(ty)?;
                 Ok(self.bind(
@@ -853,16 +849,40 @@ impl<'a> Lowerer<'a> {
         let key = super::effects::callable_key(self.program, saved.declaration, bindings);
         let ty = self.ty(n)?;
         let output = self.slot();
-        self.emit(
-            n,
-            FlowInstruction::Invoke {
-                callee: key,
-                arguments,
-                descriptor,
-                output,
-                cleanup,
-            },
-        );
+        if sig.is_some_and(|signature| signature.is_async) {
+            if descriptor.is_some() {
+                return Err(gap(
+                    "async closure descriptors require a generated interface",
+                ));
+            }
+            self.emit(
+                n,
+                FlowInstruction::Capture {
+                    ty,
+                    operands: arguments,
+                    output,
+                    origin: LabelOrigin::Temporary(n),
+                },
+            );
+            self.emit(
+                n,
+                FlowInstruction::Finish {
+                    slots: cleanup,
+                    survivors: vec![Place::whole(output)],
+                },
+            );
+        } else {
+            self.emit(
+                n,
+                FlowInstruction::Invoke {
+                    callee: key,
+                    arguments,
+                    descriptor,
+                    output,
+                    cleanup,
+                },
+            );
+        }
         Ok(Value {
             place: Place::whole(output),
             ty,
@@ -958,6 +978,7 @@ impl<'a> Lowerer<'a> {
                     }
                 }
             }
+            ast::Statement::Yield(_) => self.emit(n, FlowInstruction::Suspend),
             ast::Statement::Expression(e) => {
                 let v = self.expr(&e.expression)?;
                 self.read(n, &v);

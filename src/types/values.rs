@@ -16,9 +16,16 @@ pub struct IndexTyping {
     pub result: TypeId,
     pub method: Option<SymbolId>,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwaitTyping {
+    pub node_id: NodeId,
+    pub future: TypeId,
+    pub result: TypeId,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ValueTable {
     pub(crate) indices: HashMap<NodeId, IndexTyping>,
+    pub(crate) awaits: HashMap<NodeId, AwaitTyping>,
     pub(crate) complete: bool,
     pub(crate) assignments: HashMap<NodeId, AssignmentTyping>,
     pub(crate) variants: HashMap<NodeId, SymbolId>,
@@ -61,6 +68,9 @@ pub struct AssignmentTyping {
     pub operator: ast::AssignmentOperatorKind,
 }
 impl ValueTable {
+    pub fn awaiting(&self, node: NodeId) -> Option<&AwaitTyping> {
+        self.awaits.get(&node)
+    }
     pub fn initialization(&self, node: NodeId) -> Option<&InitializationTyping> {
         self.initializations.get(&node)
     }
@@ -98,9 +108,96 @@ pub(crate) fn constrain(
     output: &mut ValueTable,
 ) -> Result<bool, (NodeId, String)> {
     let mut changed = control(s, members, output)?;
+    for node in s.program.node_ids() {
+        if !s.includes(node)
+            || s.program.is_active(node) == Some(false)
+            || !s
+                .program
+                .node(node)
+                .unwrap()
+                .as_any()
+                .is::<ast::YieldInstruction>()
+        {
+            continue;
+        }
+        let mut parent = s.program.parent(node);
+        let mut asynchronous = false;
+        while let Some(p) = parent {
+            if s.program
+                .node(p)
+                .unwrap()
+                .as_any()
+                .is::<ast::ClosureExpression>()
+            {
+                break;
+            }
+            if let Some(sig) = s.program.signature_of(p) {
+                asynchronous = sig.is_async;
+                break;
+            }
+            parent = s.program.parent(p);
+        }
+        if !asynchronous {
+            return Err((node, "yield requires an async body".into()));
+        }
+    }
+
     let mut nodes: Vec<_> = s.inputs.keys().copied().collect();
     nodes.sort();
     for node in nodes {
+        if let Some(awaited) = s
+            .program
+            .node(node)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<ast::AwaitExpression>()
+        {
+            let operand = id(&*awaited.operand);
+            let mut parent = s.program.parent(node);
+            let mut asynchronous = false;
+            while let Some(p) = parent {
+                if s.program
+                    .node(p)
+                    .unwrap()
+                    .as_any()
+                    .is::<ast::ClosureExpression>()
+                {
+                    break;
+                }
+                if let Some(signature) = s.program.signature_of(p) {
+                    asynchronous = signature.is_async;
+                    break;
+                }
+                parent = s.program.parent(p);
+            }
+            if !asynchronous {
+                return Err((node, "await requires an async body".into()));
+            }
+            if !matches!(s.inputs[&node].kind, InputKind::Linked(_)) {
+                if let Some(result) = s.graph.future_result(s.inputs[&operand].slot, &s.types) {
+                    s.unify(result, s.inputs[&node].slot, node);
+                    s.inputs.get_mut(&node).unwrap().kind = InputKind::Linked(vec![operand]);
+                    changed = true;
+                } else if let Some(ty) = s.graph.resolve(s.inputs[&operand].slot, &mut s.types) {
+                    if !matches!(s.types.get(ty), Some(Type::Parameter { .. })) {
+                        return Err((node, "await requires a future".into()));
+                    }
+                }
+            }
+            if let Some(future) = s.graph.resolve(s.inputs[&operand].slot, &mut s.types) {
+                if let Some(Type::Future(c)) = s.types.get(future) {
+                    output.awaits.insert(
+                        node,
+                        AwaitTyping {
+                            node_id: node,
+                            future,
+                            result: c.return_type,
+                        },
+                    );
+                }
+            }
+            continue;
+        }
         let Some(index) = s
             .program
             .node(node)

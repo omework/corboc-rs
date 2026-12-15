@@ -1,5 +1,6 @@
 mod assignment;
 mod constants;
+mod deferred;
 mod finalizers;
 use super::*;
 use crate::{
@@ -1251,6 +1252,7 @@ mod flow {
             instructions.push(acquire(2, 0, TEMP));
         }
         let code = CallableEffects {
+            is_async: false,
             key: key.clone(),
             parameter_scope: h.symbols.root_scope(),
             parameters: vec![EffectParameter {

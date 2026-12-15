@@ -20,6 +20,7 @@ pub enum TypeResolutionErrorKind {
     MissingSelfOwner,
     RecursiveGenericDeclaration(SymbolId),
     ExpectedTupleType,
+    FutureArity { expected: usize, actual: usize },
     TupleBindingArity { bindings: usize, types: usize },
     InvalidType(TypeTableError),
 }
@@ -52,6 +53,10 @@ impl fmt::Display for TypeResolutionError {
                 out,
                 "cyclic generic declaration arguments for symbol {}",
                 symbol.index()
+            ),
+            TypeResolutionErrorKind::FutureArity { expected, actual } => write!(
+                out,
+                "future type expects {expected} arguments, received {actual}"
             ),
             TypeResolutionErrorKind::ExpectedTupleType => {
                 write!(out, "tuple binding requires a tuple type")
@@ -160,12 +165,129 @@ impl<'a> Pass<'a> {
             Some(SymbolKind::Struct) => Type::Struct { symbol, arguments },
             Some(SymbolKind::Enum) => Type::Enum { symbol, arguments },
             Some(SymbolKind::TypeParameter) => Type::Parameter { symbol, arguments },
+            Some(SymbolKind::Function | SymbolKind::Method) => {
+                return self.future_type(node, symbol, arguments);
+            }
             _ => {
                 self.error(node, TypeResolutionErrorKind::NotTypeSymbol(symbol));
                 return None;
             }
         };
         self.intern(node, ty)
+    }
+    fn future_type(
+        &mut self,
+        node: &dyn Component,
+        symbol: SymbolId,
+        arguments: Vec<TypeId>,
+    ) -> Option<TypeId> {
+        let source = self
+            .program
+            .node(self.program.symbols().symbol(symbol)?.declaration)?;
+        if self.signatures.function(symbol).is_none() {
+            if !self.visiting.insert(symbol) {
+                self.error(
+                    node,
+                    TypeResolutionErrorKind::RecursiveGenericDeclaration(symbol),
+                );
+                return None;
+            }
+            if let Some(f) = source.as_any().downcast_ref::<ast::FunctionDefinition>() {
+                self.function(
+                    &f.header,
+                    &f.header.parameters,
+                    f.header.return_type.as_ref(),
+                    None,
+                    f.header.is_async,
+                );
+            } else if let Some(m) = source.as_any().downcast_ref::<ast::MethodDefinition>() {
+                self.function(
+                    &m.header,
+                    &m.header.parameters,
+                    m.header.return_type.as_ref(),
+                    m.header.receiver.as_ref(),
+                    m.header.is_async,
+                );
+            }
+        }
+        self.visiting.remove(&symbol);
+        let sig = self.signatures.function(symbol)?.clone();
+        if !sig.is_async {
+            self.error(node, TypeResolutionErrorKind::NotTypeSymbol(symbol));
+            return None;
+        }
+        if arguments.len() != sig.generic_parameters.len() {
+            self.error(
+                node,
+                TypeResolutionErrorKind::FutureArity {
+                    expected: sig.generic_parameters.len(),
+                    actual: arguments.len(),
+                },
+            );
+            return None;
+        }
+        let mut env = crate::types::Substitution::default();
+        let mut bindings = vec![];
+        for (&formal, actual) in sig.generic_parameters.iter().zip(arguments) {
+            let formal = self.types.get(formal)?.symbol()?;
+            env.insert(formal, actual);
+            bindings.push((formal, actual));
+        }
+        if let Some(named) = node.as_any().downcast_ref::<ast::NamedType>() {
+            for segment in named
+                .path
+                .segments
+                .iter()
+                .take(named.path.segments.len().saturating_sub(1))
+            {
+                let Some(owner) = self
+                    .program
+                    .symbol_of(id(&segment.name))
+                    .and_then(|s| self.program.symbols().symbol(s))
+                else {
+                    continue;
+                };
+                for (&formal, ty) in owner.generic_parameters.iter().zip(&segment.type_arguments) {
+                    let actual = self.lower(ty.as_component())?;
+                    env.insert(formal, actual);
+                    bindings.push((formal, actual));
+                }
+            }
+        }
+        let parameters = sig
+            .receiver
+            .iter()
+            .chain(&sig.parameters)
+            .map(|p| match &p.ty {
+                SignatureType::Resolved(ty) => *ty,
+                SignatureType::Partial(p) => p.base,
+            })
+            .collect();
+        let output = sig
+            .return_type
+            .unwrap_or_else(|| self.types.intern(Type::Unit).unwrap());
+        let future = self.intern(
+            node,
+            Type::Future(crate::types::CallableType {
+                declaration: sig.declaration,
+                parameters,
+                partial_parameters: vec![],
+                contracts: sig
+                    .receiver
+                    .iter()
+                    .chain(&sig.parameters)
+                    .map(|p| p.contract)
+                    .collect(),
+                return_type: output,
+                generic_parameters: vec![],
+                arguments: bindings,
+                is_async: true,
+            }),
+        )?;
+        match env.apply(&mut self.types, future) {
+            Ok(ty) => Some(ty),
+            Err(_) => None,
+        }
     }
     fn declaration_type(&mut self, symbol: SymbolId) -> Option<TypeId> {
         if let Some(&ty) = self.symbols.get(&symbol) {

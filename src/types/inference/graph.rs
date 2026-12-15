@@ -531,6 +531,22 @@ impl Graph {
             _ => None,
         }
     }
+    pub fn future_result(&mut self, slot: Slot, types: &TypeTable) -> Option<Slot> {
+        match self.entries[self.root(slot)].shape.clone() {
+            Shape::Known(ty) => match types.get(ty)? {
+                Type::Future(c) => Some(self.known(c.return_type)),
+                _ => None,
+            },
+            Shape::Construct {
+                prototype,
+                children,
+            } => match types.get(prototype)? {
+                Type::Future(c) => children.get(c.parameters.len()).copied(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
     pub fn is_tuple(&self, slot: Slot, types: &TypeTable) -> bool {
         match &self.entries[self.root(slot)].shape {
             Shape::Tuple(_) => true,
@@ -586,7 +602,7 @@ fn children(ty: &Type) -> Vec<TypeId> {
         | Type::Parameter { arguments, .. }
         | Type::Tuple(arguments) => arguments.clone(),
         Type::Partial { base, .. } => vec![*base],
-        Type::Callable(c) => c
+        Type::Callable(c) | Type::Future(c) => c
             .parameters
             .iter()
             .copied()
@@ -602,7 +618,7 @@ fn same_head(a: &Type, b: &Type) -> bool {
         | (Type::Enum { symbol: a, .. }, Type::Enum { symbol: b, .. })
         | (Type::Parameter { symbol: a, .. }, Type::Parameter { symbol: b, .. }) => a == b,
         (Type::Partial { fields: a, .. }, Type::Partial { fields: b, .. }) => a == b,
-        (Type::Callable(a), Type::Callable(b)) => {
+        (Type::Callable(a), Type::Callable(b)) | (Type::Future(a), Type::Future(b)) => {
             a.declaration == b.declaration
                 && a.contracts == b.contracts
                 && a.generic_parameters == b.generic_parameters
@@ -623,6 +639,7 @@ fn same_head(a: &Type, b: &Type) -> bool {
     }
 }
 fn rebuild(ty: Type, mut children: Vec<TypeId>) -> Type {
+    let future = matches!(ty, Type::Future(_));
     match ty {
         Type::Struct { symbol, .. } => Type::Struct {
             symbol,
@@ -640,7 +657,7 @@ fn rebuild(ty: Type, mut children: Vec<TypeId>) -> Type {
             base: children[0],
             fields,
         },
-        Type::Callable(mut c) => {
+        Type::Callable(mut c) | Type::Future(mut c) => {
             for ((_, ty), child) in c
                 .arguments
                 .iter_mut()
@@ -653,7 +670,11 @@ fn rebuild(ty: Type, mut children: Vec<TypeId>) -> Type {
             for (index, partial) in &mut c.partial_parameters {
                 partial.base = c.parameters[*index];
             }
-            Type::Callable(c)
+            if future {
+                Type::Future(c)
+            } else {
+                Type::Callable(c)
+            }
         }
         _ => unreachable!(),
     }

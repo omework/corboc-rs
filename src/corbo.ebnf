@@ -207,6 +207,12 @@ PUB
 ASYNC
     = "async";
 
+AWAIT
+    = "await";
+
+YIELD
+    = "yield";
+
 READ
     = "read";
 
@@ -356,7 +362,16 @@ TYPE
     | TYPE_SELF
     | SPECIALIZED_STRUCT
     | LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT
-    | REMOTE_TYPE;
+    | REMOTE_TYPE
+    | FUTURE_TYPE;
+
+FUTURE_NAME
+    = NAME - ("read" | "retain" | "send" | "mut" | "await" | "yield" | "self" | "bool" | "char" | "str" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64");
+
+FUTURE_TYPE
+    = FUTURE_NAME, [ method_type_arguments ]
+    | ( NAME | SPECIALIZED_STRUCT ), DOUBLE_COLON,
+      { ( NAME | SPECIALIZED_STRUCT ), DOUBLE_COLON }, NAME, [ method_type_arguments ];
 
 PARTIAL_FIELD_PATH
     = NAME, { DOT, NAME };
@@ -468,8 +483,8 @@ METHOD_SELF_PARAM
     | SELF, PARTIAL_SELF_CONTRACT, PARTIAL_FIELDS;
 
 METHOD_IDENTIFIER_PARAM
-    = NAME, COLON, PARAM_CONTRACT, TYPE
-    | NAME, COLON, PARTIAL_PARAM_CONTRACT, PARTIAL_TYPE;
+    = (NAME - "self"), COLON, PARAM_CONTRACT, TYPE
+    | (NAME - "self"), COLON, PARTIAL_PARAM_CONTRACT, PARTIAL_TYPE;
 
 CLOSURE_PARAM
     = METHOD_IDENTIFIER_PARAM
@@ -700,8 +715,12 @@ tuple_expression
     = LEFT_PARENT, expression, COMMA, expression,
       { COMMA, expression }, RIGHT_PARENT;
 
+await_expression
+    = ( call | reference_expression | LEFT_PARENT, expression, RIGHT_PARENT ), DOT, AWAIT;
+
 question_operand
-    = LITERAL
+    = await_expression
+    | LITERAL
     | CONST_NAME
     | SELF_CONST
     | REMOTE_CONST
@@ -724,7 +743,7 @@ question_expression
 
 (* Un champ ne peut pas être passé directement en argument, même via un tuple. *)
 field_argument
-    = ( NAME | SELF ), { index_access }, DOT, NAME,
+    = ( (NAME - "self") | SELF ), { index_access }, DOT, NAME,
       { ( DOT, NAME ) | index_access }
     | LEFT_PARENT, { expression, COMMA }, field_argument,
       { COMMA, expression }, RIGHT_PARENT;
@@ -737,10 +756,10 @@ method_type_arguments
     = LEFT_CHEVRON, TYPE, { COMMA, TYPE }, RIGHT_CHEVRON;
 
 reference_expression
-    = ( ( NAME | SPECIALIZED_STRUCT ),
+    = ( ( (NAME - "self") | SPECIALIZED_STRUCT ),
         { DOUBLE_COLON, ( NAME | SPECIALIZED_STRUCT ) }
       | SELF ),
-      { [ call_arguments ], { question_suffix }, DOT, NAME,
+      { [ call_arguments ], { question_suffix }, DOT, (NAME - "await"),
         [ method_type_arguments ] };
 
 call_target
@@ -750,11 +769,11 @@ index_access
     = LEFT_BRACKET, expression, RIGHT_BRACKET;
 
 place_expression
-    = ( NAME | SELF ),
+    = ( (NAME - "self") | SELF ),
       { (DOT, NAME) | index_access };
 
 indexed_place_expression
-    = ( NAME | SELF ), { DOT, NAME },
+    = ( (NAME - "self") | SELF ), { DOT, NAME },
       index_access,
       { ( DOT, NAME ) | index_access };
 
@@ -782,7 +801,8 @@ shift_expression
       { ( LEFT_SHIFT | RIGHT_SHIFT ), additive_expression };
 
 primary_expression
-    = LITERAL
+    = await_expression
+    | LITERAL
     | CONST_NAME
     | SELF_CONST
     | REMOTE_CONST
@@ -950,6 +970,9 @@ break_instruction
 continue_instruction
     = CONTINUE, SEMICOLON;
 
+yield_instruction
+    = YIELD, SEMICOLON;
+
 return_instruction
     = RETURN, [ expression ], SEMICOLON;
 
@@ -968,11 +991,13 @@ instruction
     | match_instruction
     | break_instruction
     | continue_instruction
+    | yield_instruction
     | return_instruction
     | question_instruction
     | with_instruction
     | unchecked_instruction
     | call, SEMICOLON
+    | await_expression, SEMICOLON
     | struct_definition
     | enum_definition;
 

@@ -36,8 +36,9 @@ shapes, callable effect programs, boundary/cleanup actions and body proofs in
 Program, with upstream invalidation. The [flow worklist](34-ownership-flow.md)
 preserves distinct paths and checks loops modulo live identity renaming.
 
-Explicit remaining proof gaps include async execution, runtime lock and trusted
-intrinsic contracts. Thread creation belongs to std, with `send`
+Async lifecycle validation is implemented in [Stage 39](39-async-validation.md),
+using stored operand descriptors and shared suspension/destruction primitives.
+Explicit remaining proof gaps include runtime lock and trusted intrinsic contracts. Thread creation belongs to std, with `send`
 captures initialized using `retain` and a retained closure descriptor. That std
 runtime API remains to be implemented. The `send` marker/parameter contract
 is checked by [Stage 38](38-parameter-qualifiers-send.md); ownership uses ordinary

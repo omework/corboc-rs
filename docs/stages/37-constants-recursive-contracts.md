@@ -180,7 +180,7 @@ generation and each callable's combined return/prefix contract also have an
 explicit 4096-fact limit. Failure to converge within resource bounds rejects
 publication; it is never evidence that a truncated recursive execution is safe.
 Recursive programs generating indefinitely many distinguishable ownership
-outcomes can therefore be rejected conservatively. Async execution, runtime
+outcomes can therefore be rejected conservatively. Async validation is implemented in [Stage 39](39-async-validation.md). Runtime
 lock/smart-pointer effects and explicit trusted unsafe effects still require
 their own saved contracts. Thread creation belongs to the std contract requiring
 `send` captures initialized with `retain`; its runtime API remains future

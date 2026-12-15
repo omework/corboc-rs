@@ -196,7 +196,7 @@ impl Program {
     /// from syntax, resolving names, or checking generic arity/substitution.
     pub fn intern_type(&mut self, ty: Type) -> Result<TypeId, ProgramError> {
         match &ty {
-            Type::Callable(callable) => {
+            Type::Callable(callable) | Type::Future(callable) => {
                 if self.node(callable.declaration).is_none() {
                     return Err(ProgramError::InvalidNode(callable.declaration));
                 }

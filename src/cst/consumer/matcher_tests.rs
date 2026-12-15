@@ -1,6 +1,49 @@
 use super::*;
 use std::{cell::Cell, collections::VecDeque, rc::Rc};
 
+#[test]
+fn lexical_terminal_exclusion_uses_saved_spelling_and_keeps_syntax_opaque() {
+    let mut parser = grammar::Parser::new(include_str!("../../corbo.ebnf"));
+    parser.parse().unwrap();
+    let mut grammar = parser.grammar;
+    grammar.syntaxical.insert(
+        "syntax".into(),
+        grammar::Production {
+            name: "syntax".into(),
+            children: vec![production("NAME")],
+        },
+    );
+    for (name, value, rejected) in [
+        ("NAME", "await", true),
+        ("NAME", "yield", true),
+        ("NAME", "awaiting", false),
+        ("syntax", "await", false),
+    ] {
+        let token = cst::Node::from_tree(
+            name,
+            value.chars().map(|c| character(c, "")).collect(),
+            crate::source::Span {
+                end: value.len(),
+                ..Default::default()
+            },
+        );
+        let mut matcher = ExceptMatcher::new(
+            &grammar,
+            vec![production(name)],
+            vec![grammar::Node::OneOf(vec![
+                grammar::Node::Terminal("await".into()),
+                grammar::Node::Terminal("yield".into()),
+            ])],
+        );
+        assert_eq!(
+            matcher.matches(&token).is(MatchResult::UNMATCH),
+            rejected,
+            "{name}: {value}"
+        );
+        assert_eq!(matcher.node().is_none(), rejected);
+    }
+}
+
 #[derive(Clone)]
 struct ScriptedMatcher {
     results: VecDeque<MatchResult>,

@@ -2003,19 +2003,46 @@ pub struct ExceptMatcher<'a> {
     included: Option<Box<dyn Matcher + 'a>>,
     excluded: Option<Box<dyn Matcher + 'a>>,
     character_exclusion: Option<Box<dyn Matcher + 'a>>,
+    terminal_exclusion: Option<Vec<String>>,
     input: Vec<cst::Node>,
     result: Vec<cst::Node>,
     state: MatchResult,
     bound: Option<(usize, usize)>,
 }
 
-impl<'a> ExceptMatcher <'a> {
+impl<'a> ExceptMatcher<'a> {
     fn new(grammar: &'a Grammar, nodes: Vec<grammar::Node>, excluded: Vec<grammar::Node>) -> Self {
         let character_exclusion = match excluded.as_slice() {
             [node] => character_pattern(grammar, node, &mut HashSet::new())
                 .and_then(|node| get_matcher(grammar, &node)),
             _ => None,
         };
+        fn terminal(
+            grammar: &Grammar,
+            nodes: &[grammar::Node],
+            seen: &mut HashSet<String>,
+        ) -> Option<Vec<String>> {
+            match nodes {
+                [grammar::Node::Terminal(value)] => Some(vec![value.clone()]),
+                [grammar::Node::ProductionName(name)] if seen.insert(name.clone()) => {
+                    terminal(grammar, &grammar.get(name)?.children, seen)
+                }
+                [grammar::Node::Group(nodes)] => terminal(grammar, nodes, seen),
+                [grammar::Node::OneOf(nodes)] => {
+                    let mut values = vec![];
+                    for node in nodes {
+                        values.extend(terminal(
+                            grammar,
+                            std::slice::from_ref(node),
+                            &mut seen.clone(),
+                        )?);
+                    }
+                    Some(values)
+                }
+                _ => None,
+            }
+        }
+        let terminal_exclusion = terminal(grammar, &excluded, &mut HashSet::new());
         let included = get_factor_matcher(grammar, &nodes);
         let excluded = get_factor_matcher(grammar, &excluded);
         let state = if included.is_some() && excluded.is_some() {
@@ -2023,13 +2050,89 @@ impl<'a> ExceptMatcher <'a> {
         } else {
             MatchResult::UNMATCH
         };
-        Self { grammar, included, excluded, character_exclusion, input: vec![], result: vec![], state, bound: None }
+        Self {
+            grammar,
+            included,
+            excluded,
+            character_exclusion,
+            terminal_exclusion,
+            input: vec![],
+            result: vec![],
+            state,
+            bound: None,
+        }
     }
 
     fn excluded_matches(&self, tokens: &[cst::Node]) -> Option<bool> {
         let nominal = self.excluded.as_ref()?.matches_all(tokens)?;
-        if nominal { return Some(true); }
-        let (Some(checker), [node]) = (&self.character_exclusion, tokens) else { return Some(false); };
+        if nominal {
+            return Some(true);
+        }
+        // A lexical construction keeps its already recognized spelling. Exact
+        // terminal exclusion can inspect that spelling without re-parsing syntax.
+        fn lexical_pattern(
+            node: &grammar::Node,
+            grammar: &Grammar,
+            seen: &mut HashSet<String>,
+        ) -> bool {
+            match node {
+                grammar::Node::Terminal(s) => s.chars().count() == 1,
+                grammar::Node::SpecialSequence(_) => true,
+                grammar::Node::ProductionName(name) => {
+                    if grammar.syntaxical.contains_key(name) || !seen.insert(name.clone()) {
+                        return false;
+                    }
+                    let valid = grammar.get(name).is_some_and(|p| {
+                        p.children.iter().all(|n| lexical_pattern(n, grammar, seen))
+                    });
+                    seen.remove(name);
+                    valid
+                }
+                grammar::Node::OneOf(n)
+                | grammar::Node::Group(n)
+                | grammar::Node::Optional(n)
+                | grammar::Node::Repeated(n)
+                | grammar::Node::Sequence(n) => n.iter().all(|n| lexical_pattern(n, grammar, seen)),
+                grammar::Node::Except(n, _) => n.iter().all(|n| lexical_pattern(n, grammar, seen)),
+                grammar::Node::Empty => true,
+                _ => false,
+            }
+        }
+        fn lexical(node: &cst::Node, grammar: &Grammar, out: &mut String) -> bool {
+            match node {
+                cst::Node::Char(c) => {
+                    out.push(c.value);
+                    true
+                }
+                cst::Node::Word(w) => {
+                    out.push_str(&w.value);
+                    true
+                }
+                cst::Node::Tree(t)
+                    if lexical_pattern(
+                        &grammar::Node::ProductionName(t.production_name.clone()),
+                        grammar,
+                        &mut HashSet::new(),
+                    ) =>
+                {
+                    t.subtrees.iter().all(|n| lexical(n, grammar, out))
+                }
+                _ => false,
+            }
+        }
+        if let Some(excluded) = &self.terminal_exclusion {
+            let mut value = String::new();
+            if tokens
+                .iter()
+                .all(|node| lexical(node, self.grammar, &mut value))
+                && excluded.contains(&value)
+            {
+                return Some(true);
+            }
+        }
+        let (Some(checker), [node]) = (&self.character_exclusion, tokens) else {
+            return Some(false);
+        };
         fn leaf<'a>(node: &'a cst::Node, grammar: &Grammar) -> Option<&'a cst::Char> {
             match node {
                 cst::Node::Char(node) => Some(node),
@@ -2037,46 +2140,63 @@ impl<'a> ExceptMatcher <'a> {
                     // Only character productions have a primitive view. A
                     // general parsed Tree remains opaque to later matchers.
                     let production = grammar.get(&tree.production_name)?;
-                    let [definition] = production.children.as_slice() else { return None; };
+                    let [definition] = production.children.as_slice() else {
+                        return None;
+                    };
                     character_pattern(grammar, definition, &mut HashSet::new())?;
-                    let [child] = tree.subtrees.as_slice() else { return None; };
+                    let [child] = tree.subtrees.as_slice() else {
+                        return None;
+                    };
                     leaf(child, grammar)
-                },
+                }
                 _ => None,
             }
         }
         if let Some(char) = leaf(node, self.grammar) {
             checker.matches_all(&[cst::Node::Char(char.clone())])
-        } else { Some(false) }
+        } else {
+            Some(false)
+        }
     }
 
     fn validate(&mut self, nodes: Vec<cst::Node>) {
-        let count = nodes.last().map(|last| {
-            let end = node_bound(last).1;
-            self.input.partition_point(|node| node_bound(node).1 <= end)
-        }).unwrap_or(0);
+        let count = nodes
+            .last()
+            .map(|last| {
+                let end = node_bound(last).1;
+                self.input.partition_point(|node| node_bound(node).1 <= end)
+            })
+            .unwrap_or(0);
 
         // Check the original accepted input, not a rebuilt CST and not lookahead.
         let excluded = self.excluded_matches(&self.input[..count]);
         self.state = match excluded {
-            Some(false) => { self.result = nodes; MatchResult::MATCH },
+            Some(false) => {
+                self.result = nodes;
+                MatchResult::MATCH
+            }
             Some(true) | None => MatchResult::UNMATCH,
         };
     }
 }
 
-impl<'a> Matcher for ExceptMatcher <'a> {
+impl<'a> Matcher for ExceptMatcher<'a> {
     fn enable_alternatives(&mut self) {
-        if let Some(included) = &mut self.included { included.enable_alternatives(); }
+        if let Some(included) = &mut self.included {
+            included.enable_alternatives();
+        }
     }
     fn expected_productions(&self) -> HashSet<String> {
         if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
             HashSet::new()
         } else {
-            self.included.as_ref().map(|included| included.expected_productions()).unwrap_or_default()
+            self.included
+                .as_ref()
+                .map(|included| included.expected_productions())
+                .unwrap_or_default()
         }
     }
-    fn matches(& mut self, token: &cst::Node) -> MatchResult {
+    fn matches(&mut self, token: &cst::Node) -> MatchResult {
         if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
             return self.state;
         }
@@ -2102,14 +2222,22 @@ impl<'a> Matcher for ExceptMatcher <'a> {
     }
 
     fn node(&mut self) -> Option<Vec<cst::Node>> {
-        if self.state.is(MatchResult::UNMATCH) { return None; }
-        if self.state.is(MatchResult::MATCH) { return Some(self.result.clone()); }
+        if self.state.is(MatchResult::UNMATCH) {
+            return None;
+        }
+        if self.state.is(MatchResult::MATCH) {
+            return Some(self.result.clone());
+        }
 
         match self.included.as_mut().and_then(|matcher| matcher.node()) {
             Some(nodes) => self.validate(nodes),
             None => self.state = MatchResult::UNMATCH,
         }
-        if self.state.is(MatchResult::MATCH) { Some(self.result.clone()) } else { None }
+        if self.state.is(MatchResult::MATCH) {
+            Some(self.result.clone())
+        } else {
+            None
+        }
     }
 
     fn bound(&self) -> Option<(usize, usize)> {
@@ -2117,7 +2245,9 @@ impl<'a> Matcher for ExceptMatcher <'a> {
     }
 
     fn matches_all(&self, tokens: &[cst::Node]) -> Option<bool> {
-        if !self.included.as_ref()?.matches_all(tokens)? { return Some(false); }
+        if !self.included.as_ref()?.matches_all(tokens)? {
+            return Some(false);
+        }
         self.excluded_matches(tokens).map(|excluded| !excluded)
     }
 
@@ -2125,28 +2255,50 @@ impl<'a> Matcher for ExceptMatcher <'a> {
         self.state.is(MatchResult::MATCH)
     }
 
-    fn clone_box<'b>(&self) -> Box<dyn Matcher + 'b> where Self: 'b {
+    fn clone_box<'b>(&self) -> Box<dyn Matcher + 'b>
+    where
+        Self: 'b,
+    {
         Box::new(self.clone())
     }
 
-    fn fork<'b>(&self) -> Option<Vec<Box<dyn Matcher + 'b>>> where Self: 'b {
-        if !self.state.is(MatchResult::PENDING) { return None; }
+    fn fork<'b>(&self) -> Option<Vec<Box<dyn Matcher + 'b>>>
+    where
+        Self: 'b,
+    {
+        if !self.state.is(MatchResult::PENDING) {
+            return None;
+        }
         let candidates = self.included.as_ref()?.fork()?;
-        Some(candidates.into_iter().filter_map(|mut included| {
-            let mut candidate = Self {
-                grammar: self.grammar, character_exclusion: self.character_exclusion.clone(),
-                included: None, excluded: self.excluded.clone(), input: self.input.clone(),
-                result: self.result.clone(), state: self.state, bound: self.bound,
-            };
-            if included.is_unique_match() {
-                match included.node() {
-                    Some(nodes) => candidate.validate(nodes),
-                    None => candidate.state = MatchResult::UNMATCH,
-                }
-            }
-            candidate.included = Some(included);
-            if candidate.state.is(MatchResult::UNMATCH) { None }
-            else { Some(Box::new(candidate) as Box<dyn Matcher + 'b>) }
-        }).collect())
+        Some(
+            candidates
+                .into_iter()
+                .filter_map(|mut included| {
+                    let mut candidate = Self {
+                        grammar: self.grammar,
+                        character_exclusion: self.character_exclusion.clone(),
+                        terminal_exclusion: self.terminal_exclusion.clone(),
+                        included: None,
+                        excluded: self.excluded.clone(),
+                        input: self.input.clone(),
+                        result: self.result.clone(),
+                        state: self.state,
+                        bound: self.bound,
+                    };
+                    if included.is_unique_match() {
+                        match included.node() {
+                            Some(nodes) => candidate.validate(nodes),
+                            None => candidate.state = MatchResult::UNMATCH,
+                        }
+                    }
+                    candidate.included = Some(included);
+                    if candidate.state.is(MatchResult::UNMATCH) {
+                        None
+                    } else {
+                        Some(Box::new(candidate) as Box<dyn Matcher + 'b>)
+                    }
+                })
+                .collect(),
+        )
     }
 }

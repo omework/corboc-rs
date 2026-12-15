@@ -176,6 +176,18 @@ impl<'a> ShapeBuilder<'a> {
                     .collect();
                 shape.children = self.select_children(&base_shape, &paths)?;
             }
+            Type::Future(future) => {
+                for (i, ty) in
+                    crate::types::asynchronous::capture_types(self.program, self.types, &future)
+                        .map_err(ValidationError::ImplementationGap)?
+                        .into_iter()
+                        .enumerate()
+                {
+                    shape
+                        .children
+                        .insert(Component::Index(i as u64), self.shape(ty)?);
+                }
+            }
             Type::Callable(callable) => {
                 if let Some(captures) = self.program.send_types().captures(ty) {
                     for &(symbol, capture) in captures {

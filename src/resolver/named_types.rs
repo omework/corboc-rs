@@ -7,10 +7,13 @@ impl Pass {
         self.children(ty, scope);
         if let Some(symbol) = self.path(&ty.path, scope) {
             let target = self.symbols.symbol(symbol).unwrap();
-            if matches!(
-                target.kind,
-                SymbolKind::Struct | SymbolKind::Enum | SymbolKind::TypeParameter
-            ) {
+            let future = self.async_declarations.contains(&target.declaration);
+            if future
+                || matches!(
+                    target.kind,
+                    SymbolKind::Struct | SymbolKind::Enum | SymbolKind::TypeParameter
+                )
+            {
                 self.resolutions.bind(id(ty), symbol);
             } else {
                 let name = &ty.path.segments.last().unwrap().name;

@@ -180,7 +180,7 @@ pub(crate) fn resolve(
                             contracts: vec![
                                 ParameterContract {
                                     send: false,
-                                    retain: true,
+                                    retain: false,
                                     read: false
                                 };
                                 count

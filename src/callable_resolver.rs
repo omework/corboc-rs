@@ -142,7 +142,7 @@ impl CallableResolver {
                             contracts: vec![
                                 ParameterContract {
                                     send: false,
-                                    retain: true,
+                                    retain: false,
                                     read: false
                                 };
                                 payload.len()

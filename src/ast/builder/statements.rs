@@ -60,7 +60,10 @@ impl Builder {
         Ok(match node.production_name() {
             "instruction" => {
                 let component = cursor.next()?;
-                if matches!(component.production_name(), "call" | "question_expression") {
+                if matches!(
+                    component.production_name(),
+                    "call" | "question_expression" | "await_expression"
+                ) {
                     let expression = self.expression(component)?;
                     cursor.expect("SEMICOLON")?;
                     cursor.finish()?;
@@ -75,6 +78,17 @@ impl Builder {
                     cursor.finish()?;
                     return self.statement(component);
                 }
+            }
+            "yield_instruction" => {
+                cursor.expect("YIELD")?;
+                cursor.expect("SEMICOLON")?;
+                cursor.finish()?;
+                Statement::Yield(YieldInstruction {
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                })
             }
             "bloc" => Statement::Block(self.block(node)?),
             "var_declaration" => {

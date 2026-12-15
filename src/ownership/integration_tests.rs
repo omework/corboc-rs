@@ -1,4 +1,6 @@
 use super::*;
+#[path = "async_tests.rs"]
+mod asynchronous;
 use crate::{
     Program,
     ast::{self, NodeId},
@@ -1437,4 +1439,119 @@ fn default_closure_capture_restitutes_before_reacquisition() {
     let mut p = typed("fn run(value:str){{let action=|n:i64|{value};}let reacquired:=value;}");
     OwnershipAnalyzer::new().resolve(&mut p).unwrap();
     assert!(p.has_ownership_validation());
+}
+
+#[test]
+fn synchronization_annotations_cannot_publish_an_unproved_ownership_certificate() {
+    for source in [
+        "#(lock)struct Guard{}",
+        "#(type:T)#(lock)struct Guard{value:T;}",
+        "struct Guard{#(lock:on=value)fn inspect(self,value:str){}}",
+        "struct Guard{#(lock:on=value,through_result=true)fn inspect(self,value:str){}}",
+        "struct Guard{#(lock:on=value)fn inspect(value:str){}}",
+    ] {
+        let mut p = typed(source);
+        let before = p.clone();
+        let errors = OwnershipAnalyzer::new().resolve(&mut p).unwrap_err();
+        assert_eq!(p.ast(), before.ast());
+        assert_eq!(p.typing(), before.typing());
+        assert!(!p.has_ownership_validation());
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        let error = &errors[0];
+        assert!(
+            matches!(&error.error, ValidationError::ImplementationGap(message)
+            if message.contains("synchronization")),
+            "{source}: {error:?}"
+        );
+        let annotation = p.node(error.node.unwrap()).unwrap();
+        assert!(
+            annotation.as_any().is::<ast::LockAnnotation>()
+                || annotation.as_any().is::<ast::LockOnAnnotation>()
+        );
+        assert_eq!(error.span, Some(annotation.span()));
+    }
+}
+
+#[test]
+fn synchronization_annotations_in_block_metadata_use_the_same_support_check() {
+    let mut grammar = crate::grammar::Parser::new(include_str!("../corbo.ebnf"));
+    grammar.parse().unwrap();
+    let mut source = crate::cst::consumer::Source::new("#(lock)");
+    let syntax = crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
+        .parse_production("LOCK_ANNOTATION")
+        .unwrap();
+    let mut file = parsed("fn run(){}");
+    let ast::Item::Function(run) = &mut file.items[0] else {
+        panic!()
+    };
+    run.body
+        .annotations
+        .push(ast::Builder::new().annotation(&syntax).unwrap());
+    let mut p = typed_ownership_file(file);
+    let errors = OwnershipAnalyzer::new().resolve(&mut p).unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert!(
+        p.node(errors[0].node.unwrap())
+            .unwrap()
+            .as_any()
+            .is::<ast::LockAnnotation>()
+    );
+    assert!(!p.has_ownership_validation());
+}
+
+#[test]
+fn unsupported_effect_checks_follow_the_saved_target_selection() {
+    use crate::program::{Architecture, OperatingSystem, Target};
+    // Isolate validation from conditional-terminal parsing. The resolver still
+    // selects the target and publishes the active/inactive component IDs.
+    let span = ast::Span::default();
+    let syntax = crate::cst::Node::from_tree("conditional_package_section", vec![], span);
+    let mut file = parsed("fn run(){}");
+    file.items
+        .push(ast::Item::Conditional(ast::ConditionalPackageSection {
+            condition: ast::ConditionalAnnotation {
+                condition: ast::SystemCondition::Comparison(ast::SystemComparison {
+                    property: ast::SystemProperty::Os,
+                    operator: ast::SystemEquality::Equal,
+                    value: ast::SystemValue::Windows,
+                    syntax: syntax.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span,
+                }),
+                syntax: syntax.clone(),
+                node_id: None,
+                scope_id: None,
+                span,
+            },
+            items: parsed("#(lock)struct Guard{}").items,
+            syntax,
+            node_id: None,
+            scope_id: None,
+            span,
+        }));
+    let mut p = Program::new(file);
+    for (os, accepted) in [
+        (OperatingSystem::Linux, true),
+        (OperatingSystem::Windows, false),
+    ] {
+        p.set_target(Target {
+            os,
+            arch: Architecture::X86_64,
+        });
+        crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+        crate::type_analysis::TypeAnalyzer::new()
+            .resolve(&mut p)
+            .unwrap();
+        let before = p.typing().clone();
+        let verdict = OwnershipAnalyzer::new().resolve(&mut p);
+        assert_eq!(verdict.is_ok(), accepted, "{os:?}: {verdict:?}");
+        assert_eq!(p.has_ownership_validation(), accepted);
+        if !accepted {
+            assert_eq!(p.typing(), &before);
+            let errors = verdict.unwrap_err();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(p.is_active(errors[0].node.unwrap()), Some(true));
+        }
+    }
 }

@@ -13,6 +13,7 @@ pub enum Expression {
     Tuple(TupleExpression),
     Closure(ClosureExpression),
     Question(QuestionExpression),
+    Await(AwaitExpression),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -289,6 +290,7 @@ component_spans!(
     IndexExpression,
     TupleExpression,
     ClosureExpression,
+    AwaitExpression,
     QuestionExpression,
     QuestionSuffix
 );
@@ -303,6 +305,7 @@ variant_spans!(Expression {
     Index,
     Tuple,
     Closure,
+    Await,
     Question
 });
 variant_spans!(Literal {
@@ -313,3 +316,13 @@ variant_spans!(Literal {
     String
 });
 variant_spans!(NumericLiteral { Integer, Float });
+
+/// Consuming await, with its source syntax and locations already built by CST.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwaitExpression {
+    pub operand: Box<Expression>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}

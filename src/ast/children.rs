@@ -306,6 +306,8 @@ component_children!(MatchArm { pattern, body });
 component_children!(BreakInstruction {});
 component_children!(ContinueInstruction {});
 component_children!(ReturnInstruction { value });
+component_children!(YieldInstruction {});
+component_children!(AwaitExpression { operand });
 component_children!(WithInstruction { bindings, body });
 component_children!(WholeWithBinding { target, contract });
 component_children!(PartialWithBinding {

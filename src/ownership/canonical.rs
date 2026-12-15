@@ -121,6 +121,15 @@ pub(super) fn key(state: &FlowState, ids: &OwnershipIdentities) -> Result<String
     }
     facts.sort();
     c.records.push(format!("booleans:{facts:?}"));
+    let mut constants = vec![];
+    for (address, fields) in &state.constant_fields {
+        if let Some(rank) = c.addresses.get(address) {
+            constants.push((*rank, fields));
+        }
+    }
+    constants.sort_by_key(|(rank, _)| *rank);
+    c.records.push(format!("constant-fields:{constants:?}"));
+
     Ok(c.records.join("\n"))
 }
 

@@ -6,6 +6,7 @@ use crate::symbol::SymbolId;
 use std::collections::HashMap;
 use std::fmt;
 
+pub(crate) mod asynchronous;
 mod callables;
 pub use callables::{
     CallableTable, CallableType, CallableValue, PendingCallable, StaticResolution,
@@ -77,6 +78,9 @@ pub struct PartialFieldPath {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
     Callable(CallableType),
+    /// Per-definition generated state: parameters are base input domains;
+    /// saved signatures provide partial storage layouts. return_type is awaited output.
+    Future(CallableType),
     Unit,
     Builtin(BuiltinTypeKind),
     Struct {
@@ -191,7 +195,15 @@ impl TypeTable {
     /// Interns an existing description. All referenced types must already belong
     /// to this table. Failure leaves the table unchanged.
     pub fn intern(&mut self, mut ty: Type) -> Result<TypeId, TypeTableError> {
-        if let Type::Callable(callable) = &mut ty {
+        if let Type::Future(future) = &mut ty {
+            for parameter in &mut future.parameters {
+                if let Some(Type::Partial { base, .. }) = self.get(*parameter) {
+                    *parameter = *base;
+                }
+            }
+            future.partial_parameters.clear();
+        }
+        if let Type::Callable(callable) | Type::Future(callable) = &mut ty {
             callable.arguments.sort_by_key(|&(s, _)| s);
             for pair in callable.arguments.windows(2) {
                 if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
@@ -231,7 +243,7 @@ impl TypeTable {
             | Type::Parameter { arguments, .. } => arguments.as_slice(),
             Type::Tuple(elements) => elements.as_slice(),
             Type::Partial { base, .. } => std::slice::from_ref(base),
-            Type::Unit | Type::Builtin(_) | Type::Callable(_) => &[],
+            Type::Unit | Type::Builtin(_) | Type::Callable(_) | Type::Future(_) => &[],
         };
         for &child in children {
             if self.get(child).is_none() {
@@ -282,8 +294,8 @@ pub use calls::{CallTable, CallTyping, PendingCall};
 pub(crate) mod execution;
 pub(crate) mod values;
 pub use values::{
-    AssignmentTyping, IndexTyping, InitializationTyping, IterationTyping, QuestionTyping,
-    ValueTable,
+    AssignmentTyping, AwaitTyping, IndexTyping, InitializationTyping, IterationTyping,
+    QuestionTyping, ValueTable,
 };
 
 pub(crate) mod feature_ops;

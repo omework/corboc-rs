@@ -53,7 +53,8 @@ impl Substitution {
             .cloned()
             .ok_or(TypeTableError::InvalidType(ty))?;
         let result = match value {
-            Type::Callable(mut callable) => {
+            Type::Callable(mut callable) | Type::Future(mut callable) => {
+                let future = matches!(table.get(ty), Some(Type::Future(_)));
                 for parameter in &mut callable.parameters {
                     *parameter = self.apply_inner(table, *parameter, memo)?;
                 }
@@ -67,7 +68,11 @@ impl Substitution {
                 callable
                     .generic_parameters
                     .retain(|symbol| self.get(*symbol).is_none());
-                table.intern(Type::Callable(callable))?
+                table.intern(if future {
+                    Type::Future(callable)
+                } else {
+                    Type::Callable(callable)
+                })?
             }
             Type::Unit | Type::Builtin(_) => ty,
             Type::Tuple(elements) => {

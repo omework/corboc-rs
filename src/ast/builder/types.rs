@@ -59,13 +59,15 @@ impl Builder {
                     self.ty(single(node)?)
                 }
             }
-            "SPECIALIZED_STRUCT" | "REMOTE_TYPE" | "STRUCT_NAME" => Ok(Type::Named(NamedType {
-                path: self.path(node)?,
-                syntax: node.clone(),
-                node_id: None,
-                scope_id: None,
-                span: node.span(),
-            })),
+            "SPECIALIZED_STRUCT" | "REMOTE_TYPE" | "STRUCT_NAME" | "FUTURE_TYPE" => {
+                Ok(Type::Named(NamedType {
+                    path: self.path(node)?,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                }))
+            }
             _ => Err(error(node, "unsupported type production")),
         }
     }
@@ -125,6 +127,35 @@ impl Builder {
 
     pub(super) fn path(&self, node: &cst::Node) -> Result<Path> {
         match node.production_name() {
+            "FUTURE_TYPE" => {
+                let mut cursor = Cursor::new(node);
+                let mut segments = vec![];
+                loop {
+                    let word = cursor.next()?;
+                    let word = if word.production_name() == "FUTURE_NAME" {
+                        single(word)?
+                    } else {
+                        word
+                    };
+                    let mut segment = self.path_segment(word)?;
+                    if let Some(args) = cursor.take("method_type_arguments") {
+                        segment.type_arguments = self.type_arguments(args)?;
+                        segment.span = segment.span.through(args.span());
+                    }
+                    segments.push(segment);
+                    if cursor.take("DOUBLE_COLON").is_none() {
+                        break;
+                    }
+                }
+                cursor.finish()?;
+                Ok(Path {
+                    segments,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                })
+            }
             "variant_value" => self.path(single(node)?),
             "NAME" | "CONST_NAME" | "STRUCT_NAME" | "TYPE_SELF" | "SPECIALIZED_STRUCT" => {
                 Ok(Path {

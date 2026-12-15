@@ -1278,3 +1278,38 @@ fn rejects_removed_branch_and_join_annotations() {
         }
     }
 }
+
+#[test]
+fn async_components_retain_cst_spans_and_postfix_order() {
+    let Expression::Question(question) = expression("work(1).await?") else {
+        panic!()
+    };
+    let Expression::Await(awaited) = &*question.operand else {
+        panic!()
+    };
+    assert_eq!(awaited.syntax.production_name(), "await_expression");
+    assert_eq!(
+        (
+            awaited.span.start,
+            awaited.span.end,
+            awaited.span.line,
+            awaited.span.column
+        ),
+        (0, 13, 1, 1)
+    );
+    assert!(matches!(&*awaited.operand, Expression::Call(_)));
+    assert_eq!(question.span.end, 14);
+    let Statement::Yield(yielded) = Builder::new()
+        .statement(&cst("yield_instruction", "yield;"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(yielded.syntax.production_name(), "yield_instruction");
+    assert_eq!(yielded.span.end, 6);
+    let Type::Named(ty) = Builder::new().ty(&cst("TYPE", "work<str>")).unwrap() else {
+        panic!()
+    };
+    assert_eq!(ty.path.segments[0].name.text, "work");
+    assert_eq!(ty.path.segments[0].type_arguments.len(), 1);
+}

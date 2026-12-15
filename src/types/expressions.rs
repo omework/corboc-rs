@@ -17,6 +17,7 @@ pub enum ExpressionForm {
     Index,
     Closure,
     Question,
+    Await,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

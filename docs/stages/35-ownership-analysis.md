@@ -26,6 +26,16 @@ links and concrete `BodyTyping` resources. It never invokes a parser, AST builde
 resolver, inference session or earlier analysis pass. Missing data is a failed
 proof, not a request to reconstruct that data.
 
+Before allocating draft shapes or compiling bodies, the analyzer checks existing
+active AST components for unsupported synchronization annotations. Both
+`LockAnnotation` and `LockOnAnnotation` require an explicit runtime effect
+contract. The check covers struct declarations, method headers and block AST
+metadata, including annotations on unused generic declarations. This is a
+feature-support check, not an analysis of an uninstantiated generic body.
+Target-excluded components use the resolver's saved inactive IDs and are ignored.
+Each rejection points to the original annotation NodeId/span and its enclosing
+callable or struct declaration. No annotation payload is silently discarded.
+
 The pass owns draft type/shape tables, one ownership identity allocator, compiled
 callable effects and body proofs. Publication is transactional: any compile,
 transition, boundary or path error leaves Program unchanged. Successful analysis
@@ -223,8 +233,14 @@ in [Stage 37](37-constants-recursive-contracts.md). The constant policy remains
 **provisional and to be challenged**. Static `str` assignment is a language-policy
 rejection, rather than a missing-implementation diagnostic.
 
-- Async callable execution and runtime lock annotations still need explicit
-  effect/intrinsic contracts.
+- Runtime lock annotations still need explicit effect/intrinsic contracts.
+  Active lock annotations reject at the support check before body selection.
+  `unchecked` does not supply a missing synchronization contract.
+
+Async functions/methods, lazy input capture, consuming await and suspension
+state/destruction proofs are implemented in [Stage 39](39-async-validation.md).
+These proofs use the shared engine; runtime polling, scheduling, physical state
+storage and code generation remain later work.
 - Missing concrete type/implementation/capture metadata or exploration exceeding
   the explicit state/schema/contract convergence bounds.
 
@@ -251,5 +267,11 @@ parent rebinding, concrete generic contexts and Program publication/invalidation
 Some fixtures compose parsed AST components to isolate ownership from existing
 grammar ambiguities; they still run the normal resolver and full type-analysis
 pipeline before ownership. The analyzer itself never runs those earlier stages.
+
+Support-boundary regressions cover locked structs (including unused generic
+declarations), instance/static method lock contracts, `through_result`, block
+metadata and target exclusion. Failed checks preserve
+the existing AST/type resources and publish no ownership certificate. Source
+locations identify the unsupported annotation rather than only its callable.
 
 Run `cargo test ownership`, then `cargo test` for the whole compiler.

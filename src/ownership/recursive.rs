@@ -152,6 +152,7 @@ impl FlowRunner<'_> {
                         })?;
                         for (_, call) in alternatives {
                             proof.steps.extend(call.steps);
+                            proof.suspensions.extend(call.suspensions);
                             proof.prefixes.extend(call.prefixes);
                             for (mut next, actions) in call.outcomes {
                                 self.record_effects(&mut next, &actions);
@@ -163,6 +164,11 @@ impl FlowRunner<'_> {
                         return Err(super::lowering::gap("invalid contract call instruction"));
                     }
                     TraceStep::Instruction(located) => {
+                        if matches!(located.instruction, FlowInstruction::Suspend) {
+                            proof
+                                .suspensions
+                                .push(self.check_suspension(&state, located.node)?);
+                        }
                         let alternatives = self.explore(&state, |runner, next| {
                             let actions = runner.execute(next, &located.instruction)?;
                             next.trace.steps.push(step.clone());

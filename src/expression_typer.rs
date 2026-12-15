@@ -315,6 +315,10 @@ impl<'a> Session<'a> {
                 self.expression(&value.index);
                 InputKind::Unsupported(ExpressionForm::Index)
             }
+            ast::Expression::Await(a) => {
+                self.expression(&a.operand);
+                InputKind::Unsupported(ExpressionForm::Await)
+            }
             ast::Expression::Closure(_) => InputKind::Unsupported(ExpressionForm::Closure),
             ast::Expression::Question(value) => {
                 self.expression(&value.operand);

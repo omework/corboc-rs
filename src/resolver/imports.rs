@@ -21,6 +21,17 @@ impl Pass {
                 )
             })
             .collect();
+        self.async_declarations = program
+            .node_ids()
+            .filter(|&id| {
+                let node = program.node(id).unwrap().as_any();
+                node.downcast_ref::<ast::FunctionDefinition>()
+                    .is_some_and(|f| f.header.is_async)
+                    || node
+                        .downcast_ref::<ast::MethodDefinition>()
+                        .is_some_and(|m| m.header.is_async)
+            })
+            .collect();
         self.node_spans = program
             .node_ids()
             .map(|node| (node, program.node(node).unwrap().span()))

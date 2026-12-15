@@ -51,6 +51,42 @@ impl OwnershipAnalyzer {
                 lowering::gap("completed type resolution is required"),
             )]);
         }
+        // Unsupported runtime effects must not disappear during body selection
+        // or shape construction. Check their existing AST components once,
+        // including declaration annotations on unused generic templates.
+        let mut unsupported = vec![];
+        for node in program.node_ids() {
+            if program.is_active(node) == Some(false) {
+                continue;
+            }
+            let component = program.node(node).unwrap();
+            if component.as_any().is::<crate::ast::LockAnnotation>()
+                || component.as_any().is::<crate::ast::LockOnAnnotation>()
+            {
+                let mut declaration = program.parent(node);
+                while let Some(parent) = declaration {
+                    let any = program.node(parent).unwrap().as_any();
+                    if any.is::<crate::ast::FunctionDefinition>()
+                        || any.is::<crate::ast::MethodDefinition>()
+                        || any.is::<crate::ast::StructDefinition>()
+                        || any.is::<crate::ast::ClosureExpression>()
+                    {
+                        break;
+                    }
+                    declaration = program.parent(parent);
+                }
+                unsupported.push(report(
+                    declaration,
+                    Some(node),
+                    lowering::gap(
+                        "runtime synchronization annotation requires a validated intrinsic effect contract",
+                    ),
+                ));
+            }
+        }
+        if !unsupported.is_empty() {
+            return Err(unsupported);
+        }
         let mut types = program.types().clone();
         let mut shapes = ShapeTable::default();
         let mut keys = HashSet::new();
@@ -433,7 +469,7 @@ fn dependent(types: &TypeTable, t: crate::types::TypeId) -> bool {
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } | Type::Tuple(arguments),
         ) => arguments.iter().any(|&t| dependent(types, t)),
         Some(Type::Partial { base, .. }) => dependent(types, *base),
-        Some(Type::Callable(c)) => {
+        Some(Type::Callable(c) | Type::Future(c)) => {
             !c.generic_parameters.is_empty()
                 || c.parameters
                     .iter()
@@ -496,5 +532,8 @@ fn evaluate_equation(
     }
     let mut runner = FlowRunner::new(engine).with_effects(effects);
     runner.call_stack.push(code.key.clone());
+    if code.is_async {
+        runner.suspension_base = Some(1);
+    }
     runner.run(&code.graph, state).map_err(|e| e.error)
 }

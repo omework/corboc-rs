@@ -485,6 +485,51 @@ pub(crate) fn analyze_context(
                     s.unify(param, actual, id(arg));
                 }
             }
+            if c.is_async {
+                let mut future = c.clone();
+                // The generated state captures the receiver as well as arguments.
+                let mut capture_slots = params.clone();
+                if let Some(receiver) = program
+                    .signature_of(c.declaration)
+                    .and_then(|s| s.receiver.as_ref())
+                {
+                    if let Some(receiver_ty) = receiver.ty.type_id() {
+                        let mut env = Substitution::default();
+                        for &(formal, actual) in &c.arguments {
+                            env.insert(formal, actual);
+                        }
+                        let receiver_ty = env.apply(&mut s.types, receiver_ty).map_err(|e| {
+                            vec![error(node, CallErrorKind::Constraint(e.to_string()))]
+                        })?;
+                        future.parameters.insert(0, receiver_ty);
+                        future.contracts.insert(0, receiver.contract);
+                        for (index, _) in &mut future.partial_parameters {
+                            *index += 1;
+                        }
+                        capture_slots
+                            .insert(0, s.graph.instantiate(receiver_ty, &variables, &s.types));
+                    }
+                }
+                for &formal in &c.generic_parameters {
+                    if !future.arguments.iter().any(|(s, _)| *s == formal) {
+                        future
+                            .arguments
+                            .push((formal, program.type_of_symbol(formal).unwrap()));
+                    }
+                }
+                future.arguments.sort_by_key(|(s, _)| *s);
+                let mut children: Vec<_> = capture_slots
+                    .into_iter()
+                    .map(|slot| s.graph.partial_base(slot, &s.types).unwrap_or(slot))
+                    .collect();
+                children.push(result);
+                for &(_, ty) in &future.arguments {
+                    children.push(s.graph.instantiate(ty, &variables, &s.types));
+                }
+                future.generic_parameters.clear();
+                let prototype = s.types.intern(Type::Future(future)).unwrap();
+                result = s.graph.construct(prototype, children);
+            }
             s.unify(result, s.inputs[&node].slot, node);
             if variables
                 .values()

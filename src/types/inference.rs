@@ -262,7 +262,7 @@ impl<'a> Session<'a> {
     }
     pub(crate) fn type_name(&self, ty: TypeId) -> String {
         match self.types.get(ty).unwrap() {
-            Type::Callable(callable) => format!(
+            Type::Callable(callable) | Type::Future(callable) => format!(
                 "callable@{}({}) -> {}",
                 callable.declaration.index(),
                 callable
@@ -634,7 +634,7 @@ fn dependent_inner(types: &TypeTable, ty: TypeId, bound: &HashSet<SymbolId>) -> 
             arguments.iter().any(|&t| dependent_inner(types, t, bound))
         }
         Type::Partial { base, .. } => dependent_inner(types, *base, bound),
-        Type::Callable(c) => {
+        Type::Callable(c) | Type::Future(c) => {
             let mut bound = bound.clone();
             bound.extend(&c.generic_parameters);
             c.parameters

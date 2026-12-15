@@ -1165,8 +1165,17 @@ Branch/join annotations are removed from the grammar and AST:
 `#(branch)`, `#(branch:join=call())` and `#(branch:join=result.await)` are rejected.
 There is no retained annotation payload or annotation-derived ownership effect.
 Memory planning uses validated ownership effects and ordinary std call contracts.
-Existing runtime lock effects and async callable execution still need their own
-explicit contracts.
+Runtime lock effects still require explicit contracts. Async lifecycle validation
+is implemented in section 10.7.
+
+The current validator checks active indexed lock annotation components before
+building draft ownership resources. `LockAnnotation` on a struct and
+`LockOnAnnotation` on a method header cannot bypass this check, including on an
+unused generic declaration. Block AST metadata uses the same check. Inactive
+components are excluded using the resolver's saved target selection. A missing
+runtime effect produces an implementation-gap diagnostic at the annotation's
+existing NodeId/span; no partial ownership certificate is published. This
+support check does not define a locking effect or replace primitive validation.
 
 The `send` requirement is implemented as a parameter qualifier, alongside
 `retain` and `read`, rather than a trait. Use `value: retain send T` for a typed
@@ -1211,6 +1220,63 @@ outer declaration unqualified does not override a contained non-send restriction
 The std runtime thread API remains to be supplied. The compiler provides the
 ordinary qualifiers and marker checks needed to express its contract. See
 [Stage 38](docs/stages/38-parameter-qualifiers-send.md).
+
+### 10.7 Async state, suspension and consuming await
+
+**Implemented for async functions and methods.** Calling an async callable
+creates an inactive, non-copy future and immediately acquires each input under
+its parameter contract. Evaluate/acquire the receiver first, then arguments
+left to right. Already prepared operands remain protected if a later argument
+suspends. Scalar arguments keep their ordinary acquisition contracts; the
+closure scalar-capture copy convention is not applied to function arguments.
+The body executes only when the future is driven.
+
+The declared return type describes the awaited output. Each concrete definition
+has a generated future type referencing its declaration, captured input types,
+contracts, generic arguments and output type. Source type annotations may name
+that definition (`work`, `work<T>`, or a qualified definition path). A synchronous
+function may construct and return an inactive future under the ordinary exit
+rules; its captured acquisitions cannot outlive their actual destinations.
+
+Await consumes the future. It extracts stored inputs without copying them,
+applies the saved body effects, and completes ordinary boundary settlement
+before returning the output. Temporary acquisitions actually carried by the
+output survive with their original restitution destinations. Other temporary
+acquisitions are restituted. Ending definitive possessions and locals are
+cleaned/destroyed exactly once. A named temporary acquisition of a future cannot
+be consumed to evade its own restitution contract. Destroying an unstarted
+future uses the aggregate finalizer without executing its body.
+
+Await and `yield;` require an async body; synchronous code uses a std executor.
+Ordinary closures introduce a synchronous boundary. Async bodies may call
+synchronous helpers. Blocking offload is the programmer's explicit choice of
+runtime API; the old AS1 prohibition of synchronous helper calls in the sibling
+reference does not apply here.
+
+Suspension does not exit a scope. Save the active owners, initialized locals,
+prepared operands, read restrictions and exact restitution links. Resumption
+continues with the same state. At every reachable suspension, validate a
+separate destruction outcome using the shared resolver and finalizer, ending
+the enclosing async activation and nested active invocations in dependency
+order. The destruction proof must not mutate the resumption state. This includes
+partially acquired aggregates, nested futures, branches and recursive contracts.
+
+Future sendness uses the existing stored-component rule. Initial inputs, locals
+whose lexical lifetime spans suspension, pending child futures and earlier
+prepared operands contribute their saved semantic types. A local destroyed in
+a preceding scope contributes no suspension field. Ordinary async execution
+requires no send marker; an API with a `send` contract enforces the derived
+property. The current storage inventory conservatively retains lexically live
+locals; it does not perform general early-death or move-sensitive slot elimination.
+
+The implementation introduces `Capture`, `OpenCapture` and `Suspend` in the
+shared flow representation. Capture/open compose and unpack the ordinary owner
+trees; immutable constant fields remain owner-free operands. Suspend records
+both the preserved state and validated destruction outcomes. Execution, cleanup,
+read and restitution checks all use the existing engine. Saved type/await/send
+metadata and body graphs are consumed directly, with no request to rerun an
+earlier stage. See [Stage 39](docs/stages/39-async-validation.md) for APIs, tests,
+publication behavior and remaining runtime/backend boundaries.
 
 ## 11. End-to-end analysis sequence
 

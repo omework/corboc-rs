@@ -22,6 +22,14 @@ Thread creation belongs to std: its contract requires `send` captures
 initialized with `retain`. Branch/join annotations have been removed from the
 language and AST; do not reintroduce them as ownership effects or memory-planning
 hints. Thread contracts use the ordinary parameter qualifiers.
+Async calls acquire arguments at future creation; execution is lazy. Await
+consumes the future and restitutes only acquisitions not carried by the result.
+Yield/await preserve live scopes, owners, read restrictions and restitution links;
+validate destruction at every reachable suspension with the shared finalizer.
+Async bodies may call synchronous helpers; blocking offload is the programmer's
+runtime choice. Ordinary closures are synchronous boundaries. Futures inherit
+send from captured inputs and stored suspension state; async alone requires no
+send marker. See process section 10.7 and docs/stages/39-async-validation.md.
 The process specification defines the shared ownership representation and
 validation architecture; the revised rules define the language semantics.
 

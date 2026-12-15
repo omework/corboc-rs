@@ -77,6 +77,7 @@ pub struct CallableEffects {
     pub graph: FlowGraph,
     pub origins: HashMap<BlockId, NodeId>,
     pub captures: Vec<SymbolId>,
+    pub is_async: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -145,6 +146,7 @@ pub(super) struct Invocation {
     pub outcomes: Vec<(FlowState, Vec<Action>)>,
     pub steps: Vec<FlowStep>,
     pub prefixes: Vec<FlowState>,
+    pub suspensions: Vec<SuspensionProof>,
 }
 
 impl FlowRunner<'_> {
@@ -163,6 +165,7 @@ impl FlowRunner<'_> {
                 outcomes: vec![],
                 steps: vec![],
                 prefixes: vec![],
+                suspensions: vec![],
             };
             for trace in contract.returns.values().chain(contract.prefixes.values()) {
                 let part = self.invoke_trace(
@@ -177,6 +180,7 @@ impl FlowRunner<'_> {
                 )?;
                 invocation.outcomes.extend(part.outcomes);
                 invocation.steps.extend(part.steps);
+                invocation.suspensions.extend(part.suspensions);
                 invocation.prefixes.extend(part.prefixes);
             }
             return Ok(invocation);
@@ -295,6 +299,9 @@ impl FlowRunner<'_> {
         runner.effects = self.effects;
         runner.call_stack = stack;
         runner.max_states = self.max_states;
+        runner.suspension_base = self
+            .suspension_base
+            .or_else(|| code.is_async.then_some(caller.path.scopes().len()));
         let mut proof = if let Some(trace) = trace {
             runner.replay(trace, state)?
         } else {
@@ -343,6 +350,7 @@ impl FlowRunner<'_> {
             next.reads = exit.state.reads;
             next.writes = exit.state.writes;
             next.booleans = exit.state.booleans;
+            next.constant_fields = exit.state.constant_fields;
             next.trace.steps.push(TraceStep::Call {
                 node,
                 instruction: call.clone(),
@@ -432,6 +440,7 @@ impl FlowRunner<'_> {
             outcomes,
             steps: proof.steps,
             prefixes,
+            suspensions: proof.suspensions,
         })
     }
 }

@@ -335,7 +335,7 @@ fn enqueue_type(
             }
             return;
         }
-        types::Type::Callable(c) => {
+        types::Type::Callable(c) | types::Type::Future(c) => {
             for &child in c
                 .parameters
                 .iter()

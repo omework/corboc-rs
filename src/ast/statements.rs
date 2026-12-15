@@ -24,6 +24,7 @@ pub enum Statement {
     Match(Box<MatchInstruction>),
     Break(BreakInstruction),
     Continue(ContinueInstruction),
+    Yield(YieldInstruction),
     Return(ReturnInstruction),
     With(WithInstruction),
     Unchecked(UncheckedInstruction),
@@ -346,6 +347,7 @@ component_spans!(
     MatchArm,
     BreakInstruction,
     ContinueInstruction,
+    YieldInstruction,
     ReturnInstruction,
     WithInstruction,
     WholeWithBinding,
@@ -365,6 +367,7 @@ variant_spans!(Statement {
     Match,
     Break,
     Continue,
+    Yield,
     Return,
     With,
     Unchecked,
@@ -379,3 +382,11 @@ variant_spans!(Condition { Expression, Let });
 variant_spans!(ElseBranch { If, Block });
 variant_spans!(ForIterator { Expression, Range });
 variant_spans!(WithBinding { Whole, Partial });
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct YieldInstruction {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
