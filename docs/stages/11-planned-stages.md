@@ -36,7 +36,13 @@ shapes, callable effect programs, boundary/cleanup actions and body proofs in
 Program, with upstream invalidation. The [flow worklist](34-ownership-flow.md)
 preserves distinct paths and checks loops modulo live identity renaming.
 
-Explicit remaining proof gaps include concurrency/join/intrinsic contracts.
+Explicit remaining proof gaps include async execution, runtime lock and trusted
+intrinsic contracts. Thread creation belongs to std, with `Transferrable`
+captures initialized using `retain` and a retained closure descriptor. That std
+API/capability integration remains to be implemented; ownership uses ordinary
+contract validation rather than a dedicated concurrency/join analysis.
+Branch-family annotations are accepted and retained on the indexed AST as
+memory-management planning hints; they add no ownership effects.
 Assignment operators and composite indexed replacement are implemented in
 [Stage 36](36-assignment-operators.md). Constants, recursive callable effects and
 recursive finalization are implemented in [Stage 37](37-constants-recursive-contracts.md);

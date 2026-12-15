@@ -10,6 +10,10 @@ initialization into an eligible uninitialized position. It supersedes earlier
 assignment examples and conventions.
 The constant policy in process section 6.6 is implemented but provisional and
 explicitly to be challenged; keep that status visible in technical documentation.
+Thread creation belongs to std: its contract requires `Transferrable` captures
+initialized with `retain`. Branch-family annotations are memory-management
+planning hints retained on the AST; do not treat them as ownership effects,
+infer capture contracts from them, or reject them as unsupported concurrency.
 The process specification defines the shared ownership representation and
 validation architecture; the revised rules define the language semantics.
 

@@ -180,9 +180,13 @@ generation and each callable's combined return/prefix contract also have an
 explicit 4096-fact limit. Failure to converge within resource bounds rejects
 publication; it is never evidence that a truncated recursive execution is safe.
 Recursive programs generating indefinitely many distinguishable ownership
-outcomes can therefore be rejected conservatively. Concurrency, runtime
-smart-pointer effects and explicit trusted unsafe effects still require their
-own saved intrinsic contracts.
+outcomes can therefore be rejected conservatively. Async execution, runtime
+lock/smart-pointer effects and explicit trusted unsafe effects still require
+their own saved contracts. Thread creation belongs to the std contract requiring
+`Transferrable` captures initialized with `retain`; its API/capability integration
+remains future work. Branch annotations are accepted memory-management planning
+hints retained on the AST, as described in [Stage 35](35-ownership-analysis.md).
+They introduce no concurrency or ownership effect.
 
 ## Tests
 

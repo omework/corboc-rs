@@ -1,10 +1,12 @@
 # Corbo — Memory Allocation Strategy
 
-**Status:** Initial allocation strategy and first optimization pass.
+**Status:** Unified datastack, fixed-capacity regions, pools, and first placement optimization.
 
 This specification follows the ownership validation process and the revised
 assignment operators. It defines a deliberately simple allocation baseline
-and an optional optimization based on the ownership trajectory of a value.
+and a first placement optimization based on the ownership trajectory of
+a value. Its primary purpose is to make scope-local storage reclaimable
+by resetting a cursor.
 
 It does not introduce new ownership rules. The validated ownership model
 is the source of truth for lifetime, transfer, restitution and destruction.
@@ -14,15 +16,27 @@ is the source of truth for lifetime, transfer, restitution and destruction.
 1. Allocate as execution progresses.
 2. Finalize local possessions when their scope ends.
 3. Preserve the storage of a value for its entire lifetime.
-4. Store growing data on a dedicated datastack.
-5. Optimize allocation by resolving the final storage destination of a
-   value, rather than by recognizing particular syntax constructions.
+4. Use one datastack allocation model for ordinary fixed-size values,
+   fixed-capacity container regions and sized pool reservations.
+5. Favor sequential reservations and cursor-based reclamation. Maintain
+   an index of individual allocation holes only inside pools.
+6. Resolve the final storage destination of a value so that an ending
+   scope contains no surviving storage that prevents resetting its cursor.
 
-Correctness precedes optimization. Implement and test the baseline before
-enabling the first optimization pass.
+Correctness precedes optimization. The baseline uses simple bump
+allocation and scope reclamation wherever proven safe. Final-destination
+placement also establishes the preconditions for that reclamation when
+values survive the scope in which they are constructed.
 
-The allocator is not another ownership validator. It consumes validated
-ownership information and produces a storage plan.
+The memory planning pass is not another ownership validator. It consumes
+validated ownership information and produces a storage plan.
+
+The compiler determines allocation placement, configuration and
+finalization actions and generates the required instructions. The
+runtime performs the actual memory reservations, cursor operations,
+pool allocation, reclamation and capacity enforcement. No explicit
+allocation management is required from user code when constructing
+an ordinary container.
 
 ## 2. Separate storage from ownership
 
@@ -76,77 +90,301 @@ Reservation may precede construction. Release follows destruction.
 Reservation and initialization are distinct states: reserving storage does
 not create a value or confer an additional active ownership position.
 
-## 4. Initial allocation strategy
+## 4. Physical allocation architecture and baseline
 
-### 4.1 Allocate on demand
+The main datastack is the common memory space for ordinary fixed-size
+values, fixed-size regions containing growing payloads, and sized
+pools. It must not be confused with the native call stack.
 
-The initial strategy allocates as the program executes.
+A region is a regular reservation on the main datastack, not a
+separate physical regional datastack or a separate region allocator.
 
-When a new value needs storage:
+```text
+Main datastack
+    ordinary fixed-size reservation
+    container descriptor
+    region reserved for that container
+    ordinary fixed-size reservation
+    sized pool reservation
+    ...
+```
 
-1. Determine its resolved storage requirements.
-2. Reserve an appropriate region.
-3. Construct the value in that region.
-4. Associate the resulting storage with its ownership identity.
+All these reservations use the same ordinary datastack cursor and the
+same scope-local reclamation principle. A pool also manages its own
+internal cursor and holes.
 
-Do not attempt to precompute and reserve every allocation at the start
-of a program or scope. The first implementation does not require
-cross-scope allocation anticipation, lifetime packing, or elaborate
-free-slot reuse.
+The descriptor and region need not be adjacent; physical placement
+follows the same ownership-derived allocation plan. Their storage
+must remain live for as long as their respective values require it.
 
-A compiler may generate stack slots or allocation operations appropriate
-to this baseline. The invariant is about their runtime lifetime, not a
-requirement that every reservation invoke a runtime allocator.
+One allocation model does not prescribe that all threads share a
+single global memory instance. Thread-local and shared runtime
+memory arrangements are outside this revision.
 
-### 4.2 Fixed-size values
+Thread creation belongs to std. Its contract requires `Transferrable`
+captured values initialized with `retain`, and takes the closure descriptor
+with `retain`. Capture initialization establishes definitive possession
+without restitution to the captured source. Memory planning consumes the
+validated ownership effects of this contract through the ordinary interfaces.
 
-A statically sized value can use scope-local stack storage wherever
-the lifetime of that storage covers the lifetime of the value.
+The `branch` annotation family supplies hints for the compiler's memory
+management strategy. These annotations and their payloads remain on the indexed
+AST for this pass. They do not create a thread, execute a join payload, change
+capture contracts or establish restitution. The planner may use them to guide
+placement and reclamation strategy while preserving every validated lifetime
+and the cursor-reset invariant. Ownership validation checks the annotated body
+normally and accepts the hints without adding concurrency-specific effects.
 
-A scope-local range is reclaimable when its live storage obligations
-are finished. If a value survives its allocating scope, its region must
-also survive.
+### 4.1 Main datastack
 
-A strict call-stack frame cannot be reclaimed while a surviving value
-still depends on its storage. The baseline must provide storage whose
-lifetime can be extended independently of the ending frame, or select
-longer-lived storage at reservation time.
+Allocate on demand using a cursor. For an ordinary value, reserve its
+required size and alignment at the top and advance the cursor. Construct
+the value in its reserved region when the execution reaches the
+construction point.
 
-Do not silently relocate a live value in order to reclaim a frame if
-that would violate its address-stability guarantee.
+```text
+reserve(size, alignment):
+    position = align_up(cursor, alignment)
+    ensure reservation fits
+    cursor = position + size
+    return position
+```
 
-The exact mechanism for independently retained scope ranges or fallback
-storage is not yet fixed by this specification.
+This is schematic pseudocode, not a required API. Alignment padding is
+part of the reserved interval and must be considered when rewinding.
 
-### 4.3 Growing values
+The ordinary allocator favors sequential reservations. Its baseline
+reclamation strategy is cursor movement, not an index of arbitrary
+individual holes.
 
-Growing data resides on a dedicated datastack.
+### 4.2 Lifetime-aware reservation order
 
-A growing value may have two separate storage requirements:
+When destruction order is statically clear, favor placing the values
+destroyed first at the top of the stack: the reservation order is the
+reverse of the destruction order.
 
-- A fixed-size representation or descriptor.
-- A backing storage region whose required capacity can grow.
+```text
+Bottom                                  Top
+[ destroyed last ][ destroyed next ][ destroyed first ] <- cursor
+```
 
-The fixed-size representation follows ordinary allocation planning.
-Growing backing storage follows the datastack strategy.
+The compiler may reserve slots earlier or in a different order when
+safe. This does not reorder construction, execution, or observable
+cleanup. Every slot must still be reserved in time for its construction.
 
-This specification does not yet decide:
+When the top reservation ends and nothing live occupies the interval
+being reclaimed, the cursor can move down. The logical destruction of
+a non-top value does not justify moving the cursor across live storage.
 
-- The organization of datastack regions.
-- Growth and capacity reservation policies.
-- How growing regions coexist and are reclaimed.
-- Whether backing regions are contiguous, segmented, or otherwise managed.
-- How address-stability guarantees apply to growing backing storage and
-  its elements during expansion.
+This ordering is a planning preference, not a requirement that every
+scope exhibit a predictable individual destruction order.
 
-These decisions belong to the next datastack design stage. Do not
-implicitly assume that an ordinary reallocating vector preserves the
-addresses of its existing elements.
+### 4.3 Scope ranges and bulk reclamation
 
-Explicit pool allocations (A<T> and related facilities) retain their
-existing semantics; this document does not redefine pool management.
+Each scope has two allocation boundaries in the main datastack:
 
-### 4.4 Scope exit
+```text
+ScopeMemory
+    start: cursor position immediately before the scope's first allocation
+    top: current upper boundary of its reservations
+```
+
+A scope with no ordinary reservations has an empty interval. Nested
+scope allocation and reclamation update the effective cursor/top
+consistently. These are storage intervals on an execution path, not
+global addresses attached to lexical scopes.
+
+When a safe individual allocation/destruction pattern is not clear,
+do not introduce an arbitrary-hole allocator for ordinary scope
+storage. Retain the scope-local reservations until the scope ends,
+then reclaim the whole interval by resetting the cursor to start.
+
+```text
+Parent storage             Ending scope
+[ ... live parent ... ][ A ][ B ][ C ] <- top
+                        ^
+                        start
+
+Finalize ending scope:
+    clean/destroy ending definitive possessions
+    restitute ending temporary possessions
+    preserve surviving possessions and obligations
+
+Reclaim ending scope:
+    cursor = start
+```
+
+**Cursor-reset invariant:** after finalization, no still-live value,
+region, pool, or other required reservation may occupy storage in
+the interval that will be reclaimed.
+
+A scope may finalize many values and execute multiple cleanup actions.
+The physical reclamation of its ordinary allocation range is still
+one cursor movement. Destruction complexity and storage reclamation
+complexity are separate.
+
+Apply this invariant on every reachable scope exit, using the existing
+validated ownership finalization effects.
+
+The purpose of final-destination allocation (Section 6) is to establish
+this invariant: reserve surviving values in their final storage
+destinations outside the ending scope's reclaimed interval, rather than
+leaving them inside that interval.
+
+Failure to identify an individual LIFO pattern does not prevent bulk
+scope reclamation when the entire interval is dead. Failure to establish
+that the interval is dead is different: do not reset the cursor in that
+case. The physical fallback for an unresolved surviving reservation
+remains to be specified.
+
+### 4.4 Fixed-capacity regions for growing values
+
+A region is a fixed-size reservation directly on the main datastack.
+It provides the backing storage for a single growing container
+(e.g. Vector or HashMap).
+
+**Region invariant: one container owns exactly one region while the
+container exists, and the region is exclusive to that container.**
+
+There is no region sharing and no extension into multiple regions in
+the current design. The reservation does not grow; its content may
+grow within its configured capacity.
+
+#### 4.4.1 Descriptor and backing storage
+
+Creating a growing container entails two ordinary reservations on the
+same datastack:
+
+- Its fixed-size descriptor.
+- Its fixed-capacity backing region.
+
+The compiler generates the corresponding allocation and initialization
+operations. The runtime executes them. The developer constructs the
+container normally and does not manually acquire a region.
+
+The descriptor and region follow the container's ownership and lifetime
+constraints. Transferring its possession does not allocate another
+region and does not relocate its backing storage.
+
+#### 4.4.2 Configuration
+
+Region capacity is configured at compile time. The developer chooses
+a capacity appropriate to the business workload.
+
+A block annotation can introduce a local region-size configuration,
+used for container creation subject to that configuration during
+execution of the block. The grammar already provides a stack_region
+annotation. Illustrative Corbo syntax:
+
+```corbo
+#(stack_region: max_size=16MB)
+{
+    let values = Vector<u32>::new();
+    let index = HashMap::new();
+}
+```
+
+The example illustrates a local capacity policy, not a requirement
+that the annotation reserve all its regions on block entry.
+
+The compiler resolves the applicable configuration and generates
+reservations of the configured size. Each container retains the
+capacity established at its creation; leaving the annotated block
+does not resize an already created region. If the container legitimately
+survives that block, its region must also survive.
+
+Region counts, configuration precedence details and exact metadata
+layout beyond the established size policy are not specified here.
+
+#### 4.4.3 Growth and overflow
+
+The container may grow inside its reserved region without growing or
+relocating the region itself.
+
+The runtime enforces the region capacity before performing an operation
+that needs additional space. An attempt to exceed the region's capacity
+raises **RegionOverflow**, a runtime failure, not an ordinary Result
+that every container operation must expose.
+
+In the event of RegionOverflow:
+
+- Do not silently allocate a replacement or a second region.
+- Do not relocate the existing backing region.
+- Do not write beyond the allocated region.
+
+The language's normal runtime failure behavior applies.
+
+Container implementations must honor applicable address-stability
+guarantees within the region. This specification does not yet prescribe
+the internal layout of Vector, HashMap or other growing containers;
+in particular a stable backing region alone is not proof that an
+internal layout operation preserves every element's address.
+
+#### 4.4.4 Region reclamation
+
+Regions use ordinary scope-based datastack reclamation, exactly like
+fixed-size values. They have no independent free-region stack, no
+region-hole index, and no separate allocator.
+
+When the container is finalized, its contents are finalized according
+to the existing ownership rules. Its backing reservation can then be
+reclaimed as part of the ordinary datastack allocation interval.
+
+If the dead region is at the top and the cursor can safely be moved,
+early reclamation is possible. Otherwise retain the dead reservation
+until the corresponding scope is reclaimed. Do not index or reuse
+this interior gap as an independent region hole.
+
+Apply final-destination allocation to both the container descriptor and
+its region, subject to their own layout and lifetime constraints, so
+that a surviving container does not prevent reclamation of its
+construction scope. Do not assume that merely moving the descriptor
+makes the backing region survive a cursor reset.
+
+### 4.5 Sized pools
+
+A pool is a sized reservation on the main datastack. Its backing
+reservation follows ordinary datastack placement and reclamation.
+Internally it operates like a datastack with its own cursor, plus an
+index of free holes created by released allocations.
+
+This is the only allocation mode in the current design that maintains
+an index of individually released interior holes. Ordinary values and
+container regions do not maintain a hole index.
+
+Pool allocation policy:
+
+1. Prefer allocating sequentially above the pool cursor while suitable
+   space remains at the top.
+2. When the remaining top space cannot satisfy the allocation, consult
+   the index of holes.
+3. Reuse an indexed hole that can satisfy the requested size and
+   alignment, maintaining the hole index consistently.
+
+An interior release makes the allocation's region available for future
+reuse and updates the hole index. Allocation continues at the cursor
+in preference to a hole until top space is insufficient.
+
+```text
+Pool reservation
+[ live ][ hole ][ live ][ hole ][ live ] | unused capacity |
+                                        ^
+                                      cursor
+```
+
+Holes are not permission to move or overwrite live allocations. Reusing
+them does not change other allocations' addresses.
+
+The pool reservation itself obeys the enclosing datastack's lifetime
+and cursor-reset constraints: do not reclaim it while it contains
+storage that must survive.
+
+The representation of the hole index, hole selection and coalescing,
+top trimming, exhaustion policy and metadata placement are deferred.
+The existing meaning of A<T> and other explicit allocation facilities
+is unchanged.
+
+### 4.6 Scope finalization and storage release
 
 Use the finalization effects already produced by ownership validation.
 
@@ -155,7 +393,8 @@ For each reachable scope exit:
     preserve storage of surviving possessions
     restitute ending temporary possessions
     clean and destroy ending definitive possessions
-    release storage that is no longer required
+    verify that the scope's reclaimed interval contains no live reservation
+    reset the cursor to the scope's start when valid
 ```
 
 The allocator must not re-decide which values are owned, which must be
@@ -180,6 +419,10 @@ their ownership trajectories and their final storage destinations.
 
 It is not a collection of separate optimizations for functions,
 structures, assignments, arrays, or other AST constructs.
+
+Its principal purpose is to separate storage that survives a scope
+from storage that ends with that scope, so that ordinary scope-local
+storage can be reclaimed as a contiguous interval by a cursor reset.
 
 For every value storage reservation, the planner should be able to
 identify, directly or through existing analysis resources:
@@ -215,7 +458,14 @@ storage constraints beyond a change of owner name.
 The destination's storage must be available for the entire required
 interval, not merely at the moment of definitive transfer.
 
-This is the sole principle of the first optimization pass.
+This is the sole placement principle of the first optimization pass.
+Its primary benefit is establishing the scope cursor-reset invariant.
+
+A destination outside the reclaimed interval must actually be reserved
+outside that interval, not merely associated with an enclosing logical
+owner. In particular, reservations on behalf of an enclosing scope
+must be arranged early enough that resetting an ending child scope
+does not reclaim them.
 
 ### 6.2 Eligibility conditions
 
@@ -240,7 +490,10 @@ For a candidate value, prove all of the following:
    order, observable cleanup order, or other observable program behavior.
 
 If any necessary property cannot be established, do not apply this
-optimization. Keep the correct baseline plan.
+optimization. Keep a correct baseline plan where one exists. If
+surviving storage prevents a safe cursor reset and no valid fallback
+has been defined, report the unresolved allocation-planning case
+rather than emit an unsafe rewind.
 
 A physical destination already reserved for another value must not be
 treated as free merely because that value will eventually be destroyed.
@@ -313,8 +566,11 @@ Where a value already exists in suitable storage, do not allocate another
 region just because its possession changes. Temporary acquisitions and
 restitutions retain their existing storage.
 
-The pass is optional and conservative. Failure to resolve an optimization
-opportunity is not, by itself, an ownership-validation error.
+The placement analysis is conservative. Failure to resolve an
+optimization opportunity is not, by itself, an ownership-validation
+error. It can, however, prevent a planned scope reset if the original
+reservation survives that scope. A valid memory plan is required
+before generating code.
 
 ### 6.5 Illustrations of the same invariant
 
@@ -345,8 +601,9 @@ into a known field, the containing Person reservation can be established
 before the String construction when the invariant permits it.
 
 The String's fixed-size representation is constructed directly at the
-field offset. Its growing backing data still follows the datastack
-strategy. Its original label remains the active owner until the
+field offset. Its fixed-capacity backing region is an ordinary
+reservation on the same datastack and must survive for the required
+lifetime. Its original label remains the active owner until the
 definitive transfer.
 
 No special return-value optimization or field-assignment optimization
@@ -394,27 +651,52 @@ Type and contract validation
 ```
 
 The baseline and the optimization operate on the same validated input.
+Memory planning also records the start/top boundaries and the proven
+reclamation action for each scope exit.
 
 Code generation consumes the resulting reservation, construction,
-cleanup and release actions. It must not infer ownership transitions
-again or implement a second independent allocation strategy.
+cleanup and release actions and emits the corresponding runtime
+operations. It must not infer ownership transitions again or implement
+a second independent allocation strategy.
+
+The runtime enforces reservation and region capacity limits and
+performs cursor movements and pool-hole management. RegionOverflow
+is a runtime failure, not an ownership transition or a type error.
 
 ## 9. Implementation acceptance tests
 
-Test baseline allocation with optimization disabled first. Then enable
-the optimization and verify that the observable program behavior and
-ownership effects remain unchanged.
+Test baseline allocation on scopes whose reservations are safely
+reclaimable without final-destination placement. Then test the
+optimization and verify that observable program behavior and ownership
+effects remain unchanged, while more scope ranges become reclaimable
+by a single cursor reset.
 
 | Scenario | Expected property |
 | --- | --- |
-| Local creation and scope exit | Storage reserved on demand; finalized and released once. |
+| Local creation and scope exit | Storage reserved on demand; all ending values finalized; one safe cursor reset. |
+| Known destruction order | Reservation order favors placing earliest-destroyed values at the top without reordering construction or cleanup. |
+| Unclear individual destruction pattern | Reclaim the whole dead scope range at exit rather than indexing ordinary holes. |
+| Nested scope with a surviving returned value placed in parent storage | Child cursor reset does not reclaim the returned value. |
+| Unresolved surviving reservation in a proposed reset interval | Do not reset across live storage. |
+| Pool with free holes and adequate top space | Allocate above cursor, not in holes. |
+| Pool top space insufficient, suitable hole available | Reuse indexed hole; preserve other allocation addresses. |
+| Pool or region needed beyond proposed scope reset | Keep its backing reservation outside the reclaimed interval. |
 | Temporary transfer and restitution | Same existing storage; no new allocation solely for ownership change. |
 | Definitive transfer to a surviving owner | Original scope exit does not destroy or reclaim the live value. |
-| Growing payload | Backing storage uses the datastack; fixed layout planned separately. |
+| Growing payload | One exclusive fixed-capacity region directly on the same datastack as the descriptor. |
+| Two independently created growing containers | Two exclusive backing reservations; no sharing of a region. |
+| Default or block-local region configuration | Generated reservation uses the applicable configured size. |
+| Container survives the configuration block | Established region size and storage survive; no implicit resize or release. |
+| Growth within region capacity | Keep the same backing reservation and enforce applicable address stability. |
+| Growth beyond region capacity | RegionOverflow before any out-of-bounds write; no replacement or secondary region. |
+| Transfer of container possession | Preserve both descriptor and backing storage relationships without new allocation solely for transfer. |
+| Region becomes dead below live reservations | Defer space reclamation to a safe cursor rewind; no region-hole index. |
+| Region at reclaimable top | Cursor can move back when the interval is dead. |
+| Returned container with region placed outside the ending scope | Both descriptor and backing storage survive the child scope reset. |
 | Statically resolved final destination | One direct placement, no intermediate reservation solely for transfer. |
 | Final destination inside a containing allocation | Direct construction at the appropriate component offset when eligible. |
 | Multiple paths with a common compatible final region | Optimization allowed if every eligibility condition is proven. |
-| No common provable destination | Keep baseline plan. |
+| No common provable destination | Keep a valid baseline plan; do not emit an unsafe reset if no fallback exists. |
 | Destination initially overlaps a live value | Do not construct there early unless non-overlap is proven. |
 | Destination cannot outlive required lifetime | Reject this placement; choose valid baseline storage. |
 | Returned temporary possession | Preserve original storage and restitution obligation. |
@@ -431,13 +713,19 @@ well as functional output.
 
 The following are intentionally not specified yet:
 
-- Concrete datastack allocator, growth, region management and reclamation.
-- Physical implementation of baseline storage that survives a scope.
+- Internal container layouts and operations within fixed-capacity
+  regions, including preservation of applicable element-address
+  guarantees. The region allocation, capacity limit, overflow and
+  reclamation policies themselves are established.
+- Correct fallback planning when a surviving reservation cannot be
+  placed outside an ending scope's reclaimed interval.
 - General replacement of already initialized inline storage under address
   stability constraints when direct final placement cannot be proven.
 - Layout and calling convention details for destination-passing
   construction.
-- Pool internals, Mow backing storage, concurrency allocation policies.
+- Pool hole-index implementation, selection, coalescing, top trimming
+  and exhaustion behavior; Mow backing storage and concurrency allocation
+  policies.
 - Later optimizations such as allocation batching, reuse and lifetime
   packing.
 
@@ -450,6 +738,8 @@ designed. Do not silently relax the fixed-address guarantee as a fallback.
 These are subsequent memory planning questions, not reasons to extend
 the ownership model with syntax-specific rules.
 
-**Final principle:** Allocate on demand as a baseline. Exploit the
-validated trajectory of a value to place its storage directly at its
-final destination whenever the placement invariant can be proven.
+**Final principle:** Allocate sequentially on the main datastack as a
+baseline. Use validated ownership trajectories to place surviving values
+at their final storage destinations, leaving only ending reservations
+inside a scope's reclaimable interval. Reclaim that interval by moving
+the cursor back to its start.

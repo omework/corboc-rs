@@ -37,12 +37,20 @@ The next three points are implemented in [Stage 37](37-constants-recursive-contr
   inherited mutation restrictions, runtime recursive contract actions and exact
   settlement of concrete mirrored obligations. No implicit empty opaque regions.
 
-Remaining unsupported ownership effects concern concurrency/join/lock and
-runtime smart-pointer/trusted intrinsic contracts. Explicit resource convergence
+Branch-family annotations are now accepted and preserved on the indexed AST as
+memory-management hints. Their payloads are not executed, and the annotated body
+still undergoes ordinary ownership checking. Thread creation belongs to std:
+its model requires `Transferrable` captures initialized with `retain` and takes
+the descriptor with `retain`. The std API and capability/capture integration
+remain to be implemented; a dedicated concurrency/join proof is outside the
+ownership validator's scope.
+
+Remaining unsupported ownership effects concern async callable execution,
+runtime lock/smart-pointer and trusted intrinsic contracts. Explicit resource convergence
 limits fail validation; an incomplete proof is never published. Backend runtime
 execution and constant evaluation are separate work.
 
-Validation: `cargo test` passes 794 unit tests and 2 doctests, including 141
+Validation: `cargo test` passes 797 unit tests and 2 doctests, including 144
 ownership tests. Changed Rust modules pass targeted rustfmt checks; tracked
 changes pass `git diff --check`.
 

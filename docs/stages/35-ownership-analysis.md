@@ -190,6 +190,33 @@ one clone replaces that clone's token without invalidating the other clone's
 self-contained resource. Analysis-owned type extensions preserve all previous
 TypeIds and keep completion, then stamp the result with the extended generation.
 
+## Standard-library threads and branch planning hints
+
+Thread creation is a std API contract: thread captures must satisfy
+`Transferrable` and are initialized with `retain`. Initialization establishes
+definitive possession without restitution to the source; the thread entry
+also takes its closure descriptor with `retain`. The API, its capture policy
+selection and its capability checking remain std/compiler integration work.
+Ordinary closures keep their current default capture behavior.
+
+Ownership validation uses the ordinary shared primitives for these contracts;
+it does not require a separate concurrent ownership graph or scheduling/join
+proof. See process [section 10.6](../../OWNERSHIP_VALIDATION_PROCESS.md#106-standard-library-threads-and-memory-management-hints).
+
+`Branch`, `BranchJoin` and `BranchAwaitJoin` annotations are memory-management
+planning hints. `Lowerer::compile` accepts them on functions/methods, and
+`Lowerer::body` accepts them in block annotation metadata. Lowering still checks
+every actual body operation. Hint payloads produce no `Invoke`, acquisition,
+scope boundary or restitution action and do not select retain captures.
+Annotations remain on Program's indexed AST with their source CST, locations,
+payloads, node IDs and scope links for the later memory-planning pass. No second
+hint table or re-parsing is required. The current grammar places branch hints on
+callable headers; accepting block AST metadata does not extend that grammar.
+
+Tests cover all three hint forms on functions, methods and block ASTs, retained
+annotation data, absence of hint-payload invocation, rejection of invalid body
+acquisitions, and ordinary closure capture/restoration despite a branch hint.
+
 ## Explicit proof gaps and limits
 
 The pass never treats an unknown effect as harmless. These cases currently fail
@@ -200,8 +227,8 @@ in [Stage 37](37-constants-recursive-contracts.md). The constant policy remains
 **provisional and to be challenged**. Static `str` assignment is a language-policy
 rejection, rather than a missing-implementation diagnostic.
 
-- Async, concurrent branch/join and runtime lock annotations: no intrinsic/join
-  proof is assumed. The revised implications explicitly leave join verification open.
+- Async callable execution and runtime lock annotations still need explicit
+  effect/intrinsic contracts. A branch planning hint supplies no such effect.
 - Missing concrete type/implementation/capture metadata or exploration exceeding
   the explicit state/schema/contract convergence bounds.
 

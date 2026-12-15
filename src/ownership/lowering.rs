@@ -96,26 +96,8 @@ impl<'a> Lowerer<'a> {
             if sig.is_async {
                 return Err(gap("asynchronous effects require a proved join contract"));
             }
-            let annotations =
-                if let Some(f) = component.as_any().downcast_ref::<ast::FunctionDefinition>() {
-                    &f.header.annotations
-                } else if let Some(m) = component.as_any().downcast_ref::<ast::MethodDefinition>() {
-                    &m.header.annotations
-                } else {
-                    return Err(gap("callable signature has no definition"));
-                };
-            for annotation in annotations {
-                if matches!(
-                    annotation,
-                    ast::Annotation::Branch(_)
-                        | ast::Annotation::BranchJoin(_)
-                        | ast::Annotation::BranchAwaitJoin(_)
-                ) {
-                    return Err(gap(
-                        "concurrent callable effects require a proved join contract",
-                    ));
-                }
-            }
+            // Branch annotations remain on the indexed AST as memory-planning
+            // hints. They introduce no ownership operations or capture policy.
             return_type = l.substitute(program.function_return_type(sig.symbol).unwrap())?;
             for p in sig.receiver.iter().chain(&sig.parameters) {
                 let ty = l.substitute(
@@ -499,16 +481,10 @@ impl<'a> Lowerer<'a> {
         Ok(target.place)
     }
     fn body(&mut self, b: &ast::Block, return_tail: bool) -> Result<(), ValidationError> {
-        if b.annotations.iter().any(|a| {
-            matches!(
-                a,
-                ast::Annotation::Lock(_)
-                    | ast::Annotation::LockOn(_)
-                    | ast::Annotation::Branch(_)
-                    | ast::Annotation::BranchJoin(_)
-                    | ast::Annotation::BranchAwaitJoin(_)
-            )
-        }) {
+        if b.annotations
+            .iter()
+            .any(|a| matches!(a, ast::Annotation::Lock(_) | ast::Annotation::LockOn(_)))
+        {
             return Err(gap(
                 "runtime synchronization annotation requires a validated intrinsic effect contract",
             ));

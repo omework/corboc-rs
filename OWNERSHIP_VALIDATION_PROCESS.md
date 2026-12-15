@@ -1031,7 +1031,7 @@ A closure is a descriptor containing its captured values. Creating the
 closure initializes those capture fields and establishes their
 ownership at that moment, before any invocation:
 
-- A composite capture is temporarily acquired at closure creation.
+- By default, a composite capture is temporarily acquired at closure creation.
   Mask its previous owner immediately and preserve its actual origin,
   restitution destination and effective restrictions, including `read`.
 - A scalar capture is copied during descriptor initialization. Give
@@ -1145,6 +1145,40 @@ contract action; concrete mirrored children/loans are reified and settled by the
 ordinary engine, preserving clean-before-children ordering. No concrete debt is
 folded into a type-only contract. The backend must eventually execute the saved
 contract over actual runtime storage. See [Stage 37](docs/stages/37-constants-recursive-contracts.md).
+
+### 10.6 Standard-library threads and memory-management hints
+
+Thread creation is implemented by std. Its contract requires captured values
+to satisfy `Transferrable` and initializes thread captures with `retain`.
+That initialization establishes definitive possession: no restitution to the
+captured source is due. There is no requirement for the capture to exist as a
+definitive possession before initialization. The thread entry takes its closure
+descriptor with `retain` under the ordinary call contract.
+
+Use the common source-eligibility, acquisition, integrity and finalization
+primitives. `Transferrable` is the std API's type/capability requirement; its
+precise checking belongs with that API's implementation. Ownership validation
+does not construct a separate concurrent ownership graph or prove scheduling
+and joins. General closures retain the default capture rules in section 10.3.
+
+The branch-family annotations (`Branch`, `BranchJoin`, `BranchAwaitJoin`) are
+hints for the compiler's later memory-management strategy. They remain on the
+indexed AST with their original payloads, IDs, scopes and source locations.
+Ownership validation neither rejects them nor lowers their payloads to runtime
+calls. They do not select capture contracts, initiate a thread, establish a
+restitution boundary or prove a join. Validate the annotated callable/block body
+normally using its actual operations and contracts.
+
+Memory planning may consume these hints alongside validated ownership effects
+when choosing storage and reclamation strategies. A hint cannot authorize
+invalid ownership or reclamation across live storage. Existing runtime lock
+effects and async callable execution still need their own explicit contracts;
+accepting branch hints supplies no such effects.
+
+The std thread API, its retain-capture initialization path and its
+`Transferrable` capability checking are future implementation work. The current
+compiler change implements branch-hint acceptance/preservation in ownership
+validation; it does not silently change the capture policy of ordinary closures.
 
 ## 11. End-to-end analysis sequence
 

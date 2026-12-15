@@ -260,10 +260,28 @@ Les valeurs définitivement possédées sont nettoyées et détruites automatiqu
 
 Le déréférencement de `Mow` est soumis au même contrôle d'acquisition exclusive. Cette acquisition reste active jusqu'à la restitution de la valeur ; le déréférencement ne contourne ni ce contrôle ni les obligations de durée de vie.
 
-Le mutex applique l'exclusivité en contexte multithread. La restitution précède la libération du verrou. Les branches concurrentes suivent les contrats ordinaires ; les valeurs non retain sont restituées au join. L'annotation de join est déclarative ; la vérification de sa véracité reste ouverte.
+La création de threads appartient à la std. Le contrat exige des captures
+`Transferrable`, initialisées avec `retain` : elles ne sont pas restituées à
+leur source. Cette initialisation établit leur possession définitive. L'entrée
+de thread reçoit le descripteur de closure avec `retain`. Ces opérations restent
+soumises aux vérifications ordinaires de propriété ; le compilateur n'ajoute pas
+de modèle distinct de concurrence dans la validation de propriété. Les closures
+ordinaires conservent leurs règles de capture par défaut.
+
+Les annotations de la famille `branch`, y compris les formes mentionnant un
+join, sont des indications pour la stratégie de gestion mémoire du compilateur.
+Elles sont conservées dans l'AST pour cette étape ultérieure. Elles ne déclenchent
+aucun thread, n'exécutent pas l'appel décrit dans leur payload, n'imposent aucun
+transfert et ne constituent pas une preuve de restitution au join. La validation
+de propriété vérifie normalement le corps annoté.
+
+Le mutex applique l'exclusivité en contexte multithread. La restitution précède
+la libération du verrou ; ses effets de synchronisation nécessitent un contrat
+runtime explicite. L'API de création de threads et la vérification de sa capacité
+`Transferrable` restent à implémenter dans le cadre du contrat de la std.
 
 ## 7. Périmètre et points ouverts
 
 `?`, `#(?)`, Error et ses API sont des features décrites dans `ERROR_HANDLING.md`, non des règles core ni des implications propres au modèle Zero Ref. `Mow`, `clean`, `read`, `clone`, la copie automatique des primitifs dans les affectations et drop sont également des mécanismes soumis aux invariants.
 
-Les exemples précédents constituent des cas de conception validés, non des tests exécutés ni une preuve de sûreté. Les choix de conception et de syntaxe restent révisables. La conservation de la destination effective d'un retour conditionnel et le suivi des obligations par composant sont définis ci-dessus ; leur encodage et leur transport concrets restent à concevoir. Restent également à préciser la syntaxe définitive des transferts retain explicites et la vérification des contrats de join. Les anciens documents de propriété doivent être alignés sur cette révision avant de servir de référence d'implémentation.
+Les exemples précédents constituent des cas de conception validés, non des tests exécutés ni une preuve de sûreté. Les choix de conception et de syntaxe restent révisables. La conservation de la destination effective d'un retour conditionnel et le suivi des obligations par composant sont définis ci-dessus ; leur encodage et leur transport concrets restent à concevoir. Reste notamment à préciser la syntaxe définitive des captures retain explicites et le contrat de capacité `Transferrable` de la std. Les annotations `branch` ne sont pas des contrats de join à prouver par la validation de propriété. Les anciens documents de propriété doivent être alignés sur cette révision avant de servir de référence d'implémentation.
