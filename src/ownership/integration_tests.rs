@@ -6,15 +6,17 @@ use crate::{
     types::{Type, TypeId},
 };
 
-fn typed(text: &str) -> Program {
+fn parsed(text: &str) -> ast::SourceFile {
     let mut grammar = crate::grammar::Parser::new(include_str!("../corbo.ebnf"));
     grammar.parse().unwrap();
     let mut source = crate::cst::consumer::Source::new(text);
     let cst = crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
         .parse_production("source_file")
         .unwrap();
-    let file = ast::Builder::new().source_file(&cst).unwrap();
-    let mut program = Program::new(file);
+    ast::Builder::new().source_file(&cst).unwrap()
+}
+fn typed(text: &str) -> Program {
+    let mut program = Program::new(parsed(text));
     crate::resolver::Resolver::new()
         .resolve(&mut program)
         .unwrap();
@@ -275,7 +277,7 @@ fn analyzer_publishes_self_contained_proof_for_scalar_assignments_and_calls() {
 
 #[test]
 fn analyzer_rejects_suspended_labels_and_does_not_publish_partial_results() {
-    let mut p = typed("fn bad(a:str){let b=a;let c=a;}");
+    let mut p = typed("fn bad(a:str){let b:=a;let c:=a;}");
     let errors = OwnershipAnalyzer::new().resolve(&mut p).unwrap_err();
     assert!(errors.iter().any(|e| matches!(
         e.error,
@@ -794,4 +796,319 @@ fn unknown_recursive_and_constant_effects_cannot_publish_a_partial_certificate()
     let mut constant = typed("const COUNT:i64=1;");
     assert!(OwnershipAnalyzer::new().resolve(&mut constant).unwrap_err().iter().any(|e|matches!(&e.error,ValidationError::ImplementationGap(m) if m.contains("constant initialization"))));
     assert!(!constant.has_ownership_validation());
+}
+
+#[test]
+fn assignment_revision_integrates_permanent_and_temporary_bindings() {
+    let mut p = typed("fn run(){let a=\"a\";let b=a;{let c:=b;}let d=b;}");
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let proof = &p.ownership().unwrap().bodies().next().unwrap().proof;
+    assert!(
+        proof
+            .exits
+            .iter()
+            .any(|e| e.state.history.iter().any(|a| a.kind == ActionKind::Retain))
+    );
+    let mut moved = typed("fn run(){let a=\"a\";let b=a;let c:=a;}");
+    assert!(
+        OwnershipAnalyzer::new()
+            .resolve(&mut moved)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(
+                e.error,
+                ValidationError::Inactive(_) | ValidationError::Unavailable(_)
+            ))
+    );
+}
+
+#[test]
+fn temporary_scalar_binding_acquires_and_restores_while_scalar_assignment_keeps_copying() {
+    let mut p = typed("fn run(){let a=1;{let b:=a;b=2;}let c=a;}");
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let proof = &p.ownership().unwrap().bodies().next().unwrap().proof;
+    assert!(proof.exits.iter().any(|e| {
+        e.state
+            .history
+            .iter()
+            .any(|a| a.kind == ActionKind::Restore)
+    }));
+    let mut masked = typed("fn run(){let a=1;let b:=a;let c=a;}");
+    assert!(
+        OwnershipAnalyzer::new()
+            .resolve(&mut masked)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(
+                e.error,
+                ValidationError::Inactive(_) | ValidationError::Unavailable(_)
+            ))
+    );
+}
+
+#[test]
+fn temporary_assignment_rejects_initialized_bindings_and_fields_using_position_state() {
+    for source in [
+        "fn run(){let a=1;let b=2;b:=a;}",
+        "struct S{data:i64;}fn run(value:S){value.data:=1;}",
+    ] {
+        let mut p = typed(source);
+        assert!(
+            OwnershipAnalyzer::new()
+                .resolve(&mut p)
+                .unwrap_err()
+                .iter()
+                .any(|e| matches!(
+                    e.error,
+                    ValidationError::DestinationState {
+                        state: PositionState::Initialized,
+                        ..
+                    }
+                )),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn temporary_initialization_rejects_fresh_expressions_without_a_restitution_origin() {
+    for source in [
+        "fn run(){let a:=1;}",
+        "fn make()str{return \"fresh\";}fn run(){let a:=make();}",
+    ] {
+        let mut p = typed(source);
+        assert!(
+            OwnershipAnalyzer::new()
+                .resolve(&mut p)
+                .unwrap_err()
+                .iter()
+                .any(|e| matches!(e.error, ValidationError::NoRestitutionOrigin(_))),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn permanent_binding_from_a_returned_acquisition_preserves_its_obligation() {
+    let mut p = typed(
+        "fn identity(value:str)str{return value;}fn run(value:str){let result=identity(value);}",
+    );
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let run = p.symbols().symbol(symbol(&p, "run")).unwrap().declaration;
+    let proof = &p
+        .ownership()
+        .unwrap()
+        .body(&crate::body_typer::BodyKey {
+            declaration: run,
+            arguments: vec![],
+        })
+        .unwrap()
+        .proof;
+    assert!(
+        proof
+            .exits
+            .iter()
+            .all(|e| e.state.path.obligations().is_empty())
+    );
+    let mut masked = typed(
+        "fn identity(value:str)str{return value;}fn run(value:str){let result=identity(value);let other:=value;}",
+    );
+    assert!(
+        OwnershipAnalyzer::new()
+            .resolve(&mut masked)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(
+                e.error,
+                ValidationError::Inactive(_) | ValidationError::Unavailable(_)
+            ))
+    );
+}
+
+#[test]
+fn ordinary_arguments_remain_temporarily_acquired_under_the_assignment_revision() {
+    let mut p = typed("fn change(value:i64){value=2;}fn run(){let a=1;change(a);let b=a;}");
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let change = p
+        .symbols()
+        .symbol(symbol(&p, "change"))
+        .unwrap()
+        .declaration;
+    assert!(
+        p.ownership()
+            .unwrap()
+            .body(&crate::body_typer::BodyKey {
+                declaration: change,
+                arguments: vec![]
+            })
+            .unwrap()
+            .proof
+            .exits
+            .iter()
+            .any(|e| e.state.history.iter().any(|a| a.kind == ActionKind::Mutate))
+    );
+}
+
+#[test]
+fn tuple_initialization_moves_the_whole_wrapper_and_temporary_destructuring_restores_it() {
+    let mut p = typed("fn run(){let pair=(1,2);{let (a,b):=pair;a=3;}let (c,d)=pair;}");
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let mut fresh = typed("fn run(){let (a,b):=(1,2);}");
+    assert!(
+        OwnershipAnalyzer::new()
+            .resolve(&mut fresh)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(e.error, ValidationError::NoRestitutionOrigin(_)))
+    );
+}
+
+fn indexed_assignment_program(operator: ast::AssignmentOperatorKind, computed: bool) -> Program {
+    // Compose parsed components to keep this test independent of the existing
+    // self-field expression grammar ambiguity. Resolver/type analysis still run.
+    let mut file = parsed(
+        "struct Items{data:str;fn index(self,position:usize)str{return \"old\";}}fn run(items:Items){items[0]=\"new\";}",
+    );
+    let ast::Item::Struct(s) = &mut file.items[0] else {
+        unreachable!()
+    };
+    let ast::StructMember::Field(field) = &s.members[0] else {
+        unreachable!()
+    };
+    let name = field.name.clone();
+    let ast::StructMember::Method(method) = &mut s.members[1] else {
+        unreachable!()
+    };
+    if !computed {
+        let ast::Statement::Return(ret) = &mut method.body.statements[0] else {
+            unreachable!()
+        };
+        ret.value = Some(ast::Expression::FieldAccess(ast::FieldAccessExpression {
+            receiver: Box::new(ast::Expression::SelfValue(ast::SelfExpression {
+                syntax: method.syntax.clone(),
+                span: method.span,
+                node_id: None,
+                scope_id: None,
+            })),
+            field: name,
+            type_arguments: vec![],
+            syntax: method.syntax.clone(),
+            span: method.span,
+            node_id: None,
+            scope_id: None,
+        }));
+    }
+    let ast::Item::Function(run) = &mut file.items[1] else {
+        unreachable!()
+    };
+    let ast::Statement::Assignment(assignment) = &mut run.body.statements[0] else {
+        unreachable!()
+    };
+    assignment.operator.kind = operator;
+    let mut p = Program::new(file);
+    p.set_target(crate::program::Target {
+        os: crate::program::OperatingSystem::Linux,
+        arch: crate::program::Architecture::Aarch64,
+    });
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    crate::type_analysis::TypeAnalyzer::new()
+        .resolve(&mut p)
+        .unwrap();
+    p
+}
+
+#[test]
+fn indexed_composite_assignment_uses_the_returned_place_origin() {
+    let mut p = indexed_assignment_program(ast::AssignmentOperatorKind::Assign, false);
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let data = Component::Field(member(&p, "Items", "data"));
+    let run = p.symbols().symbol(symbol(&p, "run")).unwrap().declaration;
+    let proof = &p
+        .ownership()
+        .unwrap()
+        .body(&crate::body_typer::BodyKey {
+            declaration: run,
+            arguments: vec![],
+        })
+        .unwrap()
+        .proof;
+    assert!(proof.exits.iter().any(|e| {
+        e.state
+            .history
+            .iter()
+            .any(|a| a.kind == ActionKind::Rebind && a.position.path == vec![data])
+    }));
+    let mut temporary = indexed_assignment_program(ast::AssignmentOperatorKind::Temporary, false);
+    assert!(
+        OwnershipAnalyzer::new()
+            .resolve(&mut temporary)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(
+                e.error,
+                ValidationError::DestinationState {
+                    state: PositionState::Initialized,
+                    ..
+                }
+            ))
+    );
+    let mut computed = indexed_assignment_program(ast::AssignmentOperatorKind::Assign, true);
+    assert!(
+        OwnershipAnalyzer::new()
+            .resolve(&mut computed)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(e.error, ValidationError::NotAssignmentPlace(_)))
+    );
+}
+
+#[test]
+fn partial_sources_require_temporary_assignment_and_named_loans_cannot_be_retained() {
+    let mut temporary = typed("struct S{data:str;}fn run(value:S){let piece:=value.data;}");
+    OwnershipAnalyzer::new().resolve(&mut temporary).unwrap();
+    let mut permanent = typed("struct S{data:str;}fn run(value:S){let piece=value.data;}");
+    assert!(
+        OwnershipAnalyzer::new()
+            .resolve(&mut permanent)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(e.error, ValidationError::PartialRetain(_)))
+    );
+    let mut named_loan = typed("fn run(value:str){let borrowed:=value;let owned=borrowed;}");
+    assert!(
+        OwnershipAnalyzer::new()
+            .resolve(&mut named_loan)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(e.error, ValidationError::ExistingObligation(_)))
+    );
+}
+
+#[test]
+fn concrete_generic_initialization_keeps_the_operator_and_concrete_type() {
+    let mut p = typed("#(type:T)fn take(value:T){let temporary:=value;}fn run(){let n=1;take(n);}");
+    let context = p.body_types().contexts().next().unwrap();
+    let declaration = p
+        .node_ids()
+        .find(|&n| {
+            p.node(n).unwrap().as_any().is::<ast::VariableDeclaration>()
+                && context.values.initialization(n).is_some()
+        })
+        .unwrap();
+    let initialization = context.values.initialization(declaration).unwrap();
+    assert_eq!(
+        initialization.operator,
+        ast::AssignmentOperatorKind::Temporary
+    );
+    assert_eq!(
+        Some(initialization.ty),
+        context.type_of(initialization.value)
+    );
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+}
+
+#[test]
+fn a_stored_capture_remains_an_existing_origin_for_temporary_assignment() {
+    let mut p = typed("fn run(){let a=1;let f=|n:i64|{let t:=a;t=2;};f(0);}");
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
 }

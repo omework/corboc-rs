@@ -270,6 +270,7 @@ component_children!(Block {
 component_children!(VariableDeclaration {
     binding,
     ty,
+    operator,
     initializer
 });
 component_children!(TupleBinding { names });

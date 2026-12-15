@@ -2,25 +2,28 @@
 
 Révision du 14 décembre 2026. Référentiel : `RULES_REVISION.md`. Les exemples utilisent une syntaxe illustrative, non une nouvelle grammaire normative. Les mécanismes de bibliothèque et les décisions d'implémentation ne sont pas des règles core.
 
+Les affectations suivent désormais `ASSIGNMENT_OPERATORS_REVISION.md`, qui
+remplace les anciennes conventions des exemples.
+
 ## 1. Labels et affectations (CORE-01 à CORE-04)
 
 ```corbo
 struct Counter { value: u32; }
 let a = Counter { value: 5 };
 {
-    let b = a;
+    let b := a;
     {
-        let c = b;
+        let c := b;
         c.value = 42;
     } // b réactivé
 } // a réactivé, champ value à 42
 ```
 
-Pour ces valeurs composites, la pile conceptuelle est `a → b → c`, puis `a → b`, puis `a`. Seul le sommet est actif. La pile n'a pas nécessairement de représentation à l'exécution. Leur affectation ordinaire est une acquisition temporaire, non un transfert définitif. Un transfert définitif explicite utilise le contrat `retain` (placement syntaxique à préciser). Une déclaration exige une initialisation ; l'auto-affectation reste interdite.
+Pour ces valeurs composites, la pile conceptuelle est `a → b → c`, puis `a → b`, puis `a`. Seul le sommet est actif. La pile n'a pas nécessairement de représentation à l'exécution. L’opérateur `:=` établit ces acquisitions temporaires. L’opérateur `=` transfère définitivement une valeur non copiable ; son effet respecte les restrictions de retain et ne réactive pas la source consommée. Une déclaration exige une initialisation ; l'auto-affectation reste interdite.
 
-Pour les primitifs scalaires, l'initialisation et l'affectation copient automatiquement le contenu : `let x = y` crée une valeur indépendante et ne masque pas y. Cette copie n'est pas un transfert de propriété de la valeur source.
+Pour les primitifs scalaires, l'initialisation et l'affectation avec `=` copient automatiquement le contenu : `let x = y` crée une valeur indépendante et ne masque pas y. Cette copie n'est pas un transfert de propriété de la valeur source. Avec `:=`, un scalaire est acquis temporairement et reste soumis à restitution.
 
-Une modification du contenu d'un label actif est distincte de l'acquisition d'un autre label. Pour un scalaire, `x = 42` et `x = y` modifient le contenu sous le contrat courant de x. Pour une valeur composite, `x = y` termine l'acquisition courante de x avant d'acquérir temporairement y.
+Une modification du contenu d'un label actif est distincte de l'acquisition d'un autre label. Pour un scalaire, `x = 42` et `x = y` modifient le contenu sous le contrat courant de x. Pour une valeur composite, `x = y` termine la possession courante de x, puis transfère définitivement une source y éligible. `x := y` ne peut pas remplacer une position x déjà initialisée.
 
 ### Réaffectation entre labels composites
 
@@ -28,19 +31,18 @@ Une modification du contenu d'un label actif est distincte de l'acquisition d'un
 let a = Counter { value: 1 };
 let b = Counter { value: 2 };
 {
-    let x = a;
-    let y = b;
-    x = y;
-    // a est réactivé ; x acquiert y, qui reste attaché à b
-} // x restitue à y, puis y restitue à b
+    let x := a;
+    x = b;
+    // a est réactivé ; b est définitivement indisponible ; x possède sa valeur
+} // x nettoie/détruit sa valeur ; b ne se réactive pas
 ```
 
 La réaffectation composite suit les étapes suivantes :
 
 1. Si x détenait temporairement sa valeur précédente, cette valeur est restituée à sa destination et le label précédent est réactivé. L'intégrité requise doit être rétablie avant cette restitution.
 2. Si x possédait définitivement sa valeur précédente, celle-ci est nettoyée puis détruite avant le remplacement.
-3. x acquiert temporairement la valeur de y et masque y. Les obligations préexistantes de y sont conservées.
-4. À la fin de cette acquisition, x restitue à y. y reste responsable de sa propre restitution, ici envers b.
+3. x acquiert définitivement la valeur de b, si b est une source éligible. b devient définitivement indisponible.
+4. À la fin de x, sa nouvelle valeur est nettoyée puis détruite ; b ne se réactive pas. Les obligations indépendantes contenues dans cette valeur restent conservées.
 
 La réaffectation composite ne copie aucun contenu et n'efface aucune obligation. Les labels utilisés doivent être actifs ; les règles d'intégrité et de durée de vie restent applicables. L'ordre des restitutions respecte leurs dépendances.
 
@@ -182,8 +184,8 @@ Les valeurs sont restituées au retour du callback. La clé doit être read pour
 
 ```corbo
 {
-    let left = data[0..3];
-    let right = data[3..6];
+    let left := data[0..3];
+    let right := data[3..6];
     process(left, right);
 }
 ```
@@ -197,7 +199,7 @@ let b = a;             // copie automatique si a est un primitif scalaire
 let d = value.clone(); // duplication indépendante définie par le type utilisateur
 ```
 
-La copie automatique est réservée aux primitifs scalaires : variantes entières, variantes flottantes, bool et char. Elle s'applique aux initialisations et aux affectations scalaires, et produit une valeur indépendante sans masquer la source. Il n'y a pas d'opération `dup` ni d'opérateur d'affectation supplémentaire.
+La copie automatique est réservée aux primitifs scalaires : variantes entières, variantes flottantes, bool et char. Elle s'applique aux initialisations et aux affectations scalaires avec `=`, et produit une valeur indépendante sans masquer la source. Il n'y a pas d'opération `dup` ni d'opérateur d'affectation supplémentaire.
 
 Il n'existe pas de trait, d'annotation ni d'implémentation utilisateur de Copy. Les structs, enums, tuples, collections et autres types ne bénéficient pas de la duplication builtin, même lorsque tous leurs champs sont des primitifs scalaires.
 
@@ -207,7 +209,7 @@ Une acquisition temporaire d'un primitif peut servir de source à une affectatio
 
 Pour un label scalaire a déjà actif, `a = b` copie le contenu de b sous le contrat courant de a, comme `a = 42` ; les obligations de restitution de a sont conservées. b reste actif et inchangé. Les passages d'arguments et les retours ne réalisent pas cette copie automatique.
 
-`*` est réservé au déréférencement des smart pointers, notamment `A<T>` et `Mow<T>`. Il permet l'accès à leur valeur sous les règles d'acquisition et de restitution ; il ne réalise pas de duplication. Dans `let a = *p`, l'affectation copie le contenu si la valeur sous-jacente est un primitif scalaire, puis l'acquisition de lecture est restituée. Pour une valeur composite, l'acquisition temporaire est conservée selon les règles ordinaires.
+`*` est réservé au déréférencement des smart pointers, notamment `A<T>` et `Mow<T>`. Il permet l'accès à leur valeur sous les règles d'acquisition et de restitution ; il ne réalise pas de duplication. Pour un primitif scalaire, `let a = *p` copie le contenu, puis restitue l’acquisition de lecture. Pour une valeur composite, `let a := *p` exprime l’acquisition temporaire, sous réserve d’une origine de restitution valide ; `=` ne doit pas effectuer implicitement une acquisition partielle temporaire.
 
 ```corbo
 fn swap(a: u32, b: u32) {
@@ -218,6 +220,28 @@ fn swap(a: u32, b: u32) {
 ```
 
 Pour les types complexes, `a.swap(b)` est une opération propre au type, qui acquiert les deux valeurs et les restitue. Aucun swap générique n'est exigé. Son implémentation concrète doit respecter les règles ; elle n'est pas démontrée par la seule signature.
+
+### 4.1 Constantes : lecture et matérialisation
+
+Une constante est une valeur immuable, toujours `read`, et non une variable
+ni une adresse de propriété. Son symbole identifie sa définition ; sa lecture
+ne crée aucun propriétaire, ne masque aucun label et n'impose aucune restitution.
+Plusieurs lectures peuvent coexister. Les acquisitions `read` ordinaires gardent
+leurs règles de propriété exclusive et de restitution.
+
+Une constante `str` peut servir d'entrée en lecture, par exemple pour une
+recherche dans une chaîne. Son affectation ou initialisation directe dans une
+variable est interdite. Une construction explicite de chaîne peut matérialiser
+une valeur indépendante à partir de cette constante ; seul le résultat reçoit
+une identité de propriété. L'origine constante reste connue lors des passages
+d'arguments et des retours : retourner la même constante via une fonction ne
+permet pas de contourner cette restriction.
+
+Cette décision ne rend pas les variables `str` copiables et ne génère pas de
+clone implicite pour les types utilisateur. Le placement physique des données
+constantes et leur évaluation relèvent d'étapes distinctes. Les primitives
+envisagées sont décrites dans `OWNERSHIP_VALIDATION_PROCESS.md`, section 6.6 ;
+leur intégration reste à implémenter.
 
 ## 5. Nettoyage et fin de vie (CORE-03, CORE-06)
 

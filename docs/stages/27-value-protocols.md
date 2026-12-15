@@ -68,3 +68,9 @@ source type and payload type as `ValueTable::question(condition_node)`. Partial
 `ValueTable::with_view(binding_node)`. Selection runs in this type pass using the
 existing semantic field-selection operation; later ownership analysis only reads
 these results. Concrete body contexts retain their own contextual table.
+
+The assignment amendment additionally saves `InitializationTyping` by declaration
+NodeId and distinguishes Assign from Temporary in both declaration and assignment
+records. Indexed places retain `IndexTyping` for their selected implementation.
+See [Assignment operators](36-assignment-operators.md). Destination lifecycle checks
+are performed against ownership state, never inferred from field/index syntax.

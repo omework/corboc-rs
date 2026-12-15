@@ -29,6 +29,8 @@
 //! ```
 
 mod analysis;
+mod assignment;
+pub use assignment::{AssignmentEffect, AssignmentTarget};
 mod boundary;
 mod canonical;
 mod cleanup;
@@ -59,7 +61,8 @@ pub use state::{
     ScopeOwnership, StackView,
 };
 pub use tree::{
-    Availability, OwnershipPosition, OwnershipTree, Possession, RestitutionTarget, ValueShape,
+    Availability, Initialization, OwnershipPosition, OwnershipTree, PositionState, Possession,
+    RestitutionTarget, ValueShape,
 };
 
 use crate::{ast::ScopeId, types::TypeId};

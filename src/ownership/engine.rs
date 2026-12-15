@@ -32,6 +32,18 @@ impl Region {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    Reserve {
+        destination: LabelId,
+        shape: ValueShape,
+    },
+    Assign {
+        target: AssignmentTarget,
+        source: Region,
+        effect: AssignmentEffect,
+    },
+    CheckTemporarySource {
+        source: Region,
+    },
     Create {
         destination: LabelId,
         shape: ValueShape,
@@ -114,6 +126,7 @@ pub enum Operation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionKind {
+    Reserve,
     Create,
     Read,
     Mutate,
@@ -124,6 +137,7 @@ pub enum ActionKind {
     Restore,
     Clean,
     Destroy,
+    Release,
     SaveSelection,
     Rebase,
     Rebind,
@@ -147,6 +161,13 @@ pub struct Transition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValidationError {
+    DestinationState {
+        target: Region,
+        state: PositionState,
+    },
+    NotAssignmentPlace(Region),
+    NoRestitutionOrigin(Region),
+    NotProducedValue(Region),
     State(StateError),
     UnknownLabel(LabelId),
     Inactive(Region),
@@ -297,7 +318,7 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn insert_owner(
+    pub(super) fn insert_owner(
         &mut self,
         state: &mut PathState,
         label: LabelId,
@@ -412,6 +433,31 @@ impl<'a> Engine<'a> {
     ) -> Result<Transition, ValidationError> {
         let mut result = Transition::default();
         match operation {
+            Operation::Reserve { destination, shape } => {
+                self.destination(state, *destination)?;
+                for ty in shape_types(shape) {
+                    self.types.get(ty).ok_or(ValidationError::InvalidType(ty))?;
+                }
+                let mut tree = self.ids.tree(shape);
+                tree.reserve();
+                let snapshot = tree.clone();
+                let position = self.insert_owner(state, *destination, tree)?;
+                result.actions.push(self.action(
+                    ActionKind::Reserve,
+                    position.clone(),
+                    None,
+                    &snapshot,
+                )?);
+                result.value = Some(position);
+            }
+            Operation::Assign {
+                target,
+                source,
+                effect,
+            } => return self.assign(state, target, source, *effect),
+            Operation::CheckTemporarySource { source } => {
+                self.check_temporary_source(state, source)?
+            }
             Operation::Create { destination, shape } => {
                 self.destination(state, *destination)?;
                 for ty in shape_types(shape) {
@@ -773,6 +819,10 @@ impl<'a> Engine<'a> {
                             Some(position.clone())
                         },
                     )?;
+                if contract.retain {
+                    self.owner_tree_mut(state, &source_position)?
+                        .set_initialization(&source.path, Initialization::Ended)?;
+                }
                 if Self::guard_path(&source.path) != source.path {
                     self.owner_tree_mut(state, &source_position)?
                         .mark_unavailable(Self::guard_path(&source.path), None)?;
@@ -1007,7 +1057,23 @@ impl<'a> Engine<'a> {
                 if !source.path.is_empty() {
                     return Err(ValidationError::RootRequired);
                 }
-                let (position, tree) = self.resolve(state, source, false)?;
+                let uninitialized = matches!(
+                    self.position_state(state, source)?,
+                    PositionState::Uninitialized | PositionState::PartiallyInitialized
+                );
+                let (position, tree) = if uninitialized {
+                    let owner = state
+                        .lookup(source.label)
+                        .unwrap()
+                        .owners
+                        .unwrap()
+                        .stack
+                        .active()
+                        .unwrap();
+                    (owner.position(), owner.tree())
+                } else {
+                    self.resolve(state, source, false)?
+                };
                 if matches!(operation, Operation::Destroy { .. })
                     && matches!(tree.possession(), Possession::Temporary(_))
                 {
@@ -1065,6 +1131,23 @@ impl<'a> Engine<'a> {
         holder: &OwnershipPosition,
         actions: &mut Vec<Action>,
     ) -> Result<(), ValidationError> {
+        self.restore_selected(state, holder, actions, true)
+    }
+    pub(super) fn restore_for_assignment(
+        &mut self,
+        state: &mut PathState,
+        holder: &OwnershipPosition,
+        actions: &mut Vec<Action>,
+    ) -> Result<(), ValidationError> {
+        self.restore_selected(state, holder, actions, false)
+    }
+    fn restore_selected(
+        &mut self,
+        state: &mut PathState,
+        holder: &OwnershipPosition,
+        actions: &mut Vec<Action>,
+        prune: bool,
+    ) -> Result<(), ValidationError> {
         let tree = state
             .position(holder)
             .ok_or_else(|| ValidationError::DanglingTarget(holder.clone()))?
@@ -1094,7 +1177,7 @@ impl<'a> Engine<'a> {
         replacement.set_read(&[], predecessor.is_read())?;
         self.owner_tree_mut(state, &target)?
             .replace(&target.path, replacement)?;
-        self.refresh_selection_guards(state, &target)?;
+        self.refresh_selection_guards_inner(state, &target, prune)?;
         if holder.path.is_empty() {
             state
                 .materialize_stack(holder.address)?
@@ -1102,6 +1185,8 @@ impl<'a> Engine<'a> {
         } else {
             self.owner_tree_mut(state, holder)?
                 .mark_unavailable(&holder.path, None)?;
+            self.owner_tree_mut(state, holder)?
+                .set_initialization(&holder.path, Initialization::Ended)?;
         }
         actions.push(self.action(ActionKind::Restore, holder.clone(), Some(target), &tree)?);
         Ok(())
@@ -1111,6 +1196,14 @@ impl<'a> Engine<'a> {
         &self,
         state: &mut PathState,
         target: &OwnershipPosition,
+    ) -> Result<(), ValidationError> {
+        self.refresh_selection_guards_inner(state, target, true)
+    }
+    fn refresh_selection_guards_inner(
+        &self,
+        state: &mut PathState,
+        target: &OwnershipPosition,
+        prune_views: bool,
     ) -> Result<(), ValidationError> {
         let root = self.owner_tree_mut(state, target)?;
         for index in (0..target.path.len()).rev() {
@@ -1134,7 +1227,8 @@ impl<'a> Engine<'a> {
                     .children()
                     .iter()
                     .filter(|(c, n)| {
-                        matches!(c, Component::Selected(_))
+                        prune_views
+                            && matches!(c, Component::Selected(_))
                             && n.nodes()
                                 .all(|n| matches!(n.possession(), Possession::Definitive))
                     })
@@ -1158,6 +1252,27 @@ impl<'a> Engine<'a> {
             .position(position)
             .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?
             .clone();
+        if tree.initialization() == Initialization::Uninitialized {
+            for (&component, child) in tree.children().iter().rev() {
+                if child.initialization() == Initialization::Initialized
+                    || child.position_state() == PositionState::PartiallyInitialized
+                {
+                    let mut selected = position.clone();
+                    selected.path.push(component);
+                    self.finalize(state, &selected, actions)?;
+                }
+            }
+            actions.push(self.action(ActionKind::Release, position.clone(), None, &tree)?);
+            if position.path.is_empty() {
+                state
+                    .materialize_stack(position.address)?
+                    .remove(position.owner);
+            } else {
+                self.owner_tree_mut(state, position)?
+                    .set_initialization(&position.path, Initialization::Ended)?;
+            }
+            return Ok(());
+        }
         if tree.availability() != Availability::Available {
             return Err(ValidationError::InvalidLink(position.clone()));
         }
@@ -1200,6 +1315,8 @@ impl<'a> Engine<'a> {
         } else {
             self.owner_tree_mut(state, position)?
                 .mark_unavailable(&position.path, None)?;
+            self.owner_tree_mut(state, position)?
+                .set_initialization(&position.path, Initialization::Ended)?;
         }
         Ok(())
     }

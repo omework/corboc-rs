@@ -57,6 +57,18 @@ pub enum ValueInit {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowInstruction {
+    Reserve {
+        slot: SlotId,
+        origin: LabelOrigin,
+        shape: ValueShape,
+    },
+    Assign {
+        target: Place,
+        source: Place,
+        effect: AssignmentEffect,
+        acquired: bool,
+    },
+    CheckTemporarySource(Place),
     Bind {
         slot: SlotId,
         origin: LabelOrigin,
@@ -599,6 +611,65 @@ impl<'a> FlowRunner<'a> {
         instruction: &FlowInstruction,
     ) -> Result<Vec<Action>, ValidationError> {
         let operation = match instruction {
+            FlowInstruction::CheckTemporarySource(source) => Operation::CheckTemporarySource {
+                source: state.region(source)?,
+            },
+            FlowInstruction::Reserve {
+                slot,
+                origin,
+                shape,
+            } => {
+                if state.bindings.contains_key(slot) {
+                    return Err(super::lowering::gap("reservation slot is already bound"));
+                }
+                let destination = self.engine.ids.fresh_label(*origin);
+                let result = self.engine.apply(
+                    &mut state.path,
+                    &Operation::Reserve {
+                        destination,
+                        shape: shape.clone(),
+                    },
+                )?;
+                state.bindings.insert(*slot, destination);
+                return Ok(result.actions);
+            }
+            FlowInstruction::Assign {
+                target,
+                source,
+                effect,
+                acquired,
+            } => {
+                let target = state.region(target)?;
+                let source = state.region(source)?;
+                let fact = self
+                    .engine
+                    .resolve(&state.path, &source, false)
+                    .ok()
+                    .and_then(|(_, t)| state.booleans.get(&t.address()).copied());
+                let target = if *acquired {
+                    AssignmentTarget::Acquired(target)
+                } else {
+                    AssignmentTarget::Position(target)
+                };
+                let result = self.engine.apply(
+                    &mut state.path,
+                    &Operation::Assign {
+                        target,
+                        source,
+                        effect: *effect,
+                    },
+                )?;
+                if *effect == AssignmentEffect::Definitive {
+                    if let Some(tree) = result.value.as_ref().and_then(|p| state.path.position(p)) {
+                        if let Some(fact) = fact {
+                            state.booleans.insert(tree.address(), fact);
+                        } else {
+                            state.booleans.remove(&tree.address());
+                        }
+                    }
+                }
+                return Ok(result.actions);
+            }
             FlowInstruction::Unpack { source, components } => {
                 let mut destinations = BTreeMap::new();
                 let mut bindings = vec![];

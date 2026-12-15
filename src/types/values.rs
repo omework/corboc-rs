@@ -28,6 +28,14 @@ pub struct ValueTable {
     pub(crate) questions: HashMap<NodeId, QuestionTyping>,
     pub(crate) iterations: HashMap<NodeId, IterationTyping>,
     pub(crate) with_views: HashMap<NodeId, TypeId>,
+    pub(crate) initializations: HashMap<NodeId, InitializationTyping>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InitializationTyping {
+    pub node_id: NodeId,
+    pub ty: TypeId,
+    pub value: NodeId,
+    pub operator: ast::AssignmentOperatorKind,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionTyping {
@@ -53,6 +61,9 @@ pub struct AssignmentTyping {
     pub operator: ast::AssignmentOperatorKind,
 }
 impl ValueTable {
+    pub fn initialization(&self, node: NodeId) -> Option<&InitializationTyping> {
+        self.initializations.get(&node)
+    }
     pub fn with_view(&self, node: NodeId) -> Option<TypeId> {
         self.with_views.get(&node).copied()
     }
@@ -175,7 +186,7 @@ pub(crate) fn validate(
     for assignment in output.assignments.values() {
         use ast::{AssignmentOperatorKind as A, BinaryOperatorKind as B};
         let kind = match assignment.operator {
-            A::Assign => continue,
+            A::Assign | A::Temporary => continue,
             A::Add => B::Add,
             A::Subtract => B::Subtract,
             A::Multiply => B::Multiply,
@@ -304,7 +315,27 @@ fn control(
             continue;
         }
         let any = program.node(node).unwrap().as_any();
-        if let Some(enumeration) = any.downcast_ref::<ast::EnumDefinition>() {
+        if let Some(variable) = any.downcast_ref::<ast::VariableDeclaration>() {
+            if !matches!(
+                variable.operator.kind,
+                ast::AssignmentOperatorKind::Assign | ast::AssignmentOperatorKind::Temporary
+            ) {
+                return Err((node, "declaration requires = or :=".into()));
+            }
+            let value = id(&variable.initializer);
+            let Some(ty) = s.graph.resolve(s.inputs[&value].slot, &mut s.types) else {
+                continue;
+            };
+            output.initializations.insert(
+                node,
+                InitializationTyping {
+                    node_id: node,
+                    ty,
+                    value,
+                    operator: variable.operator.kind,
+                },
+            );
+        } else if let Some(enumeration) = any.downcast_ref::<ast::EnumDefinition>() {
             let annotated = enumeration
                 .variants
                 .iter()
@@ -556,6 +587,7 @@ fn control(
                     ast::PlaceProjection::Index(index) => {
                         let usize = s.builtin(ast::BuiltinTypeKind::Usize);
                         expect(s, id(&index.index), usize);
+                        let receiver = target;
                         target = {
                             let member = super::member_ops::select_named(
                                 s,
@@ -579,8 +611,20 @@ fn control(
                             {
                                 return Err((node, "invalid index method signature".into()));
                             }
-                            sig.return_type
-                                .unwrap_or_else(|| s.types.intern(Type::Unit).unwrap())
+                            let result = sig
+                                .return_type
+                                .unwrap_or_else(|| s.types.intern(Type::Unit).unwrap());
+                            output.indices.insert(
+                                id(index),
+                                IndexTyping {
+                                    node_id: id(index),
+                                    receiver,
+                                    index: usize,
+                                    result,
+                                    method: Some(member.symbol),
+                                },
+                            );
+                            result
                         };
                         s.add_node(id(index), target);
                     }

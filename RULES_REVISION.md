@@ -2,6 +2,11 @@
 
 Révision du 14 décembre 2026. Ce document remplace le précédent référentiel de propriété. Les exemples et mécanismes d'application sont séparés dans `IMPLICATIONS.md`.
 
+Les effets des opérateurs d’affectation sont amendés par
+`ASSIGNMENT_OPERATORS_REVISION.md` : `=` est définitif pour les valeurs non
+copiables et copie les scalaires ; `:=` établit une acquisition temporaire
+vers une position accessible, non initialisée et éligible.
+
 ## CORE-01 — Propriété exclusive
 
 Toute valeur vivante possède un unique propriétaire actif. Seul le label actif peut accéder à la valeur. Un label masqué ne peut pas être utilisé.

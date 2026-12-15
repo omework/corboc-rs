@@ -15,6 +15,10 @@ how to implement their validation; it does not add rules to Corbo.
 Examples are schematic Corbo code; use the actual grammar and existing
 type-resolution APIs when implementing them.
 
+Assignment syntax/effects are governed by
+[ASSIGNMENT_OPERATORS_REVISION.md](ASSIGNMENT_OPERATORS_REVISION.md), which
+supersedes earlier assignment conventions.
+
 ## 1. Objective and non-goals
 
 Implement one ownership validation mechanism, driven by elementary state
@@ -346,8 +350,8 @@ owner, not an extra active owner.
 let a = Vector::new();
 
 {
-    let b = a;
-    let c = b;
+    let b := a;
+    let c := b;
 }
 ```
 
@@ -388,7 +392,7 @@ The same process applies to arbitrary scope nesting.
 let person = Person::new();
 
 {
-    let city = person.address.city;
+    let city := person.address.city;
 }
 ```
 
@@ -546,6 +550,93 @@ Explicit clone and smart-pointer operations obey their existing
 language specifications. Do not model multiple handles as independent
 active owners of the same access-controlled underlying value. Runtime
 smart-pointer acquisition checks are a separate mechanism where required.
+
+### 6.6 Constants: immutable values and explicit materialization
+
+**Agreed design; not yet implemented.** A constant is an immutable value, not
+a runtime variable or an ownership position. Its existing declaration symbol
+identifies that value; it does not establish a LabelId, AddressId or OwnerStack.
+Physical placement of constant data belongs to backend storage planning.
+
+A constant is permanently read-only. Direct read access does not acquire it,
+mask it, create a receiver owner or establish a restitution obligation. Multiple
+reads can coexist without creating multiple owners. This is a distinct source
+mode; ordinary `read` acquisitions keep their existing exclusive ownership and
+restitution behavior.
+
+The representation must preserve the difference between a constant value and
+an owned runtime region, including across calls and returns. Conceptually:
+
+```rust
+enum Operand {
+    Constant(SymbolId),
+    Owned(Region),
+}
+```
+
+Use the common primitive model:
+
+- `Read(operand)` reads a constant value or an accessible owned region. A
+  constant source is never writable, retained, restituted or destroyed by a
+  consumer. Its read-only origin must survive parameter/result forwarding.
+- `Materialize(constant, destination)` constructs an independent owned value
+  from constant data. Only its destination receives a fresh ownership identity;
+  there is no ownership address to copy from on the constant side. Supported
+  materialization must actually create an independent value and must not
+  duplicate owning resource handles blindly.
+- Initialization and assignment of owned values continue through the existing
+  ownership primitives. A raw static `str` constant cannot directly initialize
+  or replace a variable. An explicit string constructor can read the constant,
+  materialize an independent string, and return an ordinary owned result.
+
+For example, `text.contains(TEXT)` can read the constant; `let x = TEXT` and
+`existing = TEXT` are forbidden for static `str`. `String::from(TEXT)` is an
+illustrative explicit materialization API, not an already supplied library API.
+If `identity(TEXT)` returns the same constant operand, assigning that result
+directly remains forbidden. A call must not erase the origin to bypass this rule.
+
+This does not make ordinary runtime `str` variables copyable, generate clone
+implementations, or change scalar argument/return acquisition contracts. It does
+not expand the grammar's allowed constant types or settle extra materialization
+syntax for scalar constants. Constant evaluation, dependency validity and cycles
+remain separate from ownership access semantics.
+
+### 6.7 Assignment effects and position initialization
+
+The assignment amendment distinguishes = (scalar copy or definitive transfer)
+from := (temporary acquisition). Function/capture/constructor contracts retain
+their established behavior. Explicit := applies to scalars as well as composites.
+
+An assignment destination has explicit lifetime/initialization state. Initialized,
+uninitialized, partially initialized, suspended and ended/inaccessible positions
+are distinct. Only accessible, eligible, wholly uninitialized positions accept
+:=. Unknown, consumed, suspended or partially constructed positions cannot be
+inferred to be empty. This check is common to bindings, fields and indexed slots.
+
+Reserve the destination position explicitly before initialization. An initialized
+destination can receive = subject to replacement requirements: restitute or
+clean/destroy its previous possession through the common finalizer, then install
+the new value. When replacing a partially constructed aggregate, settle its
+already initialized components before releasing its uninitialized outer position.
+Never lose component obligations by treating an incomplete aggregate as empty.
+
+Temporary assignment requires a valid existing restitution origin. Fresh owned
+expression results are rejected, without inventing a hidden source owner. A
+produced acquisition can be followed through its recorded links to an existing
+position. A = binding initialized from a returned acquisition preserves that
+result's existing obligation. An owned returned object also preserves all
+contained loans. Neither case authorizes erasing a debt by retaining a named
+already acquired position or a non-copy partial source.
+
+An acquired indexing result designates its recorded predecessor position. Use
+that exact saved position for replacement; an index is never reevaluated. A
+fresh computed result supplies no assignment position. Retain the selected view
+through the atomic replacement transaction, then prune it only when its
+relationships permit. No field/index-specific temporary-assignment prohibition
+is introduced.
+
+This amendment is integrated by the shared assignment operations documented in
+[Stage 36](docs/stages/36-assignment-operators.md).
 
 ## 7. Restitution contracts
 
@@ -964,6 +1055,82 @@ restitution destination. Lower capture initialization into the existing
 Create/Copy/Transfer operations, invocation into the existing access
 and acquisition operations, and finalization into the shared boundary
 resolver. Do not implement separate closure ownership invariants.
+
+### 10.4 Recursive callable effects
+
+**Agreed approach; not yet implemented.** Recursive calls obey the existing
+acquisition, read, retain and restitution rules. Supporting them does not add
+a user-facing ownership rule or require a new function annotation.
+
+Detect recursive dependencies, including indirect cycles, using resolved callable
+identities and saved effect programs. Analyze each body symbolically once to
+produce ownership constraints. At a recursive call, check the arguments and
+acquisitions, then apply the assumed callee contract without entering its body
+again. Continue validating the caller and every reachable exit. Skipping callee
+expansion must not skip the recursive call's effects or its containing path.
+
+Describe contracts parametrically in terms of inputs, contained regions,
+restrictions, outgoing values and restitution relationships. They must include
+returned ownership origins beyond the source header's types and read/retain
+modifiers. For example, a base return of the first input combined with a recursive
+call that swaps two inputs may produce a result related to either original input.
+Considering only the base return's first-input relationship is insufficient.
+
+Resolve the cyclic constraints and verify that every body in the cycle satisfies
+the contracts assumed for its calls. A provisional description is a proof
+hypothesis, never an assumed harmless effect. Discharge its relationships and
+cover all reachable outcomes before accepting it. Preserve alternatives for
+different input origins, component obligations and definitive possessions.
+Constraint solving may require iterative propagation over saved metadata; it
+does not require another AST traversal or an arbitrary number of expanded calls.
+Calls use the resulting representation without reanalyzing the callee AST.
+An incomplete or unproved result remains an explicit implementation gap.
+
+The proof concerns all reachable exits, not termination. A non-returning
+execution has no returning scope state to validate. Returning executions must
+satisfy their contracts for arbitrary recursion depth; validating a fixed
+number of expanded calls is insufficient.
+
+The current implementation still rejects recursive effect application. Recursive
+finalization uses the agreed contract-based direction described below and also
+remains to be implemented.
+
+### 10.5 Recursive finalization effects
+
+**Agreed approach; not yet implemented.** Apply the same reasoning as section
+10.4 to generated finalizers and their calls to user-defined clean effects.
+Validate the finite symbolic finalizer description using contracts at recursive
+dependencies, then discharge the constraints for the complete recursive cycle.
+Do not expand every node of a runtime structure during compilation or accept
+a proof merely because an expansion-depth limit was reached.
+
+Use the existing finalization decisions and their order:
+
+1. A temporary possession is restituted through its recorded relationship.
+   Restitution does not clean or destroy the acquired value, including when
+   its internal recursive structure is opaque to this analysis layer.
+2. A definitive ending possession invokes its clean implementation under its
+   validated contract. Account for the resulting ownership metadata before
+   finalizing contained possessions.
+3. Restitute temporary contained possessions and clean/destroy definitive
+   contained possessions using the same operation. Recursive child finalizers
+   use the corresponding assumed contract rather than expanding their bodies.
+4. Release the ending value's storage after its required contained effects
+   complete. Preserve exactly-once finalization and every external obligation.
+
+An opaque recursive region must carry a proved finalization effect contract;
+it must never stand for a known empty value. That contract must account for
+contained obligations and ownership relationships already recorded in the
+representation. Crossing an opaque boundary cannot discard an obligation or
+rediscover its destination from syntax. Continue to use the scope-local maps,
+owner mirrors and shared boundary resolver; add no independent obligation table
+or syntax-specific recursive ownership validator.
+
+Runtime execution applies the validated finalizer to the actual structure.
+As with recursive call analysis, this is a contract proof for reachable effects
+and exits, not a proof of termination. An unproved or unavailable recursive or
+intrinsic contract remains an explicit implementation gap. The present compiler
+still rejects definitive finalization of opaque recursive storage.
 
 ## 11. End-to-end analysis sequence
 

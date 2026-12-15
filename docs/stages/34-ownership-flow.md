@@ -118,3 +118,9 @@ because another iteration ran. Nested calls return their selected path history;
 cleanup histories from mutually exclusive outcomes are never concatenated as if
 they ran in one execution. The explicit worklist bounds apply to program points
 and cleanup outcome exploration.
+
+Declaration lowering now emits Reserve followed by Assign. The graph saves the
+explicit operator effect, while the engine validates the destination's actual
+initialization/accessibility state. Existing Bind/Move/Acquire remain available
+for internal construction and callable contracts; they are not implicit source
+assignment operators. Initialization state participates in canonicalization.

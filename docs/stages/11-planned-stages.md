@@ -36,8 +36,9 @@ shapes, callable effect programs, boundary/cleanup actions and body proofs in
 Program, with upstream invalidation. The [flow worklist](34-ownership-flow.md)
 preserves distinct paths and checks loops modulo live identity renaming.
 
-Explicit remaining proof gaps include constant storage policy, recursive effect
-summaries, concurrency/join/intrinsic contracts and composite indexed replacement.
+Explicit remaining proof gaps include constant read/materialization integration, recursive effect
+summaries and concurrency/join/intrinsic contracts. Assignment operators and
+composite indexed replacement are implemented in [Stage 36](36-assignment-operators.md).
 They fail validation rather than receive a partial certificate. General match
 exhaustiveness, constant execution, backend layout and cumulative Error composition
 remain separate work. See the analyzer page for its exact supported contract.

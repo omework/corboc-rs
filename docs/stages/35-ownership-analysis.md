@@ -8,6 +8,10 @@ Implementation: [analysis.rs](../../src/ownership/analysis.rs),
 [cleanup.rs](../../src/ownership/cleanup.rs), and
 [shapes.rs](../../src/ownership/shapes.rs).
 
+The assignment conventions in this page are amended by
+[Stage 36](36-assignment-operators.md): = is definitive transfer/scalar copy,
+while := explicitly acquires temporarily into an eligible uninitialized position.
+
 ## Pass contract
 
 ```rust
@@ -79,11 +83,13 @@ resolver. The graphs contain existing semantic/source IDs and primitive template
 not callbacks into AST analysis.
 
 - Names/self/fields become places. Existing static member symbols identify fields.
-- Fresh literals establish storage. Scalar initialization copies; composite
-  initialization acquires a named place or moves an owned expression result.
+- Fresh literals establish storage. Scalar = initialization copies; non-copy = retains an eligible whole source
+  or transports a produced expression result under its existing contract. :=
+  acquires temporarily, including scalars, after the common initialization and
+  restitution-origin checks.
 - Scalar writes preserve the target's current identity and restitution debt.
   Compound builtin writes read operands and produce a value of the saved result
-  type. Composite rebinding first ends the previous possession. `Relocate` keeps
+  type. Composite definitive replacement ends the previous possession. `Relocate` keeps
   a parent binding's new possession in its original activation across nested
   evaluation scopes. Field replacement uses the same finalization machinery.
 - Tuple/enum construction and closure descriptors compose existing possessions.
@@ -189,17 +195,20 @@ TypeIds and keep completion, then stamp the result with the extended generation.
 The pass never treats an unknown effect as harmless. These cases currently fail
 with a source-linked `ImplementationGap` instead of publishing a certificate:
 
-- Constant initialization/access: fresh-use versus persistent immutable storage
-  needs the outstanding language decision. Active constants are not silently skipped.
+- Constant initialization/access: the agreed immutable-value/read/materialization
+  model in process section 6.6 remains to be implemented. Active constants currently
+  reject validation; they are not silently skipped.
 - Reachable recursive effect application or finalization of opaque recursive
-  storage: no recursive/intrinsic summary is proved yet.
+  storage: no recursive/intrinsic summary is proved yet. Process sections 10.4
+  and 10.5 record the agreed symbolic body/finalizer analysis and cyclic-contract
+  validation approach; implementation is pending.
 - Async, concurrent branch/join and runtime lock annotations: no intrinsic/join
   proof is assumed. The revised implications explicitly leave join verification open.
-- Composite replacement through a root returned by `index`: a writable-cell effect
-  contract is needed. Scalar indexed writes and field writes through an acquired
-  indexed aggregate use the existing typed method effect and restitution link.
 - Missing concrete type/implementation/capture metadata or exploration exceeding
   the explicit 4096-state/compilation bound.
+
+Composite indexed replacement is implemented by [Stage 36](36-assignment-operators.md).
+Computed and read-only index results reject assignment as invalid destinations.
 
 `unchecked` currently retains ownership accounting and validates the primitives
 this frontend can express. It does not turn unknown unsafe operations into an

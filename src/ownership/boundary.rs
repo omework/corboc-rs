@@ -148,14 +148,14 @@ impl Engine<'_> {
         }
     }
 
-    fn settle_positions(
+    fn rebase_survivors(
         &mut self,
         state: &mut PathState,
         ending: &HashSet<OwnerId>,
         outgoing: &[OwnershipPosition],
         actions: &mut Vec<Action>,
     ) -> Result<(), ValidationError> {
-        // Every collapse removes one ending owner, so this traversal terminates.
+        // Every collapse removes an ending position, so this traversal terminates.
         loop {
             let target = state
                 .obligations()
@@ -195,9 +195,20 @@ impl Engine<'_> {
             self.rebase_ending_owner(state, &target, allow_definitive, actions)?;
         }
 
+        Ok(())
+    }
+
+    fn settle_positions(
+        &mut self,
+        state: &mut PathState,
+        ending: &HashSet<OwnerId>,
+        outgoing: &[OwnershipPosition],
+        actions: &mut Vec<Action>,
+    ) -> Result<(), ValidationError> {
         // Retrying the shared transactional finalizer resolves dependencies;
         // unsuccessful attempts publish no state changes or partial actions.
         loop {
+            self.rebase_survivors(state, ending, outgoing, actions)?;
             let mut candidates: Vec<_> = effective_owners(state)
                 .into_iter()
                 .filter(|owner| {
@@ -216,6 +227,7 @@ impl Engine<'_> {
             let mut failure = ValidationError::UnresolvedExit;
             for owner in candidates {
                 if owner.tree().availability() == Availability::Transferred
+                    && owner.tree().initialization() != Initialization::Uninitialized
                     && owner.tree().transfer().is_none()
                     && matches!(owner.tree().possession(), Possession::Definitive)
                 {

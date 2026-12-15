@@ -98,3 +98,13 @@ retargets its recorded links. Root rebinding uses it to keep a binding's lifetim
 when evaluation happens in a nested scope. `Expand` materializes missing finite
 schema layers only when available; existing sibling loans remain accessible,
 and a partial view never expands into its omitted fields.
+
+## Assignment amendment
+
+[Stage 36](36-assignment-operators.md) adds explicit Reserve and shared Assign
+operations. = copies scalars or definitively transfers an eligible non-copy
+source; := requires an accessible uninitialized destination and existing
+restitution origin. Produced results retain their contract during transport.
+The checks operate identically on bindings, fields and indexed places. Partial
+construction is tracked and settled recursively; ending uninitialized storage
+emits Release without treating it as a complete initialized value.

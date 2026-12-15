@@ -1,6 +1,30 @@
 use super::*;
 
 impl Builder {
+    fn assignment_operator(&self, node: &cst::Node) -> Result<AssignmentOperator> {
+        let kind = match text(node).as_str() {
+            "=" => AssignmentOperatorKind::Assign,
+            ":=" => AssignmentOperatorKind::Temporary,
+            "+=" => AssignmentOperatorKind::Add,
+            "-=" => AssignmentOperatorKind::Subtract,
+            "*=" => AssignmentOperatorKind::Multiply,
+            "/=" => AssignmentOperatorKind::Divide,
+            "%=" => AssignmentOperatorKind::Remainder,
+            "&=" => AssignmentOperatorKind::BitwiseAnd,
+            "|=" => AssignmentOperatorKind::BitwiseOr,
+            "^=" => AssignmentOperatorKind::BitwiseXor,
+            "<<=" => AssignmentOperatorKind::ShiftLeft,
+            ">>=" => AssignmentOperatorKind::ShiftRight,
+            _ => return Err(error(node, "unknown assignment operator")),
+        };
+        Ok(AssignmentOperator {
+            kind,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
+            span: node.span(),
+        })
+    }
     pub fn block(&self, node: &cst::Node) -> Result<Block> {
         require(node, "bloc")?;
         let mut cursor = Cursor::new(node);
@@ -94,13 +118,15 @@ impl Builder {
                 } else {
                     None
                 };
-                cursor.expect("EQUAL")?;
+                let operator =
+                    self.assignment_operator(cursor.expect("INITIALIZATION_OPERATOR")?)?;
                 let initializer = self.expression(cursor.next()?)?;
                 cursor.expect("SEMICOLON")?;
                 cursor.finish()?;
                 Statement::Variable(VariableDeclaration {
                     binding,
                     ty,
+                    operator,
                     initializer,
                     syntax: node.clone(),
                     node_id: None,
@@ -110,33 +136,13 @@ impl Builder {
             }
             "assignment" => {
                 let target = self.place(cursor.expect("assignment_target")?)?;
-                let operator = cursor.expect("ASSIGNMENT_OPERATOR")?;
-                let kind = match text(operator).as_str() {
-                    "=" => AssignmentOperatorKind::Assign,
-                    "+=" => AssignmentOperatorKind::Add,
-                    "-=" => AssignmentOperatorKind::Subtract,
-                    "*=" => AssignmentOperatorKind::Multiply,
-                    "/=" => AssignmentOperatorKind::Divide,
-                    "%=" => AssignmentOperatorKind::Remainder,
-                    "&=" => AssignmentOperatorKind::BitwiseAnd,
-                    "|=" => AssignmentOperatorKind::BitwiseOr,
-                    "^=" => AssignmentOperatorKind::BitwiseXor,
-                    "<<=" => AssignmentOperatorKind::ShiftLeft,
-                    ">>=" => AssignmentOperatorKind::ShiftRight,
-                    _ => return Err(error(operator, "unknown assignment operator")),
-                };
+                let operator = self.assignment_operator(cursor.expect("ASSIGNMENT_OPERATOR")?)?;
                 let value = self.expression(cursor.expect("assignment_value")?)?;
                 cursor.expect("SEMICOLON")?;
                 cursor.finish()?;
                 Statement::Assignment(Assignment {
                     target,
-                    operator: AssignmentOperator {
-                        kind,
-                        syntax: operator.clone(),
-                        node_id: None,
-                        scope_id: None,
-                        span: operator.span(),
-                    },
+                    operator,
                     value,
                     syntax: node.clone(),
                     node_id: None,

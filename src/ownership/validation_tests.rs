@@ -1,3 +1,4 @@
+mod assignment;
 use super::*;
 use crate::{
     ast::{BuiltinTypeKind, NodeId, ScopeId},

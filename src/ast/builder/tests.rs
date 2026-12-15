@@ -1079,3 +1079,54 @@ fn builds_nested_call_arguments_without_recursing_through_each_forwarding_layer(
     assert_eq!(integer(value), "42");
     assert_eq!(value.span(), value.syntax().span());
 }
+
+#[test]
+fn assignment_revision_preserves_declaration_and_assignment_operator_nodes() {
+    for (source, kind) in [
+        ("let value=source;", AssignmentOperatorKind::Assign),
+        ("let value:=source;", AssignmentOperatorKind::Temporary),
+        ("let value:i64:=source;", AssignmentOperatorKind::Temporary),
+        (
+            "let (a,b):=(left,right);",
+            AssignmentOperatorKind::Temporary,
+        ),
+    ] {
+        let syntax = cst("var_declaration", source);
+        let Statement::Variable(variable) = Builder::new().statement(&syntax).unwrap() else {
+            panic!()
+        };
+        assert_eq!(variable.operator.kind, kind);
+        assert_eq!(
+            variable.operator.syntax.production_name(),
+            "INITIALIZATION_OPERATOR"
+        );
+        let offset = source
+            .find(if kind == AssignmentOperatorKind::Temporary {
+                ":="
+            } else {
+                "="
+            })
+            .unwrap();
+        assert_eq!(variable.operator.span.start, offset);
+        assert_eq!(
+            variable.operator.span.end,
+            offset
+                + if kind == AssignmentOperatorKind::Temporary {
+                    2
+                } else {
+                    1
+                }
+        );
+    }
+    let Statement::Assignment(assignment) = Builder::new()
+        .statement(&cst("assignment", "value:=source;"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(assignment.operator.kind, AssignmentOperatorKind::Temporary);
+    assert_eq!(
+        assignment.operator.syntax.production_name(),
+        "ASSIGNMENT_OPERATOR"
+    );
+}

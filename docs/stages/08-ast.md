@@ -108,3 +108,11 @@ source locations and retained CST data after inputs are dropped.
 ```sh
 cargo test ast::builder::tests
 ```
+
+## Assignment revision
+
+Variable declarations and assignments retain an `AssignmentOperator` component
+with its original CST/span. `AssignmentOperatorKind::Temporary` represents :=;
+Assign represents =. Declaration operators participate in the ordinary node and
+scope index. See [Stage 36](36-assignment-operators.md) for grammar, typed metadata
+and ownership semantics.

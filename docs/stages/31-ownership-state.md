@@ -234,3 +234,11 @@ OwnershipTree. It differs from an empty known leaf. Transfers preserve it,
 finite expansion can replace a represented layer, and definitive finalization
 without a recursive/intrinsic contract rejects a proof instead of silently
 omitting contained cleanup. Builtin/known leaves remain non-opaque.
+
+## Explicit initialization state
+
+`Initialization` records Uninitialized, Initialized or Ended independently of
+availability. `PositionState` additionally reports partial construction,
+suspension and inaccessibility. `Reserve` establishes eligible empty storage;
+missing or consumed positions never become empty by fallback. These states are
+included in convergence keys. See [Stage 36](36-assignment-operators.md).

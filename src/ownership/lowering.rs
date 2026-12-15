@@ -293,6 +293,27 @@ impl<'a> Lowerer<'a> {
                     .and_then(|v| v.first())
                     .copied()
             })
+            .or_else(|| {
+                let parent = self.program.parent(n)?;
+                if !self
+                    .program
+                    .node(parent)?
+                    .as_any()
+                    .is::<ast::TupleBinding>()
+                {
+                    return None;
+                }
+                let index = self
+                    .program
+                    .children(parent)?
+                    .iter()
+                    .position(|&child| child == n)?;
+                let declaration = self.program.parent(parent)?;
+                self.program
+                    .declared_symbols(declaration)?
+                    .get(index)
+                    .copied()
+            })
             .ok_or_else(|| gap(format!("missing saved declaration {n:?}")))
     }
     fn symbol(&self, n: NodeId) -> Result<SymbolId, ValidationError> {
@@ -395,6 +416,87 @@ impl<'a> Lowerer<'a> {
             self.emit(n, FlowInstruction::Finalize(v.place));
         }
         result
+    }
+    fn reserve_value(
+        &mut self,
+        n: NodeId,
+        origin: LabelOrigin,
+        ty: TypeId,
+    ) -> Result<Value, ValidationError> {
+        let shape = self.shape(ty)?;
+        let slot = self.slot();
+        self.emit(
+            n,
+            FlowInstruction::Reserve {
+                slot,
+                origin,
+                shape,
+            },
+        );
+        Ok(Value {
+            place: Place::whole(slot),
+            ty,
+            owned: true,
+        })
+    }
+    fn assignment_effect(
+        &self,
+        source: &Value,
+        operator: ast::AssignmentOperatorKind,
+    ) -> AssignmentEffect {
+        if operator == ast::AssignmentOperatorKind::Temporary {
+            AssignmentEffect::Temporary
+        } else if self.scalar(source.ty) || !source.owned {
+            AssignmentEffect::Definitive
+        } else {
+            AssignmentEffect::Produced
+        }
+    }
+    fn finish_assignment_source(
+        &mut self,
+        n: NodeId,
+        source: &Value,
+        effect: AssignmentEffect,
+        survivors: &[Place],
+    ) {
+        if source.owned && effect != AssignmentEffect::Temporary {
+            self.emit(
+                n,
+                FlowInstruction::Finish {
+                    slots: vec![source.place.slot],
+                    survivors: survivors.to_vec(),
+                },
+            );
+        }
+    }
+    fn initialize_binding(
+        &mut self,
+        name: &ast::Identifier,
+        source: Value,
+        operator: ast::AssignmentOperatorKind,
+    ) -> Result<Place, ValidationError> {
+        let n = id(name);
+        let symbol = self.declared(n)?;
+        let ty = self
+            .context
+            .and_then(|c| c.type_of_symbol(symbol))
+            .or_else(|| self.program.type_of_symbol(symbol))
+            .unwrap_or(source.ty);
+        let ty = self.substitute(ty)?;
+        let target = self.reserve_value(n, LabelOrigin::Binding(symbol), ty)?;
+        let effect = self.assignment_effect(&source, operator);
+        self.emit(
+            n,
+            FlowInstruction::Assign {
+                target: target.place.clone(),
+                source: source.place.clone(),
+                effect,
+                acquired: false,
+            },
+        );
+        self.finish_assignment_source(n, &source, effect, std::slice::from_ref(&target.place));
+        self.env.insert(symbol, target.place.clone());
+        Ok(target.place)
     }
     fn body(&mut self, b: &ast::Block, return_tail: bool) -> Result<(), ValidationError> {
         if b.annotations.iter().any(|a| {
@@ -786,44 +888,87 @@ impl<'a> Lowerer<'a> {
         let n = id(s);
         match s {
             ast::Statement::Variable(v) => {
-                let value = self.expr(&v.initializer)?;
-                let value = self.initialized(n, value);
+                let typed = self
+                    .context
+                    .and_then(|c| c.values.initialization(n))
+                    .or_else(|| self.program.value_types().initialization(n))
+                    .ok_or_else(|| gap("missing saved initialization typing"))?;
+                let operator = typed.operator;
+                let source = self.expr(&v.initializer)?;
                 match &v.binding {
                     ast::Binding::Name(name) => {
-                        let symbol = self.declared(id(name))?;
-                        let slot = self.slot();
-                        self.emit(
-                            n,
-                            FlowInstruction::Bind {
-                                slot,
-                                origin: LabelOrigin::Binding(symbol),
-                                value: ValueInit::Move(value.place),
-                            },
-                        );
-                        self.env.insert(symbol, Place::whole(slot));
+                        self.initialize_binding(name, source, operator)?;
                     }
                     ast::Binding::Tuple(tuple) => {
-                        let Some(Type::Tuple(elements)) = self.types.get(value.ty).cloned() else {
-                            return Err(gap("missing tuple binding shape"));
+                        let ty = source.ty;
+                        let Some(Type::Tuple(elements)) = self.types.get(ty).cloned() else {
+                            return Err(gap("missing tuple initialization shape"));
                         };
-                        for (i, name) in tuple.names.iter().enumerate() {
-                            let source = Value {
-                                place: value.place.component(Component::Index(i as u64)),
-                                ty: elements[i],
-                                owned: false,
-                            };
-                            let selected = self.initialized(id(name), source);
-                            let symbol = self.declared(id(name))?;
-                            let slot = self.slot();
+                        if operator == ast::AssignmentOperatorKind::Temporary {
                             self.emit(
                                 n,
-                                FlowInstruction::Bind {
-                                    slot,
-                                    origin: LabelOrigin::Binding(symbol),
-                                    value: ValueInit::Move(selected.place),
+                                FlowInstruction::CheckTemporarySource(source.place.clone()),
+                            );
+                            let source = self.acquire(n, source, TEMP);
+                            for (i, name) in tuple.names.iter().enumerate() {
+                                let selected = Value {
+                                    place: source.place.component(Component::Index(i as u64)),
+                                    ty: elements[i],
+                                    owned: false,
+                                };
+                                self.initialize_binding(name, selected, operator)?;
+                            }
+                        } else {
+                            let bundle = self.reserve_value(n, LabelOrigin::Temporary(n), ty)?;
+                            let effect = self.assignment_effect(&source, operator);
+                            self.emit(
+                                n,
+                                FlowInstruction::Assign {
+                                    target: bundle.place.clone(),
+                                    source: source.place.clone(),
+                                    effect,
+                                    acquired: false,
                                 },
                             );
-                            self.env.insert(symbol, Place::whole(slot));
+                            self.finish_assignment_source(
+                                n,
+                                &source,
+                                effect,
+                                &[bundle.place.clone()],
+                            );
+                            let mut components = vec![];
+                            let mut parts = vec![];
+                            for (i, &ty) in elements.iter().enumerate() {
+                                let slot = self.slot();
+                                components.push((
+                                    Component::Index(i as u64),
+                                    slot,
+                                    LabelOrigin::Temporary(n),
+                                ));
+                                parts.push(Value {
+                                    place: Place::whole(slot),
+                                    ty,
+                                    owned: true,
+                                });
+                            }
+                            self.emit(
+                                n,
+                                FlowInstruction::Unpack {
+                                    source: bundle.place.clone(),
+                                    components,
+                                },
+                            );
+                            let mut survivors = vec![];
+                            for (name, part) in tuple.names.iter().zip(parts) {
+                                survivors.push(self.initialize_binding(name, part, operator)?);
+                            }
+                            self.emit(
+                                n,
+                                FlowInstruction::Finish {
+                                    slots: vec![bundle.place.slot],
+                                    survivors,
+                                },
+                            );
                         }
                     }
                 }
@@ -897,67 +1042,54 @@ impl<'a> Lowerer<'a> {
             }
             ast::Statement::Assignment(a) => {
                 let (target, target_temporaries) = self.place(&a.target)?;
-                let v = self.expr(&a.value)?;
+                let value = self.expr(&a.value)?;
                 let ty = self
                     .context
                     .and_then(|c| c.values.assignment(n))
                     .or_else(|| self.program.value_types().assignment(n))
-                    .map(|v| v.target)
-                    .ok_or_else(|| gap("missing assignment type"))?;
+                    .map(|t| t.target)
+                    .ok_or_else(|| gap("missing saved assignment typing"))?;
                 let ty = self.substitute(ty)?;
-                if self.scalar(ty) {
-                    let v = if a.operator.kind != ast::AssignmentOperatorKind::Assign {
-                        self.emit(
-                            n,
-                            FlowInstruction::Access {
-                                source: target.clone(),
-                                write: false,
-                            },
-                        );
-                        self.read(n, &v);
-                        if v.owned {
-                            self.emit(n, FlowInstruction::Finalize(v.place));
-                        }
-                        self.fresh(n, ty)?
-                    } else {
-                        v
-                    };
+                let value = if !matches!(
+                    a.operator.kind,
+                    ast::AssignmentOperatorKind::Assign | ast::AssignmentOperatorKind::Temporary
+                ) {
                     self.emit(
                         n,
-                        FlowInstruction::Write {
-                            target,
-                            source: v.place.clone(),
+                        FlowInstruction::Access {
+                            source: target.clone(),
+                            write: false,
                         },
                     );
-                    if v.owned {
-                        self.emit(n, FlowInstruction::Finalize(v.place));
+                    self.read(n, &value);
+                    if value.owned {
+                        self.emit(n, FlowInstruction::Finalize(value.place));
                     }
+                    self.fresh(n, ty)?
                 } else {
-                    if target.path.is_empty() && !target_temporaries.is_empty() {
-                        return Err(gap(
-                            "composite indexed replacement requires a writable-cell effect contract",
-                        ));
-                    }
-                    let v = self.initialized(n, v);
-                    if target.path.is_empty() {
-                        self.emit(
-                            n,
-                            FlowInstruction::Rebind {
-                                slot: target.slot,
-                                origin: LabelOrigin::Temporary(n),
-                                value: ValueInit::Move(v.place),
-                            },
-                        );
+                    value
+                };
+                let effect = self.assignment_effect(&value, a.operator.kind);
+                let acquired = target.path.is_empty() && target_temporaries.contains(&target.slot);
+                self.emit(
+                    n,
+                    FlowInstruction::Assign {
+                        target: target.clone(),
+                        source: value.place.clone(),
+                        effect,
+                        acquired,
+                    },
+                );
+                self.finish_assignment_source(
+                    n,
+                    &value,
+                    effect,
+                    if acquired {
+                        &[]
                     } else {
-                        self.emit(
-                            n,
-                            FlowInstruction::Replace {
-                                target,
-                                source: v.place,
-                            },
-                        );
-                    }
-                }
+                        std::slice::from_ref(&target)
+                    },
+                );
                 self.emit(
                     n,
                     FlowInstruction::Finish {
@@ -1063,15 +1195,17 @@ impl<'a> Lowerer<'a> {
                     ty = self.ty(id(f))?;
                 }
                 ast::PlaceProjection::Index(i) => {
-                    let member = self
+                    let saved = self
                         .context
-                        .and_then(|c| c.members.get(id(i)))
-                        .or_else(|| self.program.member_types().get(id(i)))
-                        .ok_or_else(|| gap("missing saved indexed-place method"))?;
-                    let symbol = member.symbol;
-                    let contract = member
-                        .signature
-                        .as_ref()
+                        .and_then(|c| c.values.index(id(i)))
+                        .or_else(|| self.program.value_types().index(id(i)))
+                        .ok_or_else(|| gap("missing saved indexed-place typing"))?;
+                    let symbol = saved
+                        .method
+                        .ok_or_else(|| gap("indexed place has no saved implementation"))?;
+                    let contract = self
+                        .program
+                        .signature(symbol)
                         .and_then(|s| s.receiver.as_ref())
                         .ok_or_else(|| gap("indexed place has no receiver contract"))?
                         .contract;

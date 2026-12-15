@@ -88,3 +88,9 @@ its resulting mirror before ending components. Cleanup alternatives replay the
 entire boundary transaction through a choice tape. Surviving owners are relocated
 once in each complete transaction; no partial cleanup state commits between
 replays. See [Stage 35](35-ownership-analysis.md).
+
+Assignment can cause restoration of an enclosing aggregate to expose a surviving
+component loan whose intermediate destination is also ending. Settlement repeats
+its common outgoing-relation rebasing after every successful finalization step.
+This preserves the loan when a temporary enclosing aggregate is restituted;
+no temporary destination may survive its actual lifetime. See Stage 36 tests.

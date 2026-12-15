@@ -61,12 +61,31 @@ pub enum Availability {
     Transferred,
 }
 
+/// Value lifetime state, separate from active/suspended ownership access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Initialization {
+    Uninitialized,
+    Initialized,
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PositionState {
+    Uninitialized,
+    PartiallyInitialized,
+    Initialized,
+    Suspended,
+    Ended,
+    Inaccessible,
+}
+
 /// Complete mirror of one owner region. Availability is cached at each ancestor.
 /// State edits below record facts, not permission to perform language operations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipTree {
     address: AddressId,
     state: Availability,
+    initialization: Initialization,
     unavailable: bool,
     transfer: Option<OwnershipPosition>,
     possession: Possession,
@@ -89,6 +108,7 @@ impl OwnershipTree {
         Self {
             address,
             state,
+            initialization: Initialization::Initialized,
             unavailable: false,
             transfer: None,
             possession: Possession::Definitive,
@@ -104,6 +124,42 @@ impl OwnershipTree {
     }
     pub fn availability(&self) -> Availability {
         self.state
+    }
+    pub fn initialization(&self) -> Initialization {
+        self.initialization
+    }
+    pub fn position_state(&self) -> PositionState {
+        match self.initialization {
+            Initialization::Uninitialized
+                if self.children.values().any(|n| {
+                    n.initialization != Initialization::Uninitialized
+                        || n.position_state() == PositionState::PartiallyInitialized
+                }) =>
+            {
+                PositionState::PartiallyInitialized
+            }
+            Initialization::Uninitialized => PositionState::Uninitialized,
+            Initialization::Ended => PositionState::Ended,
+            Initialization::Initialized if self.unavailable && self.transfer.is_some() => {
+                PositionState::Suspended
+            }
+            Initialization::Initialized if self.unavailable => PositionState::Inaccessible,
+            Initialization::Initialized => PositionState::Initialized,
+        }
+    }
+    pub(super) fn set_initialization(
+        &mut self,
+        path: &[Component],
+        state: Initialization,
+    ) -> Result<(), StateError> {
+        self.edit(path, |n| n.initialization = state)
+    }
+    pub(super) fn reserve(&mut self) {
+        for child in self.children.values_mut() {
+            child.reserve();
+        }
+        self.initialization = Initialization::Uninitialized;
+        self.recompute();
     }
     pub fn transfer(&self) -> Option<&OwnershipPosition> {
         self.transfer.as_ref()
@@ -256,8 +312,25 @@ impl OwnershipTree {
         } else {
             edit(self);
         }
-        self.state = if self.unavailable {
+        self.recompute();
+    }
+    fn recompute(&mut self) {
+        if self.initialization == Initialization::Uninitialized
+            && !self.children.is_empty()
+            && self.children.values().all(|n| {
+                n.initialization == Initialization::Initialized
+                    && n.state == Availability::Available
+            })
+        {
+            self.initialization = Initialization::Initialized;
+        }
+        self.state = if self.unavailable
+            || self.initialization == Initialization::Ended
+            || (self.initialization == Initialization::Uninitialized && self.children.is_empty())
+        {
             Availability::Transferred
+        } else if self.initialization == Initialization::Uninitialized {
+            Availability::Partial
         } else if self
             .children
             .values()

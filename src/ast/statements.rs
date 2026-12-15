@@ -36,6 +36,7 @@ pub enum Statement {
 pub struct VariableDeclaration {
     pub binding: Binding,
     pub ty: Option<Type>,
+    pub operator: AssignmentOperator,
     pub initializer: Expression,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
@@ -81,6 +82,7 @@ pub struct AssignmentOperator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssignmentOperatorKind {
     Assign,
+    Temporary,
     Add,
     Subtract,
     Multiply,

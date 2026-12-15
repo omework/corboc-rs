@@ -279,7 +279,10 @@ pub use calls::{CallTable, CallTyping, PendingCall};
 
 pub(crate) mod execution;
 pub(crate) mod values;
-pub use values::{IndexTyping, IterationTyping, QuestionTyping, ValueTable};
+pub use values::{
+    AssignmentTyping, IndexTyping, InitializationTyping, IterationTyping, QuestionTyping,
+    ValueTable,
+};
 
 pub(crate) mod feature_ops;
 

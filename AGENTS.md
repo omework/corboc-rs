@@ -4,6 +4,10 @@
 
 Read `OWNERSHIP_VALIDATION_PROCESS.md`, `RULES_REVISION.md` and
 `RULES_REVISION_IMPLICATIONS.md` before implementing ownership analysis.
+Read `ASSIGNMENT_OPERATORS_REVISION.md` as the authoritative assignment
+amendment: `=` is definitive assignment/scalar copy; `:=` is temporary
+initialization into an eligible uninitialized position. It supersedes earlier
+assignment examples and conventions.
 The process specification defines the shared ownership representation and
 validation architecture; the revised rules define the language semantics.
 

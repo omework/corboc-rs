@@ -261,3 +261,38 @@ fn question_return_values_participate_in_closure_result_inference() {
         Some(&Type::Builtin(ast::BuiltinTypeKind::I64))
     );
 }
+
+#[test]
+fn assignment_forms_are_saved_independently_of_destination_liveness() {
+    use crate::ast::Identified;
+    let p = resolve("fn main(){let a:i64=1;let b:i64:=a;b:=a;}");
+    let mut initializations = vec![];
+    let mut assignment = None;
+    for n in p.node_ids() {
+        if let Some(v) = p
+            .node(n)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<ast::VariableDeclaration>()
+        {
+            let saved = p.value_types().initialization(n).unwrap();
+            assert_eq!(saved.operator, v.operator.kind);
+            assert_eq!(saved.value, v.initializer.node_id().unwrap());
+            initializations.push(saved.operator);
+        }
+        if p.node(n).unwrap().as_any().is::<ast::Assignment>() {
+            assignment = p.value_types().assignment(n);
+        }
+    }
+    assert_eq!(
+        initializations,
+        vec![
+            ast::AssignmentOperatorKind::Assign,
+            ast::AssignmentOperatorKind::Temporary
+        ]
+    );
+    assert_eq!(
+        assignment.unwrap().operator,
+        ast::AssignmentOperatorKind::Temporary
+    );
+}
