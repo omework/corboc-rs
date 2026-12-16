@@ -206,14 +206,14 @@ impl SequenceBounds {
     /// Check before constructing the element or writing its cell.
     pub fn next_offset(&self, cursor: &CursorModel) -> Result<u64, SequenceBoundsError> {
         cursor
-            .access_address(self.address, 0, 0, 1)
+            .check_address(self.address, 0, 0, 1)
             .map_err(SequenceBoundsError::Address)?;
         if self.initialized == self.capacity() {
             return Err(SequenceBoundsError::RegionOverflow);
         }
         let offset = self.initialized * self.stride;
         cursor
-            .access_address(self.address, offset, self.stride, self.alignment)
+            .check_address(self.address, offset, self.stride, self.alignment)
             .map_err(SequenceBoundsError::Address)?;
         Ok(offset)
     }
@@ -226,6 +226,9 @@ impl SequenceBounds {
         if self.next_offset(cursor)? != offset {
             return Err(SequenceBoundsError::InvalidCommit);
         }
+        cursor
+            .require_committed_address(self.address, offset, self.stride, self.alignment)
+            .map_err(SequenceBoundsError::Address)?;
         self.initialized += 1;
         Ok(())
     }
@@ -236,7 +239,7 @@ impl SequenceBounds {
         index: u64,
     ) -> Result<(), SequenceBoundsError> {
         cursor
-            .access_address(self.address, 0, 0, 1)
+            .check_address(self.address, 0, 0, 1)
             .map_err(SequenceBoundsError::Address)?;
         if self.initialized == 0 || index != self.initialized - 1 {
             return Err(SequenceBoundsError::InvalidCommit);

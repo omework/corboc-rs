@@ -2,6 +2,7 @@
 //! No parser, resolver, inference or ownership validator is invoked by this pass.
 mod address;
 mod cursor;
+mod pages;
 pub use address::{
     AddressBindings, AddressError, AddressLocation, AddressResource, AddressSize, AddressTable,
     BoundedAddress, BoundsProof, MemoryAddressId, VirtualAddress,
@@ -293,5 +294,7 @@ impl MemoryInfo {
 
 #[cfg(test)]
 mod address_tests;
+#[cfg(test)]
+mod page_tests;
 #[cfg(test)]
 mod tests;

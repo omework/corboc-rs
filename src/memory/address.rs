@@ -59,6 +59,7 @@ pub enum AddressError {
     Overflow,
     InvalidSize,
     DeadAllocation,
+    Uncommitted,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoundsProof {
@@ -359,7 +360,7 @@ impl AddressBindings {
         &self,
         table: &AddressTable,
         id: MemoryAddressId,
-        cursor: &CursorModel,
+        cursor: &mut CursorModel,
         offset: u64,
         size: u64,
         alignment: u64,

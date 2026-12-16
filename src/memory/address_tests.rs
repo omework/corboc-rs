@@ -48,22 +48,22 @@ fn virtual_bindings_compute_addresses_and_enforce_derived_bounds() {
     let field = table.derive(id, 16, 8, 8).unwrap();
     let mut bindings = AddressBindings::default();
     bindings.bind(StorageBase::Input(0), root);
-    assert_eq!(bindings.access(&table, field, &cursor, 0, 8, 8), Ok(24));
+    assert_eq!(bindings.access(&table, field, &mut cursor, 0, 8, 8), Ok(24));
     assert_eq!(
-        bindings.access(&table, field, &cursor, 8, 1, 1),
+        bindings.access(&table, field, &mut cursor, 8, 1, 1),
         Err(AddressError::OutOfBounds)
     );
     assert_eq!(
-        bindings.access(&table, id, &cursor, 32, 1, 1),
+        bindings.access(&table, id, &mut cursor, 32, 1, 1),
         Err(AddressError::OutOfBounds)
     );
     assert_eq!(
-        bindings.access(&table, id, &cursor, 1, 8, 8),
+        bindings.access(&table, id, &mut cursor, 1, 8, 8),
         Err(AddressError::Misaligned)
     );
     cursor.release(storage).unwrap();
     assert_eq!(
-        bindings.access(&table, field, &cursor, 0, 1, 1),
+        bindings.access(&table, field, &mut cursor, 0, 1, 1),
         Err(AddressError::DeadAllocation)
     );
     cursor.release(padding).unwrap();
@@ -95,11 +95,11 @@ fn inherited_bounds_require_real_bindings_and_cannot_use_another_allocations_tai
         StorageBase::Result,
         cursor.bounded_address(allocation).unwrap(),
     );
-    assert_eq!(bindings.access(&table, id, &cursor, 8, 8, 8), Ok(8));
+    assert_eq!(bindings.access(&table, id, &mut cursor, 8, 8, 8), Ok(8));
     assert_eq!(cursor.reserved_bounds(allocation), Ok(0..32));
     assert_eq!(cursor.address(next), Ok(32));
     assert_eq!(
-        bindings.access(&table, id, &cursor, 32, 1, 1),
+        bindings.access(&table, id, &mut cursor, 32, 1, 1),
         Err(AddressError::OutOfBounds)
     );
 }
@@ -366,15 +366,23 @@ fn async_backing_addresses_survive_child_scope_resets_without_reallocation() {
         .unwrap();
     let required = callee.reservations[binding.requirement.0].address;
     let before = frame.resolve(callee_table, required, &cursor).unwrap();
+    assert_eq!(cursor.committed_bytes(), 0);
+    assert_eq!(
+        frame.access(callee_table, required, &mut cursor, 0, 8, 8),
+        Ok(before.start())
+    );
+    let committed = cursor.committed_ranges().to_vec();
     let driving = cursor.enter();
     let scratch = cursor.reserve(Layout { size: 8, align: 8 }).unwrap();
     cursor.release(scratch).unwrap();
     cursor.reset(driving).unwrap();
+    assert_eq!(cursor.reclaim_pages(), 0);
+    assert_eq!(cursor.committed_ranges(), committed);
     let after = frame.resolve(callee_table, required, &cursor).unwrap();
     assert_eq!(before, after);
     assert_eq!(after.size(), 1024);
     assert_eq!(
-        frame.access(callee_table, required, &cursor, 1024, 1, 1),
+        frame.access(callee_table, required, &mut cursor, 1024, 1, 1),
         Err(AddressError::OutOfBounds)
     );
     assert_eq!(cursor.reset(enclosing), Err(ModelError::LiveReset));
@@ -382,6 +390,8 @@ fn async_backing_addresses_survive_child_scope_resets_without_reallocation() {
         cursor.release(instance).unwrap();
     }
     cursor.reset(enclosing).unwrap();
+    assert!(cursor.reclaim_pages() > 0);
+    assert_eq!(cursor.committed_bytes(), 0);
     assert_eq!(
         frame.resolve(callee_table, required, &cursor),
         Err(AddressError::DeadAllocation)
@@ -475,12 +485,17 @@ fn result_forwarding_reuses_the_same_ordinary_region_and_rejects_missing_guard()
         )
         .unwrap();
     let required = callee.reservations[callee.regions[0].reservation.0].address;
+    assert_eq!(cursor.committed_bytes(), 0);
     assert_eq!(
         result.resolve(callee_table, required, &cursor).unwrap(),
         bindings
             .resolve(caller_table, region.address, &cursor)
             .unwrap()
     );
+    result
+        .access(callee_table, required, &mut cursor, 0, 8, 8)
+        .unwrap();
+    let committed = cursor.committed_ranges().to_vec();
     let unguarded = cursor
         .reserve(Layout {
             size: 1024,
@@ -505,6 +520,7 @@ fn result_forwarding_reuses_the_same_ordinary_region_and_rejects_missing_guard()
         Err(AddressError::InvalidSize)
     );
     assert_eq!(result, before);
+    assert_eq!(cursor.committed_ranges(), committed);
 }
 
 #[test]
@@ -530,7 +546,7 @@ fn weaker_static_alignment_generates_a_runtime_check_instead_of_rejecting_valid_
         StorageBase::Input(0),
         cursor.bounded_address(storage).unwrap(),
     );
-    assert_eq!(bindings.access(&table, field, &cursor, 0, 8, 8), Ok(8));
+    assert_eq!(bindings.access(&table, field, &mut cursor, 0, 8, 8), Ok(8));
 }
 
 #[test]

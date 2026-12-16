@@ -52,6 +52,14 @@ without allocating user memory:
 - reset requires the innermost matching mark and refuses a live interval;
 - project validates alignment, overflow and containment in a live reservation.
 
+[Stage 48](48-virtual-memory-model.md) separates these virtual slot operations
+from sparse page commitment. Reserving or projecting storage does not back its
+payload. `commit_address` prepares the pages needed for a bounded span;
+`access_address` performs that preparation on demand. Release/reset retain backing
+until `reclaim_pages` returns complete dead suffix pages. Neither operation
+unmaps the datastack's virtual capacity or moves surviving storage. Partial pages
+containing live storage stay backed; ordinary interior holes remain unindexed.
+
 Ordinary interior holes are never indexed or reused. A later reserve uses the
 current top even if an earlier reservation has died. When a dead suffix becomes
 reclaimable, trimming or a scope reset recovers its bytes. Pool-hole management

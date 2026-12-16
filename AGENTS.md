@@ -103,3 +103,13 @@ storage. Preserve forbidden tails outside usable bounds and charge them through
 the same datastack cursor. Overflow is a fatal runtime failure, not a recoverable
 source Result. The numeric model tests the contract; do not claim OS protection
 or generated C++ exists. See docs/stages/47-bounded-addresses.md.
+
+Datastacks first reserve virtual address capacity. Slot reservation, address
+derivation and frame/result binding must not commit payload pages. In the numeric
+model, checked access commits only the sparse pages touched by its full span,
+never the prefix across unused payload or tails. Keep commitment independent of
+construction and initialized extent. Whole guard pages stay uncommitted; subpage
+tail bytes remain inaccessible through bounds even when payload shares their
+page. Release/reset and whole-dead-suffix page reclamation are separate. Preserve
+virtual capacity, stable addresses and live boundary pages. See
+docs/stages/48-virtual-memory-model.md; physical OS integration remains backend work.

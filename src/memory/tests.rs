@@ -1136,8 +1136,14 @@ fn sequence_bounds_check_region_overflow_before_construction_and_finalize_only_l
     assert_eq!(bounds.initialized(), 0);
     let first = bounds.next_offset(&cursor).unwrap();
     assert_eq!(bounds.initialized(), 0);
+    cursor
+        .access_address(cursor.bounded_address(region).unwrap(), first, 16, 8)
+        .unwrap();
     bounds.commit_initialization(&cursor, first).unwrap();
     let second = bounds.next_offset(&cursor).unwrap();
+    cursor
+        .access_address(cursor.bounded_address(region).unwrap(), second, 16, 8)
+        .unwrap();
     bounds.commit_initialization(&cursor, second).unwrap();
     assert_eq!(
         bounds.next_offset(&cursor),

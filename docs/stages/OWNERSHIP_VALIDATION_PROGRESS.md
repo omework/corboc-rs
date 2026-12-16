@@ -68,8 +68,8 @@ exclusion is respected. This does not define locking semantics; its runtime
 effect contract remains unavailable. Async validation is described separately
 in Stage 39.
 
-Validation: **925 unit tests and 2 doctests pass**, including 191 ownership
-tests and 59 memory tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
+Validation: **937 unit tests and 2 doctests pass**, including 191 ownership
+tests and 71 memory tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
 `git diff --check`.
 
 Non-send definitions are implemented as `struct Local: !send {}` and
@@ -106,3 +106,13 @@ from saved ownership/storage resources. Regions and future-attached backing use
 ordinary reservations and the same release/reset machinery. The numeric model
 checks full access spans, alignment, liveness and protected-tail bindings; actual
 physical protection and fatal trap emission remain backend work.
+
+
+[Stage 48](48-virtual-memory-model.md) separates virtual reservation from sparse
+on-demand page commitment in the numeric model. Bounds-only operations and
+frame/result forwarding commit no payload. Whole guard pages stay uncommitted,
+subpage tails retain exact bounded exclusion, and explicit dead-suffix page
+reclamation preserves virtual capacity and live boundary pages. Sequence
+initialization requires backing before recording a constructed cell. No new
+ownership analysis or source rule is introduced; physical OS integration remains
+backend work.

@@ -64,6 +64,11 @@ distinct identities, so their tokens cannot accidentally authorize each other.
 Runtime binding environments belong to the relevant activation/instances, rather
 than one global binding for all visits to a source site.
 
+In [Stage 48](48-virtual-memory-model.md), `access` takes a mutable CursorModel:
+successful accesses demand backing for only the pages touched by their span.
+Resolution, narrowing and forwarding remain read-only and commit no payload.
+Static bounds proofs and runtime page commitment are separate resources.
+
 ## One reservation representation
 
 Regions now use the same Reservation records, ReservationIds, reserve/release
@@ -111,6 +116,12 @@ payload root with the required forbidden tail; an unguarded or incorrectly sized
 buffer cannot silently satisfy it. Releasing reclaims the whole charged interval
 when its suffix/scope is safe, including the tail and padding.
 
+Page commitment is now modeled separately. A whole guard page stays uncommitted;
+subpage tail bytes remain inaccessible even when sharing backing with a payload.
+Release/reset reclaim virtual slots; explicit `reclaim_pages` can then return
+whole dead suffix pages without unmapping capacity. See Stage 48 for the APIs,
+retained-page reuse contract and page-granularity boundaries.
+
 The backend must make these invalid accesses fatal and enforce forbidden tails.
 There is no physical runtime allocator, OS page-protection implementation or C++
 emitter in this change. Structured AddressError/ModelError results make compiler
@@ -122,6 +133,10 @@ and cell layout. Its capacity is derived from that address. It validates complet
 cell access through CursorModel, then commits initialization/removal separately
 from construction/finalization. Checking or reserving bytes alone does not create
 a value or mark unused capacity initialized.
+
+Recording a newly initialized element now also requires its full cell span to
+have page backing. This is checked with the common committed-address primitive;
+page commitment itself remains distinct from successful element construction.
 
 ## Stored activations and result destinations
 
@@ -175,6 +190,6 @@ name/type/target/ownership changes hide stale addresses through the existing
 Program::memory() generation check. No address getter performs missing work.
 
 
-Validation: **925 unit tests and 2 doctests pass**, including 59 memory tests
+Validation: **937 unit tests and 2 doctests pass**, including 71 memory tests
 and 191 ownership tests. Changed Rust modules pass targeted rustfmt checks;
 changed Markdown links/fences and `git diff --check` pass.

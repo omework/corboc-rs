@@ -64,13 +64,15 @@ Keep the following operations distinct:
 
 | Operation | Meaning |
 | --- | --- |
-| Reserve | Obtain storage with adequate size and alignment. |
+| Reserve | Claim stable virtual storage with adequate size and alignment. |
+| Commit pages | Make backing available on demand for a validated byte span. |
 | Construct | Initialize a value in reserved storage. |
 | Transfer | Change the active possession of the value. |
 | Restitute | Restore the correct ownership position and a valid value. |
 | Clean | Run the value's existing cleanup contract. |
 | Destroy | End the value's lifetime and finalize its contents. |
-| Release | Make its storage reusable once no live value or required storage relationship remains. |
+| Release | Make its virtual slot reusable once no live value or required storage relationship remains. |
+| Reclaim pages | Return backing for whole dead pages while retaining the virtual address range. |
 
 A temporary transfer does not require a second allocation or physical
 movement of the value. Restitution likewise does not reconstruct the
@@ -179,6 +181,36 @@ part of the reserved interval and must be considered when rewinding.
 The ordinary allocator favors sequential reservations. Its baseline
 reclamation strategy is cursor movement, not an index of arbitrary
 individual holes.
+
+#### 4.1.1 Virtual reservation and on-demand page commitment
+
+The datastack's capacity is initially a reservation of virtual addresses, not
+an immediate allocation of that much RAM. Its base and logical capacity remain
+stable. Claiming a value or region slot advances the virtual cursor but does
+not materialize the slot's entire payload. Address lookup, derivation and
+caller/frame binding likewise do not commit payload pages.
+
+Before a memory access or construction writes a byte span, validate its bounded
+address, liveness, complete width, alignment and checked arithmetic. Make only
+the pages intersecting that span available. Do not commit the entire prefix up
+to the cursor: it can contain another reservation's unused payload or forbidden
+tail. Page commitment does not construct a value, change ownership or mark
+unused capacity initialized. Acquisitions and transfers preserve the existing
+virtual reservation and its backing.
+
+The numeric model records sparse, coalesced whole-page spans separately from
+virtual slots. Its default page size is a configurable numeric 4096 bytes, not
+a claim about the target OS. Counters describe modeled backing, not measured
+resident RAM. A rounded boundary page can extend past a logical capacity; this
+never enlarges a bounded address. Unrepresentable page rounding fails before
+any state change. See [Stage 48](docs/stages/48-virtual-memory-model.md).
+
+Release and cursor reset do not inherently return backing to the OS. An explicit
+reclamation operation can subsequently return complete dead suffix pages while
+keeping the virtual range reserved. Retain any boundary page containing live
+storage; do not reclaim or index ordinary interior holes. Later use can recommit
+the same virtual locations without relocating surviving values. This numeric
+operation does not introduce a reclaim-threshold or source annotation policy.
 
 ### 4.2 Lifetime-aware reservation order
 
@@ -418,6 +450,14 @@ padding. The compiler/runtime knows this interval; no separate capacity field
 is required in the sequence descriptor. The numeric reference executor enforces
 these bounds today; physical protection and fatal trap emission belong to the
 runtime/backend implementation.
+
+On-demand commitment must preserve that exclusion. Whole pages lying entirely
+within a forbidden tail remain uncommitted, including when a new guarded slot
+reuses addresses with retained backing from an older allocation. A page shared
+by payload and a subpage tail may require backing for its payload bytes; the
+tail bytes still fail every bounded access. Page backing is never permission to
+access those bytes. Exact byte protection uses the bounded checks; an OS-only
+guard requires page-aligned layout and cannot be inferred from byte-size tails.
 
 #### 4.4.4 Region reclamation
 
@@ -773,6 +813,11 @@ by a single cursor reset.
 | Scenario | Expected property |
 | --- | --- |
 | Local creation and scope exit | Storage reserved on demand; all ending values finalized; one safe cursor reset. |
+| Large virtual datastack or region reservation | No payload pages committed solely for its capacity or address binding. |
+| Access after an unused region or forbidden tail | Commit only pages touched by the valid span; never the intervening prefix. |
+| Tail shares a page with payload | Payload backing does not authorize access to forbidden bytes. |
+| New guard reuses retained backing | Decommit complete guard pages before exposing the new slot. |
+| Page reclamation after cleanup and rewind | Return complete dead suffix pages; preserve live boundary pages, virtual capacity and addresses. |
 | Known destruction order | Reservation order favors placing earliest-destroyed values at the top without reordering construction or cleanup. |
 | Unclear individual destruction pattern | Reclaim the whole dead scope range at exit rather than indexing ordinary holes. |
 | Nested scope with a surviving returned value placed in parent storage | Child cursor reset does not reclaim the returned value. |

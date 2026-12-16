@@ -12,6 +12,7 @@ pub struct InstanceId(pub u64);
 pub struct MarkId(pub u64);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
+    InvalidPageSize,
     InvalidLayout,
     InvalidSize,
     Overflow,
@@ -41,17 +42,46 @@ pub struct CursorModel {
     slots: BTreeMap<InstanceId, Slot>,
     stack: Vec<InstanceId>,
     marks: Vec<(MarkId, u64)>,
+    pages: super::pages::Pages,
 }
 impl CursorModel {
     pub fn new(capacity: u64) -> Self {
-        Self {
+        // A numeric default, not a query of the host OS's page size.
+        Self::with_page_size(capacity, 4096).expect("valid numeric page size")
+    }
+    pub fn with_page_size(capacity: u64, page_size: u64) -> Result<Self, ModelError> {
+        Ok(Self {
             cursor: 0,
             capacity,
             next: 0,
             slots: BTreeMap::new(),
             stack: vec![],
             marks: vec![],
-        }
+            pages: super::pages::Pages::new(page_size)?,
+        })
+    }
+    pub fn page_size(&self) -> u64 {
+        self.pages.size()
+    }
+    /// Backed whole-page spans; these do not grant byte access or initialize data.
+    pub fn committed_ranges(&self) -> &[std::ops::Range<u64>] {
+        self.pages.ranges()
+    }
+    pub fn committed_bytes(&self) -> u64 {
+        self.pages.bytes()
+    }
+    /// Return backing for the complete dead suffix only, leaving the virtual
+    /// reservation, cursor, identities and all live storage unchanged.
+    pub fn reclaim_pages(&mut self) -> u64 {
+        let live_end = self
+            .slots
+            .values()
+            .filter(|s| s.live)
+            .map(|s| s.end)
+            .max()
+            .unwrap_or(0);
+        self.pages
+            .decommit_whole(self.cursor.max(live_end)..u64::MAX)
     }
     pub fn enter(&mut self) -> MarkId {
         let mark = MarkId(self.next);
@@ -81,6 +111,11 @@ impl CursorModel {
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| ModelError::Overflow)?,
         );
+        // Reused virtual storage may still have backing from an older value.
+        // Whole guard pages must not remain committed in the new reservation.
+        if tail > 0 {
+            self.pages.decommit_whole(usable_end..end);
+        }
         self.slots.insert(
             id,
             Slot {
@@ -136,7 +171,8 @@ impl CursorModel {
             size: slot.usable_end - slot.start,
         })
     }
-    pub fn access_address(
+    /// Pure bounds/alignment/liveness check, including for address derivation.
+    pub fn check_address(
         &self,
         address: VirtualAddress,
         offset: u64,
@@ -168,6 +204,48 @@ impl CursorModel {
         }
         Ok(start)
     }
+    /// Materialize only pages needed by this checked byte span. Returns newly
+    /// committed bytes; it neither moves the cursor nor constructs any value.
+    pub fn commit_address(
+        &mut self,
+        address: VirtualAddress,
+        offset: u64,
+        size: u64,
+        align: u64,
+    ) -> Result<u64, AddressError> {
+        let start = self.check_address(address, offset, size, align)?;
+        self.pages
+            .commit(start..start.checked_add(size).ok_or(AddressError::Overflow)?)
+    }
+    /// Actual modeled access demands page backing after validating the full span.
+    pub fn access_address(
+        &mut self,
+        address: VirtualAddress,
+        offset: u64,
+        size: u64,
+        align: u64,
+    ) -> Result<u64, AddressError> {
+        let start = self.check_address(address, offset, size, align)?;
+        self.pages
+            .commit(start..start.checked_add(size).ok_or(AddressError::Overflow)?)?;
+        Ok(start)
+    }
+    pub fn require_committed_address(
+        &self,
+        address: VirtualAddress,
+        offset: u64,
+        size: u64,
+        align: u64,
+    ) -> Result<(), AddressError> {
+        let start = self.check_address(address, offset, size, align)?;
+        if !self
+            .pages
+            .contains(start..start.checked_add(size).ok_or(AddressError::Overflow)?)
+        {
+            return Err(AddressError::Uncommitted);
+        }
+        Ok(())
+    }
     pub fn require_tail(&self, address: VirtualAddress, minimum: u64) -> Result<(), AddressError> {
         let slot = self
             .slots
@@ -189,7 +267,7 @@ impl CursorModel {
         size: u64,
         align: u64,
     ) -> Result<VirtualAddress, AddressError> {
-        let start = self.access_address(parent, offset, size, align)?;
+        let start = self.check_address(parent, offset, size, align)?;
         Ok(VirtualAddress {
             instance: parent.instance,
             start,
@@ -217,7 +295,7 @@ impl CursorModel {
         let parent = self
             .bounded_address(id)
             .map_err(|_| ModelError::UnknownInstance)?;
-        self.access_address(parent, offset, layout.charge(), layout.align)
+        self.check_address(parent, offset, layout.charge(), layout.align)
             .map_err(|error| match error {
                 AddressError::Overflow => ModelError::Overflow,
                 _ => ModelError::InvalidProjection,

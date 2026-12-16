@@ -64,5 +64,7 @@ See [the memory-stage contracts](docs/stages/42-memory-layouts.md). The numeric
 cursor model validates storage operations. [Unsized sequence fields and configured
 backing-region plans](docs/stages/46-sequence-regions.md) are implemented.
 [Bounded compiler addresses](docs/stages/47-bounded-addresses.md) unify ordinary
-storage and region reservations, including saved async activation requirements. Actual
+storage and region reservations, including saved async activation requirements.
+The [numeric virtual-memory model](docs/stages/48-virtual-memory-model.md) separates
+virtual reservation from sparse on-demand page commitment and safe reclamation. Actual
 runtime allocation, pool internals and C++ emission remain subsequent work.
