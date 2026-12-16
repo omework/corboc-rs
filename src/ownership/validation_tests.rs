@@ -3,6 +3,7 @@ mod constants;
 mod construction;
 mod deferred;
 mod finalizers;
+mod read_types;
 use super::*;
 use crate::{
     ast::{BuiltinTypeKind, NodeId, ScopeId},

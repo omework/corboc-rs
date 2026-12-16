@@ -51,7 +51,8 @@ named generated future types and send propagation over stored components.
 
 Dedicated constructors are implemented in [Stage 40](40-constructors.md), using
 reserved storage, ordinary assignments and a shared completion primitive at every
-reachable successful exit. Type-level read is explicitly deferred.
+reachable successful exit. [Stage 41](41-type-read.md) implements transitive
+type-level read, explicit initialization phases and ordinary clean restrictions.
 
 Remaining unsupported ownership effects concern runtime lock/smart-pointer
 and trusted intrinsic contracts. Explicit resource convergence
@@ -67,7 +68,7 @@ exclusion is respected. This does not define locking semantics; its runtime
 effect contract remains unavailable. Async validation is described separately
 in Stage 39.
 
-Validation: **850 unit tests and 2 doctests pass**, including 177 ownership
+Validation: **862 unit tests and 2 doctests pass**, including 188 ownership
 tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
 `git diff --check`.
 

@@ -561,8 +561,27 @@ uninitialized primitive leaves, ended positions and uninitialized opaque storage
 existing ownership identity and restitution link. Its state/identity changes are
 transactional. Successful constructor exits carry the completed self through the
 ordinary boundary resolver. The validator does not maintain constructor-specific
-ownership rules. Type-level read is explicitly deferred; existing parameter and
-send contracts remain applicable. See [Stage 40](docs/stages/40-constructors.md).
+ownership rules. `BeginInitialization` starts an explicit phase on active,
+uninitialized, definitively owned whole storage. Whole-value publication is
+forbidden until completion; field initialization does not itself close the phase.
+The phase cannot reopen completed storage or clear an input read restriction.
+Completion closes it transactionally, and flow convergence includes it.
+Existing parameter and send contracts remain applicable. See
+[Stage 40](docs/stages/40-constructors.md).
+
+### 6.5.2 Intrinsic type read
+
+Completed `struct`/`enum` instances declared `: read` are transitively read through
+stored components, nested calls and cleanup. `: read !send` combines independent
+properties. The type table saves each qualifier's declaration/source identity.
+The engine combines that property with existing inherited/value read at every
+ancestor; only an active initialization phase postpones its own region's intrinsic
+restriction. It does not override completed child values or external read inputs.
+Acquisition and wrapper extraction preserve effective read. Scalar copies remain
+independent; ordinary transport, restitution and binding replacement preserve
+the established ownership semantics. Clean has no extra mutation privilege.
+Unfinished storage finalizes initialized components without invoking clean on an
+unpublished enclosing value. See [Stage 41](docs/stages/41-type-read.md).
 
 ### 6.6 Constants: immutable values and explicit materialization
 

@@ -126,6 +126,10 @@ impl<'a> Lowerer<'a> {
                 let ty = l.substitute(signature.constructed_type)?;
                 let value =
                     l.reserve_value(id(c), LabelOrigin::Binding(signature.self_value.symbol), ty)?;
+                l.emit(
+                    id(c),
+                    FlowInstruction::BeginInitialization(value.place.clone()),
+                );
                 l.env
                     .insert(signature.self_value.symbol, value.place.clone());
                 l.construction = Some(value);

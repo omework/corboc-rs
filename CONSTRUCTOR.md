@@ -1,6 +1,6 @@
 # Corbo — Constructors
 
-**Status:** Dedicated constructors implemented; type-level read and backend placement remain separate extensions.
+**Status:** Dedicated constructors and transitive type-level read implemented; physical placement remains backend work.
 
 This document introduces a first-class constructor into Corbo and
 describes the motivation behind it. It complements the existing
@@ -132,9 +132,14 @@ does not bypass !send restrictions, external ownership contracts, or
 the rules governing already constructed values merely because they
 are being used inside a constructor.
 
-The exact depth of the read qualifier, and its interaction with
-internal mutable abstractions and clean, must follow the qualifier
-and cleanup specifications rather than be inferred from this example.
+The type read restriction propagates down through all stored components and
+nested calls after completion. `clean` has no additional mutation privilege.
+Construction privilege applies only to its reserved self storage; external read
+inputs and already constructed read values remain restricted. The shared phase
+ends at completion, and an unpublished self cannot escape as an ordinary value.
+Independent scalar copies remain writable. Whole-value transport, restitution
+and destruction retain their established ownership rules. See
+[the technical contract](docs/stages/41-type-read.md).
 
 ## 5. Constructor validation
 
@@ -340,10 +345,10 @@ Visibility follows ordinary module rules, with optional `pub`.
 Implementation consumes existing typed layouts and lowers to shared reservation,
 assignment, completion and boundary primitives. It preserves contained restitution
 obligations and emits logical construction actions for memory planning. Physical
-placement/code generation remains separate. **Type-level `read` in section 4 is
-explicitly deferred by agreement**; this change uses existing parameter qualifiers
-and `!send`, without introducing a type-level read restriction or construction
-exception to it.
+placement/code generation remains separate. Type-level `read` in section 4 is
+now implemented for structs and enums using shared initialization phases and
+transitive effective-read checks; it combines with `!send` as `: read !send`.
+Parameter contracts remain independent. Clean has no extra mutation privilege.
 
 See [the technical contract](docs/stages/40-constructors.md) for representation,
 validation, publication, supported syntax and tests.

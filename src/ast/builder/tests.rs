@@ -1365,3 +1365,27 @@ fn new_is_reserved_for_dedicated_constructor_syntax() {
     );
     Builder::new().source_file(&source).unwrap();
 }
+
+#[test]
+fn type_read_qualifiers_preserve_source_and_combine_with_non_send() {
+    for input in [
+        "struct Item:read{new(){}}",
+        "struct Item:read !send{new(){}}",
+        "enum Item:read{Value}",
+        "enum Item:read !send{Value}",
+    ] {
+        let source = cst("source_file", input);
+        let file = Builder::new().source_file(&source).unwrap();
+        let (read, not_send) = match &file.items[0] {
+            Item::Struct(s) => (&s.read, &s.not_send),
+            Item::Enum(e) => (&e.read, &e.not_send),
+            _ => panic!(),
+        };
+        let read = read.as_ref().unwrap();
+        assert_eq!(read.syntax, *find_syntax(&source, "READ_QUALIFIER"));
+        assert_eq!(not_send.is_some(), input.contains("!send"));
+        if let Some(not_send) = not_send {
+            assert_eq!(not_send.syntax.production_name(), "NON_SEND_MARKER");
+        }
+    }
+}

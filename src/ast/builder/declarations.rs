@@ -269,9 +269,12 @@ impl Builder {
     }
 
     fn non_send_qualifier(&self, node: &cst::Node) -> Result<NonSendQualifier> {
-        require(node, "NON_SEND_QUALIFIER")?;
         let mut cursor = Cursor::new(node);
-        cursor.expect("COLON")?;
+        if node.production_name() == "NON_SEND_QUALIFIER" {
+            cursor.expect("COLON")?;
+        } else {
+            require(node, "NON_SEND_MARKER")?;
+        }
         cursor.expect("EXCLAMATION")?;
         cursor.expect("SEND")?;
         cursor.finish()?;
@@ -283,6 +286,37 @@ impl Builder {
         })
     }
 
+    fn type_qualifiers(
+        &self,
+        cursor: &mut Cursor<'_>,
+    ) -> Result<(Option<ReadQualifier>, Option<NonSendQualifier>)> {
+        let Some(node) = cursor.take("TYPE_QUALIFIERS") else {
+            return Ok((None, None));
+        };
+        let mut parts = Cursor::new(node);
+        let read = if let Some(node) = parts.take("READ_QUALIFIER") {
+            let mut qualifier = Cursor::new(node);
+            qualifier.expect("COLON")?;
+            qualifier.expect("READ")?;
+            qualifier.finish()?;
+            Some(ReadQualifier {
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
+                span: node.span(),
+            })
+        } else {
+            None
+        };
+        let not_send = if parts.peek().is_some() {
+            Some(self.non_send_qualifier(parts.next()?)?)
+        } else {
+            None
+        };
+        parts.finish()?;
+        Ok((read, not_send))
+    }
+
     pub(super) fn structure(&self, node: &cst::Node) -> Result<StructDefinition> {
         let mut cursor = Cursor::new(node);
         let mut annotations = vec![];
@@ -292,10 +326,7 @@ impl Builder {
         let struct_visibility = visibility(&mut cursor);
         cursor.expect("TYPE_STRUCT")?;
         let name = self.identifier(cursor.expect("STRUCT_NAME")?)?;
-        let not_send = cursor
-            .take("NON_SEND_QUALIFIER")
-            .map(|node| self.non_send_qualifier(node))
-            .transpose()?;
+        let (read, not_send) = self.type_qualifiers(&mut cursor)?;
         cursor.expect("LEFT_BRACE")?;
         let mut members = vec![];
         while !cursor.is("RIGHT_BRACE") {
@@ -380,6 +411,7 @@ impl Builder {
             visibility: struct_visibility,
             annotations,
             not_send,
+            read,
             members,
             syntax: node.clone(),
             node_id: None,
@@ -393,10 +425,7 @@ impl Builder {
         let visibility = visibility(&mut cursor);
         cursor.expect("ENUM")?;
         let declaration = self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
-        let not_send = cursor
-            .take("NON_SEND_QUALIFIER")
-            .map(|node| self.non_send_qualifier(node))
-            .transpose()?;
+        let (read, not_send) = self.type_qualifiers(&mut cursor)?;
         cursor.expect("LEFT_BRACE")?;
         let mut variants = vec![];
         loop {
@@ -438,6 +467,7 @@ impl Builder {
         cursor.finish()?;
         Ok(EnumDefinition {
             not_send,
+            read,
             visibility,
             declaration,
             variants,

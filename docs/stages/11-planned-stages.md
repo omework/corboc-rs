@@ -54,8 +54,8 @@ exhaustiveness, constant execution, backend layout and cumulative Error composit
 remain separate work. See the analyzer page for its exact supported contract.
 
 Dedicated struct construction is implemented in [Stage 40](40-constructors.md).
-Type-level read remains explicitly deferred; physical constructor placement is
-backend work.
+Type-level read and initialization qualification are implemented in
+[Stage 41](41-type-read.md). Physical constructor placement is backend work.
 
 ## Backend preparation and C++ generation
 

@@ -488,6 +488,20 @@ impl<'a> Pass<'a> {
     fn run(&mut self) {
         let program = self.program;
         for symbol in program.symbols().symbols() {
+            let qualifier = program.node(symbol.declaration).and_then(|n| {
+                let value = n.as_any();
+                value
+                    .downcast_ref::<ast::StructDefinition>()
+                    .and_then(|s| s.read.as_ref())
+                    .or_else(|| {
+                        value
+                            .downcast_ref::<ast::EnumDefinition>()
+                            .and_then(|e| e.read.as_ref())
+                    })
+            });
+            if let Some(qualifier) = qualifier {
+                self.types.declare_read(symbol.id, id(qualifier));
+            }
             if matches!(
                 symbol.kind,
                 SymbolKind::Struct | SymbolKind::Enum | SymbolKind::TypeParameter

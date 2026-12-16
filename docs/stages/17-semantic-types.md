@@ -21,6 +21,13 @@ populates `NodeId -> SymbolId` links but does not automatically populate semanti
 types. `Program::is_resolved()` still describes successful name resolution; it
 does not certify type-analysis completion.
 
+Declaration-level read properties are saved in TypeTable by canonical SymbolId,
+with the qualifier's existing NodeId as source origin. `is_read(type_id)` and
+`read_origin(type_id)` query those saved properties for nominal/partial types;
+they do not run resolution. Generic substitution preserves declaration identity,
+and cloning/invalidation includes these properties. See
+[Stage 41](41-type-read.md) for initialization and enforcement.
+
 ## Representation
 
 `TypeId` is a distinct numeric wrapper, with `new` and `index` accessors. It

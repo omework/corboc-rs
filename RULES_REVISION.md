@@ -20,6 +20,16 @@ Le marqueur ne constitue pas un
 trait et ne modifie pas les effets de read/retain. Voir
 `docs/stages/38-parameter-qualifiers-send.md`.
 
+Un type peut également être déclaré `struct Config: read { ... }` ou
+`enum Choice: read { ... }`. La restriction s'applique aux valeurs construites et
+se propage vers leurs composants et les appels imbriqués. Le constructeur peut
+initialiser son propre stockage jusqu'à la complétion, sans contourner les
+contrats read extérieurs ni ceux des valeurs déjà construites. `clean` ne reçoit
+aucun privilège de mutation supplémentaire. La combinaison avec le marqueur
+non-send s'écrit `: read !send`. Les copies scalaires indépendantes, les transferts,
+les restitutions et la destruction conservent leurs règles ordinaires. Voir
+`docs/stages/41-type-read.md`.
+
 ## CORE-01 — Propriété exclusive
 
 Toute valeur vivante possède un unique propriétaire actif. Seul le label actif peut accéder à la valeur. Un label masqué ne peut pas être utilisé.

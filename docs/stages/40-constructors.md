@@ -3,8 +3,8 @@
 ## Scope and syntax
 
 This implements the dedicated construction phase in [CONSTRUCTOR.md](../../CONSTRUCTOR.md).
-Type-level `read` is explicitly deferred; existing parameter contracts and the
-inline `!send` qualifier keep their established meaning.
+Type-level `read` is implemented in [Stage 41](41-type-read.md); existing
+parameter contracts and inline `!send` keep their established meaning.
 
 ```corbo
 struct Config {
@@ -101,7 +101,8 @@ implementation of exclusivity, retain or restitution.
 [Ownership lowering](../../src/ownership/lowering.rs) reads the saved construction
 signature and concrete layout, then emits:
 
-1. `Reserve` for the implicit self position in the callable activation.
+1. `Reserve` and `BeginInitialization` for the implicit self position in the
+   callable activation.
 2. The ordinary body operations: assignments, temporary acquisitions, calls,
    branches and scope boundaries.
 3. `CompleteInitialization` at each reachable successful exit.
@@ -120,6 +121,8 @@ successful result, and unreachable initialization cannot repair an earlier exit.
 Existing finalization accounts for initialized components of incomplete storage;
 no user-facing fallible-constructor convention is inferred from that mechanism.
 Completed values use ordinary clean/destruction, async storage and send checks.
+Stage 41 adds an explicit unpublished initialization phase and intrinsic read
+qualification; completion closes that phase before ordinary use.
 
 Reservation and completion actions, source IDs, shapes and ownership proofs are
 available to later memory planning. The returned object keeps its logical storage

@@ -13,12 +13,16 @@ allocation and emitted actions commit together; errors publish none of them.
 
 `Region { label, path }` selects a complete value or nested resolved components.
 Every access uses the same lookup: label association, authoritative nearest
-address stack, active owner, ancestor-aware availability, and inherited `read`
-when writing. Partial ancestors permit available siblings; transferred ancestors
+address stack, active owner, ancestor-aware availability, and effective `read`
+when writing. Effective read combines saved intrinsic type properties with stored
+value/input restrictions; an active initialization phase postpones only its own
+region's intrinsic property. Whole-value use rejects an unpublished phase. Partial ancestors permit available siblings; transferred ancestors
 block their descendants. No rule dispatches on the originating AST construction.
 
 | Operation | Validation and effect |
 | --- | --- |
+| `BeginInitialization` | Opens a phase only on whole, active, uninitialized, definitive storage; never reopens a completed value or clears an input restriction. |
+| `CompleteInitialization` | Checks required components/availability, closes the phase transactionally and applies the ordinary intrinsic type restriction. |
 | `Create` | Requires a fresh label and existing semantic types; instantiates the supplied complete shape. |
 | `Access` | Requires active ownership and a complete selected region; writing additionally rejects effective `read`. |
 | `Copy` | Applies read access, accepts only builtin integer/float/bool/char types and creates independent storage without source restrictions or debt. |
@@ -39,6 +43,10 @@ by a definitive aggregate remain attached to its components.
 Creation shape completeness/type correspondence remains the producer's contract
 as documented in Stage 31; this engine does not derive nominal fields from syntax.
 AST integration must supply shapes from already resolved semantic data.
+
+Construction qualification and type-level read are documented in
+[Stage 41](41-type-read.md), including transitive acquisitions, wrapper extraction
+and cleanup without added mutation privilege.
 
 ## Recorded relations and dynamic selections
 

@@ -86,6 +86,7 @@ pub struct OwnershipTree {
     address: AddressId,
     state: Availability,
     initialization: Initialization,
+    initializing: bool,
     unavailable: bool,
     transfer: Option<OwnershipPosition>,
     possession: Possession,
@@ -109,6 +110,7 @@ impl OwnershipTree {
             address,
             state,
             initialization: Initialization::Initialized,
+            initializing: false,
             unavailable: false,
             transfer: None,
             possession: Possession::Definitive,
@@ -124,6 +126,17 @@ impl OwnershipTree {
     }
     pub fn availability(&self) -> Availability {
         self.state
+    }
+    /// Reserved storage is being initialized and cannot be published yet.
+    pub fn is_initializing(&self) -> bool {
+        self.initializing
+    }
+    pub(super) fn set_initializing(
+        &mut self,
+        path: &[Component],
+        active: bool,
+    ) -> Result<(), StateError> {
+        self.edit(path, |n| n.initializing = active)
     }
     pub fn initialization(&self) -> Initialization {
         self.initialization
@@ -167,6 +180,8 @@ impl OwnershipTree {
     pub fn possession(&self) -> &Possession {
         &self.possession
     }
+    /// Stored value/input restriction. Intrinsic nominal read lives in TypeTable;
+    /// Engine::effective_read combines both with initialization state.
     pub fn is_read(&self) -> bool {
         self.read
     }
@@ -222,6 +237,8 @@ impl OwnershipTree {
         })
     }
 
+    /// Stored ancestor restrictions only; use Engine::effective_read for the
+    /// complete type-aware query.
     pub fn effective_read(&self, path: &[Component]) -> Result<bool, StateError> {
         let mut node = self;
         let mut read = node.read;

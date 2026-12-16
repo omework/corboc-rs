@@ -3,6 +3,8 @@ use super::*;
 mod asynchronous;
 #[path = "constructor_tests.rs"]
 mod constructors;
+#[path = "read_type_tests.rs"]
+mod read_types;
 use crate::{
     Program,
     ast::{self, NodeId},

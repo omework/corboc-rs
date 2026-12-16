@@ -32,6 +32,9 @@ impl Region {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    BeginInitialization {
+        source: Region,
+    },
     /// Publish an initialized structural region after checking every required component.
     CompleteInitialization {
         source: Region,
@@ -140,6 +143,7 @@ pub enum Operation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionKind {
     Reserve,
+    BeginInitialization,
     CompleteInitialization,
     Create,
     Materialize,
@@ -215,6 +219,7 @@ pub enum ValidationError {
     UnresolvedExit,
     EscapingLocalTarget(OwnershipPosition),
     ImplementationGap(String),
+    InitializationInProgress(Region),
 }
 impl From<StateError> for ValidationError {
     fn from(e: StateError) -> Self {
@@ -320,6 +325,29 @@ impl<'a> Engine<'a> {
         Ok(ty)
     }
 
+    /// Combines stored restrictions, intrinsic nominal qualifiers and active
+    /// initialization phases without rebuilding any semantic data.
+    pub fn effective_read(
+        &self,
+        tree: &OwnershipTree,
+        path: &[Component],
+    ) -> Result<bool, ValidationError> {
+        let mut node = tree;
+        let restricted = |node: &OwnershipTree| -> Result<bool, ValidationError> {
+            Ok(node.is_read()
+                || (!node.is_initializing() && self.types.is_read(self.type_of(node)?)))
+        };
+        let mut read = restricted(node)?;
+        for component in path {
+            node = node
+                .children()
+                .get(component)
+                .ok_or_else(|| StateError::UnknownPath(path.to_vec()))?;
+            read |= restricted(node)?;
+        }
+        Ok(read)
+    }
+
     pub(super) fn resolve<'s>(
         &self,
         state: &'s PathState,
@@ -337,7 +365,7 @@ impl<'a> Engine<'a> {
         if owner.tree().effective_availability(&region.path)? != Availability::Available {
             return Err(ValidationError::Unavailable(region.clone()));
         }
-        if write && owner.tree().effective_read(&region.path)? {
+        if write && self.effective_read(owner.tree(), &region.path)? {
             return Err(ValidationError::ReadOnly(region.clone()));
         }
         let mut node = owner.tree();
@@ -359,7 +387,11 @@ impl<'a> Engine<'a> {
         }
         let mut position = owner.position();
         position.path = region.path.clone();
-        Ok((position, owner.tree().at(&region.path).unwrap()))
+        let selected = owner.tree().at(&region.path).unwrap();
+        if selected.is_initializing() {
+            return Err(ValidationError::InitializationInProgress(region.clone()));
+        }
+        Ok((position, selected))
     }
 
     pub(super) fn destination(
@@ -534,6 +566,47 @@ impl<'a> Engine<'a> {
                 }
                 return Ok(result);
             }
+            Operation::BeginInitialization { source } => {
+                if !source.path.is_empty() {
+                    return Err(ValidationError::RootRequired);
+                }
+                let status = self.position_state(state, source)?;
+                if status != PositionState::Uninitialized {
+                    return Err(ValidationError::DestinationState {
+                        target: source.clone(),
+                        state: status,
+                    });
+                }
+                let owner = state
+                    .lookup(source.label)
+                    .unwrap()
+                    .owners
+                    .unwrap()
+                    .stack
+                    .active()
+                    .unwrap();
+                let position = owner.position();
+                let tree = owner.tree();
+                if tree.is_initializing() {
+                    return Err(ValidationError::InitializationInProgress(source.clone()));
+                }
+                if tree.is_read() {
+                    return Err(ValidationError::ReadOnly(source.clone()));
+                }
+                if !matches!(tree.possession(), Possession::Definitive) {
+                    return Err(ValidationError::ExistingObligation(position));
+                }
+                self.owner_tree_mut(state, &position)?
+                    .set_initializing(&[], true)?;
+                let tree = state.position(&position).unwrap();
+                result.actions.push(self.action(
+                    ActionKind::BeginInitialization,
+                    position.clone(),
+                    None,
+                    tree,
+                )?);
+                result.value = Some(position);
+            }
             Operation::CompleteInitialization { source } => {
                 let status = self.position_state(state, source)?;
                 if !matches!(
@@ -557,6 +630,8 @@ impl<'a> Engine<'a> {
                     .ok_or_else(|| StateError::UnknownPath(source.path.clone()))?
                     .clone();
                 self.complete_initialization(state, &position, &tree, source.label)?;
+                self.owner_tree_mut(state, &position)?
+                    .set_initializing(&position.path, false)?;
                 let (_, tree) = self.resolve(state, source, false)?;
                 result.actions.push(self.action(
                     ActionKind::CompleteInitialization,
@@ -785,7 +860,7 @@ impl<'a> Engine<'a> {
                         .clone();
                     for (&component, &destination) in destinations {
                         let mut child = current.children()[&component].clone();
-                        child.set_read(&[], tree.is_read() || child.is_read())?;
+                        child.set_read(&[], self.effective_read(&tree, &[])? || child.is_read())?;
                         let mut old = position.clone();
                         old.path.push(component);
                         let new = self.insert_owner(state, destination, child.clone())?;
@@ -922,17 +997,13 @@ impl<'a> Engine<'a> {
                     return Err(ValidationError::ExistingObligation(source_position));
                 }
                 let mut tree = tree.clone();
-                let inherited_read = state.position(&source_position).is_some_and(|_| {
-                    state
-                        .stack(source_position.address)
-                        .unwrap()
-                        .stack
-                        .get(source_position.owner)
-                        .unwrap()
-                        .tree()
-                        .effective_read(&source.path)
-                        .unwrap()
-                });
+                let owner = state
+                    .stack(source_position.address)
+                    .unwrap()
+                    .stack
+                    .get(source_position.owner)
+                    .unwrap();
+                let inherited_read = self.effective_read(owner.tree(), &source.path)?;
                 tree.set_read(&[], inherited_read || contract.read)?;
                 tree.set_possession(
                     &[],
@@ -1012,13 +1083,7 @@ impl<'a> Engine<'a> {
                 let mut parent = target.clone();
                 parent.path.pop();
                 let view = state.lookup(parent.label).unwrap().owners.unwrap();
-                if view
-                    .stack
-                    .active()
-                    .unwrap()
-                    .tree()
-                    .effective_read(&parent.path)?
-                {
+                if self.effective_read(view.stack.active().unwrap().tree(), &parent.path)? {
                     return Err(ValidationError::ReadOnly(target.clone()));
                 }
                 if old.address() == replacement.address() {
@@ -1197,7 +1262,14 @@ impl<'a> Engine<'a> {
                     self.position_state(state, source)?,
                     PositionState::Uninitialized | PositionState::PartiallyInitialized
                 );
-                let (position, tree) = if uninitialized {
+                let initializing = state
+                    .lookup(source.label)
+                    .and_then(|v| v.owners)
+                    .and_then(|v| v.stack.active())
+                    .filter(|o| o.label() == source.label)
+                    .and_then(|o| o.tree().at(&source.path))
+                    .is_some_and(OwnershipTree::is_initializing);
+                let (position, tree) = if uninitialized || initializing {
                     let owner = state
                         .lookup(source.label)
                         .unwrap()
@@ -1388,7 +1460,7 @@ impl<'a> Engine<'a> {
             .position(position)
             .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?
             .clone();
-        if tree.initialization() == Initialization::Uninitialized {
+        if tree.initialization() == Initialization::Uninitialized || tree.is_initializing() {
             for (&component, child) in tree.children().iter().rev() {
                 if child.initialization() == Initialization::Initialized
                     || child.position_state() == PositionState::PartiallyInitialized

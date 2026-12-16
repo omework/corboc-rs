@@ -587,6 +587,16 @@ ASYNC_POOL_ANNOTATION
 NON_SEND_QUALIFIER
     = COLON, EXCLAMATION, SEND;
 
+READ_QUALIFIER
+    = COLON, READ;
+
+NON_SEND_MARKER
+    = EXCLAMATION, SEND;
+
+TYPE_QUALIFIERS
+    = READ_QUALIFIER, [ NON_SEND_MARKER ]
+    | NON_SEND_QUALIFIER;
+
 TYPE_ANNOTATION
     = SHARP, LEFT_PARENT, "type", COLON, GENERIC_TYPE_DECLARATION, RIGHT_PARENT;
 
@@ -872,7 +882,7 @@ struct_annotation
     | LOCK_ANNOTATION;
 
 struct_definition
-    = { struct_annotation }, [ PUB ], TYPE_STRUCT, STRUCT_NAME, [ NON_SEND_QUALIFIER ], LEFT_BRACE, { const_definition
+    = { struct_annotation }, [ PUB ], TYPE_STRUCT, STRUCT_NAME, [ TYPE_QUALIFIERS ], LEFT_BRACE, { const_definition
     | STRUCT_FIELD_DEFINITION
     | method_definition
     | constructor_definition }, RIGHT_BRACE;
@@ -882,7 +892,7 @@ enum_variant
       [ LEFT_PARENT, TYPE, { COMMA, TYPE }, RIGHT_PARENT ];
 
 enum_definition
-    = [ PUB ], ENUM, GENERIC_TYPE_DECLARATION, [ NON_SEND_QUALIFIER ], LEFT_BRACE,
+    = [ PUB ], ENUM, GENERIC_TYPE_DECLARATION, [ TYPE_QUALIFIERS ], LEFT_BRACE,
       enum_variant, { COMMA, enum_variant }, [ COMMA ],
       RIGHT_BRACE;
 

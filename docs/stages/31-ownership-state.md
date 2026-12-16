@@ -27,6 +27,12 @@ The standalone state API leaves identities and path states with its caller.
 The [analysis pass](35-ownership-analysis.md) owns and publishes them in Program
 when validation succeeds. Successful state construction alone establishes no proof.
 
+The shared tree also records an explicit initialization phase, independent of
+component initialization and availability. `is_initializing()` distinguishes
+unpublished reserved storage even after all fields have been initialized. Stored
+read flags describe value/input restrictions; the engine's effective-read query
+also reads saved intrinsic type properties. See [Stage 41](41-type-read.md).
+
 ## Identity resource
 
 Use **one `OwnershipIdentities` allocator per analysis session**, across every

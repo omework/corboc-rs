@@ -78,6 +78,7 @@ pub enum FlowInstruction {
     /// A checkpoint preserves the running state and validates its destruction.
     Suspend,
 
+    BeginInitialization(Place),
     CompleteInitialization(Place),
     Reserve {
         slot: SlotId,
@@ -770,6 +771,9 @@ impl<'a> FlowRunner<'a> {
                 origin,
             } => return self.open_capture(state, source, outputs, *origin),
             FlowInstruction::Suspend => return Ok(vec![]),
+            FlowInstruction::BeginInitialization(source) => Operation::BeginInitialization {
+                source: state.region(source)?,
+            },
             FlowInstruction::CompleteInitialization(source) => Operation::CompleteInitialization {
                 source: state.region(source)?,
             },

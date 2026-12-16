@@ -93,7 +93,7 @@ impl Engine<'_> {
             )?;
             return self.finalize(state, position, actions);
         }
-        if contract.mutates && owner.tree().effective_read(&position.path)? {
+        if contract.mutates && self.effective_read(owner.tree(), &position.path)? {
             return Err(ValidationError::ReadOnly(region));
         }
         actions.push(self.action(ActionKind::FinalizeRecursive, position.clone(), None, tree)?);

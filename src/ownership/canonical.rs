@@ -248,9 +248,10 @@ impl Canonical<'_> {
             children.push((self.component(component)?, self.tree(child)?));
         }
         Ok(format!(
-            "A{address}:{:?}:initialization{:?}:read{}:alternatives{:?}:opaque{}:{possession}:to{transfer:?}:children{children:?}",
+            "A{address}:{:?}:initialization{:?}:initializing{}:read{}:alternatives{:?}:opaque{}:{possession}:to{transfer:?}:children{children:?}",
             tree.availability(),
             tree.initialization(),
+            tree.is_initializing(),
             tree.is_read(),
             tree.alternatives(),
             tree.is_opaque()

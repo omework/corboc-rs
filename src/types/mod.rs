@@ -170,9 +170,27 @@ impl std::error::Error for TypeTableError {}
 pub struct TypeTable {
     types: Vec<Type>,
     index: HashMap<Type, TypeId>,
+    read_declarations: std::collections::BTreeMap<SymbolId, crate::ast::NodeId>,
 }
 
 impl TypeTable {
+    pub(crate) fn declare_read(&mut self, symbol: SymbolId, origin: crate::ast::NodeId) {
+        self.read_declarations.insert(symbol, origin);
+    }
+    /// The declaration qualifier, independent of generic arguments and value/input contracts.
+    pub fn read_origin(&self, ty: TypeId) -> Option<crate::ast::NodeId> {
+        match self.get(ty)? {
+            Type::Struct { symbol, .. } | Type::Enum { symbol, .. } => {
+                self.read_declarations.get(symbol).copied()
+            }
+            Type::Partial { base, .. } => self.read_origin(*base),
+            _ => None,
+        }
+    }
+    pub fn is_read(&self, ty: TypeId) -> bool {
+        self.read_origin(ty).is_some()
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

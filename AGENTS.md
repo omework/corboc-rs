@@ -34,8 +34,12 @@ Constructors use dedicated `new(...) { ... }` syntax without `fn`, an explicit
 receiver or return annotation. `new` is reserved; invocation is `Type::new(...)`.
 Reserve implicit self and use the shared initialization-completion operation at
 each successful exit. Preserve ordinary assignment/restitution contracts.
-Type-level read is explicitly deferred; do not infer it from CONSTRUCTOR.md
-section 4. See docs/stages/40-constructors.md.
+Type-level `read` is transitive down through completed struct/enum instances.
+Use `: read` or `: read !send`. BeginInitialization postpones only the reserved
+self region's intrinsic restriction; CompleteInitialization closes that phase.
+Do not export construction privilege or bypass external/stored read restrictions.
+Clean has no additional mutation privilege. See docs/stages/40-constructors.md
+and docs/stages/41-type-read.md.
 The process specification defines the shared ownership representation and
 validation architecture; the revised rules define the language semantics.
 

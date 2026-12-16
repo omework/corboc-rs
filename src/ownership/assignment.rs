@@ -228,7 +228,7 @@ impl Engine<'_> {
             .unwrap();
         let mut parent = target.path.clone();
         parent.pop();
-        if !target.path.is_empty() && owner.tree().effective_read(&parent)? {
+        if !target.path.is_empty() && self.effective_read(owner.tree(), &parent)? {
             return Err(ValidationError::ReadOnly(target));
         }
         if effect == AssignmentEffect::Definitive && self.is_scalar(expected) && initialized {
