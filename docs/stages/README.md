@@ -47,6 +47,8 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Baseline storage planning | Validated ownership trajectories and layouts | Static sites, witness reservations and Program::memory() | [43 — Storage](43-memory-storage.md) |
 | Scope reclamation | Saved scope exits, finalization and storage lifetimes | Release/reset plans and numeric CursorModel | [44 — Reclamation](44-memory-reclamation.md) |
 | Final-destination placement | Baseline storage and proved destinations | Direct result/inline placement and enclosing reservations | [45 — Placement](45-memory-placement.md) |
+| Sequence backing regions | Unsized types, saved initialization/finalization and compile-time policies | Separate per-field backing plans, caller destinations and bounds contract | [46 — Sequences and regions](46-sequence-regions.md) |
+| Bounded addresses | Saved symbols/ownership, layouts and ordinary reservations | Compiler address tables, checked virtual bindings and owned storage requirements | [47 — Bounded addresses](47-bounded-addresses.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)

@@ -67,9 +67,15 @@ The four initial layers are implemented: [type layouts](42-memory-layouts.md),
 immutable resource through `Program::memory()`. A numeric cursor model tests the
 storage primitive contract; it is not the runtime allocator.
 
-Container backing-region contracts, resource-policy configuration, pool internals,
+[Stage 46](46-sequence-regions.md) implements the structural contract: `[T]` fields imply growing sequence
+storage in an exclusive fixed-capacity backing region, without a `growing`
+qualifier or name-based container recognition. See the
+[specification](../../MEMORY_ALLOCATION.md#unsized-sequence-fields-implicit-growing-storage).
+Grammar/type/ownership integration, global/block byte-capacity configuration and
+backing-region planning are implemented. [Stage 47](47-bounded-addresses.md) adds the compiler-owned bounded-address
+resource and ordinary owner-attached reservations for async frames. Pool internals,
 remaining physical escape fallbacks and actual runtime execution remain separate.
-Active unsupported memory-policy annotations fail explicitly. The planner does
+Unspecified legacy memory policies and pool annotations fail explicitly. The planner does
 not infer runtime facilities from nominal type names or silently move live values.
 
 ## Backend preparation and C++ generation

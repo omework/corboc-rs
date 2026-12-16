@@ -309,3 +309,13 @@ Arc used as evidence. The accessor hides stale data when that proof is replaced
 or upstream type/name/target information changes. Failed planning leaves an
 existing valid resource intact; clones preserve independent valid resources.
 See [Stages 42–45](42-memory-layouts.md). No getter invokes an earlier stage.
+
+
+## Bounded address resource
+
+`Program::addresses()` reads the current MemoryInfo's immutable AddressResource,
+keyed by existing BodyKeys. Body-local MemoryAddressIds identify storage records
+with byte size/bounds, alignment and ordinary reservation linkage. Symbol lookup
+reads saved ownership states, and runtime bindings resolve actual virtual bases
+without reconstructing an earlier stage. Publication, clone independence and
+invalidation follow Program::memory(). See [Stage 47](47-bounded-addresses.md).

@@ -177,6 +177,10 @@ impl Program {
                 .is_some_and(|ownership| std::ptr::eq(memory.ownership.as_ref(), ownership))
         })
     }
+    /// Compiler-owned bounded addresses for the current immutable memory plan.
+    pub fn addresses(&self) -> Option<&crate::memory::AddressResource> {
+        self.memory().map(|m| &m.addresses)
+    }
     pub fn has_memory_plan(&self) -> bool {
         self.memory().is_some()
     }

@@ -79,3 +79,27 @@ when no valid baseline exists. Never silently relocate live values or infer a
 std resource contract from a type's spelling. Current layouts use an explicit
 compiler ABI, not Rust/native C++ layout. See docs/stages/42-memory-layouts.md
 through docs/stages/45-memory-placement.md.
+
+Unsized sequence types `[T]` imply growing storage.
+For `data: [u8]` or `elements: [T]`, the sequence descriptor belongs to the
+struct's fixed-size representation and its elements occupy a separate exclusive
+fixed-capacity region. Initialized length can grow within that capacity. Do not
+introduce a `growing` qualifier or require container annotations/name recognition
+for this behavior. Global datastack region_size is the default; the nearest active
+block stack_region max_size overrides it. Each field keeps its own region and
+creation-time capacity across transfers/scope exits. Capacity is allocation data,
+not a fixed-array type argument. Use shared sequence initialization and element
+finalization contracts, with whole-region reclamation. See memory specification
+section 4.4.1 and docs/stages/46-sequence-regions.md for implementation boundaries.
+
+Bounded addresses are compiler resources exposed through Program::addresses().
+Keep symbolic ownership AddressIds separate from physical-plan MemoryAddressIds;
+resolve names using saved symbol/owner facts, never by rerunning earlier passes.
+Every memory access uses size/bounds/alignment and checked arithmetic. Derived
+byte views can narrow, never widen. Region limits belong to address bounds;
+sequence descriptors contain backing address and initialized length only.
+Regions use ordinary Reservation records/events, including owner-attached async
+storage. Preserve forbidden tails outside usable bounds and charge them through
+the same datastack cursor. Overflow is a fatal runtime failure, not a recoverable
+source Result. The numeric model tests the contract; do not claim OS protection
+or generated C++ exists. See docs/stages/47-bounded-addresses.md.

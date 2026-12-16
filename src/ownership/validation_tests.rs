@@ -4,6 +4,7 @@ mod construction;
 mod deferred;
 mod finalizers;
 mod read_types;
+mod sequences;
 use super::*;
 use crate::{
     ast::{BuiltinTypeKind, NodeId, ScopeId},
@@ -497,13 +498,11 @@ fn surviving_definitive_value_is_not_cleaned_at_the_boundary() {
             .count(),
         1
     );
-    assert!(
-        effect
-            .actions
-            .iter()
-            .filter(|a| a.kind == ActionKind::Clean)
-            .all(|a| a.position != effect.outgoing[0])
-    );
+    assert!(effect
+        .actions
+        .iter()
+        .filter(|a| a.kind == ActionKind::Clean)
+        .all(|a| a.position != effect.outgoing[0]));
     assert!(h.state.lookup(other).is_none());
     h.access(outgoing).unwrap();
     assert_eq!(
@@ -781,12 +780,10 @@ fn explicit_possession_boundaries_use_the_same_restitution_engine_without_new_le
         )
         .unwrap();
     assert_eq!(h.state.scopes().len(), 1);
-    assert!(
-        transition
-            .actions
-            .iter()
-            .any(|a| a.kind == ActionKind::Rebase)
-    );
+    assert!(transition
+        .actions
+        .iter()
+        .any(|a| a.kind == ActionKind::Rebase));
     assert!(h.access(first).is_err());
     h.access(second).unwrap();
     h.access(returned).unwrap();
@@ -1182,15 +1179,13 @@ mod flow {
         };
         let result = run(&mut h, graph, state).unwrap();
         assert_eq!(result.visited_states, 2);
-        assert!(
-            result
-                .steps
-                .iter()
-                .any(|s| s.after.writes.contains(&InputRegion {
-                    parameter: 0,
-                    path: vec![]
-                }))
-        );
+        assert!(result
+            .steps
+            .iter()
+            .any(|s| s.after.writes.contains(&InputRegion {
+                parameter: 0,
+                path: vec![]
+            })));
     }
 
     #[test]
@@ -1371,11 +1366,10 @@ mod flow {
             Availability::Available
         );
         assert!(exit.path.obligations().is_empty());
-        assert!(
-            exit.history
-                .iter()
-                .any(|a| a.kind == ActionKind::Restore && a.ty == h.text)
-        );
+        assert!(exit
+            .history
+            .iter()
+            .any(|a| a.kind == ActionKind::Restore && a.ty == h.text));
     }
 
     #[test]
@@ -1427,14 +1421,12 @@ mod flow {
         }
         assert!(result.steps.iter().any(|s| s.context.as_ref() == Some(&key)
             && s.actions.iter().any(|(_, a)| a.kind == ActionKind::Mutate)));
-        assert!(
-            !result
-                .steps
-                .iter()
-                .flat_map(|s| &s.actions)
-                .any(|(_, a)| a.kind == ActionKind::Destroy
-                    && a.position == h.access(unrelated).unwrap().value.unwrap())
-        );
+        assert!(!result
+            .steps
+            .iter()
+            .flat_map(|s| &s.actions)
+            .any(|(_, a)| a.kind == ActionKind::Destroy
+                && a.position == h.access(unrelated).unwrap().value.unwrap()));
     }
 
     #[test]

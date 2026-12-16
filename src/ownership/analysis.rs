@@ -1,10 +1,10 @@
 //! Transactional publication of ownership proofs from completed semantic data.
 use super::*;
 use crate::{
-    Program,
     ast::{NodeId, Span},
     body_typer::BodyKey,
     types::{Type, TypeTable},
+    Program,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -330,7 +330,9 @@ impl OwnershipAnalyzer {
             if finalizer
                 .children
                 .values()
-                .any(|ty| !effects.finalizers.contains_key(ty))
+                .copied()
+                .chain(finalizer.element)
+                .any(|ty| !effects.finalizers.contains_key(&ty))
                 || finalizer
                     .cleanup
                     .as_ref()
@@ -470,6 +472,7 @@ fn dependent(types: &TypeTable, t: crate::types::TypeId) -> bool {
             Type::Struct { arguments, .. } | Type::Enum { arguments, .. } | Type::Tuple(arguments),
         ) => arguments.iter().any(|&t| dependent(types, t)),
         Some(Type::Partial { base, .. }) => dependent(types, *base),
+        Some(Type::Sequence(element)) => dependent(types, *element),
         Some(Type::Callable(c) | Type::Future(c)) => {
             !c.generic_parameters.is_empty()
                 || c.parameters

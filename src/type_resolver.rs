@@ -344,6 +344,9 @@ impl<'a> Pass<'a> {
         let value = node.as_any();
         if let Some(builtin) = value.downcast_ref::<ast::BuiltinType>() {
             self.intern(node, Type::Builtin(builtin.kind))
+        } else if let Some(sequence) = value.downcast_ref::<ast::SequenceType>() {
+            let element = self.lower(sequence.element.as_component())?;
+            self.intern(node, Type::Sequence(element))
         } else if let Some(tuple) = value.downcast_ref::<ast::TupleType>() {
             let elements = tuple
                 .elements
@@ -519,6 +522,7 @@ impl<'a> Pass<'a> {
                 || value.is::<ast::NamedType>()
                 || value.is::<ast::SelfType>()
                 || value.is::<ast::TupleType>()
+                || value.is::<ast::SequenceType>()
             {
                 self.lower(node);
             } else if let Some(partial) = value.downcast_ref::<ast::PartialType>() {

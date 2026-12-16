@@ -330,6 +330,10 @@ fn enqueue_type(
             enqueue_type(program, types, *base, surrounding, queue, depth);
             return;
         }
+        types::Type::Sequence(element) => {
+            enqueue_type(program, types, *element, surrounding, queue, depth);
+            return;
+        }
         types::Type::Tuple(elements) => {
             for &child in elements {
                 enqueue_type(program, types, child, surrounding, queue, depth);

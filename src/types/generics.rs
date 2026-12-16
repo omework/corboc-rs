@@ -75,6 +75,10 @@ impl Substitution {
                 })?
             }
             Type::Unit | Type::Builtin(_) => ty,
+            Type::Sequence(element) => {
+                let element = self.apply_inner(table, element, memo)?;
+                table.intern(Type::Sequence(element))?
+            }
             Type::Tuple(elements) => {
                 let elements = elements
                     .into_iter()

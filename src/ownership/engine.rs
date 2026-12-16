@@ -32,6 +32,10 @@ impl Region {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    /// Construct an empty descriptor in eligible uninitialized sequence storage.
+    InitializeSequence {
+        source: Region,
+    },
     BeginInitialization {
         source: Region,
     },
@@ -142,6 +146,9 @@ pub enum Operation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionKind {
+    InitializeSequence,
+    /// Execute the element finalizer over the runtime initialized contents.
+    FinalizeElements,
     Reserve,
     BeginInitialization,
     CompleteInitialization,
@@ -566,6 +573,45 @@ impl<'a> Engine<'a> {
                 }
                 return Ok(result);
             }
+            Operation::InitializeSequence { source } => {
+                let status = self.position_state(state, source)?;
+                if status != PositionState::Uninitialized {
+                    return Err(ValidationError::DestinationState {
+                        target: source.clone(),
+                        state: status,
+                    });
+                }
+                let owner = state
+                    .lookup(source.label)
+                    .and_then(|v| v.owners)
+                    .and_then(|v| v.stack.active())
+                    .ok_or_else(|| ValidationError::Inactive(source.clone()))?;
+                let mut position = owner.position();
+                position.path = source.path.clone();
+                let tree = owner
+                    .tree()
+                    .at(&source.path)
+                    .ok_or_else(|| StateError::UnknownPath(source.path.clone()))?;
+                if !matches!(self.types.get(self.type_of(tree)?), Some(Type::Sequence(_))) {
+                    return Err(ValidationError::ImplementationGap(
+                        "sequence initialization requires sequence storage".into(),
+                    ));
+                }
+                if self.effective_read(owner.tree(), &source.path)? {
+                    return Err(ValidationError::ReadOnly(source.clone()));
+                }
+                self.owner_tree_mut(state, &position)?
+                    .set_initialization(&position.path, Initialization::Initialized)?;
+                self.owner_tree_mut(state, &position)?
+                    .set_initialized_elements(&position.path, Some(0))?;
+                result.actions.push(self.action(
+                    ActionKind::InitializeSequence,
+                    position.clone(),
+                    None,
+                    state.position(&position).unwrap(),
+                )?);
+                result.value = Some(position);
+            }
             Operation::BeginInitialization { source } => {
                 if !source.path.is_empty() {
                     return Err(ValidationError::RootRequired);
@@ -605,6 +651,30 @@ impl<'a> Engine<'a> {
                     None,
                     tree,
                 )?);
+                let sequences: Vec<_> = state
+                    .position(&position)
+                    .unwrap()
+                    .children()
+                    .iter()
+                    .filter_map(|(&c, t)| {
+                        matches!(
+                            self.types.get(self.type_of(t).ok()?),
+                            Some(Type::Sequence(_))
+                        )
+                        .then_some(c)
+                    })
+                    .collect();
+                for c in sequences {
+                    result.actions.extend(
+                        self.execute(
+                            state,
+                            &Operation::InitializeSequence {
+                                source: source.component(c),
+                            },
+                        )?
+                        .actions,
+                    );
+                }
                 result.value = Some(position);
             }
             Operation::CompleteInitialization { source } => {
@@ -1511,6 +1581,40 @@ impl<'a> Engine<'a> {
             let mut child = position.clone();
             child.path.push(component);
             self.finalize(state, &child, actions)?;
+        }
+        if let Some(Type::Sequence(element)) = self.types.get(self.type_of(&tree)?) {
+            let finalizer = self
+                .cleanup
+                .as_ref()
+                .and_then(|c| c.effects.finalizer(*element));
+            if finalizer.is_none()
+                && !matches!(
+                    self.types.get(*element),
+                    Some(Type::Builtin(_) | Type::Unit)
+                )
+            {
+                return Err(super::lowering::gap(
+                    "sequence elements require a saved finalization contract",
+                ));
+            }
+            if tree.initialized_elements() != Some(0) && finalizer.is_some_and(|f| f.mutates) {
+                let owner = super::boundary::effective_owners(state)
+                    .into_iter()
+                    .find(|o| o.id() == position.owner)
+                    .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?;
+                if self.effective_read(owner.tree(), &position.path)? {
+                    return Err(ValidationError::ReadOnly(Region {
+                        label: owner.label(),
+                        path: position.path.clone(),
+                    }));
+                }
+            }
+            actions.push(self.action(
+                ActionKind::FinalizeElements,
+                position.clone(),
+                None,
+                &tree,
+            )?);
         }
         actions.push(self.action(ActionKind::Destroy, position.clone(), None, &tree)?);
         if position.path.is_empty() {

@@ -79,6 +79,7 @@ impl Pass<'_> {
                 | Type::Parameter { arguments, .. }
                 | Type::Tuple(arguments) => arguments.as_slice(),
                 Type::Partial { base, .. } => std::slice::from_ref(base),
+                Type::Sequence(element) => std::slice::from_ref(element),
                 _ => &[],
             };
             for &child in children {
@@ -693,6 +694,9 @@ impl Pass<'_> {
                 },
             ) if r == p => Some((ra, pa)),
             (Type::Tuple(r), Type::Tuple(p)) => Some((r, p)),
+            (Type::Sequence(r), Type::Sequence(p)) => {
+                return self.equal_types(*r, *p, rigid);
+            }
             (
                 Type::Partial {
                     base: r,
@@ -859,6 +863,7 @@ pub(crate) fn materialized(
             | Type::Parameter { arguments, .. }
             | Type::Tuple(arguments) => arguments.clone(),
             Type::Partial { base, .. } => vec![*base],
+            Type::Sequence(element) => vec![*element],
             Type::Callable(c) => c
                 .parameters
                 .iter()

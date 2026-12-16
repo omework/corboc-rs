@@ -207,3 +207,9 @@ through `Program::send_types()`. It records type eligibility, contextual source
 requirements and captured symbol/type pairs. Upstream invalidation clears it.
 `ParameterContract` and callable identities include read, retain and send flags;
 these qualifiers do not produce distinct underlying value types.
+
+
+`Type::Sequence(element)` represents `[T]` using the existing element TypeId.
+Capacity is absent from type identity. Generic substitution, call inference,
+feature compatibility, concrete-context traversal and send propagate through the
+element. See [Stage 46](46-sequence-regions.md).

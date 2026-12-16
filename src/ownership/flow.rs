@@ -1102,6 +1102,7 @@ impl<'a> FlowRunner<'a> {
                     | ActionKind::Acquire
                     | ActionKind::Retain
                     | ActionKind::Rebind
+                    | ActionKind::FinalizeElements
             )
         }) {
             let mut input = None;
@@ -1154,7 +1155,11 @@ impl<'a> FlowRunner<'a> {
                     region.path.truncate(i);
                 }
                 state.reads.insert(region.clone());
-                if matches!(action.kind, ActionKind::Mutate | ActionKind::Rebind) {
+                let element_mutation = action.kind == ActionKind::FinalizeElements
+                    && matches!(self.engine.types.get(action.ty),Some(crate::types::Type::Sequence(element)) if self.effects.and_then(|effects|effects.finalizer(*element)).is_some_and(|f|f.mutates));
+                if matches!(action.kind, ActionKind::Mutate | ActionKind::Rebind)
+                    || element_mutation
+                {
                     state.writes.insert(region);
                 }
             }

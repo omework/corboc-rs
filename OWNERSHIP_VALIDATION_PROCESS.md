@@ -674,6 +674,27 @@ is introduced.
 This amendment is integrated by the shared assignment operations documented in
 [Stage 36](docs/stages/36-assignment-operators.md).
 
+### 6.8 Unsized sequence storage
+
+`[T]` is a non-copy sequence with runtime initialized extent, separate from its
+fixed-capacity backing reservation. ShapeTable saves the element type without
+enumerating runtime contents. InitializeSequence is a shared transactional
+operation on eligible uninitialized storage and records known empty extent.
+BeginInitialization composes it for direct sequence fields; other fields keep
+their ordinary requirements. Unknown incoming contents are not inferred empty.
+Initialized extent travels with the existing ownership mirror and participates
+in canonical state comparison.
+
+Generated finalizers depend on the element's saved finalization contract.
+FinalizeElements applies the ordinary possession/restitution and clean/destruction
+rules to initialized runtime contents before descriptor destruction; unused
+capacity contains no values to finalize. Element cleanup read restrictions and
+mutation effects remain part of the shared contract. Ending a temporary sequence
+acquisition restores it without finalizing its contents. No AST-specific array
+ownership validator or per-element allocator is introduced. Capacity selection
+and whole-region reservation/release belong to memory planning. See
+[Stage 46](docs/stages/46-sequence-regions.md) for supported operations and limits.
+
 ## 7. Restitution contracts
 
 ### 7.1 Build the contract at the point of acquisition

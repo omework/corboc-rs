@@ -2,18 +2,22 @@
 //! a pure type-data operation; no earlier analysis/builder/resolver is invoked.
 use super::*;
 use crate::{
-    Program,
     ast::NodeId,
     symbol::{SymbolId, SymbolKind},
     types::{Substitution, Type, TypeId, TypeTable},
+    Program,
 };
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShapeTable {
     pub(super) shapes: BTreeMap<TypeId, ValueShape>,
+    pub(super) sequences: BTreeMap<TypeId, TypeId>,
 }
 impl ShapeTable {
+    pub fn sequence_element(&self, ty: TypeId) -> Option<TypeId> {
+        self.sequences.get(&ty).copied()
+    }
     pub fn get(&self, ty: TypeId) -> Option<&ValueShape> {
         self.shapes.get(&ty)
     }
@@ -77,6 +81,10 @@ impl<'a> ShapeBuilder<'a> {
         let mut shape = ValueShape::leaf(ty);
         match description {
             Type::Unit | Type::Builtin(_) => {}
+            Type::Sequence(element) => {
+                self.table.sequences.insert(ty, element);
+                self.shape(element)?;
+            }
             Type::Parameter { .. } => {
                 return Err(ValidationError::ImplementationGap(
                     "a concrete ownership shape requires an instantiated semantic type".into(),

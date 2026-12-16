@@ -4,8 +4,11 @@
 The four initial compiler layers are implemented: physical layouts, baseline
 reservations/lifetimes, scope reclamation, and first final-destination placement.
 See [Stages 42–45](docs/stages/42-memory-layouts.md). The runtime, configured
-container backing regions, pool internals and unresolved escape fallbacks remain
-subsequent work. Unsupported resource policies fail planning explicitly.
+backing-region execution, pool internals and unresolved escape fallbacks remain
+subsequent work. [Stage 46](docs/stages/46-sequence-regions.md) implements unsized
+sequence types and compile-time backing-region plans. [Stage 47](docs/stages/47-bounded-addresses.md)
+adds bounded compiler addresses and unified ordinary region reservations.
+Unsupported resource policies fail planning explicitly.
 
 This specification follows the ownership validation process and the revised
 assignment operators. It defines a deliberately simple allocation baseline
@@ -80,6 +83,24 @@ merely because its original owner disappears.
 The compiler's AddressId is an abstract storage identity, not a physical
 address. Memory planning maps these identities and their structural
 relationships onto actual storage.
+
+### 2.1 Bounded addresses are a compiler resource
+
+Programmers use names, fields and indices. The compiler resolves these through
+saved symbols and current ownership positions to a bounded storage record.
+That record carries the storage location, size/bounds and alignment. Address IDs
+are compiler identities; numerical virtual addresses become known when actual
+reservations are bound. All generated memory access must use these bounded
+addresses. Field, element and slice derivation cannot widen a parent byte range.
+Arithmetic overflow and invalid access cause a fatal memory failure at runtime
+when they cannot be rejected/proven during compilation. Bounds do not replace
+ownership, read or initialization validation.
+
+Regions use this same address resource and ordinary datastack reservations.
+Their descriptor-to-backing relationship is metadata, not another storage
+identity system or allocator. The sequence descriptor contains its backing
+address and initialized length; its limit is authoritative in the address bounds.
+See [Stage 47](docs/stages/47-bounded-addresses.md).
 
 ## 3. Baseline allocation invariant
 
@@ -245,8 +266,9 @@ A region is a fixed-size reservation directly on the main datastack.
 It provides the backing storage for a single growing container
 (e.g. Vector or HashMap).
 
-**Region invariant: one container owns exactly one region while the
-container exists, and the region is exclusive to that container.**
+**Region invariant: each growing field owns one exclusive backing region.**
+A struct may have several growing fields; each receives its own region. No
+additional sharing or partitioning strategy is imposed for multiple fields.
 
 There is no region sharing and no extension into multiple regions in
 the current design. The reservation does not grow; its content may
@@ -254,11 +276,11 @@ grow within its configured capacity.
 
 #### 4.4.1 Descriptor and backing storage
 
-Creating a growing container entails two ordinary reservations on the
+Creating a value with growing fields entails ordinary reservations on the
 same datastack:
 
 - Its fixed-size descriptor.
-- Its fixed-capacity backing region.
+- One exclusive fixed-capacity backing region for each growing field.
 
 The compiler generates the corresponding allocation and initialization
 operations. The runtime executes them. The developer constructs the
@@ -267,6 +289,55 @@ container normally and does not manually acquire a region.
 The descriptor and region follow the container's ownership and lifetime
 constraints. Transferring its possession does not allocate another
 region and does not relocate its backing storage.
+
+##### Unsized sequence fields: implicit growing storage
+
+**Implemented for sequence types and backing-region planning.** See
+[Stage 46](docs/stages/46-sequence-regions.md) for runtime/backend boundaries. An unsized sequence
+type `[T]` implies growing storage within a fixed-capacity backing region.
+No explicit `growing` qualifier or container annotation is required.
+
+```corbo
+struct Bytes {
+    data: [u8];
+}
+
+#(type:T)
+struct Vector {
+    elements: [T];
+}
+```
+
+The sequence is a logical field of its struct. Its descriptor belongs to
+the struct's fixed-size representation; its elements reside in a separate,
+exclusive backing region. The descriptor retains the link and necessary
+metadata. The initialized length may grow within the established capacity;
+this does not grow, replace or relocate the region itself.
+
+The compiler derives this storage requirement from the `[T]` type form,
+independently of the enclosing struct's name. It must not recognize names
+such as Vector or Bytes specially to select the allocation strategy.
+
+Composition preserves the same relationship:
+
+```corbo
+struct Packet {
+    sequence: u64;
+    payload: Bytes;
+}
+```
+
+Packet contains the Bytes descriptor. The sequence backing region remains
+separate and follows its validated lifetime. Final placement and scope
+reclamation must account for both descriptor and backing storage, using the
+shared ownership and storage representations.
+
+The grammar, AST, semantic sequence types, symbolic initialized-element extent
+and backing-region plans implement this contract. Ordinary initialization,
+transfer, restitution and finalization use the shared ownership primitives.
+The allocator reclaims whole regions; element bounds/finalization belong to the
+sequence implementation and its shared runtime contract. Runtime execution and
+source-level growth APIs remain separate work.
 
 #### 4.4.2 Configuration
 
@@ -279,7 +350,7 @@ execution of the block. The grammar already provides a stack_region
 annotation. Illustrative Corbo syntax:
 
 ```corbo
-#(stack_region: max_size=16MB)
+#(stack_region: max_size=16M)
 {
     let values = Vector<u32>::new();
     let index = HashMap::new();
@@ -295,8 +366,18 @@ capacity established at its creation; leaving the annotated block
 does not resize an already created region. If the container legitimately
 survives that block, its region must also survive.
 
-Region counts, configuration precedence details and exact metadata
-layout beyond the established size policy are not specified here.
+The global `#(datastack:region_size=...)` annotation supplies the default.
+The nearest active block's `#(stack_region:max_size=...)` overrides it, including
+for creations in called helpers unless a more local block overrides it there.
+Capacity is chosen at compile time in bytes. K/M/G are binary units. Each growing
+field gets its own reservation with the applicable capacity. That capacity is
+not a type parameter: `[u8]` is an unsized sequence, not `[u8;16]`.
+
+Leaving the configuration block or transferring ownership does not change the
+region's established capacity. A creation with no applicable capacity annotation
+requires a diagnostic; no numeric default is invented. A reusable result plan can
+inherit its caller's capacity. Region counts, async-pool configuration and legacy
+region-stack/reclaim-threshold policies remain outside this implementation.
 
 #### 4.4.3 Growth and overflow
 
@@ -321,6 +402,22 @@ guarantees within the region. This specification does not yet prescribe
 the internal layout of Vector, HashMap or other growing containers;
 in particular a stable backing region alone is not proof that an
 internal layout operation preserves every element's address.
+
+#### 4.4.3.1 Forbidden tail
+
+Reserve a forbidden tail immediately after the region's usable bytes. The tail
+belongs exclusively to that reservation, cannot hold value data, and cannot be
+included in a derived usable address. Overflow must cause a fatal memory failure.
+The compiler controls contiguous growth and validates the whole next item span,
+including alignment/padding, before construction. All other accesses also go
+through bounded addresses; indexed access additionally respects initialized
+length. An access may not bypass the tail to reach a later allocation.
+
+The ordinary reservation includes usable bytes, its forbidden tail and charged
+padding. The compiler/runtime knows this interval; no separate capacity field
+is required in the sequence descriptor. The numeric reference executor enforces
+these bounds today; physical protection and fatal trap emission belong to the
+runtime/backend implementation.
 
 #### 4.4.4 Region reclamation
 
@@ -715,10 +812,12 @@ well as functional output.
 
 The following are intentionally not specified yet:
 
-- Internal container layouts and operations within fixed-capacity
-  regions, including preservation of applicable element-address
-  guarantees. The region allocation, capacity limit, overflow and
-  reclamation policies themselves are established.
+- Std container operations and source-level sequence growth/indexing APIs,
+  including preservation of applicable element-address guarantees. Sequence
+  descriptor/cell layouts, byte-capacity selection and backing reservation
+  plans are implemented; actual runtime execution remains separate.
+- Physical runtime execution of the ordinary owner-attached reservations used
+  by saved async frames; Stage 47 now plans and binds those addresses normally.
 - Correct fallback planning when a surviving reservation cannot be
   placed outside an ending scope's reclaimed interval.
 - General replacement of already initialized inline storage under address

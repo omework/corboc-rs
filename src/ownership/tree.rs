@@ -87,6 +87,7 @@ pub struct OwnershipTree {
     state: Availability,
     initialization: Initialization,
     initializing: bool,
+    initialized_elements: Option<u64>,
     unavailable: bool,
     transfer: Option<OwnershipPosition>,
     possession: Possession,
@@ -111,6 +112,7 @@ impl OwnershipTree {
             state,
             initialization: Initialization::Initialized,
             initializing: false,
+            initialized_elements: None,
             unavailable: false,
             transfer: None,
             possession: Possession::Definitive,
@@ -137,6 +139,17 @@ impl OwnershipTree {
         active: bool,
     ) -> Result<(), StateError> {
         self.edit(path, |n| n.initializing = active)
+    }
+    /// Known initialized length; None represents a runtime sequence extent.
+    pub fn initialized_elements(&self) -> Option<u64> {
+        self.initialized_elements
+    }
+    pub(super) fn set_initialized_elements(
+        &mut self,
+        path: &[Component],
+        length: Option<u64>,
+    ) -> Result<(), StateError> {
+        self.edit(path, |n| n.initialized_elements = length)
     }
     pub fn initialization(&self) -> Initialization {
         self.initialization

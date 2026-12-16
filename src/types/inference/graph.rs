@@ -602,6 +602,7 @@ fn children(ty: &Type) -> Vec<TypeId> {
         | Type::Parameter { arguments, .. }
         | Type::Tuple(arguments) => arguments.clone(),
         Type::Partial { base, .. } => vec![*base],
+        Type::Sequence(element) => vec![*element],
         Type::Callable(c) | Type::Future(c) => c
             .parameters
             .iter()
@@ -614,6 +615,7 @@ fn children(ty: &Type) -> Vec<TypeId> {
 }
 fn same_head(a: &Type, b: &Type) -> bool {
     match (a, b) {
+        (Type::Sequence(_), Type::Sequence(_)) => true,
         (Type::Struct { symbol: a, .. }, Type::Struct { symbol: b, .. })
         | (Type::Enum { symbol: a, .. }, Type::Enum { symbol: b, .. })
         | (Type::Parameter { symbol: a, .. }, Type::Parameter { symbol: b, .. }) => a == b,
@@ -641,6 +643,7 @@ fn same_head(a: &Type, b: &Type) -> bool {
 fn rebuild(ty: Type, mut children: Vec<TypeId>) -> Type {
     let future = matches!(ty, Type::Future(_));
     match ty {
+        Type::Sequence(_) => Type::Sequence(children[0]),
         Type::Struct { symbol, .. } => Type::Struct {
             symbol,
             arguments: children,

@@ -68,8 +68,8 @@ exclusion is respected. This does not define locking semantics; its runtime
 effect contract remains unavailable. Async validation is described separately
 in Stage 39.
 
-Validation: **891 unit tests and 2 doctests pass**, including 188 ownership
-tests and 29 memory tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
+Validation: **925 unit tests and 2 doctests pass**, including 191 ownership
+tests and 59 memory tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
 `git diff --check`.
 
 Non-send definitions are implemented as `struct Local: !send {}` and
@@ -91,5 +91,18 @@ operator nodes preserve CST/spans and use ordinary Program indexing.
 validation for layouts, baseline storage/lifetime planning, release/reset proofs
 and direct final-destination placement. The planner retains the exact proof
 resource and action order; it does not rerun ownership or alter its semantics.
-Runtime execution, configured backing resources and C++ emission remain separate.
+Runtime execution and C++ emission remain separate.
 The constant policy remains provisional and to be challenged.
+
+
+[Stage 46](46-sequence-regions.md) adds unsized sequence fields with shared empty
+initialization, symbolic initialized extent and element finalization contracts.
+Global/block capacities are compile-time allocation data. Multiple growing fields
+receive independent regions; transfers/restitution preserve their storage and
+selected capacity. Runtime sequence APIs and code generation retain the explicit boundaries documented there.
+
+[Stage 47](47-bounded-addresses.md) publishes compiler-owned bounded addresses
+from saved ownership/storage resources. Regions and future-attached backing use
+ordinary reservations and the same release/reset machinery. The numeric model
+checks full access spans, alignment, liveness and protected-tail bindings; actual
+physical protection and fatal trap emission remain backend work.

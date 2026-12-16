@@ -11,6 +11,7 @@ pub struct FinalizationContract {
     pub shape: ValueShape,
     pub children: BTreeMap<Component, TypeId>,
     pub cleanup: Option<BodyKey>,
+    pub element: Option<TypeId>,
     pub mutates: bool,
     pub proved: bool,
 }
@@ -27,6 +28,7 @@ impl EffectTable {
                         shape: shape.clone(),
                         children: shape.children.iter().map(|(c, s)| (*c, s.ty)).collect(),
                         cleanup: self.cleanup(ty).cloned(),
+                        element: shapes.sequence_element(ty),
                         mutates: false,
                         proved: false,
                     },
@@ -46,7 +48,9 @@ impl EffectTable {
                     || finalizer
                         .children
                         .values()
-                        .any(|ty| snapshot.get(ty).is_some_and(|f| f.mutates));
+                        .copied()
+                        .chain(finalizer.element)
+                        .any(|ty| snapshot.get(&ty).is_some_and(|f| f.mutates));
                 if mutates && !finalizer.mutates {
                     finalizer.mutates = true;
                     propagated = true;

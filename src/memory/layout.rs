@@ -1,9 +1,9 @@
 use super::MemoryErrorKind;
 use crate::{
-    Program,
     ast::BuiltinTypeKind as B,
     ownership::{Component, ShapeTable},
     types::{Type, TypeId},
+    Program,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,6 +63,7 @@ pub enum LayoutKind {
     Callable,
     Future,
     Partial,
+    Sequence,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeLayout {
@@ -186,6 +187,18 @@ impl<'a> Builder<'a> {
             .ok_or(MemoryErrorKind::MissingLayout(ty))?
             .clone();
         let (kind, head) = match description {
+            Type::Sequence(_) => (
+                LayoutKind::Sequence,
+                Some(Layout {
+                    size: self
+                        .table
+                        .abi
+                        .pointer_size
+                        .checked_mul(2)
+                        .ok_or(MemoryErrorKind::Overflow)?,
+                    align: self.table.abi.pointer_align,
+                }),
+            ),
             Type::Unit => (LayoutKind::Unit, Some(Layout { size: 0, align: 1 })),
             Type::Builtin(b) => {
                 let l = match b {

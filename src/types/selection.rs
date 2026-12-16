@@ -229,6 +229,7 @@ impl Selection<'_> {
                             Type::Unit => "unit".into(),
                             Type::Callable(_) => "callable".into(),
                             Type::Tuple(_) => "tuple".into(),
+                            Type::Sequence(_) => "sequence".into(),
                             Type::Enum { symbol, .. } => format!(
                                 "enum {}",
                                 self.program.symbols().symbol(symbol).unwrap().name

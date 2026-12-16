@@ -1,11 +1,21 @@
 //! Physical storage planning over saved layouts and validated ownership evidence.
 //! No parser, resolver, inference or ownership validator is invoked by this pass.
+mod address;
 mod cursor;
+pub use address::{
+    AddressBindings, AddressError, AddressLocation, AddressResource, AddressSize, AddressTable,
+    BoundedAddress, BoundsProof, MemoryAddressId, VirtualAddress,
+};
 mod layout;
 mod planner;
+mod regions;
 pub use cursor::{CursorModel, InstanceId, MarkId, ModelError};
 pub use layout::{Abi, FieldLayout, Layout, LayoutKind, LayoutTable, TypeLayout};
 pub use planner::MemoryPlanner;
+pub use regions::{
+    AllocationPolicies, BackingRegion, CapacitySetting, GlobalConfiguration, RegionCapacity,
+    SequenceBounds, SequenceBoundsError,
+};
 
 use crate::{
     ast::{NodeId, ScopeId, Span},
@@ -33,6 +43,8 @@ pub enum MemoryErrorKind {
     ConflictingDestination(AddressId),
     RepeatedEscape(AddressId),
     UnsupportedResource(NodeId),
+    InvalidConfiguration(String),
+    RegionCapacityRequired(NodeId),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemoryError {
@@ -65,6 +77,7 @@ pub struct SiteKey {
     pub ty: TypeId,
     pub kind: AllocationKind,
     pub slot: Option<crate::ownership::SlotId>,
+    pub path: Vec<Component>,
     pub point: Option<(crate::ownership::BlockId, usize)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -121,6 +134,8 @@ pub enum StorageBase {
     Projection(AddressId, Component),
     StateFrame,
     Vacant,
+    /// An ordinary owned reservation supplied with this holder's address.
+    Attached(Box<StoragePlace>),
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StoragePlace {
@@ -128,11 +143,25 @@ pub struct StoragePlace {
     pub offset: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReservationKind {
+    Value,
+    Backing { descriptor: AddressId },
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reservation {
     pub id: ReservationId,
     pub site: SiteId,
     pub witness: AddressId,
-    pub layout: Layout,
+    pub address: MemoryAddressId,
+    pub kind: ReservationKind,
+    /// Full charged interval, including a forbidden tail. None is caller-sized.
+    pub layout: Option<Layout>,
+    pub size: AddressSize,
+    pub alignment: u64,
+    pub forbidden_tail: u64,
+    pub owner: Option<ReservationId>,
+    /// Storage position holding the reference to this ordinary reservation.
+    pub holder: Option<StoragePlace>,
     pub scope: Option<ScopeInstance>,
     pub place: StoragePlace,
     pub point: ReservationPoint,
@@ -212,11 +241,23 @@ pub struct BodyMemoryPlan {
     pub returned: BTreeMap<AddressId, StoragePlace>,
     pub suspension_live: Vec<BTreeSet<StoragePlace>>,
     pub cancellations: Vec<CancellationPlan>,
+    pub regions: Vec<BackingRegion>,
+    pub owned_bindings: Vec<OwnedReservationBinding>,
+    pub allocation_contexts: BTreeMap<AddressId, CapacitySetting>,
 }
 impl BodyMemoryPlan {
     pub fn place(&self, address: AddressId) -> Option<&StoragePlace> {
         self.addresses.get(&address)
     }
+}
+/// Instantiation of an ordinary owner-attached reservation requirement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedReservationBinding {
+    pub owner: AddressId,
+    pub holder: StoragePlace,
+    pub body: BodyKey,
+    pub requirement: ReservationId,
+    pub reservation: ReservationId,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameLayout {
@@ -234,6 +275,8 @@ pub struct MemoryInfo {
     pub(crate) ownership: Arc<OwnershipInfo>,
     pub target: Target,
     pub layouts: LayoutTable,
+    pub policies: AllocationPolicies,
+    pub addresses: AddressResource,
     pub(crate) bodies: HashMap<BodyKey, BodyMemoryPlan>,
 }
 impl MemoryInfo {
@@ -248,5 +291,7 @@ impl MemoryInfo {
     }
 }
 
+#[cfg(test)]
+mod address_tests;
 #[cfg(test)]
 mod tests;

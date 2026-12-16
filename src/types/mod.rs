@@ -98,6 +98,8 @@ pub enum Type {
         arguments: Vec<TypeId>,
     },
     Tuple(Vec<TypeId>),
+    /// A growing sequence with allocation capacity independent of type identity.
+    Sequence(TypeId),
     Partial {
         base: TypeId,
         fields: Vec<PartialFieldPath>,
@@ -260,6 +262,7 @@ impl TypeTable {
             | Type::Enum { arguments, .. }
             | Type::Parameter { arguments, .. } => arguments.as_slice(),
             Type::Tuple(elements) => elements.as_slice(),
+            Type::Sequence(element) => std::slice::from_ref(element),
             Type::Partial { base, .. } => std::slice::from_ref(base),
             Type::Unit | Type::Builtin(_) | Type::Callable(_) | Type::Future(_) => &[],
         };

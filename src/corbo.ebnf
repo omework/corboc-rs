@@ -366,7 +366,11 @@ TYPE
     | SPECIALIZED_STRUCT
     | LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT
     | REMOTE_TYPE
-    | FUTURE_TYPE;
+    | FUTURE_TYPE
+    | SEQUENCE_TYPE;
+
+SEQUENCE_TYPE
+    = LEFT_BRACKET, TYPE, RIGHT_BRACKET;
 
 FUTURE_NAME
     = NAME - (NEW | "read" | "retain" | "send" | "mut" | "await" | "yield" | "self" | "bool" | "char" | "str" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64");

@@ -76,14 +76,29 @@ An async body without an instantiated Future TypeId still receives a memory-stag
 FrameLayout from its saved parameter types, suspension owners and invocation
 outputs. No new semantic type is manufactured by memory planning.
 
+## Unsized sequence fields
+
+The [memory specification](../../MEMORY_ALLOCATION.md#unsized-sequence-fields-implicit-growing-storage)
+now defines `[T]` as implicitly growing storage within a fixed-capacity backing
+region. A struct field such as `data: [u8]` stores its sequence descriptor in the
+struct representation and its elements in a separate exclusive region. No
+`growing` qualifier, annotation or special recognition of container names is
+needed. Nested structs preserve the descriptor/backing-storage relationship.
+
+[Stage 46](46-sequence-regions.md) implements SequenceType, Type::Sequence,
+LayoutKind::Sequence, shared initialization/finalization and backing-region plans.
+[Stage 47](47-bounded-addresses.md) places the region limit in the bounded-address
+resource; the descriptor occupies two words (16 bytes, alignment 8). Backing capacity is
+separate allocation data; each field has its own exclusive region.
+
 ## Errors and tests
 
 Open generic parameters, absent saved layouts, invalid ABI/layouts and arithmetic
-overflow fail planning. Region/pool configuration currently lacks a supported
-physical resource contract: active datastack, stack_region and async_pool
-annotations produce source-linked UnsupportedResource diagnostics. Their policies
-are never silently ignored. Fixed-capacity container backing storage and pool
-internals remain separate work; ordinary nominal names do not identify either.
+overflow fail planning. Global datastack size/region_size and block stack_region
+max_size are supported by Stage 46. Unspecified legacy properties, region count
+and async_pool produce source-linked UnsupportedResource diagnostics. Their
+policies are never silently ignored. Runtime region execution and pool internals
+remain separate work; ordinary nominal names do not identify either.
 
 [Memory tests](../../src/memory/tests.rs) verify scalar and aggregate sizes,
 field padding, enum union offsets, recursive order independence, closures,

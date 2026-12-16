@@ -1,5 +1,11 @@
-use super::Layout;
-use std::collections::BTreeMap;
+use super::{AddressError, AddressSize, Layout, RegionCapacity, Reservation, VirtualAddress};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicU64, Ordering},
+};
+// Tokens from independent datastacks (or divergent model snapshots) must not
+// accidentally identify another live allocation at the same numeric offset.
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InstanceId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -7,6 +13,7 @@ pub struct MarkId(pub u64);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     InvalidLayout,
+    InvalidSize,
     Overflow,
     Capacity,
     UnknownInstance,
@@ -19,6 +26,8 @@ pub enum ModelError {
 struct Slot {
     start: u64,
     end: u64,
+    usable_end: u64,
+    forbidden_tail: u64,
     rewind: u64,
     live: bool,
 }
@@ -52,21 +61,33 @@ impl CursorModel {
     }
     pub fn reserve(&mut self, layout: Layout) -> Result<InstanceId, ModelError> {
         Layout::new(layout.size, layout.align).map_err(|_| ModelError::InvalidLayout)?;
-        let start =
-            Layout::align_up(self.cursor, layout.align).map_err(|_| ModelError::Overflow)?;
-        let end = start
-            .checked_add(layout.charge())
-            .ok_or(ModelError::Overflow)?;
+        self.reserve_guarded(layout.size, layout.align, 0)
+    }
+    pub fn reserve_guarded(
+        &mut self,
+        size: u64,
+        align: u64,
+        tail: u64,
+    ) -> Result<InstanceId, ModelError> {
+        let start = Layout::align_up(self.cursor, align).map_err(|_| ModelError::InvalidLayout)?;
+        let usable_end = start.checked_add(size).ok_or(ModelError::Overflow)?;
+        let charged = size.checked_add(tail).ok_or(ModelError::Overflow)?.max(1);
+        let end = start.checked_add(charged).ok_or(ModelError::Overflow)?;
         if end > self.capacity {
             return Err(ModelError::Capacity);
         }
-        let id = InstanceId(self.next);
-        self.next += 1;
+        let id = InstanceId(
+            NEXT_INSTANCE
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .map_err(|_| ModelError::Overflow)?,
+        );
         self.slots.insert(
             id,
             Slot {
                 start,
                 end,
+                usable_end,
+                forbidden_tail: tail,
                 rewind: self.cursor,
                 live: true,
             },
@@ -74,6 +95,115 @@ impl CursorModel {
         self.stack.push(id);
         self.cursor = end;
         Ok(id)
+    }
+    pub fn reserve_record(
+        &mut self,
+        record: &Reservation,
+        inherited_size: Option<u64>,
+    ) -> Result<InstanceId, ModelError> {
+        let size = if let Some(n) = record.size.fixed() {
+            if inherited_size.is_some_and(|given| given != n) {
+                return Err(ModelError::InvalidSize);
+            }
+            n
+        } else {
+            inherited_size
+                .or_else(|| match &record.size {
+                    AddressSize::Capacity(RegionCapacity::Inherited { fallback: Some(s) }) => {
+                        Some(s.bytes)
+                    }
+                    _ => None,
+                })
+                .ok_or(ModelError::InvalidSize)?
+        };
+        let charged = Layout::align_up(
+            size.checked_add(record.forbidden_tail)
+                .ok_or(ModelError::Overflow)?,
+            record.alignment,
+        )
+        .map_err(|_| ModelError::InvalidLayout)?;
+        self.reserve_guarded(size, record.alignment, charged - size)
+    }
+    pub fn bounded_address(&self, id: InstanceId) -> Result<VirtualAddress, AddressError> {
+        let slot = self
+            .slots
+            .get(&id)
+            .filter(|s| s.live)
+            .ok_or(AddressError::DeadAllocation)?;
+        Ok(VirtualAddress {
+            instance: id,
+            start: slot.start,
+            size: slot.usable_end - slot.start,
+        })
+    }
+    pub fn access_address(
+        &self,
+        address: VirtualAddress,
+        offset: u64,
+        size: u64,
+        align: u64,
+    ) -> Result<u64, AddressError> {
+        let slot = self
+            .slots
+            .get(&address.instance)
+            .filter(|s| s.live)
+            .ok_or(AddressError::DeadAllocation)?;
+        let end = offset.checked_add(size).ok_or(AddressError::Overflow)?;
+        if end > address.size {
+            return Err(AddressError::OutOfBounds);
+        }
+        let start = address
+            .start
+            .checked_add(offset)
+            .ok_or(AddressError::Overflow)?;
+        let view_end = address
+            .start
+            .checked_add(address.size)
+            .ok_or(AddressError::Overflow)?;
+        if address.start < slot.start || view_end > slot.usable_end {
+            return Err(AddressError::OutOfBounds);
+        }
+        if align == 0 || !align.is_power_of_two() || start % align != 0 {
+            return Err(AddressError::Misaligned);
+        }
+        Ok(start)
+    }
+    pub fn require_tail(&self, address: VirtualAddress, minimum: u64) -> Result<(), AddressError> {
+        let slot = self
+            .slots
+            .get(&address.instance)
+            .filter(|s| s.live)
+            .ok_or(AddressError::DeadAllocation)?;
+        if address.start != slot.start
+            || address.size != slot.usable_end - slot.start
+            || slot.forbidden_tail < minimum
+        {
+            return Err(AddressError::InvalidSize);
+        }
+        Ok(())
+    }
+    pub fn derive_address(
+        &self,
+        parent: VirtualAddress,
+        offset: u64,
+        size: u64,
+        align: u64,
+    ) -> Result<VirtualAddress, AddressError> {
+        let start = self.access_address(parent, offset, size, align)?;
+        Ok(VirtualAddress {
+            instance: parent.instance,
+            start,
+            size,
+        })
+    }
+    /// Charged interval includes alignment-independent payload and forbidden tail.
+    pub fn reserved_bounds(&self, id: InstanceId) -> Result<std::ops::Range<u64>, ModelError> {
+        let slot = self
+            .slots
+            .get(&id)
+            .filter(|s| s.live)
+            .ok_or(ModelError::UnknownInstance)?;
+        Ok(slot.start..slot.end)
     }
     pub fn address(&self, id: InstanceId) -> Result<u64, ModelError> {
         self.slots
@@ -84,22 +214,16 @@ impl CursorModel {
     }
     pub fn project(&self, id: InstanceId, offset: u64, layout: Layout) -> Result<u64, ModelError> {
         Layout::new(layout.size, layout.align).map_err(|_| ModelError::InvalidLayout)?;
-        let slot = self
-            .slots
-            .get(&id)
-            .filter(|s| s.live)
-            .ok_or(ModelError::UnknownInstance)?;
-        let start = slot.start.checked_add(offset).ok_or(ModelError::Overflow)?;
-        if start % layout.align != 0
-            || start
-                .checked_add(layout.charge())
-                .ok_or(ModelError::Overflow)?
-                > slot.end
-        {
-            return Err(ModelError::InvalidProjection);
-        }
-        Ok(start)
+        let parent = self
+            .bounded_address(id)
+            .map_err(|_| ModelError::UnknownInstance)?;
+        self.access_address(parent, offset, layout.charge(), layout.align)
+            .map_err(|error| match error {
+                AddressError::Overflow => ModelError::Overflow,
+                _ => ModelError::InvalidProjection,
+            })
     }
+
     pub fn release(&mut self, id: InstanceId) -> Result<(), ModelError> {
         let slot = self
             .slots

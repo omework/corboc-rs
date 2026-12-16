@@ -171,6 +171,7 @@ component_children!(BuiltinType {});
 component_children!(NamedType { path });
 component_children!(SelfType {});
 component_children!(TupleType { elements });
+component_children!(SequenceType { element });
 component_children!(PartialType { base, fields });
 component_children!(PartialFields { paths });
 component_children!(FieldPath { segments });

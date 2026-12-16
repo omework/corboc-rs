@@ -125,3 +125,9 @@ retains read/send. Receiver/inferred contracts preserve their colon wrappers and
 original CST spans. Struct and enum definitions retain optional `NonSendQualifier` components for
 `: !send`, with source CST/spans and indexed node/scope identities.
 `with(retain value)` keeps its existing acquisition syntax.
+
+
+`ast::SequenceType` owns the boxed element Type for `[T]`, preserving its
+SEQUENCE_TYPE CST, complete span and independently indexed element nodes/scopes.
+It uses the same component traversal as other types. `[T; N]` is not introduced.
+See [Stage 46](46-sequence-regions.md).

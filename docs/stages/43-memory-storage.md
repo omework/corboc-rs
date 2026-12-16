@@ -90,8 +90,10 @@ component summaries are evidence, not permission to reorder those transitions.
 
 There is no C++ emitter or physical allocator in this change. CursorModel is a
 numeric reference executor for the storage primitives, documented in
-[Stage 44](44-memory-reclamation.md). Runtime regions/pools, resource configuration
-and backend integration remain explicitly separate.
+[Stage 44](44-memory-reclamation.md). [Stage 46](46-sequence-regions.md) adds region policy selection and linked backing
+plans. [Stage 47](47-bounded-addresses.md) integrates them as ordinary reservations
+with shared bounded addresses and owner-dependency expansion. Physical runtime execution, pools and backend integration
+remain explicitly separate.
 
 ## Validation
 

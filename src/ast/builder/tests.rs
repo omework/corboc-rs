@@ -732,11 +732,9 @@ fn rejects_unknown_trailing_children_and_invalid_literal_values() {
         ("LITERAL_CHAR", "'ab'"),
         ("LITERAL_STR", r#""\x""#),
     ] {
-        assert!(
-            Builder::new()
-                .literal(&cst::Node::from_word(production, value, span))
-                .is_err()
-        );
+        assert!(Builder::new()
+            .literal(&cst::Node::from_word(production, value, span))
+            .is_err());
     }
 }
 
@@ -1216,20 +1214,16 @@ fn builds_inline_non_send_qualifiers_with_their_original_syntax_and_spans() {
     let value = Builder::new().structure(&source).unwrap();
     assert!(value.not_send.is_some());
     assert!(matches!(value.annotations[0], Annotation::Type(_)));
-    assert!(
-        Builder::new()
-            .structure(&cst("struct_definition", "struct Plain{}"))
-            .unwrap()
-            .not_send
-            .is_none()
-    );
-    assert!(
-        Builder::new()
-            .enumeration(&cst("enum_definition", "enum Plain{Value}"))
-            .unwrap()
-            .not_send
-            .is_none()
-    );
+    assert!(Builder::new()
+        .structure(&cst("struct_definition", "struct Plain{}"))
+        .unwrap()
+        .not_send
+        .is_none());
+    assert!(Builder::new()
+        .enumeration(&cst("enum_definition", "enum Plain{Value}"))
+        .unwrap()
+        .not_send
+        .is_none());
 }
 
 #[test]
@@ -1388,4 +1382,26 @@ fn type_read_qualifiers_preserve_source_and_combine_with_non_send() {
             assert_eq!(not_send.syntax.production_name(), "NON_SEND_MARKER");
         }
     }
+}
+
+#[test]
+fn unsized_sequence_type_keeps_its_element_cst_and_source_location() {
+    let tree = cst("TYPE", "[[u8]]");
+    let Type::Sequence(outer) = Builder::new().ty(&tree).unwrap() else {
+        panic!()
+    };
+    assert_eq!(outer.syntax.production_name(), "SEQUENCE_TYPE");
+    assert_eq!(outer.span, tree.span());
+    let Type::Sequence(inner) = outer.element.as_ref() else {
+        panic!()
+    };
+    assert!(matches!(
+        inner.element.as_ref(),
+        Type::Builtin(BuiltinType {
+            kind: BuiltinTypeKind::U8,
+            ..
+        })
+    ));
+    assert!(inner.span.start > outer.span.start);
+    assert!(inner.span.end < outer.span.end);
 }

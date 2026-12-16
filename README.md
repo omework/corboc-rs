@@ -61,5 +61,8 @@ Generate C++ from validated Corbo programs using saved ownership and memory plan
 The four initial memory layers are implemented: layouts, baseline reservations
 and lifetimes, safe scope reclamation, and final-destination construction.
 See [the memory-stage contracts](docs/stages/42-memory-layouts.md). The numeric
-cursor model validates storage operations; actual runtime allocation, backing
-regions/pools and C++ emission remain subsequent work.
+cursor model validates storage operations. [Unsized sequence fields and configured
+backing-region plans](docs/stages/46-sequence-regions.md) are implemented.
+[Bounded compiler addresses](docs/stages/47-bounded-addresses.md) unify ordinary
+storage and region reservations, including saved async activation requirements. Actual
+runtime allocation, pool internals and C++ emission remain subsequent work.

@@ -30,6 +30,20 @@ impl Builder {
             }));
         }
         match node.production_name() {
+            "SEQUENCE_TYPE" => {
+                let mut cursor = Cursor::new(node);
+                cursor.expect("LEFT_BRACKET")?;
+                let element = Box::new(self.ty(cursor.next()?)?);
+                cursor.expect("RIGHT_BRACKET")?;
+                cursor.finish()?;
+                Ok(Type::Sequence(SequenceType {
+                    element,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                }))
+            }
             "TYPE_SELF" => Ok(Type::SelfType(SelfType {
                 syntax: node.clone(),
                 node_id: None,

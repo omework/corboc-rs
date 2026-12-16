@@ -1,11 +1,12 @@
 use super::*;
 use crate::{
-    Program, ast,
+    ast,
     ownership::OwnershipAnalyzer,
     program::{Architecture, OperatingSystem, Target},
     types::Type,
+    Program,
 };
-fn typed(source: &str) -> Program {
+pub(super) fn typed(source: &str) -> Program {
     typed_with_target(
         source,
         Some(Target {
@@ -66,11 +67,10 @@ fn layouts_use_saved_field_types_alignment_padding_tags_and_links() {
         .0;
     let e = layouts.get(e).unwrap();
     assert_eq!(e.layout, Layout { size: 24, align: 8 });
-    assert!(
-        e.fields
-            .values()
-            .all(|f| f.link_offset == 8 && f.inline_offset == Some(16))
-    );
+    assert!(e
+        .fields
+        .values()
+        .all(|f| f.link_offset == 8 && f.inline_offset == Some(16)));
 }
 #[test]
 fn recursive_layout_edges_are_indirect_and_order_independent() {
@@ -145,7 +145,7 @@ fn cursor_instances_alignment_capacity_and_projection_are_checked() {
     m.reset(parent).unwrap();
 }
 
-fn planned(source: &str) -> Program {
+pub(super) fn planned(source: &str) -> Program {
     let mut p = typed(source);
     MemoryPlanner::new().plan(&mut p).unwrap();
     p
@@ -163,11 +163,10 @@ fn baseline_reserves_on_demand_and_resets_only_finalized_scope_ranges() {
             .iter()
             .any(|e| matches!(e, MemoryEvent::Reset { .. }))
     }));
-    assert!(
-        body.reservations
-            .iter()
-            .all(|r| r.point == ReservationPoint::AtConstruction)
-    );
+    assert!(body
+        .reservations
+        .iter()
+        .all(|r| r.point == ReservationPoint::AtConstruction));
     for step in &body.steps {
         let events = &step.events;
         if let Some(reset) = events
@@ -198,11 +197,10 @@ fn transfers_and_returned_temporary_values_keep_input_storage() {
         .find(|b| b.key.declaration == declaration)
         .unwrap();
     assert!(body.reservations.is_empty());
-    assert!(
-        body.returned
-            .values()
-            .all(|p| matches!(p.base, StorageBase::Input(0)))
-    );
+    assert!(body
+        .returned
+        .values()
+        .all(|p| matches!(p.base, StorageBase::Input(0))));
 }
 #[test]
 fn owned_returns_use_pre_reserved_caller_destinations_and_preserve_actions() {
@@ -302,11 +300,10 @@ fn branch_results_share_a_destination_only_without_overlap() {
 fn input_field_projections_remain_dynamic_links_and_are_not_assumed_inline() {
     let p = planned("struct Item{number:i64;}fn get(value:Item)i64{return value.number;}");
     let body = p.memory().unwrap().bodies().next().unwrap();
-    assert!(
-        body.returned
-            .values()
-            .all(|p| matches!(p.base, StorageBase::Projection(_, _)))
-    );
+    assert!(body
+        .returned
+        .values()
+        .all(|p| matches!(p.base, StorageBase::Projection(_, _))));
     assert!(body.reservations.is_empty());
 }
 #[test]
@@ -328,17 +325,15 @@ fn memory_publication_is_transactional_reusable_and_invalidated_by_upstream_chan
     let before = p.ast().clone();
     let saved = p.clone();
     let info = p.memory().unwrap() as *const _;
-    assert!(
-        MemoryPlanner {
-            abi: Abi {
-                pointer_size: 3,
-                pointer_align: 2
-            },
-            optimize: true
-        }
-        .plan(&mut p)
-        .is_err()
-    );
+    assert!(MemoryPlanner {
+        abi: Abi {
+            pointer_size: 3,
+            pointer_align: 2
+        },
+        optimize: true
+    }
+    .plan(&mut p)
+    .is_err());
     assert_eq!(p.memory().unwrap() as *const _, info);
     assert_eq!(p.ast(), &before);
     MemoryPlanner::new().plan(&mut p).unwrap();
@@ -362,23 +357,21 @@ fn closure_capture_descriptors_and_recursive_borrowed_fields_are_planned() {
 #[test]
 fn pure_temporary_ownership_changes_do_not_create_datastack_reservations() {
     let p = planned("fn run(v:i64){let t:=v;}");
-    assert!(
-        p.memory()
-            .unwrap()
-            .bodies()
-            .all(|b| b.reservations.is_empty())
-    );
+    assert!(p
+        .memory()
+        .unwrap()
+        .bodies()
+        .all(|b| b.reservations.is_empty()));
 }
 #[test]
 fn unstarted_futures_have_layouts_without_running_their_bodies() {
     let p = planned("async fn work(v:i64){yield;}fn run(v:i64){let task=work(v);}");
-    assert!(
-        p.memory()
-            .unwrap()
-            .layouts
-            .iter()
-            .any(|(_, l)| l.kind == LayoutKind::Future)
-    );
+    assert!(p
+        .memory()
+        .unwrap()
+        .layouts
+        .iter()
+        .any(|(_, l)| l.kind == LayoutKind::Future));
 }
 
 #[test]
@@ -440,25 +433,23 @@ fn cancellation_reuses_saved_actions_and_preserves_persistent_frames() {
             .any(|e| matches!(e, MemoryEvent::Reset { .. }))
     }));
     let p = planned("async fn work(){let value=1;yield;}");
-    assert!(
-        p.memory()
-            .unwrap()
-            .bodies()
-            .any(|b| b.sites.iter().any(|s| s
-                .placements
-                .iter()
-                .any(|p| matches!(p, SitePlacement::StateFrame { .. }))))
-    );
+    assert!(p
+        .memory()
+        .unwrap()
+        .bodies()
+        .any(|b| b.sites.iter().any(|s| s
+            .placements
+            .iter()
+            .any(|p| matches!(p, SitePlacement::StateFrame { .. })))));
 }
 #[test]
 fn uninitialized_binding_placeholders_do_not_allocate_value_storage() {
     let p = planned("fn run(){let value=1;}");
     let body = p.memory().unwrap().bodies().next().unwrap();
-    assert!(
-        body.reservations
-            .iter()
-            .all(|r| r.site.0 < body.sites.len())
-    );
+    assert!(body
+        .reservations
+        .iter()
+        .all(|r| r.site.0 < body.sites.len()));
     let before = p
         .ownership()
         .unwrap()
@@ -475,11 +466,10 @@ fn uninitialized_binding_placeholders_do_not_allocate_value_storage() {
         })
         .count();
     assert!(before > 0);
-    assert!(
-        body.addresses
-            .values()
-            .any(|p| p.base == StorageBase::Vacant)
-    );
+    assert!(body
+        .addresses
+        .values()
+        .any(|p| p.base == StorageBase::Vacant));
 }
 
 #[test]
@@ -494,10 +484,9 @@ fn async_suspensions_keep_locals_and_pending_call_results_in_persistent_frame_sl
         })));
     for body in plan.bodies() {
         for live in &body.suspension_live {
-            assert!(
-                live.iter()
-                    .all(|p| !matches!(p.base, StorageBase::Reservation(_)))
-            );
+            assert!(live
+                .iter()
+                .all(|p| !matches!(p.base, StorageBase::Reservation(_))));
         }
     }
 }
@@ -521,7 +510,12 @@ fn emitted_baseline_events_execute_with_finalization_before_storage_release() {
             }
             MemoryEvent::Reserve(id) => {
                 assert!(!instances.contains_key(&id));
-                instances.insert(id, model.reserve(plan.reservations[id.0].layout).unwrap());
+                instances.insert(
+                    id,
+                    model
+                        .reserve_record(&plan.reservations[id.0], None)
+                        .unwrap(),
+                );
             }
             MemoryEvent::Release(id) => {
                 model.release(instances[&id]).unwrap();
@@ -539,11 +533,9 @@ fn emitted_baseline_events_execute_with_finalization_before_storage_release() {
             .iter()
             .position(|e| matches!(e, MemoryEvent::Release(_)))
         {
-            assert!(
-                step.events[release..]
-                    .iter()
-                    .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. }))
-            );
+            assert!(step.events[release..]
+                .iter()
+                .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. })));
         }
     }
 }
@@ -582,16 +574,14 @@ fn initialized_destinations_are_not_overwritten_during_early_construction() {
         constructor.addresses[&mutation.region].base,
         StorageBase::Result
     ));
-    assert!(
-        constructor
-            .sites
+    assert!(constructor
+        .sites
+        .iter()
+        .filter(|s| s.key.kind == AllocationKind::Create)
+        .all(|s| s
+            .placements
             .iter()
-            .filter(|s| s.key.kind == AllocationKind::Create)
-            .all(|s| s
-                .placements
-                .iter()
-                .all(|p| matches!(p, SitePlacement::Datastack { .. })))
-    );
+            .all(|p| matches!(p, SitePlacement::Datastack { .. }))));
 }
 
 #[test]
@@ -610,11 +600,10 @@ fn nested_owned_construction_keeps_one_containing_reservation_and_original_effec
                 .is_some_and(|f| f.header.name.text == "run")
         })
         .unwrap();
-    assert!(
-        run.reservations
-            .iter()
-            .any(|r| matches!(r.point, ReservationPoint::BeforeSite(_)))
-    );
+    assert!(run
+        .reservations
+        .iter()
+        .any(|r| matches!(r.point, ReservationPoint::BeforeSite(_))));
     for step in &run.steps {
         let saved = &info.ownership().body(&run.key).unwrap().proof.steps[step.proof_step];
         let actions: Vec<_> = step
@@ -681,18 +670,17 @@ fn async_called_frames_and_generic_instances_use_saved_concrete_layouts() {
 
 #[test]
 fn active_resource_policies_are_never_silently_ignored() {
-    let mut p = typed("#(datastack:size=1K)fn run(){}");
+    let mut p = typed("#(datastack:region_stack_size=1K)fn run(){}");
     let errors = MemoryPlanner::new().plan(&mut p).unwrap_err();
     assert!(matches!(
         errors[0].kind,
         MemoryErrorKind::UnsupportedResource(_)
     ));
-    assert!(
-        p.node(errors[0].node)
-            .unwrap()
-            .as_any()
-            .is::<ast::DataStackAnnotation>()
-    );
+    assert!(p
+        .node(errors[0].node)
+        .unwrap()
+        .as_any()
+        .is::<ast::DataStackRegionSpec>());
     assert_eq!(errors[0].span, p.node(errors[0].node).unwrap().span());
 }
 
@@ -742,12 +730,438 @@ fn saved_cancellation_events_keep_original_destruction_order() {
                 .iter()
                 .position(|e| matches!(e, MemoryEvent::Reset { .. }))
             {
-                assert!(
-                    cancellation.events[reset..]
-                        .iter()
-                        .all(|e| !matches!(e, MemoryEvent::CancellationAction { .. }))
-                );
+                assert!(cancellation.events[reset..]
+                    .iter()
+                    .all(|e| !matches!(e, MemoryEvent::CancellationAction { .. })));
             }
         }
     }
+}
+
+#[test]
+fn sequence_fields_have_saved_types_empty_initialization_and_element_finalizers() {
+    let p = typed("struct Bytes{data:[u8];new(){}}fn run(){let b=Bytes::new();}");
+    let sequence = p
+        .types()
+        .iter()
+        .find(|(_, t)| matches!(t, Type::Sequence(_)))
+        .unwrap()
+        .0;
+    assert!(p
+        .node_ids()
+        .any(|id| p.node(id).unwrap().as_any().is::<ast::SequenceType>()));
+    let info = p.ownership().unwrap();
+    assert!(info
+        .bodies()
+        .flat_map(|b| &b.proof.steps)
+        .flat_map(|s| &s.actions)
+        .any(
+            |(_, a)| a.ty == sequence && a.kind == crate::ownership::ActionKind::InitializeSequence
+        ));
+    assert!(
+        info.bodies()
+            .flat_map(|b| &b.proof.steps)
+            .flat_map(|s| &s.actions)
+            .any(|(_, a)| a.ty == sequence
+                && a.kind == crate::ownership::ActionKind::FinalizeElements)
+    );
+    assert!(info
+        .effects()
+        .finalizer(sequence)
+        .unwrap()
+        .element
+        .is_some());
+}
+
+#[test]
+fn sequence_generic_inference_and_marker_propagation_use_element_types() {
+    typed(
+        "#(type:T)fn identity(value:[T])[T]{return value;}fn run(value:[i64]){let result=identity(value);}",
+    );
+    typed("#(type:T)struct Vector{data:[T];new(){}}fn run(){let value=Vector<u8>::new();}");
+    let p = typed(
+        "struct Local:!send{}struct Box{data:[Local];new(){}}fn run(){let value=Box::new();}",
+    );
+    let seq = p
+        .types()
+        .iter()
+        .find(|(_, t)| matches!(t, Type::Sequence(_)))
+        .unwrap()
+        .0;
+    assert!(matches!(
+        p.send_types().status(seq),
+        Some(crate::types::SendStatus::NotSend { .. })
+    ));
+}
+
+#[test]
+fn sequence_region_uses_global_capacity_and_is_reserved_separately() {
+    let p = planned(
+        "#(datastack:size=1M,region_size=4K)struct Bytes{data:[u8];new(){}}fn run(){let b=Bytes::new();}",
+    );
+    let info = p.memory().unwrap();
+    let run = info
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::FunctionDefinition>()
+        })
+        .unwrap();
+    assert_eq!(run.regions.len(), 1);
+    let region = &run.regions[0];
+    assert_eq!(
+        run.reservations[region.reservation.0].size.fixed(),
+        Some(4096)
+    );
+    assert_eq!(
+        info.layouts
+            .iter()
+            .find(|(_, l)| l.kind == LayoutKind::Sequence)
+            .unwrap()
+            .1
+            .layout
+            .size,
+        16
+    );
+    assert!(matches!(
+        run.reservations[region.reservation.0].place.base,
+        StorageBase::Reservation(_)
+    ));
+    assert!(
+        run.steps
+            .iter()
+            .flat_map(|s| &s.events)
+            .any(|e| matches!(e, MemoryEvent::Reserve(id) if run.reservations[id.0].kind!=ReservationKind::Value))
+    );
+    assert!(
+        run.steps
+            .iter()
+            .flat_map(|s| &s.events)
+            .any(|e| matches!(e, MemoryEvent::Release(id) if run.reservations[id.0].kind!=ReservationKind::Value))
+    );
+}
+
+#[test]
+fn sequence_regions_select_nearest_block_and_preserve_inner_callee_policy() {
+    let p = planned(
+        "#(datastack:region_size=4K)struct Bytes{data:[u8];new(){}}fn run(){let a=Bytes::new();#(stack_region:max_size=8K){let b=Bytes::new();#(stack_region:max_size=2K){let c=Bytes::new();}}}",
+    );
+    let run = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::FunctionDefinition>()
+        })
+        .unwrap();
+    let sizes: BTreeSet<_> = run
+        .regions
+        .iter()
+        .map(|r| run.reservations[r.reservation.0].size.fixed().unwrap())
+        .collect();
+    assert_eq!(sizes, BTreeSet::from([2048, 4096, 8192]));
+    let p = planned(
+        "#(datastack:region_size=4K)struct Bytes{data:[u8];new(){}}fn make()Bytes{#(stack_region:max_size=8K){return Bytes::new();}}fn run(){let b=make();}",
+    );
+    let run = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ast::FunctionDefinition>()
+                .is_some_and(|f| f.header.name.text == "run")
+        })
+        .unwrap();
+    assert!(run
+        .regions
+        .iter()
+        .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(8192)));
+}
+
+#[test]
+fn multiple_unsized_fields_get_independent_regions_and_transfers_reuse_them() {
+    let p = planned(
+        "#(datastack:region_size=2K)struct Pair{first:[u8];second:[u8];new(){}}fn run(){let a=Pair::new();let b=a;{let c:=b;}}",
+    );
+    let run = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::FunctionDefinition>()
+        })
+        .unwrap();
+    assert_eq!(run.regions.len(), 2);
+    assert_ne!(run.regions[0].descriptor, run.regions[1].descriptor);
+    assert!(run
+        .regions
+        .iter()
+        .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(2048)));
+    let p = planned("struct Bytes{data:[u8];}fn run(value:Bytes){let b:=value;}");
+    assert!(p.memory().unwrap().bodies().all(|b| b.regions.is_empty()));
+}
+
+#[test]
+fn region_policy_errors_are_transactional_and_capacity_is_not_a_type_argument() {
+    let mut p = typed("struct Bytes{data:[u8];new(){}}fn run(){let b=Bytes::new();}");
+    assert!(matches!(
+        MemoryPlanner::new().plan(&mut p).unwrap_err()[0].kind,
+        MemoryErrorKind::RegionCapacityRequired(_)
+    ));
+    assert!(!p.has_memory_plan());
+    let mut p = typed("#(datastack:region_size=18446744073709551615G)fn run(){}");
+    assert_eq!(
+        MemoryPlanner::new().plan(&mut p).unwrap_err()[0].kind,
+        MemoryErrorKind::Overflow
+    );
+    let mut p = typed("#(datastack:region_size=1K,region_size=2K)fn run(){}");
+    assert!(matches!(
+        MemoryPlanner::new().plan(&mut p).unwrap_err()[0].kind,
+        MemoryErrorKind::InvalidConfiguration(_)
+    ));
+}
+
+#[test]
+fn backing_region_events_execute_as_whole_exclusive_reservations() {
+    let p = planned(
+        "#(datastack:size=8K,region_size=1K)struct Pair{a:[u8];b:[u8];new(){}}fn run(){let value=Pair::new();}",
+    );
+    let info = p.memory().unwrap();
+    let plan = info
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::FunctionDefinition>()
+        })
+        .unwrap();
+    let proof = &info.ownership().body(&plan.key).unwrap().proof;
+    let mut model = CursorModel::new(8192);
+    let mut marks = BTreeMap::new();
+    let mut instances = BTreeMap::new();
+
+    let mut apply = |events: &[MemoryEvent]| {
+        for event in events {
+            match *event {
+                MemoryEvent::Enter(scope) => {
+                    marks.insert(scope, model.enter());
+                }
+                MemoryEvent::Reserve(id) => {
+                    instances.insert(
+                        id,
+                        model
+                            .reserve_record(&plan.reservations[id.0], None)
+                            .unwrap(),
+                    );
+                }
+                MemoryEvent::Release(id) => {
+                    model.release(instances.remove(&id).unwrap()).unwrap();
+                }
+                MemoryEvent::Reset { scope, .. } => {
+                    model.reset(marks[&scope]).unwrap();
+                }
+                _ => {}
+            }
+        }
+    };
+    apply(&plan.entry);
+    let mut state = proof.steps[plan.steps[0].proof_step].before.clone();
+    for step in &plan.steps {
+        let saved = &proof.steps[step.proof_step];
+        if saved.before == state {
+            apply(&step.events);
+            state = saved.after.clone();
+        }
+    }
+    assert!(instances.is_empty());
+    assert_eq!(model.cursor, 0);
+}
+
+#[test]
+fn sequence_region_output_templates_and_block_creation_preserve_capacity() {
+    let p = planned(
+        "struct Bytes{data:[u8];new(){}}fn run(){#(stack_region:max_size=2K){let value=Bytes::new();}}",
+    );
+    let info = p.memory().unwrap();
+    let constructor = info
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::ConstructorDefinition>()
+        })
+        .unwrap();
+    assert!(constructor.regions.iter().all(|r| matches!(
+        constructor.reservations[r.reservation.0].place.base,
+        StorageBase::Attached(_)
+    ) && matches!(
+        constructor.reservations[r.reservation.0].size,
+        AddressSize::Capacity(RegionCapacity::Inherited { fallback: None })
+    )));
+    let run = info
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::FunctionDefinition>()
+        })
+        .unwrap();
+    assert!(run
+        .regions
+        .iter()
+        .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(2048)));
+    assert_eq!(
+        p.types()
+            .iter()
+            .filter(|(_, t)| matches!(t, Type::Sequence(_)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn nested_sequence_storage_and_generic_regions_keep_one_region_per_actual_field() {
+    let p = planned(
+        "#(datastack:region_size=2K)struct Bytes{data:[u8];new(){}}struct Packet{payload:Bytes;new(){self.payload=Bytes::new();}}fn run(){let packet=Packet::new();}",
+    );
+    let run = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::FunctionDefinition>()
+        })
+        .unwrap();
+    assert_eq!(run.regions.len(), 1);
+    let p = planned(
+        "#(datastack:region_size=2K)#(type:T)struct Vector{data:[T];new(){}}fn run(){let value=Vector<u16>::new();}",
+    );
+    let run = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::FunctionDefinition>()
+        })
+        .unwrap();
+    assert_eq!(run.regions.len(), 1);
+    assert!(matches!(
+        p.types().get(run.regions[0].element),
+        Some(Type::Builtin(ast::BuiltinTypeKind::U16))
+    ));
+}
+
+#[test]
+fn sequence_type_does_not_accept_fixed_array_spelling() {
+    let mut grammar = crate::grammar::Parser::new(include_str!("../corbo.ebnf"));
+    grammar.parse().unwrap();
+    let mut source = crate::cst::consumer::Source::new("[u8;16]");
+    assert!(
+        crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
+            .parse_production("TYPE")
+            .is_err()
+    );
+}
+
+#[test]
+fn sequence_creation_preserves_types_and_saved_resources_across_reruns() {
+    let mut p = planned(
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn run(){let value=Bytes::new();}",
+    );
+    let saved = p.clone();
+    let original = p.ast().clone();
+    let ty = p
+        .types()
+        .iter()
+        .find(|(_, t)| matches!(t, Type::Sequence(_)))
+        .unwrap()
+        .0;
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    assert_eq!(p.ast(), &original);
+    assert_eq!(p.types().get(ty), saved.types().get(ty));
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    assert!(!p.has_memory_plan());
+    assert!(saved.has_memory_plan());
+}
+
+#[test]
+fn async_captures_and_new_persistent_regions_use_ordinary_storage_requirements() {
+    planned(
+        "struct Bytes{data:[u8];}async fn work(value:Bytes){yield;}fn run(value:Bytes){let task=work(value);}",
+    );
+    let mut p = typed(
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}async fn work(){let value=Bytes::new();yield;}",
+    );
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    assert!(p
+        .memory()
+        .unwrap()
+        .bodies()
+        .any(|b| b.regions.iter().any(|region| matches!(
+            b.reservations[region.reservation.0].place.base,
+            StorageBase::Attached(_)
+        ))));
+}
+
+#[test]
+fn sequence_bounds_check_region_overflow_before_construction_and_finalize_only_live_cells() {
+    let mut cursor = CursorModel::new(128);
+    let region = cursor.reserve_guarded(32, 8, 16).unwrap();
+    let mut bounds = SequenceBounds::new(
+        cursor.bounded_address(region).unwrap(),
+        Layout { size: 16, align: 8 },
+    )
+    .unwrap();
+    assert_eq!(bounds.capacity(), 2);
+    assert_eq!(bounds.initialized(), 0);
+    let first = bounds.next_offset(&cursor).unwrap();
+    assert_eq!(bounds.initialized(), 0);
+    bounds.commit_initialization(&cursor, first).unwrap();
+    let second = bounds.next_offset(&cursor).unwrap();
+    bounds.commit_initialization(&cursor, second).unwrap();
+    assert_eq!(
+        bounds.next_offset(&cursor),
+        Err(SequenceBoundsError::RegionOverflow)
+    );
+    assert_eq!(bounds.initialized(), 2);
+    let before = bounds.clone();
+    assert_eq!(
+        bounds.commit_removal(&cursor, 0),
+        Err(SequenceBoundsError::InvalidCommit)
+    );
+    assert_eq!(bounds, before);
+    bounds.commit_removal(&cursor, 1).unwrap();
+    assert_eq!(bounds.next_offset(&cursor), Ok(16));
+    bounds.commit_removal(&cursor, 0).unwrap();
+    assert_eq!(bounds.initialized(), 0);
+    let empty = cursor.reserve_guarded(0, 8, 8).unwrap();
+    assert_eq!(
+        SequenceBounds::new(
+            cursor.bounded_address(empty).unwrap(),
+            Layout { size: 8, align: 8 }
+        )
+        .unwrap()
+        .next_offset(&cursor),
+        Err(SequenceBoundsError::RegionOverflow)
+    );
 }

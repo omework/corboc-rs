@@ -1,10 +1,10 @@
 //! Validates send marker requirements from saved type/name/capture data.
 //! This pass neither performs ownership transfers nor invokes earlier passes.
 use crate::{
-    Program,
     ast::{self, Identified, NodeId, Span},
     body_typer::{BodyKey, BodyTyping},
     types::{SendCheck, SendStatus, SendTable, Substitution, Type, TypeId, TypeTable},
+    Program,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -415,6 +415,7 @@ impl Pass<'_> {
             Type::Unit | Type::Builtin(_) => {}
             Type::Parameter { .. } => direct = SendStatus::Dependent,
             Type::Tuple(elements) => children = elements,
+            Type::Sequence(element) => children.push(element),
             Type::Struct { symbol, .. } | Type::Enum { symbol, .. } => {
                 if matches!(direct, SendStatus::NotSend { .. }) {
                     return Ok(MarkerNode { direct, children });

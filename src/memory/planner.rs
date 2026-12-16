@@ -1,9 +1,11 @@
 use super::*;
+mod backing;
+mod owned;
 use crate::{
-    Program,
     ownership::{
         BodyOwnership, FlowInstruction, FlowState, Initialization, OwnershipTree, TraceStep,
     },
+    Program,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -58,23 +60,7 @@ impl MemoryPlanner {
                 MemoryErrorKind::TargetRequired,
             )]
         })?;
-        // Configuration with no resource contract must not silently become an ordinary value allocation.
-        for node in program.node_ids() {
-            if program.is_active(node) == Some(false) {
-                continue;
-            }
-            let any = program.node(node).unwrap().as_any();
-            if any.is::<crate::ast::StackRegionAnnotation>()
-                || any.is::<crate::ast::AsyncPoolAnnotation>()
-                || any.is::<crate::ast::DataStackAnnotation>()
-            {
-                return Err(vec![error(
-                    None,
-                    node,
-                    MemoryErrorKind::UnsupportedResource(node),
-                )]);
-            }
-        }
+        let policies = AllocationPolicies::read(program).map_err(|error| vec![error])?;
         let mut builder = layout::Builder::new(program, ownership.shapes(), self.abi)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         for (ty, _) in ownership.shapes().iter() {
@@ -94,15 +80,28 @@ impl MemoryPlanner {
         });
         for body in ordered {
             let key = body.effects.key.clone();
-            let plan = Pass::new(program, &ownership, &layouts, body, self.optimize)
-                .run()
-                .map_err(|e| vec![error(Some(key.clone()), key.declaration, e)])?;
+            let plan = Pass::new(
+                program,
+                &ownership,
+                &layouts,
+                &policies,
+                body,
+                self.optimize,
+            )
+            .run()
+            .map_err(|e| vec![error(Some(key.clone()), key.declaration, e)])?;
             bodies.insert(key, plan);
         }
+        owned::instantiate(program, &policies, &mut bodies)
+            .map_err(|e| vec![error(None, program.root_node(), e)])?;
+        let addresses = AddressResource::build(&ownership, &layouts, &bodies)
+            .map_err(|e| vec![error(None, program.root_node(), e)])?;
         program.install_memory(MemoryInfo {
             ownership,
             target,
             layouts,
+            policies,
+            addresses,
             bodies,
         });
         Ok(())
@@ -129,6 +128,7 @@ struct Pass<'a> {
     program: &'a Program,
     info: &'a OwnershipInfo,
     layouts: &'a LayoutTable,
+    policies: &'a AllocationPolicies,
     body: &'a BodyOwnership,
     optimize: bool,
     births: BTreeMap<AddressId, Birth>,
@@ -138,6 +138,8 @@ struct Pass<'a> {
     own: Vec<bool>,
     cyclic: HashSet<NodeId>,
     call_holds: Vec<(ScopeInstance, BTreeSet<AddressId>)>,
+    region_policies: BTreeMap<AddressId, CapacitySetting>,
+    proof_aliases: BTreeMap<AddressId, AddressId>,
 }
 fn frames(state: &FlowState) -> Vec<ScopeInstance> {
     state
@@ -237,7 +239,7 @@ fn value_address(state: &FlowState, slot: crate::ownership::SlotId) -> Option<Ad
 fn creation(kind: ActionKind) -> Option<AllocationKind> {
     Some(match kind {
         ActionKind::Reserve => AllocationKind::Reserve,
-        ActionKind::Create => AllocationKind::Create,
+        ActionKind::Create | ActionKind::InitializeSequence => AllocationKind::Create,
         ActionKind::Copy => AllocationKind::Copy,
         ActionKind::Materialize => AllocationKind::Materialize,
         _ => return None,
@@ -248,6 +250,7 @@ impl<'a> Pass<'a> {
         program: &'a Program,
         info: &'a OwnershipInfo,
         layouts: &'a LayoutTable,
+        policies: &'a AllocationPolicies,
         body: &'a BodyOwnership,
         optimize: bool,
     ) -> Self {
@@ -255,6 +258,7 @@ impl<'a> Pass<'a> {
             program,
             info,
             layouts,
+            policies,
             body,
             optimize,
             births: BTreeMap::new(),
@@ -264,6 +268,8 @@ impl<'a> Pass<'a> {
             own: vec![],
             cyclic: HashSet::new(),
             call_holds: vec![],
+            region_policies: BTreeMap::new(),
+            proof_aliases: BTreeMap::new(),
         }
     }
     fn layout(&self, ty: TypeId) -> Result<Layout, MemoryErrorKind> {
@@ -299,6 +305,12 @@ impl<'a> Pass<'a> {
             })
     }
     fn co_live(&self, a: AddressId, b: AddressId) -> bool {
+        if a != b
+            && canonical_address(a, &self.proof_aliases)
+                == canonical_address(b, &self.proof_aliases)
+        {
+            return false;
+        }
         // Alternative proof outcomes of one invocation share its output buffer.
         let same_call = self.same_invocation(a, b);
         self.snapshots.iter().any(|s| {
@@ -353,6 +365,20 @@ impl<'a> Pass<'a> {
                             .map(|s| s.declaration)
                             .unwrap_or(*node),
                     };
+                    if matches!(
+                        self.program.types().get(action.ty),
+                        Some(crate::types::Type::Sequence(_) | crate::types::Type::Future(_))
+                    ) {
+                        if let Some(setting) = fs
+                            .iter()
+                            .rev()
+                            .find_map(|frame| self.policies.blocks.get(&frame.scope))
+                            .copied()
+                            .or_else(|| self.policies.block_at(self.program, *node))
+                        {
+                            self.region_policies.insert(action.region, setting);
+                        }
+                    }
                     self.births.entry(action.region).or_insert(Birth {
                         key: SiteKey {
                             body: step
@@ -364,6 +390,7 @@ impl<'a> Pass<'a> {
                             ty: action.ty,
                             kind,
                             slot: instruction_slot(step.after.trace.steps.last()),
+                            path: action.position.path.clone(),
                             point: step.instruction.map(|index| (step.block, index)),
                         },
                         step: i,
@@ -421,6 +448,7 @@ impl<'a> Pass<'a> {
                                 ty: birth.key.ty,
                                 kind: AllocationKind::CallResult,
                                 slot: Some(*output),
+                                path: vec![],
                                 point: step.instruction.map(|index| (step.block, index)),
                             };
                             birth.step = i;
@@ -862,7 +890,14 @@ impl<'a> Pass<'a> {
                 id,
                 site,
                 witness: address,
-                layout,
+                address: MemoryAddressId(id.0),
+                kind: ReservationKind::Value,
+                layout: Some(layout),
+                size: AddressSize::Known(layout.size),
+                alignment: layout.align,
+                forbidden_tail: 0,
+                owner: None,
+                holder: None,
                 scope: b.frames.last().copied(),
                 place,
                 point: ReservationPoint::AtConstruction,
@@ -882,6 +917,41 @@ impl<'a> Pass<'a> {
                 aliases.insert(r.witness, first.witness);
             }
         }
+        // A saved call outcome's corresponding constructed subregions are
+        // alternative witnesses too. Follow proved output aliases structurally;
+        // never merge independently co-live inputs or distinct source origins.
+        for _ in 0..included.len() {
+            let mut changed = false;
+            for (index, r) in reservations.iter().enumerate() {
+                if aliases.contains_key(&r.witness) {
+                    continue;
+                }
+                let a = &self.births[&r.witness].key;
+                let Some(parent) = common_parent(r.witness, &self.parents, &aliases) else {
+                    continue;
+                };
+                if let Some(other) = reservations[..index].iter().find(|other| {
+                    let b = &self.births[&other.witness].key;
+                    a.body == b.body
+                        && a.node == b.node
+                        && a.origin == b.origin
+                        && a.ty == b.ty
+                        && a.kind == b.kind
+                        && a.path == b.path
+                        && self.parents.get(&r.witness) != self.parents.get(&other.witness)
+                        && common_parent(other.witness, &self.parents, &aliases) == Some(parent)
+                }) {
+                    let representative = canonical_address(other.witness, &aliases);
+                    aliases.insert(r.witness, representative);
+                    addresses.insert(r.witness, addresses[&representative].clone());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.proof_aliases = aliases.clone();
         // A common destination must account for every outcome of the value,
         // including aliases of the same invocation's output witness.
         for (&alias, &canonical) in &aliases {
@@ -1021,6 +1091,28 @@ impl<'a> Pass<'a> {
                     let Some(parent_birth) = self.births.get(&parent) else {
                         continue;
                     };
+                    // A previously constructed local can stay in its independent
+                    // storage. Do not inline it into a later reservation if that
+                    // would require an unproved hoist across a scope boundary.
+                    if let StorageBase::Reservation(id) = parent_place.base {
+                        let destination = &self.births[&reservations[id.0].witness];
+                        if birth.local
+                            && birth.step < destination.step
+                            && birth.frames.last() != destination.frames.last()
+                        {
+                            let common = birth
+                                .frames
+                                .iter()
+                                .zip(&destination.frames)
+                                .take_while(|(a, b)| a == b)
+                                .last()
+                                .map(|(frame, _)| *frame);
+                            if common.is_none_or(|frame| !self.can_hoist(frame.scope, destination))
+                            {
+                                continue;
+                            }
+                        }
+                    }
                     // Bringing a containing reservation forward must stay in the same live
                     // activation or forward an explicit caller result destination.
                     if birth.frames.first() != parent_birth.frames.first() {
@@ -1459,6 +1551,14 @@ impl<'a> Pass<'a> {
                 });
             }
         }
+        let regions = self.plan_regions(
+            &sites,
+            &mut reservations,
+            &addresses,
+            &mut entry,
+            &mut steps,
+            &mut cancellations,
+        )?;
         Ok(BodyMemoryPlan {
             key: self.body.effects.key.clone(),
             sites,
@@ -1472,6 +1572,9 @@ impl<'a> Pass<'a> {
             returned: result_bindings,
             suspension_live,
             cancellations,
+            regions,
+            owned_bindings: vec![],
+            allocation_contexts: self.region_policies.clone(),
         })
     }
 }
@@ -1579,4 +1682,30 @@ fn reset_events(
 #[cfg(test)]
 pub(super) fn pinned_addresses(state: &FlowState) -> BTreeSet<AddressId> {
     snapshot(state).pins
+}
+
+fn canonical_address(
+    mut address: AddressId,
+    aliases: &BTreeMap<AddressId, AddressId>,
+) -> AddressId {
+    while let Some(&next) = aliases.get(&address) {
+        address = next;
+    }
+    address
+}
+fn common_parent(
+    address: AddressId,
+    parents: &BTreeMap<AddressId, BTreeSet<(AddressId, Component)>>,
+    aliases: &BTreeMap<AddressId, AddressId>,
+) -> Option<(AddressId, Component)> {
+    let parents = parents.get(&address)?;
+    let mut result = None;
+    for &(parent, component) in parents {
+        let current = (canonical_address(parent, aliases), component);
+        if result.is_some_and(|previous| previous != current) {
+            return None;
+        }
+        result = Some(current);
+    }
+    result
 }

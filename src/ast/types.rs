@@ -6,6 +6,7 @@ pub enum Type {
     Named(NamedType),
     SelfType(SelfType),
     Tuple(TupleType),
+    Sequence(SequenceType),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +57,16 @@ pub struct SelfType {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TupleType {
     pub elements: Vec<Type>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+
+/// Unsized sequence; its capacity belongs to allocation policy, not its type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceType {
+    pub element: Box<Type>,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
     pub scope_id: Option<ScopeId>,
@@ -194,6 +205,7 @@ component_spans!(
     NamedType,
     SelfType,
     TupleType,
+    SequenceType,
     PartialType,
     PartialFields,
     FieldPath,
@@ -209,7 +221,8 @@ variant_spans!(Type {
     Builtin,
     Named,
     SelfType,
-    Tuple
+    Tuple,
+    Sequence
 });
 variant_spans!(PartialTypeBase { Named, SelfType });
 variant_spans!(Parameter { Whole, Partial });

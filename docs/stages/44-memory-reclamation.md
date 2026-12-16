@@ -71,3 +71,10 @@ check finalization-before-release, normal exits, loops, persistent suspension
 storage, pending result buffers and saved cancellation actions. See
 [final placement](45-memory-placement.md) for the transformation that establishes
 safe reset when local construction supplies a surviving value.
+
+
+[Stage 46](46-sequence-regions.md) extends plans with backing relationships anchored to descriptor lifetimes.
+[Stage 47](47-bounded-addresses.md) uses ordinary reservation events for these
+regions, including charged forbidden tails and owner-attached async storage. Independent growing fields have
+independent backing reservations. A numeric execution test includes those
+reservations when checking scope resets; no per-element allocator is introduced.

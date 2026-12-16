@@ -36,7 +36,10 @@ aggregate or grant access to it. When a containing reservation must move outside
 a nested scope, the current conservative CFG proof requires reaching its
 construction through scope-entry operations without preceding observable
 instructions, exits or avoiding cycles. If this cannot be established, the
-planner declines that hoist.
+planner declines that hoist. A local value created before a later aggregate
+keeps its independent baseline reservation when inlining it would require such
+an unproved hoist. The check uses the actual containing reservation, not an
+intermediate structural alias. Its existing backing capacity is preserved.
 
 Repeated allocation sites cannot be collapsed into one escaping scope slot.
 Source sites with incompatible witness placement strategies fail rather than
@@ -59,8 +62,9 @@ body/source location and relevant abstract address where available.
 This explicit failure implements the specification's unresolved-fallback rule.
 It does not reject the ownership proof or silently relax stable-address
 requirements. General lifetime packing, relocation of initialized fields,
-pool/container backing contracts and C++ destination-passing emission remain
-subsequent work. There is no arbitrary-hole allocator or name-based special case
+pool internals and C++ destination-passing emission remain subsequent work.
+[Stage 47](47-bounded-addresses.md) covers bounded owner-attached async reservations. [Stage 46](46-sequence-regions.md)
+adds sequence backing destinations and capacity configuration. There is no arbitrary-hole allocator or name-based special case
 for a std container.
 
 ## Tests and evidence

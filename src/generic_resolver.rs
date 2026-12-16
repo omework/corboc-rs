@@ -215,6 +215,10 @@ impl Pass<'_> {
                     TypeKind::Type
                 }
             }
+            Some(Type::Sequence(element)) => {
+                valid &= self.validate(element, TypeKind::Type, node);
+                TypeKind::Type
+            }
             Some(Type::Tuple(elements)) => {
                 for ty in elements {
                     valid &= self.validate(ty, TypeKind::Type, node);
@@ -284,11 +288,13 @@ impl Pass<'_> {
             if value.is::<ast::BuiltinType>()
                 || value.is::<ast::NamedType>()
                 || value.is::<ast::TupleType>()
+                || value.is::<ast::SequenceType>()
                 || value.is::<ast::SelfType>()
             {
                 let nested = program.parent(node).is_some_and(|parent| {
                     let parent = program.node(parent).unwrap().as_any();
                     parent.is::<ast::TupleType>()
+                        || parent.is::<ast::SequenceType>()
                         || parent.is::<ast::PathSegment>()
                         || parent.is::<ast::FieldAccessExpression>()
                 });
@@ -388,6 +394,7 @@ impl Pass<'_> {
                 | Type::Parameter { arguments, .. }
                 | Type::Tuple(arguments) => arguments.clone(),
                 Type::Partial { base, .. } => vec![*base],
+                Type::Sequence(element) => vec![*element],
                 Type::Callable(callable) => callable
                     .parameters
                     .iter()
