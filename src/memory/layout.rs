@@ -1,0 +1,353 @@
+use super::MemoryErrorKind;
+use crate::{
+    Program,
+    ast::BuiltinTypeKind as B,
+    ownership::{Component, ShapeTable},
+    types::{Type, TypeId},
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Compiler-owned ABI, independent of the Rust host and of a native C++ struct ABI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Abi {
+    pub pointer_size: u64,
+    pub pointer_align: u64,
+}
+impl Default for Abi {
+    fn default() -> Self {
+        Self {
+            pointer_size: 8,
+            pointer_align: 8,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub size: u64,
+    pub align: u64,
+}
+impl Layout {
+    pub fn new(size: u64, align: u64) -> Result<Self, MemoryErrorKind> {
+        if align == 0 || !align.is_power_of_two() || size % align != 0 {
+            return Err(MemoryErrorKind::InvalidLayout);
+        }
+        Ok(Self { size, align })
+    }
+    pub fn align_up(value: u64, align: u64) -> Result<u64, MemoryErrorKind> {
+        if align == 0 || !align.is_power_of_two() {
+            return Err(MemoryErrorKind::InvalidLayout);
+        }
+        value
+            .checked_add(align - 1)
+            .map(|v| v & !(align - 1))
+            .ok_or(MemoryErrorKind::Overflow)
+    }
+    pub fn charge(self) -> u64 {
+        self.size.max(1)
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldLayout {
+    pub ty: TypeId,
+    pub link_offset: u64,
+    pub inline_offset: Option<u64>,
+    pub inline_layout: Option<Layout>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutKind {
+    Unit,
+    Scalar,
+    StringDescriptor,
+    Aggregate,
+    Enum,
+    Callable,
+    Future,
+    Partial,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeLayout {
+    pub ty: TypeId,
+    pub layout: Layout,
+    pub kind: LayoutKind,
+    pub fields: BTreeMap<Component, FieldLayout>,
+    pub state_fields: BTreeMap<crate::ast::NodeId, FieldLayout>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayoutTable {
+    pub abi: Abi,
+    pub(crate) entries: BTreeMap<TypeId, TypeLayout>,
+}
+impl LayoutTable {
+    pub fn get(&self, ty: TypeId) -> Option<&TypeLayout> {
+        self.entries.get(&ty)
+    }
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (TypeId, &TypeLayout)> {
+        self.entries.iter().map(|(t, l)| (*t, l))
+    }
+}
+pub(super) struct Builder<'a> {
+    pub program: &'a Program,
+    pub shapes: &'a ShapeTable,
+    pub table: LayoutTable,
+    visiting: BTreeSet<TypeId>,
+}
+impl<'a> Builder<'a> {
+    pub fn new(
+        program: &'a Program,
+        shapes: &'a ShapeTable,
+        abi: Abi,
+    ) -> Result<Self, MemoryErrorKind> {
+        Layout::new(abi.pointer_size, abi.pointer_align)?;
+        if abi.pointer_size != 8 || abi.pointer_align != 8 {
+            return Err(MemoryErrorKind::InvalidLayout);
+        }
+        Ok(Self {
+            program,
+            shapes,
+            table: LayoutTable {
+                abi,
+                ..Default::default()
+            },
+            visiting: BTreeSet::new(),
+        })
+    }
+    fn recursive_edge(&self, parent: TypeId, child: TypeId) -> bool {
+        let mut pending = vec![child];
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if ty == parent {
+                return true;
+            }
+            if !seen.insert(ty) {
+                continue;
+            }
+            if let Some(shape) = self.shapes.get(ty) {
+                pending.extend(shape.children.values().map(|c| c.ty));
+            }
+            if matches!(self.program.types().get(ty), Some(Type::Future(_))) {
+                if let Ok(state) = self.future_state(ty) {
+                    pending.extend(state.into_values());
+                }
+            }
+        }
+        false
+    }
+    fn future_state(
+        &self,
+        ty: TypeId,
+    ) -> Result<BTreeMap<crate::ast::NodeId, TypeId>, MemoryErrorKind> {
+        let Some(Type::Future(future)) = self.program.types().get(ty) else {
+            return Err(MemoryErrorKind::MissingLayout(ty));
+        };
+        let mut state: BTreeMap<_, _> = self
+            .program
+            .send_types()
+            .future_fields(ty)
+            .ok_or(MemoryErrorKind::MissingLayout(ty))?
+            .iter()
+            .copied()
+            .filter(|(node, _)| *node != future.declaration)
+            .collect();
+        let key = crate::body_typer::BodyKey {
+            declaration: future.declaration,
+            arguments: future.arguments.clone(),
+        };
+        if let Some(body) = self.program.ownership().and_then(|o| o.body(&key)) {
+            for block in &body.effects.graph.blocks {
+                for loc in &block.instructions {
+                    if let crate::ownership::FlowInstruction::Invoke { callee, .. } =
+                        &loc.instruction
+                    {
+                        if let Some(code) = self
+                            .program
+                            .ownership()
+                            .and_then(|o| o.effects().get(callee))
+                            .filter(|c| c.is_async)
+                        {
+                            state.insert(loc.node, code.return_type);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(state)
+    }
+    pub fn build(&mut self, ty: TypeId) -> Result<TypeLayout, MemoryErrorKind> {
+        if let Some(l) = self.table.get(ty) {
+            return Ok(l.clone());
+        }
+        if !self.visiting.insert(ty) {
+            return Err(MemoryErrorKind::MissingLayout(ty));
+        }
+        let description = self
+            .program
+            .types()
+            .get(ty)
+            .ok_or(MemoryErrorKind::MissingLayout(ty))?
+            .clone();
+        let (kind, head) = match description {
+            Type::Unit => (LayoutKind::Unit, Some(Layout { size: 0, align: 1 })),
+            Type::Builtin(b) => {
+                let l = match b {
+                    B::Bool | B::U8 | B::I8 => Layout { size: 1, align: 1 },
+                    B::U16 | B::I16 => Layout { size: 2, align: 2 },
+                    B::Char | B::U32 | B::I32 | B::F32 => Layout { size: 4, align: 4 },
+                    B::U64 | B::I64 | B::F64 => Layout { size: 8, align: 8 },
+                    B::Usize | B::Isize => Layout {
+                        size: self.table.abi.pointer_size,
+                        align: self.table.abi.pointer_align,
+                    },
+                    B::Str => Layout {
+                        size: self
+                            .table
+                            .abi
+                            .pointer_size
+                            .checked_mul(2)
+                            .ok_or(MemoryErrorKind::Overflow)?,
+                        align: self.table.abi.pointer_align,
+                    },
+                };
+                (
+                    if b == B::Str {
+                        LayoutKind::StringDescriptor
+                    } else {
+                        LayoutKind::Scalar
+                    },
+                    Some(l),
+                )
+            }
+            Type::Parameter { .. } => return Err(MemoryErrorKind::MissingLayout(ty)),
+            Type::Struct { .. } | Type::Tuple(_) => (LayoutKind::Aggregate, None),
+            Type::Enum { .. } => (LayoutKind::Enum, None),
+            Type::Partial { .. } => (LayoutKind::Partial, None),
+            Type::Callable(_) => (LayoutKind::Callable, None),
+            Type::Future(_) => (LayoutKind::Future, None),
+        };
+        let mut result = TypeLayout {
+            ty,
+            layout: head.unwrap_or(Layout { size: 0, align: 1 }),
+            kind,
+            fields: BTreeMap::new(),
+            state_fields: BTreeMap::new(),
+        };
+        if head.is_none() {
+            let shape = self
+                .shapes
+                .get(ty)
+                .ok_or(MemoryErrorKind::MissingLayout(ty))?
+                .clone();
+            let mut cursor = match kind {
+                LayoutKind::Enum => 4,
+                LayoutKind::Callable => self.table.abi.pointer_size,
+                LayoutKind::Future => self
+                    .table
+                    .abi
+                    .pointer_size
+                    .checked_mul(2)
+                    .ok_or(MemoryErrorKind::Overflow)?,
+                _ => 0,
+            };
+            let mut alignment = if cursor == 4 {
+                4
+            } else if cursor > 0 {
+                self.table.abi.pointer_align
+            } else {
+                1
+            };
+            let mut variant_cursors = BTreeMap::new();
+            for (component, child) in shape.children {
+                let mut offset = if let Component::Alternative(tag, _) = component {
+                    *variant_cursors.entry(tag).or_insert(cursor)
+                } else {
+                    cursor
+                };
+                offset = Layout::align_up(offset, self.table.abi.pointer_align)?;
+                let link_offset = offset;
+                offset = offset
+                    .checked_add(self.table.abi.pointer_size)
+                    .ok_or(MemoryErrorKind::Overflow)?;
+                alignment = alignment.max(self.table.abi.pointer_align);
+                let inline = if kind == LayoutKind::Partial || self.recursive_edge(ty, child.ty) {
+                    None
+                } else {
+                    Some(self.build(child.ty)?.layout)
+                };
+                let inline_offset = if let Some(layout) = inline {
+                    alignment = alignment.max(layout.align);
+                    offset = Layout::align_up(offset, layout.align)?;
+                    let start = offset;
+                    offset = offset
+                        .checked_add(layout.charge())
+                        .ok_or(MemoryErrorKind::Overflow)?;
+                    Some(start)
+                } else {
+                    None
+                };
+                result.fields.insert(
+                    component,
+                    FieldLayout {
+                        ty: child.ty,
+                        link_offset,
+                        inline_offset,
+                        inline_layout: inline,
+                    },
+                );
+                if let Component::Alternative(tag, _) = component {
+                    variant_cursors.insert(tag, offset);
+                } else {
+                    cursor = offset;
+                }
+            }
+            for end in variant_cursors.into_values() {
+                cursor = cursor.max(end);
+            }
+            if kind == LayoutKind::Future {
+                let state = self.future_state(ty)?;
+                for (node, field_ty) in state {
+                    if result.state_fields.contains_key(&node) {
+                        continue;
+                    }
+                    cursor = Layout::align_up(cursor, self.table.abi.pointer_align)?;
+                    let link_offset = cursor;
+                    cursor = cursor
+                        .checked_add(self.table.abi.pointer_size)
+                        .ok_or(MemoryErrorKind::Overflow)?;
+                    alignment = alignment.max(self.table.abi.pointer_align);
+                    let layout = if self.recursive_edge(ty, field_ty) {
+                        None
+                    } else {
+                        Some(self.build(field_ty)?.layout)
+                    };
+                    let inline_offset = if let Some(l) = layout {
+                        alignment = alignment.max(l.align);
+                        cursor = Layout::align_up(cursor, l.align)?;
+                        let start = cursor;
+                        cursor = cursor
+                            .checked_add(l.charge())
+                            .ok_or(MemoryErrorKind::Overflow)?;
+                        Some(start)
+                    } else {
+                        None
+                    };
+                    result.state_fields.insert(
+                        node,
+                        FieldLayout {
+                            ty: field_ty,
+                            link_offset,
+                            inline_offset,
+                            inline_layout: layout,
+                        },
+                    );
+                }
+            }
+
+            result.layout = Layout {
+                size: Layout::align_up(cursor, alignment)?,
+                align: alignment,
+            };
+        }
+        self.visiting.remove(&ty);
+        self.table.entries.insert(ty, result.clone());
+        Ok(result)
+    }
+}

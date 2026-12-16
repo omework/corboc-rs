@@ -104,6 +104,7 @@ pub struct Program {
     resolution_complete: bool,
     typing: TypeInfo,
     ownership: Option<std::sync::Arc<crate::ownership::OwnershipInfo>>,
+    memory: Option<std::sync::Arc<crate::memory::MemoryInfo>>,
 }
 
 #[derive(Clone, Debug)]
@@ -137,6 +138,7 @@ impl Program {
             resolution_complete: false,
             typing: TypeInfo::new(),
             ownership: None,
+            memory: None,
         }
     }
 
@@ -164,7 +166,28 @@ impl Program {
     ) {
         self.typing.install_type_extension(types);
         info.type_generation = self.typing.generation().clone();
+        self.memory = None;
         self.ownership = Some(std::sync::Arc::new(info));
+    }
+    /// Saved physical storage plan; upstream invalidation hides stale evidence.
+    /// Reading this resource never invokes an earlier compilation stage.
+    pub fn memory(&self) -> Option<&crate::memory::MemoryInfo> {
+        self.memory.as_deref().filter(|memory| {
+            self.ownership()
+                .is_some_and(|ownership| std::ptr::eq(memory.ownership.as_ref(), ownership))
+        })
+    }
+    pub fn has_memory_plan(&self) -> bool {
+        self.memory().is_some()
+    }
+    pub(crate) fn ownership_resource(
+        &self,
+    ) -> Option<std::sync::Arc<crate::ownership::OwnershipInfo>> {
+        self.ownership()?;
+        self.ownership.clone()
+    }
+    pub(crate) fn install_memory(&mut self, memory: crate::memory::MemoryInfo) {
+        self.memory = Some(std::sync::Arc::new(memory));
     }
     pub fn symbols(&self) -> &SymbolTable {
         &self.symbols

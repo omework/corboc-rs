@@ -43,6 +43,10 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Type-level read | Saved nominal qualifiers, ownership regions and initialization phases | Transitive effective read, qualification on completion and ordinary cleanup restrictions | [41 — Type read](41-type-read.md) |
 | Dedicated constructors | Saved type/layout/contracts and indexed constructor bodies | Implicit reserved self, shared initialization completion and all-successful-exit ownership proofs | [40 — Constructors](40-constructors.md) |
 | Async validation | Saved callable, await, send and concrete body types | Lazy captured operands, consuming await, and suspension/resumption plus destruction proofs | [39 — Async validation](39-async-validation.md) |
+| Physical layouts | Saved concrete types, shapes and future-state facts | Compiler ABI LayoutTable | [42 — Memory layouts](42-memory-layouts.md) |
+| Baseline storage planning | Validated ownership trajectories and layouts | Static sites, witness reservations and Program::memory() | [43 — Storage](43-memory-storage.md) |
+| Scope reclamation | Saved scope exits, finalization and storage lifetimes | Release/reset plans and numeric CursorModel | [44 — Reclamation](44-memory-reclamation.md) |
+| Final-destination placement | Baseline storage and proved destinations | Direct result/inline placement and enclosing reservations | [45 — Placement](45-memory-placement.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)
@@ -94,6 +98,10 @@ flowchart LR
     Numbers --> Bodies[Concrete generic bodies]
     Bodies --> Send[Send marker validation]
     Send --> Complete[Type-resolution completion]
+    Complete --> Ownership[Ownership validation]
+    Ownership --> Layouts[Physical layouts]
+    Layouts --> Storage[Storage planning and placement]
+    Storage --> Memory[Program with memory plan]
 ```
 
 Each completed representation carries the data needed by later stages. Later
@@ -105,6 +113,8 @@ earlier parser, builder, or resolver to reconstruct missing information.
 - `Program` owns the AST, SymbolTable, ResolutionTable and TypeInfo, using IDs to link records.
 - `TypeInfo` owns semantic types, typed bindings, per-pass results and their invalidation; Program retains AST/symbol validation.
 - Successful resolution publishes its tables and scope assignments together.
+- `Program::memory()` retains layouts, storage plans and the exact saved ownership
+  resource used to prove lifetimes; it never runs an earlier pass.
 
 Accessor calls such as `syntax()`, `children()` and `span()` read existing data;
 they do not execute an earlier compiler stage.

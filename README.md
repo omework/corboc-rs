@@ -8,8 +8,9 @@ The compiler is implemented in Rust and targets C++.
 
 [Compiler stage contracts](docs/stages/README.md) documents the implemented
 grammar, source reader, consumers, matchers, parser, AST builder, program resources
-and lexical symbol resolver, including their APIs, state, invariants, errors and
-tests. Planned analysis and backend stages are identified separately.
+lexical symbol resolver, type analysis, ownership validation and physical storage
+planning, including their APIs, state, invariants, errors and tests. Backend and
+runtime work is identified separately.
 
 ## Roadmap to C++ code generation
 
@@ -56,4 +57,9 @@ tests. Planned analysis and backend stages are identified separately.
 
 ## Next milestone
 
-Generate C++ from validated Corbo programs.
+Generate C++ from validated Corbo programs using saved ownership and memory plans.
+The four initial memory layers are implemented: layouts, baseline reservations
+and lifetimes, safe scope reclamation, and final-destination construction.
+See [the memory-stage contracts](docs/stages/42-memory-layouts.md). The numeric
+cursor model validates storage operations; actual runtime allocation, backing
+regions/pools and C++ emission remain subsequent work.

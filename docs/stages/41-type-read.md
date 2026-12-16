@@ -143,7 +143,8 @@ invalidates dependent types/ownership rather than leaving stale qualification.
   restitution, binding replacement, clean, generic types, enums, closures, async
   storage, send independence, reruns, clones and invalidation.
 
-Physical placement and allocation remain backend work. This feature does not
+Physical layout and placement are implemented separately in
+[Stages 42–45](42-memory-layouts.md); runtime allocation remains backend work. This feature does not
 introduce a lock, smart-pointer exception or interior-mutation escape hatch;
 future mechanisms must express their contracts through the common representation.
 

@@ -1,0 +1,753 @@
+use super::*;
+use crate::{
+    Program, ast,
+    ownership::OwnershipAnalyzer,
+    program::{Architecture, OperatingSystem, Target},
+    types::Type,
+};
+fn typed(source: &str) -> Program {
+    typed_with_target(
+        source,
+        Some(Target {
+            os: OperatingSystem::Linux,
+            arch: Architecture::X86_64,
+        }),
+    )
+}
+fn typed_with_target(source: &str, target: Option<Target>) -> Program {
+    let mut grammar = crate::grammar::Parser::new(include_str!("../corbo.ebnf"));
+    grammar.parse().unwrap();
+    let mut input = crate::cst::consumer::Source::new(source);
+    let tree = crate::cst::consumer::Parser::new(grammar.grammar, &mut input)
+        .parse()
+        .unwrap();
+    let mut p = Program::new(ast::Builder::new().source_file(&tree).unwrap());
+    if let Some(target) = target {
+        p.set_target(target);
+    }
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    crate::type_analysis::TypeAnalyzer::new()
+        .resolve(&mut p)
+        .unwrap();
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    p
+}
+fn layouts(p: &Program) -> LayoutTable {
+    let mut b = layout::Builder::new(p, p.ownership().unwrap().shapes(), Abi::default()).unwrap();
+    for (ty, _) in p.ownership().unwrap().shapes().iter() {
+        b.build(ty).unwrap();
+    }
+    b.table
+}
+#[test]
+fn layouts_use_saved_field_types_alignment_padding_tags_and_links() {
+    let p = typed(
+        "struct Item{a:u8;b:u64;new(){self.a=1;self.b=2;}}enum Choice{Small(u8),Large(u64)}fn run(){let value=Item::new();}",
+    );
+    let layouts = layouts(&p);
+    let ty = p
+        .types()
+        .iter()
+        .find(|(_, t)| matches!(t, Type::Struct { .. }))
+        .unwrap()
+        .0;
+    let item = layouts.get(ty).unwrap();
+    assert_eq!(item.layout, Layout { size: 32, align: 8 });
+    let fields: Vec<_> = item.fields.values().collect();
+    assert_eq!(fields[0].link_offset, 0);
+    assert_eq!(fields[0].inline_offset, Some(8));
+    assert_eq!(fields[1].link_offset, 16);
+    assert_eq!(fields[1].inline_offset, Some(24));
+    let e = p
+        .types()
+        .iter()
+        .find(|(_, t)| matches!(t, Type::Enum { .. }))
+        .unwrap()
+        .0;
+    let e = layouts.get(e).unwrap();
+    assert_eq!(e.layout, Layout { size: 24, align: 8 });
+    assert!(
+        e.fields
+            .values()
+            .all(|f| f.link_offset == 8 && f.inline_offset == Some(16))
+    );
+}
+#[test]
+fn recursive_layout_edges_are_indirect_and_order_independent() {
+    let p = typed("struct A{next:B;}struct B{next:A;}fn inspect(value:A){}");
+    let mut a = layout::Builder::new(&p, p.ownership().unwrap().shapes(), Abi::default()).unwrap();
+    let mut b = layout::Builder::new(&p, p.ownership().unwrap().shapes(), Abi::default()).unwrap();
+    let ts: Vec<_> = p
+        .ownership()
+        .unwrap()
+        .shapes()
+        .iter()
+        .map(|(t, _)| t)
+        .collect();
+    for &t in &ts {
+        a.build(t).unwrap();
+    }
+    for &t in ts.iter().rev() {
+        b.build(t).unwrap();
+    }
+    assert_eq!(a.table, b.table);
+    for (_, l) in a
+        .table
+        .iter()
+        .filter(|(_, l)| l.kind == LayoutKind::Aggregate)
+    {
+        assert!(l.fields.values().all(|f| f.inline_offset.is_none()));
+    }
+}
+#[test]
+fn cursor_model_never_reuses_live_storage_or_ordinary_interior_holes() {
+    let mut m = CursorModel::new(1024);
+    let root = m.enter();
+    let a = m.reserve(Layout { size: 8, align: 8 }).unwrap();
+    let b = m
+        .reserve(Layout {
+            size: 16,
+            align: 16,
+        })
+        .unwrap();
+    assert_eq!(m.address(b).unwrap(), 16);
+    m.release(a).unwrap();
+    let c = m.reserve(Layout { size: 8, align: 8 }).unwrap();
+    assert_eq!(m.address(c).unwrap(), 32);
+    assert_eq!(m.reset(root), Err(ModelError::LiveReset));
+    m.release(c).unwrap();
+    m.release(b).unwrap();
+    m.reset(root).unwrap();
+    assert_eq!(m.cursor, 0);
+}
+#[test]
+fn cursor_instances_alignment_capacity_and_projection_are_checked() {
+    let mut m = CursorModel::new(64);
+    let parent = m.enter();
+    let storage = m.reserve(Layout { size: 32, align: 8 }).unwrap();
+    let child = m.enter();
+    let v = m.reserve(Layout { size: 8, align: 8 }).unwrap();
+    assert_ne!(storage, v);
+    assert_eq!(m.project(storage, 16, Layout { size: 8, align: 8 }), Ok(16));
+    assert_eq!(
+        m.project(storage, 31, Layout { size: 8, align: 8 }),
+        Err(ModelError::InvalidProjection)
+    );
+    assert_eq!(m.reset(parent), Err(ModelError::ScopeOrder));
+    m.release(v).unwrap();
+    m.reset(child).unwrap();
+    assert_eq!(m.address(storage), Ok(0));
+    assert_eq!(
+        m.reserve(Layout { size: 64, align: 8 }),
+        Err(ModelError::Capacity)
+    );
+    m.release(storage).unwrap();
+    m.reset(parent).unwrap();
+}
+
+fn planned(source: &str) -> Program {
+    let mut p = typed(source);
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    p
+}
+#[test]
+fn baseline_reserves_on_demand_and_resets_only_finalized_scope_ranges() {
+    let mut p = typed("fn run(){let first=1;{let second=2;second=3;}first=4;}");
+    MemoryPlanner::baseline().plan(&mut p).unwrap();
+    let m = p.memory().unwrap();
+    let body = m.bodies().next().unwrap();
+    assert!(!body.reservations.is_empty());
+    assert!(body.placements.is_empty());
+    assert!(body.steps.iter().any(|s| {
+        s.events
+            .iter()
+            .any(|e| matches!(e, MemoryEvent::Reset { .. }))
+    }));
+    assert!(
+        body.reservations
+            .iter()
+            .all(|r| r.point == ReservationPoint::AtConstruction)
+    );
+    for step in &body.steps {
+        let events = &step.events;
+        if let Some(reset) = events
+            .iter()
+            .position(|e| matches!(e, MemoryEvent::Reset { .. }))
+        {
+            assert!(
+                events[..reset]
+                    .iter()
+                    .any(|e| matches!(e, MemoryEvent::OwnershipAction { .. }))
+                    || m.ownership().body(&body.key).unwrap().proof.steps[step.proof_step]
+                        .actions
+                        .is_empty()
+            );
+        }
+    }
+}
+#[test]
+fn transfers_and_returned_temporary_values_keep_input_storage() {
+    let p = planned(
+        "fn identity(value:i64)i64{return value;}fn run(value:i64){let result=identity(value);}",
+    );
+    let m = p.memory().unwrap();
+    let id = p.symbols().lookup(p.root_scope(), "identity").unwrap();
+    let declaration = p.symbols().symbol(id).unwrap().declaration;
+    let body = m
+        .bodies()
+        .find(|b| b.key.declaration == declaration)
+        .unwrap();
+    assert!(body.reservations.is_empty());
+    assert!(
+        body.returned
+            .values()
+            .all(|p| matches!(p.base, StorageBase::Input(0)))
+    );
+}
+#[test]
+fn owned_returns_use_pre_reserved_caller_destinations_and_preserve_actions() {
+    let mut p = typed("fn make()i64{return 1;}fn run(){let value=make();}");
+    assert!(MemoryPlanner::baseline().plan(&mut p).is_err());
+    assert!(!p.has_memory_plan());
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    let m = p.memory().unwrap();
+    assert!(m.bodies().any(|b| {
+        b.placements
+            .iter()
+            .any(|p| p.reason == PlacementReason::ResultDestination)
+    }));
+    for body in m.bodies() {
+        for step in &body.steps {
+            for event in &step.events {
+                if let MemoryEvent::OwnershipAction { step, action } = event {
+                    assert!(
+                        *action
+                            < m.ownership().body(&body.key).unwrap().proof.steps[*step]
+                                .actions
+                                .len()
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn constructor_components_are_placed_directly_in_one_result_reservation() {
+    let p = planned("struct Item{number:i64;new(){self.number=1;}}fn run(){let item=Item::new();}");
+    let m = p.memory().unwrap();
+    assert!(m.bodies().any(|b| {
+        b.placements
+            .iter()
+            .any(|p| matches!(p.reason, PlacementReason::InlineComponent { .. }))
+    }));
+}
+
+#[test]
+fn nested_reset_cannot_reclaim_a_surviving_parent_and_releases_keep_marks_valid() {
+    let mut m = CursorModel::new(1024);
+    let root = m.enter();
+    let a = m.reserve(Layout { size: 16, align: 8 }).unwrap();
+    let nested = m.enter();
+    m.release(a).unwrap();
+    assert_eq!(m.cursor, 16);
+    let b = m.reserve(Layout { size: 8, align: 8 }).unwrap();
+    assert_eq!(m.address(b), Ok(16));
+    m.release(b).unwrap();
+    m.reset(nested).unwrap();
+    m.reset(root).unwrap();
+    assert_eq!(m.cursor, 0);
+}
+#[test]
+fn repeated_runtime_visits_have_distinct_live_instances_and_restore_padding() {
+    let mut m = CursorModel::new(1024);
+    let root = m.enter();
+    let first = m.reserve(Layout { size: 1, align: 1 }).unwrap();
+    let nested = m.enter();
+    let a = m.reserve(Layout { size: 8, align: 8 }).unwrap();
+    let b = m.reserve(Layout { size: 8, align: 8 }).unwrap();
+    assert_ne!(a, b);
+    assert_ne!(m.address(a).unwrap(), m.address(b).unwrap());
+    m.release(a).unwrap();
+    assert_eq!(m.address(b), Ok(16));
+    m.release(b).unwrap();
+    m.reset(nested).unwrap();
+    assert_eq!(m.cursor, 1);
+    m.release(first).unwrap();
+    m.reset(root).unwrap();
+}
+#[test]
+fn branch_results_share_a_destination_only_without_overlap() {
+    let p = planned(
+        "fn choose(flag:bool)i64{if flag{return 1;}return 2;}fn run(flag:bool){let value=choose(flag);}",
+    );
+    let body = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ast::FunctionDefinition>()
+                .is_some_and(|f| f.header.name.text == "choose")
+        })
+        .unwrap();
+    assert_eq!(body.returned.values().collect::<BTreeSet<_>>().len(), 1);
+    let mut p =
+        typed("fn choose(flag:bool)i64{let left=1;let right=2;if flag{return left;}return right;}");
+    assert!(MemoryPlanner::new().plan(&mut p).is_err());
+    assert!(!p.has_memory_plan());
+}
+#[test]
+fn input_field_projections_remain_dynamic_links_and_are_not_assumed_inline() {
+    let p = planned("struct Item{number:i64;}fn get(value:Item)i64{return value.number;}");
+    let body = p.memory().unwrap().bodies().next().unwrap();
+    assert!(
+        body.returned
+            .values()
+            .all(|p| matches!(p.base, StorageBase::Projection(_, _)))
+    );
+    assert!(body.reservations.is_empty());
+}
+#[test]
+fn loops_keep_dynamic_instances_and_temporary_restoration_needs_no_storage_copy() {
+    let p = planned("fn run(flag:bool){while flag{let a=1;}}");
+    let body = p.memory().unwrap().bodies().next().unwrap();
+    assert!(body.sites.iter().any(|s| s.repeated));
+    assert!(body.steps.iter().any(|s| {
+        s.events
+            .iter()
+            .any(|e| matches!(e, MemoryEvent::Reset { .. }))
+    }));
+}
+#[test]
+fn memory_publication_is_transactional_reusable_and_invalidated_by_upstream_changes() {
+    let mut p = planned(
+        "struct Item:read{number:i64;new(){self.number=1;}}fn run(){let value=Item::new();}",
+    );
+    let before = p.ast().clone();
+    let saved = p.clone();
+    let info = p.memory().unwrap() as *const _;
+    assert!(
+        MemoryPlanner {
+            abi: Abi {
+                pointer_size: 3,
+                pointer_align: 2
+            },
+            optimize: true
+        }
+        .plan(&mut p)
+        .is_err()
+    );
+    assert_eq!(p.memory().unwrap() as *const _, info);
+    assert_eq!(p.ast(), &before);
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    assert!(p.has_memory_plan());
+    assert!(saved.has_memory_plan());
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    assert!(!p.has_memory_plan());
+    assert!(saved.has_memory_plan());
+}
+
+#[test]
+fn closure_capture_descriptors_and_recursive_borrowed_fields_are_planned() {
+    let p = planned("fn run(value:i64){let action=|n:i64|{let copy=value;};action(1);}");
+    let plan = p.memory().unwrap();
+    assert!(plan.bodies().flat_map(|b|&b.sites).any(|s|matches!(p.types().get(s.key.ty),Some(Type::Callable(c)) if p.node(c.declaration).unwrap().as_any().is::<ast::ClosureExpression>())));
+    planned(
+        "struct Node{next:Node;new(value:Node){self.next:=value;}}fn run(value:Node){let node=Node::new(value);}",
+    );
+}
+
+#[test]
+fn pure_temporary_ownership_changes_do_not_create_datastack_reservations() {
+    let p = planned("fn run(v:i64){let t:=v;}");
+    assert!(
+        p.memory()
+            .unwrap()
+            .bodies()
+            .all(|b| b.reservations.is_empty())
+    );
+}
+#[test]
+fn unstarted_futures_have_layouts_without_running_their_bodies() {
+    let p = planned("async fn work(v:i64){yield;}fn run(v:i64){let task=work(v);}");
+    assert!(
+        p.memory()
+            .unwrap()
+            .layouts
+            .iter()
+            .any(|(_, l)| l.kind == LayoutKind::Future)
+    );
+}
+
+#[test]
+fn opened_future_storage_is_pinned_by_the_existing_trace_until_invocation_completes() {
+    let p = typed("async fn work(v:i64){yield;}async fn run(v:i64){work(v).await;}");
+    let body = p
+        .ownership()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.node(b.effects.key.declaration)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ast::FunctionDefinition>()
+                .is_some_and(|f| f.header.name.text == "run")
+        })
+        .unwrap();
+    let step=body.proof.steps.iter().find(|s|matches!(s.after.trace.steps.last(),Some(crate::ownership::TraceStep::Instruction(i)) if matches!(i.instruction,crate::ownership::FlowInstruction::OpenCapture{..}))).unwrap();
+    let pinned = planner::pinned_addresses(&step.after);
+    assert_eq!(pinned.len(), 1);
+    let address = *pinned.first().unwrap();
+    assert!(matches!(
+        p.types().get(
+            p.ownership()
+                .unwrap()
+                .identities()
+                .address(address)
+                .unwrap()
+                .ty
+        ),
+        Some(Type::Future(_))
+    ));
+    let returned = body
+        .proof
+        .steps
+        .iter()
+        .find(|s| {
+            s.context.is_none()
+                && matches!(
+                    s.after.trace.steps.last(),
+                    Some(crate::ownership::TraceStep::Call { .. })
+                )
+        })
+        .unwrap();
+    assert!(planner::pinned_addresses(&returned.after).is_empty());
+}
+#[test]
+fn cancellation_reuses_saved_actions_and_preserves_persistent_frames() {
+    let p = planned("async fn work(v:i64){yield;}fn run(v:i64){let task=work(v);}");
+    let body = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| !b.cancellations.is_empty())
+        .unwrap();
+    assert!(body.cancellations.iter().any(|c| {
+        c.events
+            .iter()
+            .any(|e| matches!(e, MemoryEvent::Reset { .. }))
+    }));
+    let p = planned("async fn work(){let value=1;yield;}");
+    assert!(
+        p.memory()
+            .unwrap()
+            .bodies()
+            .any(|b| b.sites.iter().any(|s| s
+                .placements
+                .iter()
+                .any(|p| matches!(p, SitePlacement::StateFrame { .. }))))
+    );
+}
+#[test]
+fn uninitialized_binding_placeholders_do_not_allocate_value_storage() {
+    let p = planned("fn run(){let value=1;}");
+    let body = p.memory().unwrap().bodies().next().unwrap();
+    assert!(
+        body.reservations
+            .iter()
+            .all(|r| r.site.0 < body.sites.len())
+    );
+    let before = p
+        .ownership()
+        .unwrap()
+        .bodies()
+        .next()
+        .unwrap()
+        .proof
+        .steps
+        .iter()
+        .filter(|s| {
+            s.actions
+                .iter()
+                .any(|(_, a)| a.kind == crate::ownership::ActionKind::Reserve)
+        })
+        .count();
+    assert!(before > 0);
+    assert!(
+        body.addresses
+            .values()
+            .any(|p| p.base == StorageBase::Vacant)
+    );
+}
+
+#[test]
+fn async_suspensions_keep_locals_and_pending_call_results_in_persistent_frame_slots() {
+    let p = planned("async fn work(v:i64){yield;}async fn run(v:i64){work(v).await;}");
+    let plan = p.memory().unwrap();
+    assert!(plan.bodies().any(|b| b.frame.is_some()
+        && b.sites.iter().any(|s| {
+            s.placements
+                .iter()
+                .any(|p| matches!(p, SitePlacement::StateFrame { .. }))
+        })));
+    for body in plan.bodies() {
+        for live in &body.suspension_live {
+            assert!(
+                live.iter()
+                    .all(|p| !matches!(p.base, StorageBase::Reservation(_)))
+            );
+        }
+    }
+}
+
+#[test]
+fn emitted_baseline_events_execute_with_finalization_before_storage_release() {
+    let mut p = typed("fn run(){let first=1;{let second=2;}first=3;}");
+    MemoryPlanner::baseline().plan(&mut p).unwrap();
+    let plan = p.memory().unwrap().bodies().next().unwrap();
+    let mut model = CursorModel::new(4096);
+    let mut marks = BTreeMap::new();
+    let mut instances = BTreeMap::new();
+    for event in plan
+        .entry
+        .iter()
+        .chain(plan.steps.iter().flat_map(|s| &s.events))
+    {
+        match *event {
+            MemoryEvent::Enter(scope) => {
+                marks.insert(scope, model.enter());
+            }
+            MemoryEvent::Reserve(id) => {
+                assert!(!instances.contains_key(&id));
+                instances.insert(id, model.reserve(plan.reservations[id.0].layout).unwrap());
+            }
+            MemoryEvent::Release(id) => {
+                model.release(instances[&id]).unwrap();
+            }
+            MemoryEvent::Reset { scope, .. } => {
+                model.reset(marks[&scope]).unwrap();
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(model.cursor, 0);
+    for step in &plan.steps {
+        if let Some(release) = step
+            .events
+            .iter()
+            .position(|e| matches!(e, MemoryEvent::Release(_)))
+        {
+            assert!(
+                step.events[release..]
+                    .iter()
+                    .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. }))
+            );
+        }
+    }
+}
+
+#[test]
+fn initialized_destinations_are_not_overwritten_during_early_construction() {
+    let mut p = typed(
+        "struct Item{number:i64;new(){self.number=1;self.number=2;}}fn run(){let item=Item::new();}",
+    );
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    // Scalar replacement is an in-place Mutate primitive, not a second value
+    // constructed over the live field. Its operand must keep separate storage.
+    let info = p.memory().unwrap();
+    let constructor = info
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::ConstructorDefinition>()
+        })
+        .unwrap();
+    let mutation = info
+        .ownership()
+        .body(&constructor.key)
+        .unwrap()
+        .proof
+        .steps
+        .iter()
+        .flat_map(|s| &s.actions)
+        .find(|(_, a)| a.kind == crate::ownership::ActionKind::Mutate)
+        .unwrap()
+        .1
+        .clone();
+    assert!(matches!(
+        constructor.addresses[&mutation.region].base,
+        StorageBase::Result
+    ));
+    assert!(
+        constructor
+            .sites
+            .iter()
+            .filter(|s| s.key.kind == AllocationKind::Create)
+            .all(|s| s
+                .placements
+                .iter()
+                .all(|p| matches!(p, SitePlacement::Datastack { .. })))
+    );
+}
+
+#[test]
+fn nested_owned_construction_keeps_one_containing_reservation_and_original_effects() {
+    let p = planned(
+        "struct Number{value:i64;new(){self.value=1;}}struct Holder{number:Number;new(value:retain Number){self.number=value;}}fn run(){let first=Number::new();let holder=Holder::new(first);}",
+    );
+    let info = p.memory().unwrap();
+    let run = info
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ast::FunctionDefinition>()
+                .is_some_and(|f| f.header.name.text == "run")
+        })
+        .unwrap();
+    assert!(
+        run.reservations
+            .iter()
+            .any(|r| matches!(r.point, ReservationPoint::BeforeSite(_)))
+    );
+    for step in &run.steps {
+        let saved = &info.ownership().body(&run.key).unwrap().proof.steps[step.proof_step];
+        let actions: Vec<_> = step
+            .events
+            .iter()
+            .filter_map(|e| {
+                if let MemoryEvent::OwnershipAction { step, action } = e {
+                    Some((*step, *action))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(
+            actions,
+            (0..saved.actions.len())
+                .map(|i| (step.proof_step, i))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn malformed_layouts_overflow_and_missing_prerequisites_fail_without_publication() {
+    assert_eq!(Layout::new(1, 0), Err(MemoryErrorKind::InvalidLayout));
+    assert_eq!(
+        Layout::align_up(u64::MAX, 8),
+        Err(MemoryErrorKind::Overflow)
+    );
+    let mut cursor = CursorModel::new(16);
+    assert_eq!(
+        cursor.reserve(Layout { size: 8, align: 0 }),
+        Err(ModelError::InvalidLayout)
+    );
+    let id = cursor.reserve(Layout { size: 8, align: 8 }).unwrap();
+    assert_eq!(
+        cursor.project(id, 8, Layout { size: 0, align: 1 }),
+        Err(ModelError::InvalidProjection)
+    );
+    assert_eq!(
+        cursor.project(id, 0, Layout { size: 0, align: 0 }),
+        Err(ModelError::InvalidLayout)
+    );
+    let mut p = typed("fn run(){}");
+    p.set_target(p.target().unwrap());
+    assert_eq!(
+        MemoryPlanner::new().plan(&mut p).unwrap_err()[0].kind,
+        MemoryErrorKind::OwnershipRequired
+    );
+    let mut p = typed_with_target("fn run(){}", None);
+    assert_eq!(
+        MemoryPlanner::new().plan(&mut p).unwrap_err()[0].kind,
+        MemoryErrorKind::TargetRequired
+    );
+}
+
+#[test]
+fn async_called_frames_and_generic_instances_use_saved_concrete_layouts() {
+    planned("async fn work(){let value=1;yield;}fn run(){let task=work();}");
+    planned(
+        "#(type:T)async fn identity(value:T)T{yield;return value;}async fn run(value:str){let result=identity(value).await;}",
+    );
+}
+
+#[test]
+fn active_resource_policies_are_never_silently_ignored() {
+    let mut p = typed("#(datastack:size=1K)fn run(){}");
+    let errors = MemoryPlanner::new().plan(&mut p).unwrap_err();
+    assert!(matches!(
+        errors[0].kind,
+        MemoryErrorKind::UnsupportedResource(_)
+    ));
+    assert!(
+        p.node(errors[0].node)
+            .unwrap()
+            .as_any()
+            .is::<ast::DataStackAnnotation>()
+    );
+    assert_eq!(errors[0].span, p.node(errors[0].node).unwrap().span());
+}
+
+#[test]
+fn composite_replacement_declines_live_inline_overlap_without_an_escape_fallback() {
+    let mut p = typed(
+        "struct Leaf{new(){}}struct Holder{leaf:Leaf;new(){self.leaf=Leaf::new();self.leaf=Leaf::new();}}fn run(){let item=Holder::new();}",
+    );
+    let errors = MemoryPlanner::new().plan(&mut p).unwrap_err();
+    assert!(matches!(
+        errors[0].kind,
+        MemoryErrorKind::UnresolvedEscape(_) | MemoryErrorKind::IncompatiblePlacement(_)
+    ));
+    assert!(!p.has_memory_plan());
+}
+
+#[test]
+fn saved_cancellation_events_keep_original_destruction_order() {
+    let p = planned("async fn work(){let value=1;yield;}fn run(){let task=work();}");
+    let info = p.memory().unwrap();
+    for plan in info.bodies() {
+        let proof = &info.ownership().body(&plan.key).unwrap().proof;
+        for cancellation in &plan.cancellations {
+            let saved =
+                &proof.suspensions[cancellation.suspension].destruction[cancellation.outcome].1;
+            let indices: Vec<_> = cancellation
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    MemoryEvent::CancellationAction {
+                        suspension,
+                        outcome,
+                        action,
+                    } => {
+                        assert_eq!(
+                            (*suspension, *outcome),
+                            (cancellation.suspension, cancellation.outcome)
+                        );
+                        Some(*action)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(indices, (0..saved.len()).collect::<Vec<_>>());
+            if let Some(reset) = cancellation
+                .events
+                .iter()
+                .position(|e| matches!(e, MemoryEvent::Reset { .. }))
+            {
+                assert!(
+                    cancellation.events[reset..]
+                        .iter()
+                        .all(|e| !matches!(e, MemoryEvent::CancellationAction { .. }))
+                );
+            }
+        }
+    }
+}

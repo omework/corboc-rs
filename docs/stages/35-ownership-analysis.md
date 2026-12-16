@@ -226,7 +226,8 @@ Ordinary closure capture/restitution remains covered independently of annotation
 Dedicated struct constructors are covered by [Stage 40](40-constructors.md).
 They reserve implicit self and use shared initialization completion before ordinary
 return settlement. [Stage 41](41-type-read.md) adds intrinsic type read and explicit
-initialization phases. Physical placement remains separate.
+initialization phases. [Stages 42–45](42-memory-layouts.md) consume saved proofs
+for physical layout, storage planning, scope reclamation and final placement.
 
 ## Explicit proof gaps and limits
 

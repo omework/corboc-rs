@@ -50,12 +50,27 @@ Assignment operators and composite indexed replacement are implemented in
 recursive finalization are implemented in [Stage 37](37-constants-recursive-contracts.md);
 the constant policy is provisional and to be challenged. Unsupported effects
 fail validation rather than receive a partial certificate. General match
-exhaustiveness, constant execution, backend layout and cumulative Error composition
+exhaustiveness, constant execution and cumulative Error composition
 remain separate work. See the analyzer page for its exact supported contract.
 
 Dedicated struct construction is implemented in [Stage 40](40-constructors.md).
 Type-level read and initialization qualification are implemented in
-[Stage 41](41-type-read.md). Physical constructor placement is backend work.
+[Stage 41](41-type-read.md). Physical layouts and constructor placement are covered by Stages 42–45.
+
+## Physical memory planning
+
+The four initial layers are implemented: [type layouts](42-memory-layouts.md),
+[baseline reservations and lifetimes](43-memory-storage.md),
+[scope reclamation](44-memory-reclamation.md) and
+[final-destination construction](45-memory-placement.md).
+`MemoryPlanner` consumes current successful ownership validation and publishes an
+immutable resource through `Program::memory()`. A numeric cursor model tests the
+storage primitive contract; it is not the runtime allocator.
+
+Container backing-region contracts, resource-policy configuration, pool internals,
+remaining physical escape fallbacks and actual runtime execution remain separate.
+Active unsupported memory-policy annotations fail explicitly. The planner does
+not infer runtime facilities from nominal type names or silently move live values.
 
 ## Backend preparation and C++ generation
 

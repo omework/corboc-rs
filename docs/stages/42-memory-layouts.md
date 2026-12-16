@@ -1,0 +1,92 @@
+# 42 — Physical type layouts
+
+## Input and publication
+
+[MemoryPlanner](../../src/memory/planner.rs) requires an explicitly targeted
+Program with successful, current ownership validation. It reads canonical
+semantic TypeIds, saved ownership shapes, concrete BodyKeys and saved future
+state fields. It does not rerun inference, ownership validation or an AST builder.
+
+The planner builds [LayoutTable](../../src/memory/layout.rs) as part of a draft
+MemoryInfo. All four memory layers publish together through `Program::memory()`;
+a layout, placement or reclamation failure publishes no partial resource.
+The saved ownership resource is retained by Arc. Replacing ownership, types,
+name resolution or the target invalidates access to dependent memory information.
+Cloned Programs retain their own valid immutable resources.
+
+## Compiler ABI
+
+These layouts define a compiler-owned representation. They are independent of
+Rust's host layouts and of native C++ aggregate layout. The currently supported
+ABI uses 8-byte addresses aligned to 8 bytes on the existing 64-bit targets.
+Other Abi settings fail explicitly. A backend must implement this representation
+or introduce an explicit ABI revision; it cannot substitute `sizeof(CppType)`.
+
+| Value | Size / alignment in bytes |
+| --- | --- |
+| bool, u8, i8 | 1 / 1 |
+| u16, i16 | 2 / 2 |
+| char, u32, i32, f32 | 4 / 4 |
+| u64, i64, f64, usize, isize | 8 / 8 |
+| str | 16 / 8, address and length descriptor |
+| unit | 0 / 1 |
+
+Standalone zero-size reservations charge one byte, preserving distinct storage
+instances. Inline zero-size buffers also occupy one byte so their storage does
+not coincide with the following field's link. Alignment padding and every size
+addition use checked arithmetic. Invalid alignment and overflow are diagnostics.
+Literal backing bytes are static data; the str layout does not invent an owned
+growing String or a backing-container contract.
+
+## Component cells
+
+A composite may contain either a freshly constructed component or an acquisition
+of existing storage. Each `FieldLayout` therefore records:
+
+```rust
+pub struct FieldLayout {
+    pub ty: TypeId,
+    pub link_offset: u64,
+    pub inline_offset: Option<u64>,
+    pub inline_layout: Option<Layout>,
+}
+```
+
+A cell contains an address-sized link and, when representable, an aligned inline
+buffer. The runtime convention is a zero link for inline storage and an external
+address otherwise. Choosing a link never copies or relocates an acquired value.
+This preserves the distinction between structural ownership and physical storage.
+An input's field uses `StorageBase::Projection(parent, component)`; the planner
+must not assume that an externally supplied field occupies the inline buffer.
+
+Structs and tuples lay out cells in the saved component order. Enums use a
+32-bit discriminant followed by a union of variant cells, with sufficient
+alignment and padding for every variant. Partial descriptors contain links only.
+Every edge in a recursive stored-type cycle is link-only, so layouts remain
+finite and independent of the order in which roots are requested.
+
+Callable descriptors contain a code address and captured-value cells. Future
+descriptors contain state and output-destination words, captured-input cells,
+and saved suspension-state cells. Pending async invocation outputs receive
+reserved frame cells even before a logical return value exists. Recursive
+future-state edges are also link-only. A required persistent placement without
+a compatible inline cell fails rather than falling back to movable local bytes.
+
+An async body without an instantiated Future TypeId still receives a memory-stage
+FrameLayout from its saved parameter types, suspension owners and invocation
+outputs. No new semantic type is manufactured by memory planning.
+
+## Errors and tests
+
+Open generic parameters, absent saved layouts, invalid ABI/layouts and arithmetic
+overflow fail planning. Region/pool configuration currently lacks a supported
+physical resource contract: active datastack, stack_region and async_pool
+annotations produce source-linked UnsupportedResource diagnostics. Their policies
+are never silently ignored. Fixed-capacity container backing storage and pool
+internals remain separate work; ordinary nominal names do not identify either.
+
+[Memory tests](../../src/memory/tests.rs) verify scalar and aggregate sizes,
+field padding, enum union offsets, recursive order independence, closures,
+futures, concrete generic contexts, invalid layouts and transactional publication.
+See [baseline storage](43-memory-storage.md), [reclamation](44-memory-reclamation.md)
+and [final destinations](45-memory-placement.md) for consumers of these layouts.

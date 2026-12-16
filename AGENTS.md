@@ -61,3 +61,21 @@ not on a catalogue of language cases:
 
 Apply this architecture to every language construct, including assignments,
 calls, returns, closures, iteration and control-flow exits.
+
+## Physical memory planning
+
+Read `MEMORY_ALLOCATION.md` before changing allocation strategy. Memory planning
+consumes saved successful type/ownership resources; never rerun earlier stages
+inside the planner. Use shared AddressId trajectories and structural relationships,
+not AST-case ownership checks. Keep reserve, construct, transfer/restitution,
+clean/destroy and release distinct. A static allocation site is not a runtime
+instance. Proof rows are witnesses, not a linear executable instruction list.
+
+Preserve stable live storage and prove every cursor reset safe. Ordinary interior
+holes are never indexed/reused; pools alone may eventually manage such holes.
+Reserve parent/result/frame storage before child construction and scope entry
+where required. Decline unsafe placement and report unresolved escape planning
+when no valid baseline exists. Never silently relocate live values or infer a
+std resource contract from a type's spelling. Current layouts use an explicit
+compiler ABI, not Rust/native C++ layout. See docs/stages/42-memory-layouts.md
+through docs/stages/45-memory-placement.md.

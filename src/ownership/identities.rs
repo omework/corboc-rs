@@ -59,6 +59,7 @@ pub struct OwnershipIdentities {
     components: HashMap<(AddressId, Component), AddressId>,
     selections: Vec<NodeId>,
     next_owner: usize,
+    owner_labels: Vec<LabelId>,
 }
 
 pub(super) struct IdentityCheckpoint {
@@ -85,6 +86,7 @@ impl OwnershipIdentities {
         self.addresses.truncate(checkpoint.addresses);
         self.selections.truncate(checkpoint.selections);
         self.next_owner = checkpoint.owners;
+        self.owner_labels.truncate(checkpoint.owners);
         self.components = checkpoint.components;
     }
 
@@ -106,6 +108,11 @@ impl OwnershipIdentities {
         let id = LabelId(self.labels.len());
         self.labels.push(origin);
         id
+    }
+
+    /// Stable origin lookup remains available after an owner has been finalized.
+    pub fn owner_label(&self, owner: OwnerId) -> Option<LabelId> {
+        self.owner_labels.get(owner.0).copied()
     }
 
     pub fn label_origin(&self, label: LabelId) -> Option<LabelOrigin> {
@@ -220,6 +227,7 @@ impl OwnershipIdentities {
         self.check_tree(&tree)?;
         let id = OwnerId(self.next_owner);
         self.next_owner += 1;
+        self.owner_labels.push(label);
         Ok(Owner::new(id, scope, label, tree))
     }
 

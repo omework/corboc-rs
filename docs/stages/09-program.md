@@ -298,3 +298,14 @@ after upstream invalidation using TypeInfo generation identity, and successful
 analysis publishes semantic extensions and the immutable result together. See
 [Ownership analysis](35-ownership-analysis.md) for proof granularity, clones,
 source origins, invalidation and explicit proof gaps.
+
+
+## Memory planning resource
+
+`Program::memory()` reads `Option<Arc<memory::MemoryInfo>>` after successful
+`MemoryPlanner::plan`. It contains physical layouts, body storage plans, scope
+reclamation and final-destination placement, retaining the exact OwnershipInfo
+Arc used as evidence. The accessor hides stale data when that proof is replaced
+or upstream type/name/target information changes. Failed planning leaves an
+existing valid resource intact; clones preserve independent valid resources.
+See [Stages 42–45](42-memory-layouts.md). No getter invokes an earlier stage.

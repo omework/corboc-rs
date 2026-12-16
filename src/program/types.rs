@@ -264,6 +264,7 @@ impl Program {
     }
 
     pub(super) fn clear_types(&mut self) {
+        self.memory = None;
         self.typing.clear();
     }
     pub(crate) fn install_declaration_types(

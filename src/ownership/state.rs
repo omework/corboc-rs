@@ -223,6 +223,10 @@ impl PathState {
     pub fn current_scope(&self) -> ScopeId {
         self.scopes.last().unwrap().scope
     }
+    /// Saved next frame identity, for consumers correlating validated call evidence.
+    pub fn next_activation_id(&self) -> ActivationId {
+        ActivationId(self.next_activation)
+    }
     pub fn current_activation(&self) -> ActivationId {
         self.scopes.last().unwrap().activation
     }

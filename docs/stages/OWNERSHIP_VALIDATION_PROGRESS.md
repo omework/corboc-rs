@@ -68,8 +68,8 @@ exclusion is respected. This does not define locking semantics; its runtime
 effect contract remains unavailable. Async validation is described separately
 in Stage 39.
 
-Validation: **862 unit tests and 2 doctests pass**, including 188 ownership
-tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
+Validation: **891 unit tests and 2 doctests pass**, including 188 ownership
+tests and 29 memory tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
 `git diff --check`.
 
 Non-send definitions are implemented as `struct Local: !send {}` and
@@ -83,3 +83,13 @@ shared ownership transitions. It includes explicit destination initialization,
 = versus := effects for scalars/composites, fresh-source rejection, produced
 return obligations, partial construction and indexed replacement. The generated
 operator nodes preserve CST/spans and use ordinary Program indexing.
+
+
+## Physical memory planning consumer
+
+[Stages 42–45](42-memory-layouts.md) now consume saved successful ownership
+validation for layouts, baseline storage/lifetime planning, release/reset proofs
+and direct final-destination placement. The planner retains the exact proof
+resource and action order; it does not rerun ownership or alter its semantics.
+Runtime execution, configured backing resources and C++ emission remain separate.
+The constant policy remains provisional and to be challenged.

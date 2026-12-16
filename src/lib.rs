@@ -31,3 +31,5 @@ pub mod type_analysis;
 pub mod send_checker;
 
 pub mod ownership;
+
+pub mod memory;

@@ -1,6 +1,11 @@
 # Corbo — Memory Allocation Strategy
 
-**Status:** Unified datastack, fixed-capacity regions, pools, and first placement optimization.
+**Status:** Design for unified datastack, fixed-capacity regions and pools.
+The four initial compiler layers are implemented: physical layouts, baseline
+reservations/lifetimes, scope reclamation, and first final-destination placement.
+See [Stages 42–45](docs/stages/42-memory-layouts.md). The runtime, configured
+container backing regions, pool internals and unresolved escape fallbacks remain
+subsequent work. Unsupported resource policies fail planning explicitly.
 
 This specification follows the ownership validation process and the revised
 assignment operators. It defines a deliberately simple allocation baseline
@@ -718,8 +723,8 @@ The following are intentionally not specified yet:
   placed outside an ending scope's reclaimed interval.
 - General replacement of already initialized inline storage under address
   stability constraints when direct final placement cannot be proven.
-- Layout and calling convention details for destination-passing
-  construction.
+- C++ emission of the compiler-owned layout and destination-passing convention
+  documented in Stages 42–45; native C++ layouts must not be assumed equivalent.
 - Pool hole-index implementation, selection, coalescing, top trimming
   and exhaustion behavior; Mow backing storage and concurrency allocation
   policies.
