@@ -135,6 +135,9 @@ impl<'a> Session<'a> {
             if any.is::<ast::ClosureExpression>() {
                 return None;
             }
+            if any.is::<ast::ConstructorDefinition>() {
+                return None;
+            }
             if any.is::<ast::FunctionDefinition>() || any.is::<ast::MethodDefinition>() {
                 return self.program.signature_of(node)?.return_type;
             }
@@ -210,6 +213,7 @@ impl<'a> Session<'a> {
                         let parent = program.node(parent).unwrap().as_any();
                         parent.is::<ast::FunctionDefinition>()
                             || parent.is::<ast::MethodDefinition>()
+                            || parent.is::<ast::ConstructorDefinition>()
                     });
                     self.contextual(tail, if body { self.return_type(node) } else { None });
                 }
@@ -362,7 +366,7 @@ impl<'a> Session<'a> {
         let declaration = self.program.symbols().symbol(symbol).unwrap();
         let mut blocked = None;
         let source = match declaration.kind {
-            SymbolKind::Function | SymbolKind::Method => {
+            SymbolKind::Function | SymbolKind::Method | SymbolKind::Constructor => {
                 blocked = Some(PendingExpression::CallableType(symbol));
                 self.graph.unknown()
             }

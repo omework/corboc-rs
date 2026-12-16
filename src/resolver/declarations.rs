@@ -43,6 +43,12 @@ impl Pass {
                 ast::StructMember::Field(field) => {
                     self.declare(&field.name, SymbolKind::Field, id(field), members)
                 }
+                ast::StructMember::Constructor(constructor) => self.declare(
+                    &constructor.name,
+                    SymbolKind::Constructor,
+                    id(constructor),
+                    members,
+                ),
                 ast::StructMember::Method(method) => {
                     self.declare(&method.header.name, SymbolKind::Method, id(method), members)
                 }
@@ -70,6 +76,9 @@ impl Pass {
         for member in &structure.members {
             match member {
                 ast::StructMember::Method(method) => self.method(method, members, context),
+                ast::StructMember::Constructor(constructor) => {
+                    self.constructor(constructor, members, context)
+                }
                 ast::StructMember::Constant(constant) => self.visit(constant, members),
                 ast::StructMember::Field(field) => self.visit(field, members),
             }
@@ -138,6 +147,31 @@ impl Pass {
             self.visit(variant, members);
         }
         self.current_type = previous_type;
+    }
+
+    fn constructor(
+        &mut self,
+        constructor: &ast::ConstructorDefinition,
+        members: ScopeId,
+        context: ScopeId,
+    ) {
+        self.mark(constructor, members);
+        self.mark_only(&constructor.name, members);
+        let scope = self.new_scope_for(id(constructor), context);
+        let previous_receiver = self.current_receiver;
+        self.visit(&constructor.receiver, scope);
+        self.current_receiver = self.register(
+            &constructor.receiver,
+            "self",
+            SymbolKind::Parameter,
+            id(&constructor.receiver),
+            scope,
+        );
+        for parameter in &constructor.parameters {
+            self.parameter(parameter, scope);
+        }
+        self.visit(&constructor.body, scope);
+        self.current_receiver = previous_receiver;
     }
 
     fn method(&mut self, method: &ast::MethodDefinition, members: ScopeId, context: ScopeId) {

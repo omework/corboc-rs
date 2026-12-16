@@ -849,7 +849,10 @@ fn enclosing_closure(program: &Program, mut node: NodeId) -> Option<NodeId> {
         if any.is::<ast::ClosureExpression>() {
             return Some(node);
         }
-        if any.is::<ast::FunctionDefinition>() || any.is::<ast::MethodDefinition>() {
+        if any.is::<ast::FunctionDefinition>()
+            || any.is::<ast::MethodDefinition>()
+            || any.is::<ast::ConstructorDefinition>()
+        {
             return None;
         }
     }

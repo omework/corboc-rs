@@ -50,8 +50,8 @@ pub use generics::{
 };
 pub use send::{SendCheck, SendStatus, SendTable};
 pub use signatures::{
-    FunctionSignature, ParameterContract, ParameterSignature, PartialTypeSignature, SignatureTable,
-    SignatureType, VariantSignature,
+    ConstructorSignature, FunctionSignature, ParameterContract, ParameterSignature,
+    PartialTypeSignature, SignatureTable, SignatureType, VariantSignature,
 };
 
 /// An index in one owning type table. Stable until that table is cleared/replaced.

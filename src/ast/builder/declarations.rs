@@ -320,6 +320,42 @@ impl Builder {
                         span: member.span(),
                     })
                 }
+                "constructor_definition" => {
+                    let mut constructor = Cursor::new(member);
+                    let visibility = visibility(&mut constructor);
+                    let keyword = constructor.expect("NEW")?;
+                    let name = self.identifier(keyword)?;
+                    constructor.expect("LEFT_PARENT")?;
+                    let parameters = self.parameters(constructor.expect("FUNCTION_PARAMS")?)?;
+                    constructor.expect("RIGHT_PARENT")?;
+                    let body = self.block(constructor.expect("bloc")?)?;
+                    constructor.finish()?;
+                    StructMember::Constructor(ConstructorDefinition {
+                        name,
+                        visibility,
+                        parameters,
+                        body,
+                        receiver: WholeSelfParameter {
+                            contract: OwnershipContract {
+                                retain: false,
+                                read: false,
+                                send: false,
+                                syntax: keyword.clone(),
+                                node_id: None,
+                                scope_id: None,
+                                span: keyword.span(),
+                            },
+                            syntax: keyword.clone(),
+                            node_id: None,
+                            scope_id: None,
+                            span: keyword.span(),
+                        },
+                        syntax: member.clone(),
+                        node_id: None,
+                        scope_id: None,
+                        span: member.span(),
+                    })
+                }
                 "method_definition" => {
                     let mut method = Cursor::new(member);
                     let header = self.method_header(method.expect("method_header_definition")?)?;

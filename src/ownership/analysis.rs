@@ -68,6 +68,7 @@ impl OwnershipAnalyzer {
                     let any = program.node(parent).unwrap().as_any();
                     if any.is::<crate::ast::FunctionDefinition>()
                         || any.is::<crate::ast::MethodDefinition>()
+                        || any.is::<crate::ast::ConstructorDefinition>()
                         || any.is::<crate::ast::StructDefinition>()
                         || any.is::<crate::ast::ClosureExpression>()
                     {

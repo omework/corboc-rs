@@ -456,7 +456,7 @@ impl Pass<'_> {
                                 continue;
                             }
                         }
-                        SymbolKind::Method => {
+                        SymbolKind::Method | SymbolKind::Constructor => {
                             if let Some(signature) = program.signature(member) {
                                 self.specialize_method(
                                     &specialization.substitution,

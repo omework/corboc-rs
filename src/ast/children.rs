@@ -231,6 +231,12 @@ component_children!(FunctionHeaderDefinition {
     parameters,
     return_type
 });
+component_children!(ConstructorDefinition {
+    name,
+    receiver,
+    parameters,
+    body
+});
 component_children!(MethodDefinition { header, body });
 component_children!(MethodHeaderDefinition {
     name,

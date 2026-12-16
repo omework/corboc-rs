@@ -99,7 +99,7 @@ impl Builder {
 
     fn identifier(&self, node: &cst::Node) -> Result<Identifier> {
         match node.production_name() {
-            "NAME" | "STRUCT_NAME" | "CONST_NAME" | "TYPE_SELF" => Ok(Identifier {
+            "NAME" | "NEW" | "STRUCT_NAME" | "CONST_NAME" | "TYPE_SELF" => Ok(Identifier {
                 text: text(node),
                 syntax: node.clone(),
                 node_id: None,

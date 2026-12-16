@@ -382,6 +382,9 @@ fn result_type(s: &mut Session<'_>, mut node: NodeId) -> Option<TypeId> {
                 .callable_parts(s.inputs[&node].slot, &s.types)
                 .and_then(|(_, _, slot)| s.graph.resolve(slot, &mut s.types));
         }
+        if any.is::<ast::ConstructorDefinition>() {
+            return Some(s.types.intern(Type::Unit).unwrap());
+        }
         if any.is::<ast::FunctionDefinition>() || any.is::<ast::MethodDefinition>() {
             let ty = s
                 .program
@@ -744,6 +747,27 @@ fn control(
                 },
             );
         } else if let Some(ret) = any.downcast_ref::<ast::ReturnInstruction>() {
+            if ret.value.is_some() {
+                let mut enclosing = program.parent(node);
+                while let Some(parent) = enclosing {
+                    if program
+                        .node(parent)
+                        .unwrap()
+                        .as_any()
+                        .is::<ast::ClosureExpression>()
+                    {
+                        break;
+                    }
+                    if program.signature_of(parent).is_some() {
+                        if program.constructor_of(parent).is_some() {
+                            return Err((node, "constructor returns its initialized self implicitly; use return; without a value".into()));
+                        }
+                        break;
+                    }
+                    enclosing = program.parent(parent);
+                }
+            }
+
             if let Some(expected) = result_type(s, node) {
                 if let Some(value) = &ret.value {
                     expect(s, id(value), expected);
@@ -762,7 +786,9 @@ fn control(
         } else if let Some(block) = any.downcast_ref::<ast::Block>() {
             let named = program.parent(node).is_some_and(|p| {
                 let a = program.node(p).unwrap().as_any();
-                a.is::<ast::FunctionDefinition>() || a.is::<ast::MethodDefinition>()
+                a.is::<ast::FunctionDefinition>()
+                    || a.is::<ast::MethodDefinition>()
+                    || a.is::<ast::ConstructorDefinition>()
             });
             if !named {
                 continue;

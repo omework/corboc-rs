@@ -125,6 +125,7 @@ impl BodyTyper {
             };
             if !node.as_any().is::<ast::FunctionDefinition>()
                 && !node.as_any().is::<ast::MethodDefinition>()
+                && !node.as_any().is::<ast::ConstructorDefinition>()
             {
                 continue;
             }
@@ -409,6 +410,7 @@ fn enqueue(
     };
     if !node.as_any().is::<ast::FunctionDefinition>()
         && !node.as_any().is::<ast::MethodDefinition>()
+        && !node.as_any().is::<ast::ConstructorDefinition>()
     {
         return;
     }

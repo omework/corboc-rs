@@ -32,6 +32,10 @@ impl Region {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    /// Publish an initialized structural region after checking every required component.
+    CompleteInitialization {
+        source: Region,
+    },
     AccessOperand {
         source: Operand,
         write: bool,
@@ -136,6 +140,7 @@ pub enum Operation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionKind {
     Reserve,
+    CompleteInitialization,
     Create,
     Materialize,
     Read,
@@ -266,6 +271,43 @@ impl<'a> Engine<'a> {
 
     pub fn is_scalar(&self, ty: TypeId) -> bool {
         matches!(self.types.get(ty), Some(Type::Builtin(kind)) if *kind != BuiltinTypeKind::Str)
+    }
+
+    fn complete_initialization(
+        &mut self,
+        state: &mut PathState,
+        position: &OwnershipPosition,
+        tree: &OwnershipTree,
+        label: LabelId,
+    ) -> Result<(), ValidationError> {
+        if tree.initialization() == Initialization::Ended {
+            return Err(ValidationError::Unavailable(Region {
+                label,
+                path: position.path.clone(),
+            }));
+        }
+        if tree.initialization() != Initialization::Initialized {
+            let ty = self.type_of(tree)?;
+            if tree.children().is_empty()
+                && (!matches!(
+                    self.types.get(ty),
+                    Some(Type::Struct { .. } | Type::Tuple(_) | Type::Unit)
+                ) || tree.is_opaque())
+            {
+                return Err(ValidationError::Unavailable(Region {
+                    label,
+                    path: position.path.clone(),
+                }));
+            }
+            for (component, child) in tree.children() {
+                let mut child_position = position.clone();
+                child_position.path.push(*component);
+                self.complete_initialization(state, &child_position, child, label)?;
+            }
+            self.owner_tree_mut(state, position)?
+                .set_initialization(&position.path, Initialization::Initialized)?;
+        }
+        Ok(())
     }
 
     pub(super) fn type_of(&self, tree: &OwnershipTree) -> Result<TypeId, ValidationError> {
@@ -491,6 +533,38 @@ impl<'a> Engine<'a> {
                     }
                 }
                 return Ok(result);
+            }
+            Operation::CompleteInitialization { source } => {
+                let status = self.position_state(state, source)?;
+                if !matches!(
+                    status,
+                    PositionState::Initialized
+                        | PositionState::Uninitialized
+                        | PositionState::PartiallyInitialized
+                ) {
+                    return Err(ValidationError::DestinationState {
+                        target: source.clone(),
+                        state: status,
+                    });
+                }
+                let view = state.lookup(source.label).unwrap();
+                let owner = view.owners.unwrap().stack.active().unwrap();
+                let mut position = owner.position();
+                position.path = source.path.clone();
+                let tree = owner
+                    .tree()
+                    .at(&source.path)
+                    .ok_or_else(|| StateError::UnknownPath(source.path.clone()))?
+                    .clone();
+                self.complete_initialization(state, &position, &tree, source.label)?;
+                let (_, tree) = self.resolve(state, source, false)?;
+                result.actions.push(self.action(
+                    ActionKind::CompleteInitialization,
+                    position.clone(),
+                    None,
+                    tree,
+                )?);
+                result.value = Some(position);
             }
             Operation::Reserve { destination, shape } => {
                 self.destination(state, *destination)?;

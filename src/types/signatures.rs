@@ -60,9 +60,18 @@ pub struct VariantSignature {
     pub payload: Vec<TypeId>,
 }
 
+/// The reserved construction destination. It is not a callable argument.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConstructorSignature {
+    pub declaration: NodeId,
+    pub self_value: ParameterSignature,
+    pub constructed_type: TypeId,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignatureTable {
     functions: HashMap<SymbolId, FunctionSignature>,
+    constructors: HashMap<NodeId, ConstructorSignature>,
     returns: HashMap<SymbolId, TypeId>,
     parameters: HashMap<SymbolId, ParameterSignature>,
     variants: HashMap<SymbolId, VariantSignature>,
@@ -70,6 +79,13 @@ pub struct SignatureTable {
     partials: HashMap<NodeId, PartialTypeSignature>,
 }
 impl SignatureTable {
+    pub fn constructor_at(&self, node: NodeId) -> Option<&ConstructorSignature> {
+        self.constructors.get(&node)
+    }
+    pub(crate) fn insert_constructor(&mut self, constructor: ConstructorSignature) {
+        self.constructors
+            .insert(constructor.declaration, constructor);
+    }
     /// Effective semantic result, including Unit for source omission.
     pub fn return_type(&self, symbol: SymbolId) -> Option<TypeId> {
         self.returns.get(&symbol).copied()

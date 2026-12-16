@@ -163,6 +163,7 @@ impl<'a> Session<'a> {
             if self.program.node(node).is_some_and(|n| {
                 n.as_any().is::<ast::FunctionDefinition>()
                     || n.as_any().is::<ast::MethodDefinition>()
+                    || n.as_any().is::<ast::ConstructorDefinition>()
                     || (n.as_any().is::<ast::StructDefinition>()
                         && self.program.declared_symbols(node).is_some_and(|ids| {
                             ids.iter().any(|&s| {

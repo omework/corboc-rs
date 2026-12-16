@@ -49,6 +49,10 @@ Async lifecycle validation is implemented in [Stage 39](39-async-validation.md):
 lazy acquired inputs, consuming await, saved suspension/destruction proofs,
 named generated future types and send propagation over stored components.
 
+Dedicated constructors are implemented in [Stage 40](40-constructors.md), using
+reserved storage, ordinary assignments and a shared completion primitive at every
+reachable successful exit. Type-level read is explicitly deferred.
+
 Remaining unsupported ownership effects concern runtime lock/smart-pointer
 and trusted intrinsic contracts. Explicit resource convergence
 limits fail validation; an incomplete proof is never published. Backend runtime
@@ -63,7 +67,7 @@ exclusion is respected. This does not define locking semantics; its runtime
 effect contract remains unavailable. Async validation is described separately
 in Stage 39.
 
-Validation: **838 unit tests and 2 doctests pass**, including 167 ownership
+Validation: **850 unit tests and 2 doctests pass**, including 177 ownership
 tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
 `git diff --check`.
 

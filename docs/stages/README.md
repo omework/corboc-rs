@@ -40,6 +40,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Assignment operators | Parsed = / :=, type links and ownership positions | Explicit initialization state and shared definitive/temporary assignment validation | [36 — Assignment operators](36-assignment-operators.md) |
 | Constant operands and recursive contracts | Saved symbols, types, ownership graphs and shapes | Immutable constant operands, cyclic callable contracts and generated recursive finalizers | [37 — Constants and recursive contracts](37-constants-recursive-contracts.md) |
 | Ownership analyzer | Completed typed Program and saved concrete contexts | Immutable callable effects, all-reachable-exit proofs and transactional Program publication | [35 — Ownership analysis](35-ownership-analysis.md) |
+| Dedicated constructors | Saved type/layout/contracts and indexed constructor bodies | Implicit reserved self, shared initialization completion and all-successful-exit ownership proofs | [40 — Constructors](40-constructors.md) |
 | Async validation | Saved callable, await, send and concrete body types | Lazy captured operands, consuming await, and suspension/resumption plus destruction proofs | [39 — Async validation](39-async-validation.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST

@@ -1313,3 +1313,55 @@ fn async_components_retain_cst_spans_and_postfix_order() {
     assert_eq!(ty.path.segments[0].name.text, "work");
     assert_eq!(ty.path.segments[0].type_arguments.len(), 1);
 }
+
+#[test]
+fn dedicated_constructor_keeps_source_and_implicit_self() {
+    let source = cst(
+        "source_file",
+        "struct Config{port:u16;new(port:u16){self.port=port;}}fn run(){let config=Config::new(8080);}",
+    );
+    let file = Builder::new().source_file(&source).unwrap();
+    let Item::Struct(config) = &file.items[0] else {
+        panic!()
+    };
+    let StructMember::Constructor(constructor) = &config.members[1] else {
+        panic!()
+    };
+    assert_eq!(constructor.name.text, "new");
+    assert_eq!(
+        constructor.syntax.production_name(),
+        "constructor_definition"
+    );
+    assert_eq!(constructor.receiver.syntax.production_name(), "NEW");
+    assert_eq!(constructor.parameters.len(), 1);
+}
+
+#[test]
+fn new_is_reserved_for_dedicated_constructor_syntax() {
+    for input in [
+        "fn new(){}",
+        "struct Item{fn new(){}}",
+        "struct Item{new(self){}}",
+        "struct Item{async new(){}}",
+        "struct Item{new()Item{}}",
+        "fn run(){let new=1;}",
+        "fn run(new:i64){}",
+        "struct Item{new:i64;}",
+        "fn run(value:Item){value.new();}",
+    ] {
+        let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+        grammar.parse().unwrap();
+        let mut source = crate::cst::consumer::Source::new(input);
+        assert!(
+            crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
+                .parse()
+                .is_err(),
+            "{input}"
+        );
+    }
+    let source = cst(
+        "source_file",
+        "struct Item{pub new(){}}fn newer(){let newest=Item::new();}",
+    );
+    Builder::new().source_file(&source).unwrap();
+}

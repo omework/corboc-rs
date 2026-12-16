@@ -4,6 +4,8 @@ pub(super) fn declared_visibility(node: &dyn Component) -> ast::Visibility {
     let node = node.as_any();
     if let Some(node) = node.downcast_ref::<ast::FunctionDefinition>() {
         node.header.visibility
+    } else if let Some(node) = node.downcast_ref::<ast::ConstructorDefinition>() {
+        node.visibility
     } else if let Some(node) = node.downcast_ref::<ast::MethodDefinition>() {
         node.header.visibility
     } else if let Some(node) = node.downcast_ref::<ast::ConstantDefinition>() {

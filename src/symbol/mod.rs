@@ -27,6 +27,7 @@ pub enum SymbolKind {
     Module,
     Function,
     Method,
+    Constructor,
     Constant,
     Struct,
     Enum,

@@ -551,6 +551,19 @@ language specifications. Do not model multiple handles as independent
 active owners of the same access-controlled underlying value. Runtime
 smart-pointer acquisition checks are a separate mechanism where required.
 
+### 6.5.1 Initialization completion
+
+Dedicated constructors reserve an implicit self position using the complete saved
+semantic shape, then use ordinary assignments and acquisitions to initialize its
+components. `CompleteInitialization` is a shared structural operation: it verifies
+all required components and availability, completes known empty aggregates, rejects
+uninitialized primitive leaves, ended positions and uninitialized opaque storage, and preserves every
+existing ownership identity and restitution link. Its state/identity changes are
+transactional. Successful constructor exits carry the completed self through the
+ordinary boundary resolver. The validator does not maintain constructor-specific
+ownership rules. Type-level read is explicitly deferred; existing parameter and
+send contracts remain applicable. See [Stage 40](docs/stages/40-constructors.md).
+
 ### 6.6 Constants: immutable values and explicit materialization
 
 **Implemented policy — provisional, to be challenged.** The decisions in this

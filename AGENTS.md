@@ -30,6 +30,12 @@ Async bodies may call synchronous helpers; blocking offload is the programmer's
 runtime choice. Ordinary closures are synchronous boundaries. Futures inherit
 send from captured inputs and stored suspension state; async alone requires no
 send marker. See process section 10.7 and docs/stages/39-async-validation.md.
+Constructors use dedicated `new(...) { ... }` syntax without `fn`, an explicit
+receiver or return annotation. `new` is reserved; invocation is `Type::new(...)`.
+Reserve implicit self and use the shared initialization-completion operation at
+each successful exit. Preserve ordinary assignment/restitution contracts.
+Type-level read is explicitly deferred; do not infer it from CONSTRUCTOR.md
+section 4. See docs/stages/40-constructors.md.
 The process specification defines the shared ownership representation and
 validation architecture; the revised rules define the language semantics.
 

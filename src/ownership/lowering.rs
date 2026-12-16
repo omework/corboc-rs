@@ -50,6 +50,7 @@ pub(super) struct Lowerer<'a> {
     current: Option<BlockId>,
     depth: usize,
     next_slot: usize,
+    construction: Option<Value>,
     loops: Vec<LoopTarget>,
 }
 impl<'a> Lowerer<'a> {
@@ -83,6 +84,7 @@ impl<'a> Lowerer<'a> {
             current: None,
             depth: 1,
             next_slot: 0,
+            construction: None,
             loops: vec![],
         };
         let entry = l.block(key.declaration);
@@ -113,6 +115,21 @@ impl<'a> Lowerer<'a> {
             }
             body = if let Some(f) = component.as_any().downcast_ref::<ast::FunctionDefinition>() {
                 &f.body
+            } else if let Some(c) = component
+                .as_any()
+                .downcast_ref::<ast::ConstructorDefinition>()
+            {
+                let signature = program
+                    .signatures()
+                    .constructor_at(key.declaration)
+                    .ok_or_else(|| gap("missing saved construction signature"))?;
+                let ty = l.substitute(signature.constructed_type)?;
+                let value =
+                    l.reserve_value(id(c), LabelOrigin::Binding(signature.self_value.symbol), ty)?;
+                l.env
+                    .insert(signature.self_value.symbol, value.place.clone());
+                l.construction = Some(value);
+                &c.body
             } else if let Some(m) = component.as_any().downcast_ref::<ast::MethodDefinition>() {
                 &m.body
             } else {
@@ -218,12 +235,9 @@ impl<'a> Lowerer<'a> {
             return Err(gap("callable kind has no compiled effect program"));
         }
         let parameter_scope = l.opened(key.declaration)?;
-        l.body(body, true)?;
+        l.body(body, l.construction.is_none())?;
         if l.current.is_some() {
-            l.end(Terminator::Exit {
-                unwind: l.depth,
-                value: None,
-            });
+            l.return_value(key.declaration, None)?;
         }
         let is_async = program
             .signature_of(key.declaration)
@@ -508,6 +522,18 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
     fn return_value(&mut self, n: NodeId, v: Option<Value>) -> Result<(), ValidationError> {
+        let v = if let Some(construction) = self.construction.clone() {
+            if v.is_some() {
+                return Err(gap("constructor cannot return an explicit value"));
+            }
+            self.emit(
+                n,
+                FlowInstruction::CompleteInitialization(construction.place.clone()),
+            );
+            Some(construction)
+        } else {
+            v
+        };
         let value = v
             .map(|v| {
                 if v.owned && v.place.path.is_empty() {

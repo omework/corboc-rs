@@ -550,6 +550,8 @@ impl<'a> Pass<'a> {
                     header.receiver.as_ref(),
                     header.is_async,
                 );
+            } else if let Some(constructor) = value.downcast_ref::<ast::ConstructorDefinition>() {
+                self.constructor(constructor);
             } else if let Some(variant) = value.downcast_ref::<ast::EnumVariant>() {
                 self.variant(variant);
             }
@@ -669,6 +671,45 @@ impl<'a> Pass<'a> {
             semantic_return,
         );
     }
+    fn constructor(&mut self, constructor: &ast::ConstructorDefinition) {
+        let Some(symbol) = self.declared_symbol(constructor, SymbolKind::Constructor) else {
+            return;
+        };
+        let Some(self_value) = self.parameter(&constructor.receiver) else {
+            return;
+        };
+        let Some(constructed_type) = self_value.ty.type_id() else {
+            return;
+        };
+        let Some(parameters) = constructor
+            .parameters
+            .iter()
+            .map(|p| self.parameter(p.as_component()))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        self.signatures.insert_function(
+            FunctionSignature {
+                declaration: id(constructor),
+                header: id(constructor),
+                symbol,
+                generic_parameters: vec![],
+                receiver: None,
+                parameters,
+                return_type: Some(constructed_type),
+                is_async: false,
+            },
+            constructed_type,
+        );
+        self.signatures
+            .insert_constructor(crate::types::ConstructorSignature {
+                declaration: id(constructor),
+                self_value,
+                constructed_type,
+            });
+    }
+
     fn variant(&mut self, variant: &ast::EnumVariant) {
         let Some(symbol) = self.declared_symbol(variant, SymbolKind::Variant) else {
             return;

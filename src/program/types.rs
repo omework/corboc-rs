@@ -39,6 +39,9 @@ impl Program {
     pub fn signature(&self, symbol: SymbolId) -> Option<&FunctionSignature> {
         self.typing.signature(symbol)
     }
+    pub fn constructor_of(&self, node: NodeId) -> Option<&crate::types::ConstructorSignature> {
+        self.signatures().constructor_at(node)
+    }
     pub fn signature_of(&self, node: NodeId) -> Option<&FunctionSignature> {
         self.typing
             .signature_at(node)

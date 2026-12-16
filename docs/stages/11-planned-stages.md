@@ -53,6 +53,10 @@ fail validation rather than receive a partial certificate. General match
 exhaustiveness, constant execution, backend layout and cumulative Error composition
 remain separate work. See the analyzer page for its exact supported contract.
 
+Dedicated struct construction is implemented in [Stage 40](40-constructors.md).
+Type-level read remains explicitly deferred; physical constructor placement is
+backend work.
+
 ## Backend preparation and C++ generation
 
 The compiler targets C++, as stated in the [project roadmap](../../README.md).

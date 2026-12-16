@@ -102,6 +102,11 @@ fn within(program: &crate::program::Program, mut node: NodeId, root: NodeId) -> 
                 .unwrap()
                 .as_any()
                 .is::<ast::MethodDefinition>()
+            || program
+                .node(node)
+                .unwrap()
+                .as_any()
+                .is::<ast::ConstructorDefinition>()
         {
             return false;
         }

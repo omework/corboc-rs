@@ -1,6 +1,6 @@
 # Corbo — Constructors
 
-**Status:** Language design specification — dedicated construction phase.
+**Status:** Dedicated constructors implemented; type-level read and backend placement remain separate extensions.
 
 This document introduces a first-class constructor into Corbo and
 describes the motivation behind it. It complements the existing
@@ -240,7 +240,7 @@ been reserved in an enclosing allocation scope or directly inside a
 containing value.
 
 ```corbo
-fn make_config() -> Config {
+fn make_config() Config {
     return Config::new(8080);
 }
 
@@ -324,3 +324,26 @@ plans its storage.**
 A dedicated construction phase lets Corbo express strong properties of
 completed values without imposing those properties prematurely on the
 process responsible for creating them.
+
+
+## 11. Current implementation
+
+The compiler implements `new(...) { ... }` as an explicit struct constructor,
+invoked through `Type::new(...)`. `new` is reserved; `fn new` is rejected.
+There is no explicit receiver or return annotation. The body completes self
+implicitly; `return;` is an early successful exit checked against the same
+initialization invariant. Constructor parameters use ordinary acquisition contracts.
+Struct generic parameters are supported; overloads, independent constructor
+generics, implicit defaults and fallible constructors remain unspecified.
+Visibility follows ordinary module rules, with optional `pub`.
+
+Implementation consumes existing typed layouts and lowers to shared reservation,
+assignment, completion and boundary primitives. It preserves contained restitution
+obligations and emits logical construction actions for memory planning. Physical
+placement/code generation remains separate. **Type-level `read` in section 4 is
+explicitly deferred by agreement**; this change uses existing parameter qualifiers
+and `!send`, without introducing a type-level read restriction or construction
+exception to it.
+
+See [the technical contract](docs/stages/40-constructors.md) for representation,
+validation, publication, supported syntax and tests.

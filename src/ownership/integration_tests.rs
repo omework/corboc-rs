@@ -1,6 +1,8 @@
 use super::*;
 #[path = "async_tests.rs"]
 mod asynchronous;
+#[path = "constructor_tests.rs"]
+mod constructors;
 use crate::{
     Program,
     ast::{self, NodeId},

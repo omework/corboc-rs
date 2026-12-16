@@ -72,6 +72,21 @@ pub struct FunctionHeaderDefinition {
     pub span: Span,
 }
 
+/// Dedicated construction phase. `receiver` is implicit and retains the NEW
+/// token as its source origin; it is not an explicit input parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConstructorDefinition {
+    pub name: Identifier,
+    pub receiver: WholeSelfParameter,
+    pub visibility: Visibility,
+    pub parameters: Vec<Parameter>,
+    pub body: Block,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MethodDefinition {
     pub header: MethodHeaderDefinition,
@@ -157,6 +172,7 @@ pub enum StructMember {
     Field(StructFieldDefinition),
     Constant(ConstantDefinition),
     Method(MethodDefinition),
+    Constructor(ConstructorDefinition),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +228,7 @@ component_spans!(
     FunctionDefinition,
     FunctionHeaderDefinition,
     MethodDefinition,
+    ConstructorDefinition,
     MethodHeaderDefinition,
     GenericTypeDeclaration,
     ConstantDefinition,
@@ -234,5 +251,6 @@ variant_spans!(Item {
 variant_spans!(StructMember {
     Field,
     Constant,
-    Method
+    Method,
+    Constructor
 });

@@ -80,7 +80,7 @@ pub(crate) fn resolve(
             return Err("value member cannot be used as a namespace".into());
         }
         let ty = match data.kind {
-            SymbolKind::Method | SymbolKind::Function => {
+            SymbolKind::Method | SymbolKind::Function | SymbolKind::Constructor => {
                 let mut signature = program
                     .signature(member)
                     .ok_or("missing saved static signature")?

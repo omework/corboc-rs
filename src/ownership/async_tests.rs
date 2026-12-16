@@ -193,7 +193,7 @@ fn type_and_ownership_publication_keep_async_data_self_contained() {
 
 #[test]
 fn prepared_child_futures_contribute_to_parent_sendness() {
-    let source = "struct Local:!send{fn new()Local{loop{}}}async fn child(value:Local){yield;}async fn parent(){child(Local::new()).await;}#(type:F)fn accept(task:retain send F){}fn run(){accept(parent());}";
+    let source = "struct Local:!send{new(){}}async fn child(value:Local){yield;}async fn parent(){child(Local::new()).await;}#(type:F)fn accept(task:retain send F){}fn run(){accept(parent());}";
     let mut p = Program::new(parsed(source));
     crate::resolver::Resolver::new().resolve(&mut p).unwrap();
     let errors = crate::type_analysis::TypeAnalyzer::new()
@@ -323,7 +323,7 @@ fn send_follows_captures_and_locals_retained_at_suspension() {
         ("{let local=Local::new();}yield;", true),
     ] {
         let source = format!(
-            "struct Local:!send{{fn new()Local{{loop{{}}}}}}#(type:F)fn accept(task:retain send F){{}}async fn work(){{{body}}}fn run(){{accept(work());}}"
+            "struct Local:!send{{new(){{}}}}#(type:F)fn accept(task:retain send F){{}}async fn work(){{{body}}}fn run(){{accept(work());}}"
         );
         let mut p = Program::new(parsed(&source));
         crate::resolver::Resolver::new().resolve(&mut p).unwrap();
