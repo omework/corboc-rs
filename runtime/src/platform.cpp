@@ -79,7 +79,7 @@ uint8_t *map(uint64_t bytes) {
 #else
   auto p = mmap(nullptr, size_t(bytes), PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS,
                 -1, 0);
-  if (p == MAP_FAILED)
+  if (p == MAP_FAILED || !p)
     fail("virtual reservation failed");
 #endif
   return static_cast<uint8_t *>(p);

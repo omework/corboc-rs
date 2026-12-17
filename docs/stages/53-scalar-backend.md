@@ -160,3 +160,7 @@ The constant read/materialization policy remains **provisional, to be challenged
 
 [Stage 54](54-package-driver.md) now adds package/file commands and a native build
 driver that bundles the current runtime sources and atomically publishes binaries.
+
+See [backend guarantees and build profiles](55-backend-optimizations.md) for
+systematic restricted/non-null scalar acquisitions, virtual pointer binding, exception
+boundaries, release/debug profiles and explicit target/CPU/tuning selection.

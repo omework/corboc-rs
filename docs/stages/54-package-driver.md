@@ -260,3 +260,7 @@ Rust/native regression suites are also run; these checks do not claim new Linux,
 Windows or interactive-PTY execution evidence. Aggregate/async emission and std
 runtime bindings retain Stage 53's explicit limitations. Constant ownership and
 materialization policy remain **provisional, to be challenged**.
+
+See [backend guarantees and build profiles](55-backend-optimizations.md) for
+systematic restricted/non-null scalar acquisitions, virtual pointer binding, exception
+boundaries, release/debug profiles and explicit target/CPU/tuning selection.

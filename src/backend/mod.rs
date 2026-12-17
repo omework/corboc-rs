@@ -9,6 +9,8 @@ use crate::{
     program::Target,
 };
 use std::sync::Arc;
+mod access;
+pub use access::{AccessContract, Acquisition};
 mod cpp;
 mod lower;
 #[cfg(test)]
@@ -153,6 +155,7 @@ pub struct Block {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
+    pub access: AccessContract,
     pub key: BodyKey,
     pub entry: BlockId,
     pub parameters: Vec<SlotId>,

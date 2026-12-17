@@ -150,7 +150,7 @@ CorboPoll poll(CorboRuntime *r, const std::shared_ptr<Task> &t) {
     cleanup(r, t, CORBO_DROP_ABANDONED);
   return result;
 }
-void worker(CorboRuntime *r) {
+void worker(CorboRuntime *r) noexcept try {
   for (;;) {
     std::shared_ptr<Task> t;
     {
@@ -163,8 +163,10 @@ void worker(CorboRuntime *r) {
     }
     poll(r, t);
   }
+} catch (...) {
+  corbo::fail("native worker exception");
 }
-void dedicated(CorboRuntime *r, std::shared_ptr<Task> t) {
+void dedicated(CorboRuntime *r, std::shared_ptr<Task> t) noexcept try {
   for (;;) {
     auto result = poll(r, t);
     if (result == CORBO_READY)
@@ -176,6 +178,8 @@ void dedicated(CorboRuntime *r, std::shared_ptr<Task> t) {
     std::unique_lock<std::mutex> guard(r->lock);
     r->ready.wait(guard, [&] { return t->notified || t->done; });
   }
+} catch (...) {
+  corbo::fail("native worker exception");
 }
 void start(CorboRuntime *r, const std::shared_ptr<Task> &t,
            Mode mode) { // lock held
@@ -208,7 +212,8 @@ void launch_failed(CorboRuntime *r, const std::shared_ptr<Task> &t) {
     cleanup(r, t, CORBO_DROP_LAUNCH_FAILED);
 }
 } // namespace
-extern "C" CorboRuntime *corbo_runtime_open(CorboRuntimeConfig config) {
+extern "C" CorboRuntime *corbo_runtime_open(CorboRuntimeConfig config) noexcept
+    try {
   if (config.abi_version != CORBO_RUNTIME_ABI_VERSION)
     corbo::fail("runtime ABI version mismatch");
   if (!config.worker_count)
@@ -216,10 +221,12 @@ extern "C" CorboRuntime *corbo_runtime_open(CorboRuntimeConfig config) {
   auto r = new CorboRuntime{};
   r->config = config;
   return r;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" void corbo_runtime_set_scheduler(CorboRuntime *r,
                                             CorboScheduler scheduler,
-                                            void *state) {
+                                            void *state) noexcept try {
   std::lock_guard<std::mutex> guard(r->lock);
   if (std::this_thread::get_id() != r->startup || r->started || r->custom)
     corbo::fail("scheduler must be installed once at startup");
@@ -229,9 +236,12 @@ extern "C" void corbo_runtime_set_scheduler(CorboRuntime *r,
   r->scheduler = scheduler;
   r->scheduler_state = state;
   r->custom = true;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" uint32_t
-corbo_runtime_start_worker(CorboRuntime *r, CorboWorkerFn entry, void *state) {
+extern "C" uint32_t corbo_runtime_start_worker(CorboRuntime *r,
+                                               CorboWorkerFn entry,
+                                               void *state) noexcept try {
   if (!r || !entry)
     corbo::fail("invalid scheduler worker");
   std::lock_guard<std::mutex> guard(r->lock);
@@ -249,11 +259,13 @@ corbo_runtime_start_worker(CorboRuntime *r, CorboWorkerFn entry, void *state) {
     return 0;
   }
   return 1;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" CorboTask corbo_task_create(CorboRuntime *r, CorboStack *s,
                                        CorboAddress frame,
                                        CorboTaskCallbacks callbacks,
-                                       CorboTaskOptions options) {
+                                       CorboTaskOptions options) noexcept try {
   if (!r || !callbacks.poll || !callbacks.take || !callbacks.drop ||
       options.is_send > 1 || options.release_frame > 1)
     corbo::fail("invalid task descriptor");
@@ -269,8 +281,10 @@ extern "C" CorboTask corbo_task_create(CorboRuntime *r, CorboStack *s,
     corbo::fail("task creation during shutdown");
   r->tasks.emplace(t->id, t);
   return {r, t->id};
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" uint32_t corbo_task_spawn(CorboTask h) {
+extern "C" uint32_t corbo_task_spawn(CorboTask h) noexcept try {
   auto r = h.runtime;
   auto t = lookup(h);
   bool custom, failed = false;
@@ -302,8 +316,10 @@ extern "C" uint32_t corbo_task_spawn(CorboTask h) {
   if (failed)
     launch_failed(r, t);
   return !failed;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" uint32_t corbo_task_spawn_blocking(CorboTask h) {
+extern "C" uint32_t corbo_task_spawn_blocking(CorboTask h) noexcept try {
   auto r = h.runtime;
   auto t = lookup(h);
   bool custom, failed = false;
@@ -329,8 +345,10 @@ extern "C" uint32_t corbo_task_spawn_blocking(CorboTask h) {
   if (failed)
     launch_failed(r, t);
   return !failed;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" void corbo_wake(CorboWaker h) {
+extern "C" void corbo_wake(CorboWaker h) noexcept try {
   if (!h.runtime)
     return;
   auto r = h.runtime;
@@ -359,8 +377,10 @@ extern "C" void corbo_wake(CorboWaker h) {
     notify_custom(r, t);
   if (forward.runtime)
     corbo_wake(forward);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" CorboPoll corbo_task_poll(CorboTask h) {
+extern "C" CorboPoll corbo_task_poll(CorboTask h) noexcept try {
   auto t = lookup(h);
   {
     std::lock_guard<std::mutex> guard(h.runtime->lock);
@@ -368,8 +388,11 @@ extern "C" CorboPoll corbo_task_poll(CorboTask h) {
       corbo::fail("external poll requires custom scheduler");
   }
   return poll(h.runtime, t);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" CorboPoll corbo_task_poll_child(CorboTask h, CorboContext *parent) {
+extern "C" CorboPoll corbo_task_poll_child(CorboTask h,
+                                           CorboContext *parent) noexcept try {
   if (!parent || parent->waker.runtime != h.runtime || parent->task.id == h.id)
     corbo::fail("invalid child polling context");
   auto t = lookup(h);
@@ -386,8 +409,11 @@ extern "C" CorboPoll corbo_task_poll_child(CorboTask h, CorboContext *parent) {
   if (result == CORBO_YIELD)
     corbo_wake(parent->waker);
   return result == CORBO_READY ? CORBO_READY : CORBO_PENDING;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" uint32_t corbo_task_wait(CorboTask h, CorboContext *parent) {
+extern "C" uint32_t corbo_task_wait(CorboTask h, CorboContext *parent) noexcept
+    try {
   if (!parent || parent->waker.runtime != h.runtime || parent->task.id == h.id)
     corbo::fail("invalid completion waiter");
   auto t = lookup(h);
@@ -401,9 +427,11 @@ extern "C" uint32_t corbo_task_wait(CorboTask h, CorboContext *parent) {
                    [&](CorboWaker old) { return old.id == w.id; }))
     t->waiters.push_back(w);
   return 0;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" uint32_t corbo_task_take(CorboTask h, CorboStack *destination,
-                                    CorboAddress result) {
+                                    CorboAddress result) noexcept try {
   auto t = lookup(h);
   auto r = h.runtime;
   {
@@ -425,9 +453,11 @@ extern "C" uint32_t corbo_task_take(CorboTask h, CorboStack *destination,
   }
   cleanup(r, t, t->failed ? CORBO_DROP_LAUNCH_FAILED : CORBO_DROP_CONSUMED);
   return !t->failed;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" uint32_t corbo_task_join(CorboTask h, CorboStack *destination,
-                                    CorboAddress result) {
+                                    CorboAddress result) noexcept try {
   auto t = lookup(h);
   auto r = h.runtime;
   {
@@ -438,9 +468,11 @@ extern "C" uint32_t corbo_task_join(CorboTask h, CorboStack *destination,
     r->ready.wait(guard, [&] { return t->done; });
   }
   return corbo_task_take(h, destination, result);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" void corbo_task_block_on(CorboTask h, CorboStack *destination,
-                                    CorboAddress result) {
+                                    CorboAddress result) noexcept try {
   auto t = lookup(h);
   auto r = h.runtime;
   {
@@ -459,8 +491,10 @@ extern "C" void corbo_task_block_on(CorboTask h, CorboStack *destination,
     r->ready.wait(guard, [&] { return t->notified; });
   }
   corbo_task_take(h, destination, result);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" void corbo_task_drop(CorboTask h) {
+extern "C" void corbo_task_drop(CorboTask h) noexcept try {
   auto t = lookup(h);
   auto r = h.runtime;
   bool dispose = false;
@@ -489,8 +523,10 @@ extern "C" void corbo_task_drop(CorboTask h) {
   }
   if (dispose)
     cleanup(r, t, reason);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" void corbo_runtime_close(CorboRuntime *r) {
+extern "C" void corbo_runtime_close(CorboRuntime *r) noexcept try {
   if (!r)
     return;
   if (inside_hook == r)
@@ -518,4 +554,6 @@ extern "C" void corbo_runtime_close(CorboRuntime *r) {
   if (!r->tasks.empty())
     corbo::fail("runtime task registry not empty at shutdown");
   delete r;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }

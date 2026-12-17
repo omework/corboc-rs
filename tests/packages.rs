@@ -135,7 +135,16 @@ fn native_build_defaults_overrides_and_failure_publication() {
         Some(42)
     );
     t.write("single.corbo", "fn main()i64{return 7;}");
-    success(t.run(&["build", "single.corbo"]));
+    success(t.run(&[
+        "build",
+        "single.corbo",
+        "--profile",
+        "debug",
+        "--cpu",
+        "native",
+        "--tune",
+        "native",
+    ]));
     assert_eq!(
         Command::new(t.0.join("build/single"))
             .status()

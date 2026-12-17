@@ -56,6 +56,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Native runtime | Explicit ABI configuration, bounded reservations and generated task callbacks | Real OS backing, local/worker execution, wake/completion, cleanup and replaceable scheduling | [52 — Native runtime](52-native-runtime.md) |
 | Scalar backend | Saved source CFG, scalar types/payloads, constants and memory evidence | Executable IR in Program and bounded C++17 emission for reachable synchronous scalar code | [53 — Scalar backend](53-scalar-backend.md) |
 | Package and command driver | Physical files, strict manifests, pinned dependency graph and existing frontend resources | Module/source origins, explicit entry, check/build/emission, atomic artifacts and debounced check/watch | [54 — Package driver](54-package-driver.md) |
+| Backend guarantees and profiles | Saved ownership acquisitions and executable IR | Systematic restricted/non-null payloads independent of backing, exception boundaries and semantic-preserving toolchain flags | [55 — Backend optimizations](55-backend-optimizations.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)

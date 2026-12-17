@@ -44,7 +44,10 @@ impl Backend {
         }
         let symbol = program
             .symbols()
-            .lookup(program.entry_scope().unwrap_or(program.root_scope()), "main")
+            .lookup(
+                program.entry_scope().unwrap_or(program.root_scope()),
+                "main",
+            )
             .ok_or_else(|| {
                 vec![error(
                     program.root_node(),
@@ -754,7 +757,23 @@ impl Lowerer<'_> {
                 terminator,
             });
         }
+        let acquisitions = effects
+            .parameters
+            .iter()
+            .filter_map(|p| {
+                let kind = self.scalar(p.ty).ok()?;
+                if matches!(kind, Scalar::Unit | Scalar::DirectCallable) {
+                    return None;
+                }
+                Some(Acquisition {
+                    slot: p.slot,
+                    kind,
+                    contract: p.contract,
+                })
+            })
+            .collect();
         Ok(Function {
+            access: AccessContract { acquisitions },
             key: effects.key.clone(),
             entry: effects.graph.entry,
             parameters: effects.parameters.iter().map(|p| p.slot).collect(),

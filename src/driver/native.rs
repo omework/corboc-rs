@@ -41,6 +41,8 @@ pub(super) fn build(
     path: &Path,
     cpp: &str,
     cxx: Option<&std::ffi::OsStr>,
+    optimization: &super::profile::OptimizationOptions,
+    target: crate::program::Target,
 ) -> Result<(), PackageError> {
     let work = workspace(parent(path))?;
     let src = work.0.join("src");
@@ -81,16 +83,76 @@ pub(super) fn build(
         .map(|s| s.to_owned())
         .or_else(|| std::env::var_os("CXX"))
         .unwrap_or("c++".into());
+    let host = super::native_target()?;
+    if target != host && cxx.is_none() && std::env::var_os("CXX").is_none() {
+        return Err(PackageError::new(
+            path,
+            "cross builds require an explicit cross C++ toolchain via --cxx or CXX",
+        ));
+    }
+    let version = Command::new(&compiler)
+        .arg("--version")
+        .output()
+        .map_err(|e| PackageError::new(path, format!("C++ compiler {:?}: {e}", compiler)))?;
+    let version = format!(
+        "{}{}",
+        String::from_utf8_lossy(&version.stdout),
+        String::from_utf8_lossy(&version.stderr)
+    )
+    .to_ascii_lowercase();
+    let family = if version.contains("clang") {
+        super::profile::Toolchain::Clang
+    } else if version.contains("gcc")
+        || version.contains("g++")
+        || version.contains("free software foundation")
+    {
+        super::profile::Toolchain::Gcc
+    } else {
+        return Err(PackageError::new(
+            path,
+            "selected C++ toolchain must support the GCC/Clang backend profile",
+        ));
+    };
+    let flags = optimization
+        .flags(family, target, host)
+        .map_err(|e| PackageError::new(path, e))?;
     let compile = |sdk: Option<&Path>| -> Result<std::process::Output, PackageError> {
+        let mut objects = vec![];
+        for (index, source) in [
+            work.0.join("program.cpp"),
+            src.join("platform.cpp"),
+            src.join("memory.cpp"),
+            src.join("async.cpp"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let object = work.0.join(format!("unit{index}.o"));
+            let mut command = Command::new(&compiler);
+            command
+                .args(if index == 0 {
+                    &flags.generated
+                } else {
+                    &flags.runtime
+                })
+                .arg("-I")
+                .arg(work.0.join("include"));
+            command.arg("-c").arg(source).arg("-o").arg(&object);
+            if let Some(sdk) = sdk {
+                command.arg("-isysroot").arg(sdk);
+            }
+            let output = command.output().map_err(|e| {
+                PackageError::new(path, format!("C++ compiler {:?}: {e}", compiler))
+            })?;
+            if !output.status.success() {
+                return Ok(output);
+            }
+            objects.push(object);
+        }
         let mut command = Command::new(&compiler);
         command
-            .args(["-std=c++17", "-O2", "-pthread", "-I"])
-            .arg(work.0.join("include"));
-        command
-            .arg(work.0.join("program.cpp"))
-            .arg(src.join("platform.cpp"))
-            .arg(src.join("memory.cpp"))
-            .arg(src.join("async.cpp"))
+            .args(&flags.link)
+            .args(&objects)
             .arg("-o")
             .arg(&executable);
         if let Some(sdk) = sdk {
@@ -98,7 +160,7 @@ pub(super) fn build(
         }
         command
             .output()
-            .map_err(|e| PackageError::new(path, format!("C++ compiler {:?}: {e}", compiler)))
+            .map_err(|e| PackageError::new(path, format!("C++ linker {:?}: {e}", compiler)))
     };
     let output = compile(None)?;
     #[cfg(target_os = "macos")]

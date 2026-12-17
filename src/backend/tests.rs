@@ -1,3 +1,6 @@
+use crate::{cst, grammar};
+#[path = "../../tests/support/optimization_fixture.rs"]
+mod optimization_fixture;
 use super::*;
 use crate::{
     Program,
@@ -10,7 +13,26 @@ fn ready(source: &str) -> Program {
     let cst = crate::cst::consumer::Parser::new(grammar.grammar, &mut input)
         .parse()
         .unwrap();
-    let mut p = Program::new(ast::Builder::new().source_file(&cst).unwrap());
+    ready_ast(ast::Builder::new().source_file(&cst).unwrap())
+}
+fn ready_parts(pieces: &[&str]) -> Program {
+    ready_ast(syntax_parts(pieces))
+}
+fn syntax_parts(pieces: &[&str]) -> ast::SourceFile {
+    let mut ast = None;
+    for source in pieces {
+        let file = optimization_fixture::syntax(source);
+        if let Some(ast) = &mut ast {
+            let ast: &mut crate::ast::SourceFile = ast;
+            ast.items.extend(file.items);
+        } else {
+            ast = Some(file);
+        }
+    }
+    ast.unwrap()
+}
+fn ready_ast(ast: ast::SourceFile) -> Program {
+    let mut p = Program::new(ast);
     p.set_target(Target {
         os: OperatingSystem::Linux,
         arch: Architecture::X86_64,
@@ -106,6 +128,78 @@ fn function_values_are_rejected_until_runtime_dispatch_is_represented() {
     let error = Backend::new().lower(&mut p).unwrap_err();
     assert!(
         matches!(&error[0].kind,BackendErrorKind::Unsupported(message) if message.contains("descriptor"))
+    );
+    assert!(p.backend().is_none());
+}
+
+#[test]
+fn acquisitions_always_use_one_restricted_nonnull_entry_including_unchecked() {
+    let mut p = ready_parts(&[
+        "fn f(a:u32,b:u32)u32{let x=a;b=10;return x+a;}",
+        "fn main()u32{let a:u32=2;let b:u32=3;return f(a,b);}",
+    ]);
+    Backend::new().lower(&mut p).unwrap();
+    let ir = p.backend().unwrap();
+    let f = ir
+        .functions
+        .iter()
+        .find(|f| f.parameters.len() == 2)
+        .unwrap();
+    assert_eq!(f.access.acquisitions.len(), 2);
+    let cpp = ir.emit_cpp();
+    assert!(cpp.contains("__restrict__"));
+    assert!(cpp.contains("[[gnu::nonnull(5,6)]]"));
+    assert!(!cpp.contains("_checked"));
+    assert!(!cpp.contains("_exclusive"));
+    assert!(!cpp.contains("prepared_payload"));
+    assert!(!cpp.contains("corbo_address_probe"));
+    assert!(cpp.contains("argument_payload(v["));
+    assert!(cpp.contains(
+        "[[gnu::nonnull(1)]] inline uint64_t load_payload(const unsigned char* __restrict__"
+    ));
+    assert!(
+        cpp.contains("[[gnu::nonnull(1)]] inline void store_payload(unsigned char* __restrict__")
+    );
+    assert!(cpp.contains("noexcept"));
+    let mut p = ready_parts(&[
+        "fn u(a:u32){unchecked {a=2;}}",
+        "fn c(a:u32){u(a);}",
+        "fn main(){let a:u32=1;c(a);}",
+    ]);
+    Backend::new().lower(&mut p).unwrap();
+    let ir = p.backend().unwrap();
+    let cpp = ir.emit_cpp();
+    for (index, function) in ir
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.access.acquisitions.is_empty())
+    {
+        assert_eq!(function.access.acquisitions.len(), 1);
+        assert!(cpp.contains(&format!("[[gnu::nonnull(4)]]\nstatic Ref f{index}(CorboStack* stack, Ref result, Ref a0, unsigned char* __restrict__ p0) noexcept {{")));
+    }
+    assert!(!cpp.contains("_checked") && !cpp.contains("_exclusive"));
+}
+#[test]
+fn overlapping_inputs_fail_before_the_backend_can_emit_a_promise() {
+    // Build only the frontend for the rejected overlap; ready() deliberately
+    // requires an ownership proof, so construct the earlier resources directly.
+    let mut p = Program::new(syntax_parts(&[
+        "fn both(a:u32,b:u32){}",
+        "fn main(){let n:u32=1;both(n,n);}",
+    ]));
+    p.set_target(Target {
+        os: OperatingSystem::Linux,
+        arch: Architecture::X86_64,
+    });
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    crate::type_analysis::TypeAnalyzer::new()
+        .resolve(&mut p)
+        .unwrap();
+    assert!(
+        crate::ownership::OwnershipAnalyzer::new()
+            .resolve(&mut p)
+            .is_err()
     );
     assert!(p.backend().is_none());
 }

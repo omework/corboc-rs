@@ -4,7 +4,7 @@ use std::{
     io::{IsTerminal, Write},
     time::Duration,
 };
-const USAGE: &str = "usage: corboc-rs new NAME\n       corboc-rs check [FILE|PACKAGE] [--watch] [--stdlib-dir DIR]\n       corboc-rs build [FILE|PACKAGE] [-o OUTPUT] [--stdlib-dir DIR] [--cxx COMPILER]\n       corboc-rs emit-cpp [FILE|PACKAGE] [-o OUTPUT] [--stdlib-dir DIR]";
+const USAGE: &str = "usage: corboc-rs new NAME\n       corboc-rs check [FILE|PACKAGE] [--watch] [--stdlib-dir DIR] [--target OS-ARCH]\n       corboc-rs build [FILE|PACKAGE] [-o OUTPUT] [--stdlib-dir DIR] [--cxx COMPILER] [--profile debug|release] [--cpu CPU] [--tune CPU] [--target OS-ARCH]\n       corboc-rs emit-cpp [FILE|PACKAGE] [-o OUTPUT] [--stdlib-dir DIR] [--target OS-ARCH]";
 #[derive(Debug)]
 struct Options {
     command: String,
@@ -14,6 +14,8 @@ struct Options {
     target: Option<package::Target>,
     load: LoadOptions,
     cxx: Option<OsString>,
+    compilation: Option<Target>,
+    optimization: profile::OptimizationOptions,
 }
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> {
     let command = args
@@ -31,10 +33,13 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> {
         target: None,
         load: LoadOptions::default(),
         cxx: None,
+        compilation: None,
+        optimization: profile::OptimizationOptions::default(),
     };
     let mut input = false;
     let mut stdlib = false;
     let mut end_options = false;
+    let mut build_profile = false;
     while let Some(arg) = args.next() {
         let text = arg.to_str().unwrap_or("");
         if !end_options && text == "--" {
@@ -53,6 +58,37 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> {
                     result.load.stdlib =
                         Some(PathBuf::from(args.next().ok_or("missing STD directory")?));
                     stdlib = true;
+                }
+                "--profile" if result.command == "build" && !build_profile => {
+                    result.optimization.profile =
+                        match args.next().and_then(|s| s.into_string().ok()).as_deref() {
+                            Some("debug") => profile::BuildProfile::Debug,
+                            Some("release") => profile::BuildProfile::Release,
+                            _ => return Err("profile must be debug or release".into()),
+                        };
+                    build_profile = true;
+                }
+                "--cpu" if result.command == "build" && result.optimization.cpu.is_none() => {
+                    result.optimization.cpu = Some(
+                        args.next()
+                            .and_then(|s| s.into_string().ok())
+                            .ok_or("missing CPU name")?,
+                    );
+                }
+                "--tune" if result.command == "build" && result.optimization.tune.is_none() => {
+                    result.optimization.tune = Some(
+                        args.next()
+                            .and_then(|s| s.into_string().ok())
+                            .ok_or("missing tuning name")?,
+                    );
+                }
+                "--target" if result.command != "new" && result.compilation.is_none() => {
+                    result.compilation = Some(profile::parse_target(
+                        &args
+                            .next()
+                            .and_then(|s| s.into_string().ok())
+                            .ok_or("missing target")?,
+                    )?);
                 }
                 "--cxx" if result.command == "build" && result.cxx.is_none() => {
                     result.cxx = Some(args.next().ok_or("missing C++ compiler")?)
@@ -97,11 +133,20 @@ fn once(options: &Options) -> (bool, watch::Tracker) {
         }
     }
     eprintln!("Checking {}", options.input.display());
-    let checked = if let Some(target) = &options.target {
-        check_target(target, &options.load, &mut tracker)
-    } else {
-        check(&options.input, &options.load, &mut tracker)
-    };
+    let checked = (|| {
+        let target = options
+            .target
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(|| package::Target::resolve(&options.input))
+            .map_err(|e| vec![e.into()])?;
+        let compilation = options
+            .compilation
+            .map(Ok)
+            .unwrap_or_else(native_target)
+            .map_err(|e| vec![e.into()])?;
+        check_target_for(&target, &options.load, &mut tracker, compilation)
+    })();
     let result = (|| -> Result<(), Vec<Diagnostic>> {
         let mut checked = checked?;
         let scan_errors = tracker
@@ -134,7 +179,14 @@ fn once(options: &Options) -> (bool, watch::Tracker) {
                 std::fs::create_dir_all(output.parent().unwrap())
                     .map_err(|e| vec![PackageError::io(&output, e).into()])?;
             }
-            native::build(&output, &cpp, options.cxx.as_deref()).map_err(|e| vec![e.into()])?;
+            native::build(
+                &output,
+                &cpp,
+                options.cxx.as_deref(),
+                &options.optimization,
+                checked.loaded.program.target().unwrap(),
+            )
+            .map_err(|e| vec![e.into()])?;
             eprintln!("Built {}", output.display());
         }
         Ok(())
@@ -225,6 +277,50 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> i32 {
                 "Watching {} (250ms; Ctrl-C to stop)",
                 options.input.display()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn options(args: &[&str]) -> Result<Options, String> {
+        parse(args.iter().map(OsString::from))
+    }
+    #[test]
+    fn build_profiles_and_targets_are_explicit_and_options_are_scoped() {
+        let o = options(&[
+            "build",
+            "--profile",
+            "debug",
+            "--cpu",
+            "native",
+            "--tune",
+            "generic",
+            "--target",
+            "macos-aarch64",
+        ])
+        .unwrap();
+        assert_eq!(o.optimization.profile, profile::BuildProfile::Debug);
+        assert_eq!(o.optimization.cpu.as_deref(), Some("native"));
+        assert_eq!(
+            o.compilation,
+            Some(profile::parse_target("macos-aarch64").unwrap())
+        );
+        assert_eq!(
+            options(&["build"]).unwrap().optimization.profile,
+            profile::BuildProfile::Release
+        );
+        for args in [
+            vec!["check", "--profile", "release"],
+            vec!["emit-cpp", "--cpu", "native"],
+            vec!["new", "p", "--target", "linux-x86_64"],
+            vec!["build", "--profile", "fast"],
+            vec!["build", "--cpu"],
+            vec!["check", "--target", "wrong"],
+            vec!["build", "--profile", "debug", "--profile", "release"],
+        ] {
+            assert!(options(&args).is_err(), "{args:?}");
         }
     }
 }

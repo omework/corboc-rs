@@ -1,0 +1,56 @@
+//! Parse independent CST components to bound alternative growth in semantic tests.
+use super::{ast, cst, grammar};
+pub fn syntax(source: &str) -> ast::SourceFile {
+    fn parse(root: &str, text: &str) -> cst::Node {
+        let mut grammar = grammar::Parser::new(include_str!("../../src/corbo.ebnf"));
+        grammar.parse().unwrap();
+        let mut input = cst::consumer::Source::new(text);
+        cst::consumer::Parser::new(grammar.grammar, &mut input)
+            .parse_production(root)
+            .unwrap()
+    }
+    let tree = if source.starts_with("const ") {
+        parse("const_definition", source)
+    } else {
+        let at = source.find('{').unwrap();
+        let header_text = &source[..at];
+        let open = header_text.find('(').unwrap();
+        let close = header_text.find(')').unwrap();
+        let parameters = &header_text[open + 1..close];
+        let header = if parameters.contains(',') {
+            let template = format!("{}{}", &header_text[..open + 1], &header_text[close..]);
+            let header = parse("function_header_definition", &template);
+            let mut params = vec![];
+            for parameter in parameters.split(',') {
+                if !params.is_empty() {
+                    params.push(parse("COMMA", ","));
+                }
+                params.push(parse("METHOD_IDENTIFIER_PARAM", parameter));
+            }
+            let children = header
+                .children()
+                .iter()
+                .map(|n| {
+                    if n.production_name() == "FUNCTION_PARAMS" {
+                        cst::Node::from_tree("FUNCTION_PARAMS", params.clone(), n.span())
+                    } else {
+                        n.clone()
+                    }
+                })
+                .collect();
+            cst::Node::from_tree("function_header_definition", children, header.span())
+        } else {
+            parse("function_header_definition", header_text)
+        };
+        let body = parse("bloc", &source[at..]);
+        let span = header.span();
+        cst::Node::from_tree("function_definition", vec![header, body], span)
+    };
+    ast::SourceFile {
+        items: vec![ast::Builder::new().item(&tree).unwrap()],
+        syntax: tree.clone(),
+        node_id: None,
+        scope_id: None,
+        span: tree.span(),
+    }
+}

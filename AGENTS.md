@@ -149,3 +149,15 @@ poll exclusion, remembered wakes and cleanup before storage release. Scheduler
 replacement is a startup operation; runtime owns registered worker lifetimes.
 Read docs/stages/52-native-runtime.md and runtime/README.md before changing it.
 Do not claim source bindings/emission or untested platform execution exists.
+
+## Backend guarantees
+
+Read BACKEND_OPTIMIZATIONS.md before changing backend access promises or native
+build profiles. Consume saved ownership facts; preserve pointer derivation,
+bounded lifetimes, sparse page commitment and required semantic operations.
+Expose restricted/non-null access systematically from validated ordinary
+acquisitions, independently of page commitment. Resolve virtual pointers without
+committing payload and request backing only at actual checked accesses. Do not
+introduce checked/exclusive function dispatch or re-prove aliasing/nullness.
+Generated code is exception-free; runtime handlers remain enabled behind
+non-throwing C ABI boundaries. See docs/stages/55-backend-optimizations.md.

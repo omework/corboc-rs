@@ -217,3 +217,11 @@ Pool/A implementation is claimed. Pending operations can register an external
 waker; OS-specific I/O providers remain std/runtime follow-up work. The existing
 constant ownership policy remains provisional, to be challenged; native execution
 does not amend it or add runtime copies/ownership privileges.
+
+The native C ABI is non-throwing in C++. Allocating/runtime operations retain
+internal exception handlers and convert uncaught native failures to fatal
+runtime diagnostics before they can unwind into generated code.
+`corbo_address_pointer` resolves a live bounded virtual span to a non-null
+pointer independently of backing; it never commits pages. Only actual checked
+access requests backing for its span. See
+[backend contracts](55-backend-optimizations.md).

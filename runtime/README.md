@@ -26,3 +26,11 @@ See [Stage 52](../docs/stages/52-native-runtime.md) for lifetimes, memory backin
 async configuration, scheduler replacement, platform evidence and integration
 boundaries. [Stage 53](../docs/stages/53-scalar-backend.md) emits synchronous
 scalar Corbo programs using this memory ABI; async source callbacks remain work.
+
+The native C ABI is non-throwing in C++. Allocating/runtime operations retain
+internal exception handlers and convert uncaught native failures to fatal
+runtime diagnostics before they can unwind into generated code.
+`corbo_address_pointer` resolves a live bounded virtual span to a non-null
+pointer independently of backing; it never commits pages. Only actual checked
+access requests backing for its span. See
+[backend contracts](../docs/stages/55-backend-optimizations.md).

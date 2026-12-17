@@ -57,18 +57,20 @@ pub(super) fn emit(info: &BackendInfo) -> String {
     out.push_str(include_str!("support.hpp"));
     out.push_str("\nnamespace corbo_generated {\n");
     for (i, f) in info.functions.iter().enumerate() {
-        write!(out, "static Ref f{i}(CorboStack* stack, Ref result").unwrap();
-        for p in &f.parameters {
-            write!(out, ", Ref a{}", p.0).unwrap();
-        }
-        out.push_str(");\n");
+        signature(&mut out, i, f);
+        out.push_str(";\n");
     }
     for (fi, f) in info.functions.iter().enumerate() {
-        write!(out, "static Ref f{fi}(CorboStack* stack, Ref result").unwrap();
-        for p in &f.parameters {
-            write!(out, ", Ref a{}", p.0).unwrap();
+        signature(&mut out, fi, f);
+        writeln!(out," {{\n  (void)stack; (void)result;\n  Ref v[{}]{{}};\n  Ref allocation[{}]{{}};\n  (void)v; (void)allocation;",f.slots.max(1),f.allocations.len().max(1)).unwrap();
+        for a in &f.access.acquisitions {
+            writeln!(
+                out,
+                "  a{}.data=a{}.immediate ? nullptr : p{};",
+                a.slot.0, a.slot.0, a.slot.0
+            )
+            .unwrap();
         }
-        writeln!(out,") {{\n  (void)stack; (void)result;\n  Ref v[{}]{{}};\n  Ref allocation[{}]{{}};\n  (void)v; (void)allocation;",f.slots.max(1),f.allocations.len().max(1)).unwrap();
         let mut registers = std::collections::BTreeSet::new();
         for b in &f.blocks {
             for i in &b.instructions {
@@ -280,6 +282,15 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                         for a in arguments {
                             write!(out, ",v[{}]", a.0).unwrap();
                         }
+                        let function = &info.functions[*callee];
+                        for acquisition in &function.access.acquisitions {
+                            let index = function
+                                .parameters
+                                .iter()
+                                .position(|p| *p == acquisition.slot)
+                                .unwrap();
+                            write!(out, ",argument_payload(v[{}])", arguments[index].0).unwrap();
+                        }
                         out.push_str(");\n");
                     }
                 }
@@ -312,6 +323,26 @@ pub(super) fn emit(info: &BackendInfo) -> String {
         out.push_str("}\n");
     }
     let f = &info.functions[info.entry];
-    writeln!(out,"}} // namespace corbo_generated\nextern \"C\" uint64_t corbo_entry(CorboStack* stack) {{\n  using namespace corbo_generated;\n  Ref result; reserve(stack,result,{}ULL,{}ULL,0);\n  Ref returned=f{}(stack,result);\n  uint64_t bits=load(stack,returned,{});\n  release(stack,result);\n  return bits;\n}}\n#ifndef CORBO_NO_MAIN\nint main() {{\n  CorboStack* stack=corbo_stack_open({}ULL);\n  uint64_t result=corbo_entry(stack);\n  if(corbo_stack_info(stack).live_slots) corbo_generated::fail(\"live storage at program exit\");\n  corbo_stack_reclaim(stack); corbo_stack_close(stack);\n  return static_cast<int>(result & 255ULL);\n}}\n#endif",f.return_layout.size,f.return_layout.align,info.entry,kind(f.return_kind),info.runtime.datastack_capacity).unwrap();
+    writeln!(out,"}} // namespace corbo_generated\nextern \"C\" uint64_t corbo_entry(CorboStack* stack) noexcept {{\n  using namespace corbo_generated;\n  Ref result; reserve(stack,result,{}ULL,{}ULL,0);\n  Ref returned=f{}(stack,result);\n  uint64_t bits=load(stack,returned,{});\n  release(stack,result);\n  return bits;\n}}\n#ifndef CORBO_NO_MAIN\nint main() noexcept {{\n  CorboStack* stack=corbo_stack_open({}ULL);\n  uint64_t result=corbo_entry(stack);\n  if(corbo_stack_info(stack).live_slots) corbo_generated::fail(\"live storage at program exit\");\n  corbo_stack_reclaim(stack); corbo_stack_close(stack);\n  return static_cast<int>(result & 255ULL);\n}}\n#endif",f.return_layout.size,f.return_layout.align,info.entry,kind(f.return_kind),info.runtime.datastack_capacity).unwrap();
     out
+}
+
+// Parameter roots are ordinary acquisitions already proved valid and independent.
+// Result capabilities can be absent or uninitialized and receive no such promise.
+fn signature(out: &mut String, index: usize, f: &Function) {
+    if !f.access.acquisitions.is_empty() {
+        let indices = (0..f.access.acquisitions.len())
+            .map(|i| (3 + f.parameters.len() + i).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        writeln!(out, "[[gnu::nonnull({indices})]]").unwrap();
+    }
+    write!(out, "static Ref f{index}(CorboStack* stack, Ref result").unwrap();
+    for p in &f.parameters {
+        write!(out, ", Ref a{}", p.0).unwrap();
+    }
+    for a in &f.access.acquisitions {
+        write!(out, ", unsigned char* __restrict__ p{}", a.slot.0).unwrap();
+    }
+    out.push_str(") noexcept");
 }

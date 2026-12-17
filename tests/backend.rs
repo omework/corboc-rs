@@ -2,6 +2,8 @@
     any(target_os = "macos", target_os = "linux"),
     any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
+#[path = "support/optimization_fixture.rs"]
+mod optimization_fixture;
 use corboc_rs::{
     program::{Architecture, OperatingSystem, Target},
     *,
@@ -18,7 +20,23 @@ fn ready(source: &str) -> Program {
     let cst = cst::consumer::Parser::new(grammar.grammar, &mut input)
         .parse()
         .unwrap_or_else(|e| panic!("{source}: {e}"));
-    let mut p = Program::new(ast::Builder::new().source_file(&cst).unwrap());
+    ready_ast(ast::Builder::new().source_file(&cst).unwrap())
+}
+fn ready_parts(pieces: &[&str]) -> Program {
+    let mut ast = None;
+    for source in pieces {
+        let file = optimization_fixture::syntax(source);
+        if let Some(ast) = &mut ast {
+            let ast: &mut ast::SourceFile = ast;
+            ast.items.extend(file.items);
+        } else {
+            ast = Some(file);
+        }
+    }
+    ready_ast(ast.unwrap())
+}
+fn ready_ast(ast: ast::SourceFile) -> Program {
+    let mut p = Program::new(ast);
     p.set_target(Target {
         os: if cfg!(target_os = "macos") {
             OperatingSystem::Macos
@@ -40,12 +58,14 @@ fn ready(source: &str) -> Program {
         .unwrap();
     backend::Backend::new()
         .lower(&mut p)
-        .unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        .unwrap_or_else(|e| panic!("{e:?}"));
     p
 }
 fn run(source: &str) -> std::process::Output {
+    run_program(ready(source), false)
+}
+fn run_program(p: Program, optimized: bool) -> std::process::Output {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let p = ready(source);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let dir = std::env::temp_dir().join(format!(
         "corbo-backend-{}-{}",
@@ -67,6 +87,9 @@ fn run(source: &str) -> std::process::Output {
             "-I",
         ])
         .arg(root.join("runtime/include"));
+        if optimized {
+            c.args(["-O3", "-ffp-contract=off"]);
+        }
         c.arg(&cpp)
             .arg(root.join("runtime/src/memory.cpp"))
             .arg(root.join("runtime/src/platform.cpp"))
@@ -77,6 +100,37 @@ fn run(source: &str) -> std::process::Output {
         }
         c.output().unwrap()
     };
+    let output = compile_with_sdk(compile);
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        cpp.display()
+    );
+    let mut child = Command::new(&exe)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            child.kill().unwrap();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "generated program timed out: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    output
+}
+fn compile_with_sdk(
+    compile: impl Fn(Option<&std::path::Path>) -> std::process::Output,
+) -> std::process::Output {
     let output = compile(None);
     #[cfg(target_os = "macos")]
     let mut output = output;
@@ -112,32 +166,16 @@ fn run(source: &str) -> std::process::Output {
             }
         }
     }
-    assert!(
-        output.status.success(),
-        "{source}\n{}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-        cpp.display()
-    );
-    let mut child = Command::new(&exe)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let started = std::time::Instant::now();
-    while child.try_wait().unwrap().is_none() {
-        if started.elapsed() > std::time::Duration::from_secs(30) {
-            child.kill().unwrap();
-            let output = child.wait_with_output().unwrap();
-            panic!(
-                "generated program timed out: {source}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let output = child.wait_with_output().unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     output
+}
+fn returns_parts(pieces: &[&str], value: i32) {
+    let output = run_program(ready_parts(pieces), true);
+    assert_eq!(
+        output.status.code(),
+        Some(value),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 fn returns(source: &str, value: i32) {
     let o = run(source);
@@ -286,3 +324,6 @@ fn cli_emits_only_after_successful_stage_publication() {
 fn unit_bindings_keep_their_saved_transfers() {
     returns("fn helper(){}fn main(){let x=helper();}", 0);
 }
+
+#[path = "support/backend_optimizations.rs"]
+mod optimizations;

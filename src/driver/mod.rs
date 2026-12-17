@@ -1,6 +1,7 @@
 //! Explicit filesystem/CLI orchestration; semantic stages never load predecessors.
 mod cli;
 mod native;
+pub mod profile;
 pub mod watch;
 use crate::{
     ast::{NodeId, Span},
@@ -125,10 +126,24 @@ pub fn check_target(
     options: &LoadOptions,
     tracker: &mut watch::Tracker,
 ) -> Result<Checked, Vec<Diagnostic>> {
+    check_target_for(
+        target,
+        options,
+        tracker,
+        native_target().map_err(|e| vec![e.into()])?,
+    )
+}
+pub fn check_target_for(
+    target: &package::Target,
+    options: &LoadOptions,
+    tracker: &mut watch::Tracker,
+    compilation: Target,
+) -> Result<Checked, Vec<Diagnostic>> {
     fn prepare(
         target: &package::Target,
         options: &LoadOptions,
         tracker: &mut watch::Tracker,
+        compilation: Target,
     ) -> Result<(package::Target, Graph, LoadedProgram), PackageError> {
         let target = target.clone();
         if let Some(file) = &target.file {
@@ -142,11 +157,11 @@ pub fn check_target(
         for package in graph.packages.values().filter(|p| !p.mutable) {
             tracker.exclude(&package.root);
         }
-        let loaded = package::load_sources(&target, &graph, native_target()?)?;
+        let loaded = package::load_sources(&target, &graph, compilation)?;
         Ok((target, graph, loaded))
     }
     let (target, graph, mut loaded) =
-        prepare(target, options, tracker).map_err(|e| vec![e.into()])?;
+        prepare(target, options, tracker, compilation).map_err(|e| vec![e.into()])?;
     let sources = &loaded.sources;
     let program = &mut loaded.program;
     let fallback = &target.input;

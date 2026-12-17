@@ -102,10 +102,12 @@ uint64_t decommitted(CorboStack *s, uint64_t start, uint64_t end) {
   return bytes;
 }
 } // namespace
-extern "C" uint32_t corbo_runtime_abi_version() {
+extern "C" uint32_t corbo_runtime_abi_version() noexcept try {
   return CORBO_RUNTIME_ABI_VERSION;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" CorboStack *corbo_stack_open(uint64_t capacity) {
+extern "C" CorboStack *corbo_stack_open(uint64_t capacity) noexcept try {
   auto s = new CorboStack{};
   s->id = corbo::identity();
   s->page = corbo::page_size();
@@ -114,8 +116,10 @@ extern "C" CorboStack *corbo_stack_open(uint64_t capacity) {
                          s->page); /* final OS guard */
   s->base = corbo::map(s->mapped);
   return s;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" void corbo_stack_close(CorboStack *s) {
+extern "C" void corbo_stack_close(CorboStack *s) noexcept try {
   if (!s)
     return;
   {
@@ -126,9 +130,12 @@ extern "C" void corbo_stack_close(CorboStack *s) {
     corbo::unmap(s->base, s->mapped);
   }
   delete s;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" CorboAddress corbo_stack_reserve(CorboStack *s, uint64_t size,
-                                            uint64_t alignment, uint64_t tail) {
+                                            uint64_t alignment,
+                                            uint64_t tail) noexcept try {
   if (!s)
     corbo::fail("null datastack");
   std::lock_guard<std::mutex> guard(s->lock);
@@ -146,55 +153,79 @@ extern "C" CorboAddress corbo_stack_reserve(CorboStack *s, uint64_t size,
   s->order.push_back(slot);
   s->cursor = end;
   return {s->id, slot, v};
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" CorboAddress corbo_address_derive(CorboStack *s, CorboAddress a,
                                              uint64_t offset, uint64_t size,
-                                             uint64_t alignment) {
+                                             uint64_t alignment) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   auto at = check(s, a, offset, size, alignment), v = corbo::identity();
   s->views.emplace(v, View{a.slot, at, size, alignment});
   return {s->id, a.slot, v};
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" CorboAddressInfo corbo_address_info(CorboStack *s, CorboAddress a) {
+extern "C" CorboAddressInfo corbo_address_info(CorboStack *s,
+                                               CorboAddress a) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   auto &v = view(s, a);
   return {v.start, v.size, v.alignment};
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" void corbo_address_check(CorboStack *s, CorboAddress a,
                                     uint64_t offset, uint64_t size,
-                                    uint64_t alignment) {
+                                    uint64_t alignment) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   check(s, a, offset, size, alignment);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 extern "C" void *corbo_address_access(CorboStack *s, CorboAddress a,
                                       uint64_t offset, uint64_t size,
-                                      uint64_t alignment) {
+                                      uint64_t alignment) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   auto at = check(s, a, offset, size, alignment);
   committed(s, at, corbo::add(at, size));
   return s->base + at;
+} catch (...) {
+  corbo::fail("native runtime exception");
+}
+extern "C" void *corbo_address_pointer(CorboStack *s, CorboAddress a,
+                                       uint64_t offset, uint64_t size,
+                                       uint64_t alignment) noexcept try {
+  std::lock_guard<std::mutex> guard(s->lock);
+  return s->base + check(s, a, offset, size, alignment);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
 namespace corbo {
 void *pointer(CorboStack *s, CorboAddress a) {
-  std::lock_guard<std::mutex> guard(s->lock);
-  return s->base + check(s, a, 0, 0, 1);
+  return corbo_address_pointer(s, a, 0, 0, 1);
 }
 } // namespace corbo
-extern "C" void corbo_address_pin(CorboStack *s, CorboAddress a) {
+extern "C" void corbo_address_pin(CorboStack *s, CorboAddress a) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   view(s, a);
   auto &pins = s->slots.at(a.slot).pins;
   pins = corbo::add(pins, 1);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" void corbo_address_unpin(CorboStack *s, CorboAddress a) {
+extern "C" void corbo_address_unpin(CorboStack *s, CorboAddress a) noexcept
+    try {
   std::lock_guard<std::mutex> guard(s->lock);
   view(s, a);
   auto &pins = s->slots.at(a.slot).pins;
   if (!pins)
     corbo::fail("unbalanced address unpin");
   --pins;
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" void corbo_stack_release(CorboStack *s, CorboAddress a) {
+extern "C" void corbo_stack_release(CorboStack *s, CorboAddress a) noexcept
+    try {
   std::lock_guard<std::mutex> guard(s->lock);
   auto &v = view(s, a);
   auto &slot = s->slots.at(a.slot);
@@ -218,14 +249,18 @@ extern "C" void corbo_stack_release(CorboStack *s, CorboAddress a) {
     else
       ++it;
   }
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" CorboMark corbo_stack_mark(CorboStack *s) {
+extern "C" CorboMark corbo_stack_mark(CorboStack *s) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   auto id = corbo::identity();
   s->marks.push_back({id, s->cursor});
   return {s->id, id};
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" void corbo_stack_reset(CorboStack *s, CorboMark mark) {
+extern "C" void corbo_stack_reset(CorboStack *s, CorboMark mark) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   if (mark.stack != s->id || s->marks.empty() ||
       s->marks.back().first != mark.id)
@@ -247,19 +282,25 @@ extern "C" void corbo_stack_reset(CorboStack *s, CorboMark mark) {
                  s->order.end());
   s->cursor = at;
   s->marks.pop_back();
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" uint64_t corbo_stack_reclaim(CorboStack *s) {
+extern "C" uint64_t corbo_stack_reclaim(CorboStack *s) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   auto at = s->cursor;
   for (auto &entry : s->slots)
     if (entry.second.live)
       at = std::max(at, entry.second.end);
   return decommitted(s, at, s->mapped - s->page);
+} catch (...) {
+  corbo::fail("native runtime exception");
 }
-extern "C" CorboStackInfo corbo_stack_info(CorboStack *s) {
+extern "C" CorboStackInfo corbo_stack_info(CorboStack *s) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   uint64_t live = 0;
   for (auto &entry : s->slots)
     live += entry.second.live;
   return {s->capacity, s->cursor, s->page, s->committed, live};
+} catch (...) {
+  corbo::fail("native runtime exception");
 }

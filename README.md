@@ -109,3 +109,15 @@ checked arithmetic and declaration dependencies, rejects cycles/overflow and
 retains concrete generic values through saved operand origins.
 
 Build the standalone native runtime with the [runtime guide](runtime/README.md).
+
+## Backend optimization configuration
+
+`corboc-rs build --profile release` (the default) uses `-O3` and LTO.
+`--profile debug` selects `-O0 -g`. The default CPU baseline is portable within
+the selected architecture; opt into local instructions with `--cpu native`,
+or configure `--target`, `--cpu` and `--tune` explicitly for deployment.
+Generated code disables native exceptions; runtime exception handlers remain
+behind non-throwing ABI boundaries. No fast-math mode is enabled.
+
+See [the optimization specification](BACKEND_OPTIMIZATIONS.md) and
+[implementation contracts](docs/stages/55-backend-optimizations.md).
