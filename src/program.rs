@@ -106,6 +106,7 @@ pub struct Program {
     ownership: Option<std::sync::Arc<crate::ownership::OwnershipInfo>>,
     memory: Option<std::sync::Arc<crate::memory::MemoryInfo>>,
     constants: Option<std::sync::Arc<crate::constant_eval::ConstantInfo>>,
+    backend: Option<std::sync::Arc<crate::backend::BackendInfo>>,
 }
 
 #[derive(Clone, Debug)]
@@ -141,6 +142,7 @@ impl Program {
             ownership: None,
             memory: None,
             constants: None,
+            backend: None,
         }
     }
 
@@ -215,7 +217,24 @@ impl Program {
         self.memory.clone()
     }
     pub(crate) fn install_constants(&mut self, constants: crate::constant_eval::ConstantInfo) {
+        self.backend = None;
         self.constants = Some(std::sync::Arc::new(constants));
+    }
+    /// Saved executable IR. Reading it never invokes a compilation stage.
+    pub fn backend(&self) -> Option<&crate::backend::BackendInfo> {
+        self.backend.as_deref().filter(|info| {
+            self.constants()
+                .is_some_and(|constants| std::ptr::eq(constants, info.constants.as_ref()))
+        })
+    }
+    pub(crate) fn constant_resource(
+        &self,
+    ) -> Option<std::sync::Arc<crate::constant_eval::ConstantInfo>> {
+        self.constants()?;
+        self.constants.clone()
+    }
+    pub(crate) fn install_backend(&mut self, info: crate::backend::BackendInfo) {
+        self.backend = Some(std::sync::Arc::new(info));
     }
     pub fn symbols(&self) -> &SymbolTable {
         &self.symbols

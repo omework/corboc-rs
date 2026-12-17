@@ -78,8 +78,8 @@ resource and ordinary owner-attached reservations for async frames.
 [Stage 49](49-linked-placement.md) supplies finite linked-storage fallbacks for
 replacements and surviving components. [Stage 50](50-type-layout-constants.md) computes target SIZE/ALIGN constants.
 Pool internals and unbounded/unproved physical escapes remain separate.
-Stage 52 now supplies native execution of the memory contract; compiler-emitted
-runtime calls remain backend work.
+Stage 52 supplies native execution of the memory contract. Stage 53 emits
+its bounded memory calls for synchronous scalar programs.
 Unspecified legacy memory policies and pool annotations fail explicitly. The planner does
 not infer runtime facilities from nominal type names or silently move live values.
 
@@ -99,7 +99,8 @@ real virtual reservation and sparse commitment, guarded bounded access,
 release/reset/reclamation, lazy task execution, local non-send driving,
 configurable polling workers, isolated blocking work and startup scheduler
 replacement. It uses caller-supplied frames and ordinary storage primitives.
-Source bindings/emission, OS I/O providers and std Pool/A remain subsequent work.
+Source-level async bindings/state-machine emission, OS I/O providers and std
+Pool/A remain subsequent work.
 
 ## Backend preparation and C++ generation
 
@@ -107,9 +108,12 @@ The compiler targets C++, as stated in the [project roadmap](../../README.md).
 Backend work requires validated type/name information and explicit decisions
 about ownership transfers, cleanup and supported runtime constructs.
 
-There is no lowering IR or C++ emitter in the current implementation. The backend
-must consume the completed frontend's representations and analysis resources;
-it must not call earlier stages to rebuild missing information.
+[Stage 53](53-scalar-backend.md) now publishes executable scalar IR in
+`Program::backend()` and emits C++17 for synchronous scalar entry points, direct
+calls, arithmetic, constants and boolean control flow. It consumes saved source
+graphs and validated type/ownership/memory/constant resources, with no earlier
+stage reentry. Aggregate, projected/linked storage, retain-parameter destruction
+and async callback emission remain explicit unsupported boundaries.
 
 ## Data contract for every future pass
 

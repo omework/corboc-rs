@@ -57,7 +57,10 @@ runtime work is identified separately.
 
 ## Next milestone
 
-Generate C++ from validated Corbo programs using saved ownership and memory plans.
+The [first scalar backend](docs/stages/53-scalar-backend.md) generates executable
+C++ from validated Corbo programs using saved control-flow, ownership, memory
+and constant resources. `cargo run -- emit-cpp example.corbo -o example.cpp`
+produces a module that links to the native runtime.
 The four initial memory layers are implemented: layouts, baseline reservations
 and lifetimes, safe scope reclamation, and final-destination construction.
 See [the memory-stage contracts](docs/stages/42-memory-layouts.md). The numeric
@@ -69,7 +72,8 @@ The [numeric virtual-memory model](docs/stages/48-virtual-memory-model.md) separ
 virtual reservation from sparse on-demand page commitment and safe reclamation. Actual
 [native runtime execution](docs/stages/52-native-runtime.md) now implements these
 memory primitives plus lazy async execution and configurable scheduling. Pool
-internals, source-level runtime bindings and C++ emission remain subsequent work.
+internals, source-level runtime bindings, aggregate lowering and async C++
+state-machine emission remain subsequent work.
 [Linked placement fallback](docs/stages/49-linked-placement.md) supplies separate
 stable reservations when occupied inline destinations cannot hold a new value.
 [Type layout constants](docs/stages/50-type-layout-constants.md) expose compiler

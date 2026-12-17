@@ -1177,3 +1177,18 @@ fn sequence_bounds_check_region_overflow_before_construction_and_finalize_only_l
         Err(SequenceBoundsError::RegionOverflow)
     );
 }
+
+#[test]
+fn internal_materialization_origins_keep_their_saved_construction_location() {
+    let mut p = typed("const N:i64=3;fn main()i64{let value=N;return value;}");
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    let plan = p.memory().unwrap().bodies().find(|p| !p.returned.is_empty()).unwrap();
+    for site in &plan.sites {
+        let point = site.key.point.unwrap();
+        let effects = p.ownership().unwrap().effects().get(&site.key.body).unwrap();
+        let source = effects.graph.blocks[point.0.0].instructions[point.1].node;
+        assert_eq!(site.key.node, source);
+    }
+    assert!(plan.sites.iter().any(|s| s.key.kind == AllocationKind::Materialize));
+    assert!(plan.sites.iter().any(|s| s.key.kind == AllocationKind::Copy));
+}

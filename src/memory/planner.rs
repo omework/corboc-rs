@@ -443,6 +443,18 @@ impl<'a> Pass<'a> {
                             .map(|s| s.declaration)
                             .unwrap_or(*node),
                     };
+                    // A primitive can create an internal temporary without an AST
+                    // declaration (e.g. scalar constant materialization). Its
+                    // synthetic owner origin is not its construction location.
+                    // Keep the origin, but use the saved instruction's source node
+                    // when the origin lies outside this callable.
+                    let source = if enclosing_body(self.program, source)
+                        == Some(context.declaration)
+                    {
+                        source
+                    } else {
+                        *node
+                    };
                     if matches!(
                         self.program.types().get(action.ty),
                         Some(crate::types::Type::Sequence(_) | crate::types::Type::Future(_))

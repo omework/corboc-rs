@@ -24,4 +24,5 @@ select it explicitly with `-DCMAKE_OSX_SYSROOT=/path/to/MacOSX.sdk` if needed.
 
 See [Stage 52](../docs/stages/52-native-runtime.md) for lifetimes, memory backing,
 async configuration, scheduler replacement, platform evidence and integration
-boundaries. Runtime calls are not yet emitted by the Corbo compiler.
+boundaries. [Stage 53](../docs/stages/53-scalar-backend.md) emits synchronous
+scalar Corbo programs using this memory ABI; async source callbacks remain work.

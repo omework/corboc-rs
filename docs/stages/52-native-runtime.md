@@ -8,9 +8,10 @@ and task execution, alongside the existing numeric reference model. It does not
 parse Corbo, run compiler passes, validate language ownership again, or infer
 runtime behavior from nominal type names. Pool and `A<T>` remain std facilities.
 
-The compiler still needs backend lowering and C++ emission. The native tests
-supply explicit callbacks as generated code eventually will. Existing Corbo
-source programs do not automatically link/run this library yet.
+[Stage 53](53-scalar-backend.md) now emits synchronous scalar programs using
+this memory ABI. Async state-machine emission and source-level scheduler/std
+bindings remain backend work. The native async tests supply explicit callbacks
+as generated async code eventually will.
 
 | Layer | Responsibility |
 | --- | --- |

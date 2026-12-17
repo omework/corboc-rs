@@ -1,0 +1,288 @@
+#![cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+use corboc_rs::{
+    program::{Architecture, OperatingSystem, Target},
+    *,
+};
+use std::{
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+fn ready(source: &str) -> Program {
+    let mut grammar = grammar::Parser::new(include_str!("../src/corbo.ebnf"));
+    grammar.parse().unwrap();
+    let mut input = cst::consumer::Source::new(source);
+    let cst = cst::consumer::Parser::new(grammar.grammar, &mut input)
+        .parse()
+        .unwrap_or_else(|e| panic!("{source}: {e}"));
+    let mut p = Program::new(ast::Builder::new().source_file(&cst).unwrap());
+    p.set_target(Target {
+        os: if cfg!(target_os = "macos") {
+            OperatingSystem::Macos
+        } else {
+            OperatingSystem::Linux
+        },
+        arch: if cfg!(target_arch = "aarch64") {
+            Architecture::Aarch64
+        } else {
+            Architecture::X86_64
+        },
+    });
+    resolver::Resolver::new().resolve(&mut p).unwrap();
+    type_analysis::TypeAnalyzer::new().resolve(&mut p).unwrap();
+    ownership::OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    memory::MemoryPlanner::new().plan(&mut p).unwrap();
+    constant_eval::ConstantEvaluator::new()
+        .evaluate(&mut p)
+        .unwrap();
+    backend::Backend::new()
+        .lower(&mut p)
+        .unwrap_or_else(|e| panic!("{source}: {e:?}"));
+    p
+}
+fn run(source: &str) -> std::process::Output {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let p = ready(source);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!(
+        "corbo-backend-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cpp = dir.join("program.cpp");
+    let exe = dir.join("program");
+    std::fs::write(&cpp, p.backend().unwrap().emit_cpp()).unwrap();
+    let compile = |sdk: Option<&std::path::Path>| {
+        let mut c = Command::new(std::env::var_os("CXX").unwrap_or("c++".into()));
+        c.args([
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+        ])
+        .arg(root.join("runtime/include"));
+        c.arg(&cpp)
+            .arg(root.join("runtime/src/memory.cpp"))
+            .arg(root.join("runtime/src/platform.cpp"))
+            .arg("-o")
+            .arg(&exe);
+        if let Some(sdk) = sdk {
+            c.arg("-isysroot").arg(sdk);
+        }
+        c.output().unwrap()
+    };
+    let output = compile(None);
+    #[cfg(target_os = "macos")]
+    let mut output = output;
+    #[cfg(target_os = "macos")]
+    if !output.status.success()
+        && std::env::var_os("SDKROOT").is_none()
+        && String::from_utf8_lossy(&output.stderr).contains("unknown architecture")
+        && String::from_utf8_lossy(&output.stderr).contains("tapi")
+    {
+        let sdk = Command::new("xcrun")
+            .arg("--show-sdk-path")
+            .output()
+            .unwrap();
+        let sdk = PathBuf::from(String::from_utf8(sdk.stdout).unwrap().trim());
+        let mut candidates = std::fs::read_dir(sdk.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("MacOSX")
+                    && p.extension().is_some_and(|s| s == "sdk")
+                    && p != &sdk
+            })
+            .collect::<Vec<_>>();
+        candidates.sort();
+        candidates.reverse();
+        for sdk in candidates {
+            output = compile(Some(&sdk));
+            if output.status.success() {
+                break;
+            }
+        }
+    }
+    assert!(
+        output.status.success(),
+        "{source}\n{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        cpp.display()
+    );
+    let mut child = Command::new(&exe)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            child.kill().unwrap();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "generated program timed out: {source}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    output
+}
+fn returns(source: &str, value: i32) {
+    let o = run(source);
+    assert_eq!(
+        o.status.code(),
+        Some(value),
+        "{source}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+#[test]
+fn scalar_arithmetic_calls_and_temporary_argument_mutation() {
+    returns(
+        "fn increment(x:i64){x=x+1;}fn main()i64{let n=2;increment(n);return n;}",
+        3,
+    );
+    returns(
+        "fn twice(x:i64)i64{return x*2;}fn main()i64{let n=3;let z=twice(n);return z;}",
+        6,
+    );
+    returns("fn main(){}", 0);
+    returns(
+        "fn main()i64{let n=2;{let temporary:=n;temporary=8;}return n;}",
+        8,
+    );
+    returns("fn main()i64{let n=2;let copied=n;copied=8;return n;}", 2);
+    returns(
+        "fn change(x:i64)i64{x=5;return x;}fn main()i64{let n=1;return n+change(n);}",
+        6,
+    );
+    returns("fn main()i64{let n=1;while n<5{n=n+1;}return n;}", 5);
+    returns("fn main()i64{let n=1;n+=4;return n;}", 5);
+    returns(
+        "#(datastack:size=1K)fn main()i64{let n=0;while n<2000{let a=n+1;n=a;}return n;}",
+        208,
+    );
+    returns(
+        "fn count(n:i64){if n>0{n-=1;count(n);}}fn main()i64{let n=5;count(n);return n;}",
+        0,
+    );
+    returns(
+        "#(type:T)fn identity(x:T)T{return x;}fn main()i64{let n=7;return identity(n);}",
+        7,
+    );
+    returns(
+        "fn identity(x:i64)i64{return x;}fn main()i64{let n=4;return identity(n);}",
+        4,
+    );
+}
+#[test]
+fn constants_layout_queries_and_scalar_widths() {
+    returns("const N:usize=3*7;fn main()usize{return N+u8::SIZE;}", 22);
+    returns("const N:i64=3;fn main()i64{let n=N;return n;}", 3);
+    returns("fn main()i8{return -128;}", 128);
+    returns("fn main()u64{return 18446744073709551615;}", 255);
+    returns(
+        "fn maximum()u64{return 18446744073709551615;}fn main()i64{let n=maximum();let r=0;if n==18446744073709551615{r=1;}return r;}",
+        1,
+    );
+    returns(
+        "fn main()i64{let f:f64=3.0;let r=0;if f/2.0==1.5{r=1;}return r;}",
+        1,
+    );
+    returns(
+        "fn main()i64{let c='é';let r=0;if c=='é'{r=1;}return r;}",
+        1,
+    );
+    returns(
+        "fn main()i64{let f:f32=1.5;let g:f32=2.0;let n=1;if f*g==3.0{n=7;}return n;}",
+        7,
+    );
+}
+#[test]
+fn branches_short_circuit_and_scope_cleanup() {
+    returns(
+        "fn set(x:i64)bool{x=9;return x==9;}fn main()i64{let n=1;let b=(0==1)&&set(n);if b{n=4;}return n;}",
+        1,
+    );
+    returns(
+        "fn set(x:i64)bool{x=9;return x==9;}fn main()i64{let n=1;let b=(0==0)&&set(n);return n;}",
+        9,
+    );
+    returns(
+        "fn set(x:i64)bool{x=9;return x==9;}fn main()i64{let n=1;let b=(0==0)||set(n);return n;}",
+        1,
+    );
+    returns(
+        "fn main()i64{let n=1;if n==1{let m=6;n=m*7;}else{n=2;}return n;}",
+        42,
+    );
+}
+#[test]
+fn arithmetic_failures_are_fatal() {
+    for (source, message) in [
+        ("fn main()u8{let x:u8=255;return x+1;}", "integer overflow"),
+        ("fn main()i64{let n=0;return 1/n;}", "division by zero"),
+        ("fn main()i64{let n=64;return 1<<n;}", "invalid shift count"),
+        (
+            "fn main()u64{let n:u64=18446744073709551615;return n*n;}",
+            "integer overflow",
+        ),
+    ] {
+        use std::os::unix::process::ExitStatusExt;
+        let o = run(source);
+        assert!(o.status.signal().is_some());
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(message),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}
+
+#[test]
+fn cli_emits_only_after_successful_stage_publication() {
+    let dir = std::env::temp_dir().join(format!("corbo-backend-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("main.corbo");
+    let output = dir.join("main.cpp");
+    std::fs::write(&input, "fn main()i64{return 42;}").unwrap();
+    let invoke = || {
+        Command::new(env!("CARGO_BIN_EXE_corboc-rs"))
+            .arg("emit-cpp")
+            .arg(&input)
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+    let result = invoke();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let saved = std::fs::read_to_string(&output).unwrap();
+    assert!(saved.contains("corbo_entry"));
+    std::fs::write(&input, "fn main()i64{return unknown;}").unwrap();
+    let result = invoke();
+    assert!(!result.status.success());
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), saved);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn unit_bindings_keep_their_saved_transfers() {
+    returns("fn helper(){}fn main(){let x=helper();}", 0);
+}
