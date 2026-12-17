@@ -3,9 +3,10 @@
 **Status:** Design for unified datastack, fixed-capacity regions and pools.
 The four initial compiler layers are implemented: physical layouts, baseline
 reservations/lifetimes, scope reclamation, and first final-destination placement.
-See [Stages 42–45](docs/stages/42-memory-layouts.md). The runtime, configured
-backing-region execution, pool internals and unresolved escape fallbacks remain
-subsequent work. [Stage 46](docs/stages/46-sequence-regions.md) implements unsized
+See [Stages 42–45](docs/stages/42-memory-layouts.md).
+[Stage 52](docs/stages/52-native-runtime.md) implements the standalone native
+memory/async kernel. Compiler-emitted runtime calls, std pool internals and
+unbounded escape fallbacks remain subsequent work. [Stage 46](docs/stages/46-sequence-regions.md) implements unsized
 sequence types and compile-time backing-region plans. [Stage 47](docs/stages/47-bounded-addresses.md)
 adds bounded compiler addresses and unified ordinary region reservations.
 [Stage 49](docs/stages/49-linked-placement.md) adds finite linked-reservation
@@ -43,8 +44,8 @@ validated ownership information and produces a storage plan.
 
 The compiler determines allocation placement, configuration and
 finalization actions and generates the required instructions. The
-runtime performs the actual memory reservations, cursor operations,
-pool allocation, reclamation and capacity enforcement. No explicit
+runtime performs actual memory reservation, cursor operations, reclamation and
+capacity enforcement. Pool/A allocation policy belongs to ordinary std code. No explicit
 allocation management is required from user code when constructing
 an ordinary container.
 

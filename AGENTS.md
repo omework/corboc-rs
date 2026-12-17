@@ -138,3 +138,14 @@ Struct body-typing contexts are data contexts, not runtime ownership programs.
 Keep checked arithmetic, dependency/cycle diagnostics, transactional publication
 and memory-generation invalidation. The ownership constant policy remains
 provisional, to be challenged. See docs/stages/51-constant-evaluation.md.
+
+The minimal native runtime is in runtime/ (C++17 with a versioned C ABI).
+Keep native ABI metadata separate from language value layouts. Use shared bounded
+reservations for ordinary values and regions; Pool/A remain std facilities.
+Generated callbacks perform typed construction, result transfer, restitution and
+finalization; the runtime handles storage leases, OS backing and task execution.
+Preserve lazy creation, local non-send execution, stable per-task workspaces,
+poll exclusion, remembered wakes and cleanup before storage release. Scheduler
+replacement is a startup operation; runtime owns registered worker lifetimes.
+Read docs/stages/52-native-runtime.md and runtime/README.md before changing it.
+Do not claim source bindings/emission or untested platform execution exists.

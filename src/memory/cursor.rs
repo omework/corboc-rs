@@ -33,7 +33,7 @@ struct Slot {
     live: bool,
 }
 /// Numeric reference executor for the emitted bump-reserve/release/reset contract.
-/// It allocates no user bytes and is not the eventual runtime allocator.
+/// It allocates no user bytes. The native execution counterpart lives in runtime/.
 #[derive(Clone, Debug)]
 pub struct CursorModel {
     pub cursor: u64,

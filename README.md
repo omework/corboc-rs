@@ -67,7 +67,9 @@ backing-region plans](docs/stages/46-sequence-regions.md) are implemented.
 storage and region reservations, including saved async activation requirements.
 The [numeric virtual-memory model](docs/stages/48-virtual-memory-model.md) separates
 virtual reservation from sparse on-demand page commitment and safe reclamation. Actual
-runtime allocation, pool internals and C++ emission remain subsequent work.
+[native runtime execution](docs/stages/52-native-runtime.md) now implements these
+memory primitives plus lazy async execution and configurable scheduling. Pool
+internals, source-level runtime bindings and C++ emission remain subsequent work.
 [Linked placement fallback](docs/stages/49-linked-placement.md) supplies separate
 stable reservations when occupied inline destinations cannot hold a new value.
 [Type layout constants](docs/stages/50-type-layout-constants.md) expose compiler
@@ -76,3 +78,5 @@ ABI `T::SIZE` and `T::ALIGN` as usize values, resolved per concrete instantiatio
 [Compile-time constant evaluation](docs/stages/51-constant-evaluation.md) computes
 checked arithmetic and declaration dependencies, rejects cycles/overflow and
 retains concrete generic values through saved operand origins.
+
+Build the standalone native runtime with the [runtime guide](runtime/README.md).

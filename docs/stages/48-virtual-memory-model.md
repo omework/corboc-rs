@@ -6,8 +6,9 @@ This extends the numeric memory reference model, not the language grammar or
 an additional compiler analysis pass. It consumes the same bounded addresses
 and ordinary reservations as [Stage 47](47-bounded-addresses.md). No earlier
 stage is invoked, no type/ownership rule is reconstructed, and no new Program
-resource needs publishing. Actual OS mappings and generated runtime calls remain
-backend work.
+resource needs publishing. [Stage 52](52-native-runtime.md) now implements actual
+OS mappings in a standalone native runtime. Generated runtime calls remain
+backend work; this numeric model remains the reference executor.
 
 Four facts remain distinct:
 

@@ -77,8 +77,9 @@ resource and ordinary owner-attached reservations for async frames.
 [Stage 48](48-virtual-memory-model.md) separates virtual slots and page backing.
 [Stage 49](49-linked-placement.md) supplies finite linked-storage fallbacks for
 replacements and surviving components. [Stage 50](50-type-layout-constants.md) computes target SIZE/ALIGN constants.
-Pool internals, unbounded/unproved physical
-escapes and actual runtime execution remain separate.
+Pool internals and unbounded/unproved physical escapes remain separate.
+Stage 52 now supplies native execution of the memory contract; compiler-emitted
+runtime calls remain backend work.
 Unspecified legacy memory policies and pool annotations fail explicitly. The planner does
 not infer runtime facilities from nominal type names or silently move live values.
 
@@ -90,6 +91,15 @@ SIZE/ALIGN values feed checked scalar operations, declaration dependencies and
 cycle detection per concrete generic context. Program::constants() exposes the
 immutable results. Const functions, configurable overrides and runtime folding
 remain separate work.
+
+## Minimal native runtime
+
+[Stage 52](52-native-runtime.md) implements a standalone C++17/C ABI library:
+real virtual reservation and sparse commitment, guarded bounded access,
+release/reset/reclamation, lazy task execution, local non-send driving,
+configurable polling workers, isolated blocking work and startup scheduler
+replacement. It uses caller-supplied frames and ordinary storage primitives.
+Source bindings/emission, OS I/O providers and std Pool/A remain subsequent work.
 
 ## Backend preparation and C++ generation
 

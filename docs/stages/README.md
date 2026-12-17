@@ -53,6 +53,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Linked placement fallback | Saved trajectories, source sites and invocation paths | Ordinary owner dependencies and bounded caller requirements for separate stable buffers | [49 — Linked placement](49-linked-placement.md) |
 | Type layout constants | Saved type queries, concrete contexts and target ABI layouts | Immutable usize SIZE/ALIGN values and exact body-context lookups | [50 — Type layout constants](50-type-layout-constants.md) |
 | Compile-time constant evaluation | Saved typed expressions, parsed literals, namespaces, concrete contexts and layouts | Checked scalar values, canonical instances, dependencies, cycles and operand bindings | [51 — Constant evaluation](51-constant-evaluation.md) |
+| Native runtime | Explicit ABI configuration, bounded reservations and generated task callbacks | Real OS backing, local/worker execution, wake/completion, cleanup and replaceable scheduling | [52 — Native runtime](52-native-runtime.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)
