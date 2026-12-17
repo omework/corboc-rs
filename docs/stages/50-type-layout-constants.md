@@ -88,7 +88,8 @@ The implementation extends existing passes; none invokes memory planning:
 
 Ownership lowering emits the existing constant primitive with
 `ConstantOrigin::TypeLayout(query)` and type `usize`. The other origin is
-`ConstantOrigin::Symbol(SymbolId)`. This generalizes constant identity without
+`ConstantOrigin::Symbol(SymbolId)`; Stage 51 also retains specialized declaration
+owners. This generalizes constant identity without
 fabricating a symbol or ownership address for a layout property.
 
 Engine validates that a layout origin names a concrete type and its value type
@@ -139,10 +140,10 @@ stale constants through the existing ownership/type generation checks; clones
 retain their own valid saved resource. Pointer ABI settings other than the
 currently supported 8/8 configuration reject explicitly.
 
-This implements the layout intrinsics. General constant-expression evaluation,
-constant dependency/cycle checking, pool internals, runtime allocation and C++
-emission remain separate work. Constant arithmetic uses the existing saved
-operator representation with resolved layout-constant leaves.
+This implements the layout intrinsics. [Stage 51](51-constant-evaluation.md)
+now evaluates constant arithmetic and dependencies with cycle/overflow checks
+using these saved layout leaves. Pool internals, runtime allocation and C++
+emission remain separate work.
 
 ## Verification
 

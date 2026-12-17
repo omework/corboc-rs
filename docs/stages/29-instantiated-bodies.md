@@ -98,3 +98,13 @@ parameters and receivers, tuple/range/pattern bindings, callback inference,
 closure identity, generic literals/conditions, actual method selection, dependent
 static paths, higher-kinded static dispatch, type-level constants, source
 preservation, diagnostics, cloning, reruns and invalidation.
+
+## Associated constants and data contexts
+
+Concrete static resolutions preserve an associated constant's actual owner,
+including ordinary `Item<T>::N` paths as well as dependent `T::N` paths. Saved
+owners enqueue the required generic struct typing context before later passes.
+These struct contexts type constant initializer expressions; they have no
+runtime callable interface and are not compiled as ownership effect programs.
+[Stage 51](51-constant-evaluation.md) evaluates each concrete declaration using
+those existing contextual types, numeric payloads and layout constants.

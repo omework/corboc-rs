@@ -588,7 +588,8 @@ unpublished enclosing value. See [Stage 41](docs/stages/41-type-read.md).
 **Implemented policy — provisional, to be challenged.** The decisions in this
 section remain open to revision. A constant is an immutable value, not
 a runtime variable or an ownership position. Its saved origin identifies that
-value: a declaration symbol, or a compiler type-layout query for SIZE/ALIGN.
+value: a declaration symbol (with its concrete generic owner when specialized),
+or a compiler type-layout query for SIZE/ALIGN.
 Neither establishes a LabelId, AddressId or OwnerStack.
 Physical placement of constant data belongs to backend storage planning.
 
@@ -603,7 +604,7 @@ an owned runtime region, including across calls and returns. Conceptually:
 
 ```rust
 enum Operand {
-    Constant(ConstantValue), // { origin: Symbol | TypeLayout(query), ty }
+    Constant(ConstantValue), // { origin: Symbol | SpecializedSymbol | TypeLayout, ty }
     Owned(Region),
 }
 ```
@@ -635,8 +636,11 @@ not expand the grammar's allowed constant types or settle extra materialization
 syntax for scalar constants. The implementation uses existing scalar `=` copying
 to materialize scalar constants; `:=` still rejects them because they have no
 restitution origin. This policy is included in the decisions to be challenged.
-Constant evaluation, dependency validity and cycles
-remain separate from ownership access semantics.
+Constant evaluation, dependency validity and cycles remain separate from
+ownership access semantics. They are implemented after numeric layout publication
+in [Stage 51](docs/stages/51-constant-evaluation.md); evaluation does not change
+this provisional ownership policy. Specialized immutable origins retain their
+concrete owner through the same shared forwarding/materialization operations.
 
 ### 6.7 Assignment effects and position initialization
 

@@ -6,6 +6,7 @@ use crate::symbol::{SymbolId, SymbolKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ConstantOrigin {
     Symbol(SymbolId),
+    SpecializedSymbol { symbol: SymbolId, owner: TypeId },
     TypeLayout(crate::types::TypeLayoutQuery),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -49,6 +50,17 @@ impl Engine<'_> {
                 .symbols
                 .symbol(symbol)
                 .is_some_and(|s| s.kind == SymbolKind::Constant),
+            ConstantOrigin::SpecializedSymbol { symbol, owner } => {
+                self.symbols.symbol(symbol).is_some_and(|constant| {
+                    constant.kind == SymbolKind::Constant
+                        && self
+                            .types
+                            .get(owner)
+                            .and_then(crate::types::Type::symbol)
+                            .and_then(|owner| self.symbols.symbol(owner))
+                            .is_some_and(|owner| owner.member_scope == Some(constant.scope_id))
+                }) && !crate::types::inference::dependent(self.types, owner)
+            }
             ConstantOrigin::TypeLayout(query) => {
                 self.types.get(query.target).is_some()
                     && !crate::types::inference::dependent(self.types, query.target)

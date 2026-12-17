@@ -33,3 +33,5 @@ pub mod send_checker;
 pub mod ownership;
 
 pub mod memory;
+
+pub mod constant_eval;

@@ -605,13 +605,37 @@ impl<'a> Lowerer<'a> {
                     .symbol(symbol)
                     .is_some_and(|s| s.kind == crate::symbol::SymbolKind::Constant)
                 {
+                    let owner = self
+                        .context
+                        .and_then(|c| c.callables.static_path(n))
+                        .or_else(|| self.program.callable_types().static_path(n))
+                        .map(|p| p.owner)
+                        .or_else(|| match e {
+                            ast::Expression::Name(name) => name
+                                .path
+                                .segments
+                                .iter()
+                                .rev()
+                                .nth(1)
+                                .and_then(|s| self.program.generics().application(id(s)))
+                                .map(|a| a.ty),
+                            _ => None,
+                        });
+                    let origin = if let Some(owner) = owner {
+                        let owner = self.substitute(owner)?;
+                        if matches!(self.types.get(owner),Some(Type::Struct { arguments, .. }) if !arguments.is_empty())
+                        {
+                            ConstantOrigin::SpecializedSymbol { symbol, owner }
+                        } else {
+                            ConstantOrigin::Symbol(symbol)
+                        }
+                    } else {
+                        ConstantOrigin::Symbol(symbol)
+                    };
                     Ok(self.bind(
                         n,
                         LabelOrigin::Temporary(n),
-                        ValueInit::Constant(ConstantValue {
-                            origin: ConstantOrigin::Symbol(symbol),
-                            ty,
-                        }),
+                        ValueInit::Constant(ConstantValue { origin, ty }),
                         ty,
                     ))
                 } else if matches!(self.types.get(ty), Some(Type::Callable(_))) {

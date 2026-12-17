@@ -113,7 +113,11 @@ impl OwnershipAnalyzer {
             }
         }
         for c in program.body_types().contexts() {
-            keys.insert(c.key.clone());
+            // Body typing also saves data-declaration contexts for associated
+            // constant initializers. Only callable interfaces have runtime effects.
+            if program.signature_of(c.key.declaration).is_some() {
+                keys.insert(c.key.clone());
+            }
         }
         for signature in program.signatures().variants() {
             if !dependent(&types, signature.enum_type) {

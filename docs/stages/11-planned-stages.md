@@ -82,6 +82,15 @@ escapes and actual runtime execution remain separate.
 Unspecified legacy memory policies and pool annotations fail explicitly. The planner does
 not infer runtime facilities from nominal type names or silently move live values.
 
+## Compile-time constants
+
+[Stage 51](51-constant-evaluation.md) evaluates existing typed constant
+expressions after physical layout publication. Parsed literal payloads and saved
+SIZE/ALIGN values feed checked scalar operations, declaration dependencies and
+cycle detection per concrete generic context. Program::constants() exposes the
+immutable results. Const functions, configurable overrides and runtime folding
+remain separate work.
+
 ## Backend preparation and C++ generation
 
 The compiler targets C++, as stated in the [project roadmap](../../README.md).

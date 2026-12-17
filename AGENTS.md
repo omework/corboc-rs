@@ -129,3 +129,12 @@ passes; physical layouts publish their numeric values. Reuse the compiler ABI,
 never host/native sizeof. Exclude sequence backing capacity and forbidden tails
 from SIZE. Use exact BodyKey context for generic values. See
 docs/stages/50-type-layout-constants.md.
+
+Compile-time constant evaluation is a separate pass after current memory planning.
+Consume saved typed expressions, NumericLiteralValue payloads and numeric layout
+queries; never reparse literals or invoke previous stages. Preserve canonical
+constant keys and concrete generic owner identity through immutable operands.
+Struct body-typing contexts are data contexts, not runtime ownership programs.
+Keep checked arithmetic, dependency/cycle diagnostics, transactional publication
+and memory-generation invalidation. The ownership constant policy remains
+provisional, to be challenged. See docs/stages/51-constant-evaluation.md.

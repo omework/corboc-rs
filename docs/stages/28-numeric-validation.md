@@ -27,3 +27,12 @@ NumericValue records and pending obligations. Errors preserve all previously
 published resources. Rerunning is deterministic and any upstream value publication
 clears numeric output. Tests cover integer limits, signed minima, large magnitudes,
 f32/f64 width differences, explicit target handling, source locations and staging.
+
+## Parsed numeric payload
+
+NumericValue now saves `literal: NumericLiteralValue` alongside its existing
+node/type/negative metadata. Integer(u64) is the validated magnitude, including
+the direct signed-minimum magnitude. F32(u32)/F64(u64) retain the already parsed
+selected-width IEEE bits. [Constant evaluation](51-constant-evaluation.md)
+consumes these payloads without reparsing AST spellings. Concrete generic bodies
+keep their own numeric payloads; the frontend's earlier range rules are unchanged.

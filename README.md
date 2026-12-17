@@ -72,3 +72,7 @@ runtime allocation, pool internals and C++ emission remain subsequent work.
 stable reservations when occupied inline destinations cannot hold a new value.
 [Type layout constants](docs/stages/50-type-layout-constants.md) expose compiler
 ABI `T::SIZE` and `T::ALIGN` as usize values, resolved per concrete instantiation.
+
+[Compile-time constant evaluation](docs/stages/51-constant-evaluation.md) computes
+checked arithmetic and declaration dependencies, rejects cycles/overflow and
+retains concrete generic values through saved operand origins.

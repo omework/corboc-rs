@@ -329,3 +329,16 @@ its query TypeId/property, usize TypeId and computed integer. Dependent template
 nodes have no guessed global value. `Program::memory().layouts` also exposes
 `size_of(ty)` / `align_of(ty)` for all concrete saved types. See
 [Stage 50](50-type-layout-constants.md) for phase ordering and invalidation.
+
+## Constant evaluation resource
+
+`Program::constants()` reads saved ConstantInfo after
+`ConstantEvaluator::evaluate`; `has_constant_evaluation()` checks availability.
+Canonical ConstantKeys combine a declaration SymbolId with sorted concrete
+lexical generic bindings. Entries retain their source declaration/span, selected
+type, checked scalar value and direct dependency keys. Existing initializer and
+usage nodes are indexed globally or by exact BodyKey. `operand` reads a saved
+immutable ownership operand's value, including concrete generic origins.
+The resource retains its input MemoryInfo Arc; memory replacement or upstream
+invalidation hides stale values. No getter runs evaluation. See
+[Stage 51](51-constant-evaluation.md).

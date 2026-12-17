@@ -3,7 +3,7 @@ use crate::{
     ast::{self, Identified, NodeId},
     symbol::SymbolKind,
     types::{
-        self, CallableType, ParameterContract, Substitution, Type, TypeId, inference::Session,
+        self, inference::Session, CallableType, ParameterContract, Substitution, Type, TypeId,
     },
 };
 use std::collections::HashMap;
@@ -21,7 +21,47 @@ pub(crate) fn resolve(
 ) -> Result<Option<Item>, String> {
     let program = s.program;
     let Some(path) = program.resolutions().dependent_path(node) else {
-        return Ok(None);
+        // Save concrete owner identity for ordinary associated constants too.
+        // The later constant evaluator consumes this substitution, not syntax lookup.
+        let Some(symbol) = program.symbol_of(node) else {
+            return Ok(None);
+        };
+        if program.symbols().symbol(symbol).unwrap().kind != SymbolKind::Constant {
+            return Ok(None);
+        }
+        let Some(segment) = name.path.segments.iter().rev().nth(1) else {
+            return Ok(None);
+        };
+        let Some(owner_symbol) = program.symbol_of(segment.node_id().unwrap()) else {
+            return Ok(None);
+        };
+        if !matches!(
+            program.symbols().symbol(owner_symbol).unwrap().kind,
+            SymbolKind::Struct | SymbolKind::Enum | SymbolKind::TypeParameter
+        ) {
+            return Ok(None);
+        }
+        let Some(owner) = program
+            .generics()
+            .application(segment.node_id().unwrap())
+            .map(|a| a.ty)
+            .or_else(|| program.type_of_symbol(owner_symbol))
+        else {
+            return Ok(None);
+        };
+        let owner = s.contextual_type(owner);
+        let ty = s.contextual_type(
+            program
+                .type_of_symbol(symbol)
+                .ok_or("missing saved constant type")?,
+        );
+        return Ok(Some(Item {
+            symbol,
+            owner,
+            ty,
+            callable: false,
+            substitution: s.environment.clone(),
+        }));
     };
     let Some(mut owner) = s.environment.get(path.owner) else {
         return Ok(None);

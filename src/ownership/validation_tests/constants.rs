@@ -293,3 +293,79 @@ fn compiler_layout_constants_share_read_materialization_and_rollback_primitives(
         );
     }
 }
+
+#[test]
+fn specialized_constant_origins_require_a_matching_concrete_namespace() {
+    let mut h = Harness::new();
+    let root = h.symbols.root_scope();
+    let namespace = h.symbols.create_scope(root).unwrap();
+    let owner = h
+        .symbols
+        .declare(
+            root,
+            "Generic",
+            crate::symbol::SymbolKind::Struct,
+            NodeId::new(0),
+        )
+        .unwrap();
+    h.symbols.attach_member_scope(owner, namespace);
+    let symbol = h
+        .symbols
+        .declare(
+            namespace,
+            "VALUE",
+            crate::symbol::SymbolKind::Constant,
+            NodeId::new(1),
+        )
+        .unwrap();
+    let ty = h
+        .types
+        .intern(Type::Struct {
+            symbol: owner,
+            arguments: vec![h.scalar],
+        })
+        .unwrap();
+    let value = ConstantValue {
+        origin: ConstantOrigin::SpecializedSymbol { symbol, owner: ty },
+        ty: h.scalar,
+    };
+    let before = h.state.clone();
+    h.apply(Operation::AccessOperand {
+        source: Operand::Constant(value),
+        write: false,
+    })
+    .unwrap();
+    assert_eq!(h.state, before);
+    assert_eq!(
+        h.assert_rollback(Operation::AccessOperand {
+            source: Operand::Constant(value),
+            write: true
+        }),
+        ValidationError::ConstantReadOnly(value)
+    );
+    let label = h.label();
+    let made = h
+        .apply(Operation::Materialize {
+            source: value,
+            destination: label,
+            shape: ValueShape::leaf(h.scalar),
+        })
+        .unwrap();
+    assert!(made.actions.iter().any(|a| a.constant == Some(value)));
+    for wrong_owner in [h.scalar, TypeId::new(999)] {
+        let invalid = ConstantValue {
+            origin: ConstantOrigin::SpecializedSymbol {
+                symbol,
+                owner: wrong_owner,
+            },
+            ty: h.scalar,
+        };
+        assert_eq!(
+            h.assert_rollback(Operation::AccessOperand {
+                source: Operand::Constant(invalid),
+                write: false
+            }),
+            ValidationError::InvalidConstant(invalid)
+        );
+    }
+}

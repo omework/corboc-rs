@@ -105,6 +105,7 @@ pub struct Program {
     typing: TypeInfo,
     ownership: Option<std::sync::Arc<crate::ownership::OwnershipInfo>>,
     memory: Option<std::sync::Arc<crate::memory::MemoryInfo>>,
+    constants: Option<std::sync::Arc<crate::constant_eval::ConstantInfo>>,
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +140,7 @@ impl Program {
             typing: TypeInfo::new(),
             ownership: None,
             memory: None,
+            constants: None,
         }
     }
 
@@ -195,7 +197,25 @@ impl Program {
         self.ownership.clone()
     }
     pub(crate) fn install_memory(&mut self, memory: crate::memory::MemoryInfo) {
+        self.constants = None;
         self.memory = Some(std::sync::Arc::new(memory));
+    }
+    /// Saved checked constant values; a new memory/type/name/target generation hides stale data.
+    pub fn constants(&self) -> Option<&crate::constant_eval::ConstantInfo> {
+        self.constants.as_deref().filter(|info| {
+            self.memory()
+                .is_some_and(|memory| std::ptr::eq(memory, info.memory.as_ref()))
+        })
+    }
+    pub fn has_constant_evaluation(&self) -> bool {
+        self.constants().is_some()
+    }
+    pub(crate) fn memory_resource(&self) -> Option<std::sync::Arc<crate::memory::MemoryInfo>> {
+        self.memory()?;
+        self.memory.clone()
+    }
+    pub(crate) fn install_constants(&mut self, constants: crate::constant_eval::ConstantInfo) {
+        self.constants = Some(std::sync::Arc::new(constants));
     }
     pub fn symbols(&self) -> &SymbolTable {
         &self.symbols

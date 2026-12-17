@@ -28,11 +28,19 @@ impl fmt::Display for NumericError {
     }
 }
 impl std::error::Error for NumericError {}
+/// Parsed once at the selected target width. Floating values retain IEEE bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NumericLiteralValue {
+    Integer(u64),
+    F32(u32),
+    F64(u64),
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumericValue {
     pub node_id: NodeId,
     pub ty: TypeId,
     pub negative: bool,
+    pub literal: NumericLiteralValue,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NumericTable {
@@ -128,6 +136,7 @@ pub(crate) fn analyze(
                 || a.is::<ast::NegativePattern>()
         });
         use ast::BuiltinTypeKind as B;
+        let literal;
         if let Some(value) = integer {
             let (signed, bits) = match kind {
                 B::U8 => (false, 8),
@@ -160,21 +169,29 @@ pub(crate) fn analyze(
                 (1u128 << bits) - 1
             };
             match value.digits.parse::<u128>() {
-                Ok(value) if value <= limit && (signed || !negative) => {}
+                Ok(value) if value <= limit && (signed || !negative) => {
+                    literal = NumericLiteralValue::Integer(value as u64);
+                }
                 _ => {
                     errors.push(error(n, NumericErrorKind::IntegerOverflow { ty }));
                     continue;
                 }
             }
         } else if let Some(value) = float {
-            let finite = match kind {
-                B::F32 => value.spelling.parse::<f32>().map(|v| v.is_finite()),
-                B::F64 => value.spelling.parse::<f64>().map(|v| v.is_finite()),
+            let parsed = match kind {
+                B::F32 => value
+                    .spelling
+                    .parse::<f32>()
+                    .map(|v| (v.is_finite(), NumericLiteralValue::F32(v.to_bits()))),
+                B::F64 => value
+                    .spelling
+                    .parse::<f64>()
+                    .map(|v| (v.is_finite(), NumericLiteralValue::F64(v.to_bits()))),
                 _ => continue,
             };
-            match finite {
-                Ok(true) => {}
-                Ok(false) => {
+            match parsed {
+                Ok((true, value)) => literal = value,
+                Ok((false, _)) => {
                     errors.push(error(n, NumericErrorKind::FloatOverflow { ty }));
                     continue;
                 }
@@ -183,6 +200,8 @@ pub(crate) fn analyze(
                     continue;
                 }
             }
+        } else {
+            continue;
         }
         output.values.insert(
             n,
@@ -190,6 +209,7 @@ pub(crate) fn analyze(
                 node_id: n,
                 ty,
                 negative,
+                literal,
             },
         );
     }

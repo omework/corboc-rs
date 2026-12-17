@@ -27,6 +27,7 @@ Tests describe the current policy; they do not make it irrevocable.
 ```rust
 pub enum ConstantOrigin {
     Symbol(SymbolId),
+    SpecializedSymbol { symbol: SymbolId, owner: TypeId },
     TypeLayout(TypeLayoutQuery),
 }
 pub struct ConstantValue {
@@ -69,9 +70,12 @@ produce an independent value under its existing saved effect program; no new
 standard-library string constructor, implicit clone, grammar or annotation is
 introduced here.
 
-Constant evaluation, initializer dependency analysis and cycle detection are
-separate work. Ownership analysis neither executes constant definitions nor
-pretends their symbols are runtime storage addresses.
+[Stage 51](51-constant-evaluation.md) now evaluates constant initializers,
+dependencies and cycles after layout publication. Ownership analysis neither
+executes constant definitions nor pretends their symbols are runtime storage
+addresses. SpecializedSymbol preserves a concrete generic owner through calls
+and materialization; the common Engine validates its namespace. The constant
+policy above remains provisional, to be challenged.
 
 ## Recursive callable equations
 
