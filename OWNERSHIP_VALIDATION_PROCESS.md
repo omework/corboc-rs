@@ -587,8 +587,9 @@ unpublished enclosing value. See [Stage 41](docs/stages/41-type-read.md).
 
 **Implemented policy — provisional, to be challenged.** The decisions in this
 section remain open to revision. A constant is an immutable value, not
-a runtime variable or an ownership position. Its existing declaration symbol
-identifies that value; it does not establish a LabelId, AddressId or OwnerStack.
+a runtime variable or an ownership position. Its saved origin identifies that
+value: a declaration symbol, or a compiler type-layout query for SIZE/ALIGN.
+Neither establishes a LabelId, AddressId or OwnerStack.
 Physical placement of constant data belongs to backend storage planning.
 
 A constant is permanently read-only. Direct read access does not acquire it,
@@ -602,7 +603,7 @@ an owned runtime region, including across calls and returns. Conceptually:
 
 ```rust
 enum Operand {
-    Constant(SymbolId),
+    Constant(ConstantValue), // { origin: Symbol | TypeLayout(query), ty }
     Owned(Region),
 }
 ```
@@ -1156,6 +1157,14 @@ state through the shared engine; symbolic snapshots never replace caller mirrors
 Prefix obligations are checked even for cycles with no returning execution.
 There is no call-depth cutoff. A contract/resource convergence failure rejects
 publication. See [Stage 37](docs/stages/37-constants-recursive-contracts.md).
+
+Saved proof rows retain invocation boundaries during contract replay just as
+ordinary graph traversal does. Each FlowStep also records its lexical invocation
+path as resolved call NodeIds. These are provenance facts for later storage/ABI
+consumers, not new ownership operations or runtime instance identities. Recording
+them does not replay a callback twice or alter the saved transition order. A
+consumer must not infer missing call boundaries from subsequent syntax or ask
+ownership analysis to run again. See [Stage 49](docs/stages/49-linked-placement.md).
 
 ### 10.5 Recursive finalization effects
 

@@ -150,6 +150,17 @@ impl BodyTyper {
         for call in program.call_types().resolved() {
             enqueue(program, program.types(), call, &mut queue, 0);
         }
+        // A layout query can instantiate a generated future without a call.
+        for (_, query) in program.expression_types().layout_queries() {
+            enqueue_type(
+                program,
+                program.types(),
+                query.target,
+                &Substitution::default(),
+                &mut queue,
+                0,
+            );
+        }
         let mut seen = HashSet::new();
         let mut types = program.types().clone();
         while let Some((key, substitution, requested_at, depth)) = queue.pop_front() {
@@ -341,6 +352,21 @@ fn enqueue_type(
             return;
         }
         types::Type::Callable(c) | types::Type::Future(c) => {
+            if matches!(types.get(ty), Some(types::Type::Future(_)))
+                && !types::inference::dependent(types, ty)
+                && !c.arguments.is_empty()
+            {
+                let mut environment = Substitution::default();
+                for &(symbol, ty) in &c.arguments {
+                    environment.insert(symbol, ty);
+                }
+                queue.push_back((
+                    BodyKey::new(c.declaration, &environment),
+                    environment,
+                    c.declaration,
+                    depth,
+                ));
+            }
             for &child in c
                 .parameters
                 .iter()

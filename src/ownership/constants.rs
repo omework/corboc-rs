@@ -4,8 +4,13 @@ use super::*;
 use crate::symbol::{SymbolId, SymbolKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ConstantOrigin {
+    Symbol(SymbolId),
+    TypeLayout(crate::types::TypeLayoutQuery),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ConstantValue {
-    pub symbol: SymbolId,
+    pub origin: ConstantOrigin,
     pub ty: TypeId,
 }
 
@@ -39,12 +44,23 @@ impl Engine<'_> {
         Ok(())
     }
     pub(super) fn check_constant(&self, value: ConstantValue) -> Result<(), ValidationError> {
-        if self
-            .symbols
-            .symbol(value.symbol)
-            .is_none_or(|s| s.kind != SymbolKind::Constant)
-            || self.types.get(value.ty).is_none()
-        {
+        let valid = match value.origin {
+            ConstantOrigin::Symbol(symbol) => self
+                .symbols
+                .symbol(symbol)
+                .is_some_and(|s| s.kind == SymbolKind::Constant),
+            ConstantOrigin::TypeLayout(query) => {
+                self.types.get(query.target).is_some()
+                    && !crate::types::inference::dependent(self.types, query.target)
+                    && matches!(
+                        self.types.get(value.ty),
+                        Some(crate::types::Type::Builtin(
+                            crate::ast::BuiltinTypeKind::Usize
+                        ))
+                    )
+            }
+        };
+        if !valid || self.types.get(value.ty).is_none() {
             return Err(ValidationError::InvalidConstant(value));
         }
         Ok(())

@@ -73,8 +73,12 @@ qualifier or name-based container recognition. See the
 [specification](../../MEMORY_ALLOCATION.md#unsized-sequence-fields-implicit-growing-storage).
 Grammar/type/ownership integration, global/block byte-capacity configuration and
 backing-region planning are implemented. [Stage 47](47-bounded-addresses.md) adds the compiler-owned bounded-address
-resource and ordinary owner-attached reservations for async frames. Pool internals,
-remaining physical escape fallbacks and actual runtime execution remain separate.
+resource and ordinary owner-attached reservations for async frames.
+[Stage 48](48-virtual-memory-model.md) separates virtual slots and page backing.
+[Stage 49](49-linked-placement.md) supplies finite linked-storage fallbacks for
+replacements and surviving components. [Stage 50](50-type-layout-constants.md) computes target SIZE/ALIGN constants.
+Pool internals, unbounded/unproved physical
+escapes and actual runtime execution remain separate.
 Unspecified legacy memory policies and pool annotations fail explicitly. The planner does
 not infer runtime facilities from nominal type names or silently move live values.
 

@@ -274,6 +274,9 @@ impl<'a> Session<'a> {
                 };
                 InputKind::Literal(numeric)
             }
+            ast::Expression::TypeLayout(layout) => {
+                self.layout_query(id(&layout.ty), layout.property, slot)
+            }
             ast::Expression::Name(name) => self.name(node, Some(&name.path), slot),
             ast::Expression::SelfValue(_) => self.name(node, None, slot),
             ast::Expression::Tuple(tuple) => {
@@ -355,7 +358,25 @@ impl<'a> Session<'a> {
             },
         );
     }
+    fn layout_query(
+        &mut self,
+        target: NodeId,
+        property: ast::LayoutProperty,
+        slot: Slot,
+    ) -> InputKind {
+        let ty = self
+            .types
+            .intern(crate::types::Type::Builtin(ast::BuiltinTypeKind::Usize))
+            .unwrap();
+        let known = self.graph.known(ty);
+        self.equations.push((known, slot, target));
+        InputKind::LayoutQuery { target, property }
+    }
     fn name(&mut self, node: NodeId, path: Option<&ast::Path>, slot: Slot) -> InputKind {
+        if let Some(reference) = self.program.resolutions().layout_reference(node) {
+            return self.layout_query(reference.target, reference.property, slot);
+        }
+
         let Some(symbol) = self.program.symbol_of(node) else {
             if let Some(path) = self.program.resolutions().dependent_path(node) {
                 return InputKind::DependentName(path.owner);

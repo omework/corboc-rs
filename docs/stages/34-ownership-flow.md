@@ -135,3 +135,10 @@ saved effect equations; nonreturning paths still validate their operations.
 Replay uses the same engine on actual caller state and preserves nested loans,
 read restrictions and constant origins. `FlowState::constants` contains immutable
 operands and their binding depth, outside the mutable ownership maps.
+
+Replay now saves an explicit FlowStep for each invocation outcome, with its
+before/after state and existing ordered actions, matching ordinary traversal.
+FlowStep.calls retains the lexical invocation path as NodeIds. It distinguishes
+uses of the same helper without representing runtime allocation instances or
+changing ownership transitions. [Stage 49](49-linked-placement.md) consumes these
+saved origins for caller-supplied storage; it never requests another flow run.

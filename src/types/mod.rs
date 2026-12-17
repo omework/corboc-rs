@@ -27,7 +27,7 @@ mod expressions;
 pub(crate) mod inference;
 pub use expressions::{
     DeferredExpression, ExpressionForm, ExpressionTypeTable, NumericLiteralKind,
-    NumericLiteralTyping, PendingExpression,
+    NumericLiteralTyping, PendingExpression, TypeLayoutQuery,
 };
 mod features;
 mod fields;

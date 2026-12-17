@@ -68,8 +68,8 @@ exclusion is respected. This does not define locking semantics; its runtime
 effect contract remains unavailable. Async validation is described separately
 in Stage 39.
 
-Validation: **937 unit tests and 2 doctests pass**, including 191 ownership
-tests and 71 memory tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
+Validation: **947 unit tests and 2 doctests pass**, including 191 ownership
+tests and 81 memory tests. Changed Rust modules pass targeted rustfmt checks; tracked changes pass
 `git diff --check`.
 
 Non-send definitions are implemented as `struct Local: !send {}` and
@@ -116,3 +116,13 @@ reclamation preserves virtual capacity and live boundary pages. Sequence
 initialization requires backing before recording a constructed cell. No new
 ownership analysis or source rule is introduced; physical OS integration remains
 backend work.
+
+
+[Stage 49](49-linked-placement.md) supplies finite linked reservation fallbacks
+for occupied inline destinations and surviving components. Result, input and
+frame requirements use ordinary owner dependencies and bounded forwarding.
+Saved invocation paths and replay call-boundary rows retain source provenance;
+no earlier analysis is rerun. Cleanup/restitution order and creation capacities
+are preserved. Unbounded repeated sites without a finite storage proof retain
+explicit planning diagnostics. Constant policy remains provisional and to be
+challenged.

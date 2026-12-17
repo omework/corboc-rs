@@ -319,3 +319,13 @@ with byte size/bounds, alignment and ordinary reservation linkage. Symbol lookup
 reads saved ownership states, and runtime bindings resolve actual virtual bases
 without reconstructing an earlier stage. Publication, clone independence and
 invalidation follow Program::memory(). See [Stage 47](47-bounded-addresses.md).
+
+## Type layout constant resource
+
+`Program::layout_constants()` reads the current memory plan's
+`LayoutConstantTable`; it never runs the planner. Global concrete queries use
+`get(node)` and generic instances use `in_body(body_key, node)`. A value retains
+its query TypeId/property, usize TypeId and computed integer. Dependent template
+nodes have no guessed global value. `Program::memory().layouts` also exposes
+`size_of(ty)` / `align_of(ty)` for all concrete saved types. See
+[Stage 50](50-type-layout-constants.md) for phase ordering and invalidation.

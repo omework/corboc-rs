@@ -113,3 +113,19 @@ tail bytes remain inaccessible through bounds even when payload shares their
 page. Release/reset and whole-dead-suffix page reclamation are separate. Preserve
 virtual capacity, stable addresses and live boundary pages. See
 docs/stages/48-virtual-memory-model.md; physical OS integration remains backend work.
+
+Use the shared linked-reservation fallback for occupied inline destinations.
+Keep Attached(ReservationId) identities separate from mutable holder links;
+match saved source sites and lexical invocation paths across caller boundaries.
+Preserve call-boundary proof rows during contract replay. Read saved graphs for
+source coordinates; never compare a replay ordinal or another body's point to
+the current CFG when proving a hoist. Reserve dependencies before construction,
+preserve creation capacities and existing action order, and reject unbounded
+repeated sites without a finite storage proof. See docs/stages/49-linked-placement.md.
+
+Type layout properties `T::SIZE` and `T::ALIGN` are compiler-owned usize constants
+for each concrete type. Preserve symbolic query origins through type/ownership
+passes; physical layouts publish their numeric values. Reuse the compiler ABI,
+never host/native sizeof. Exclude sequence backing capacity and forbidden tails
+from SIZE. Use exact BodyKey context for generic values. See
+docs/stages/50-type-layout-constants.md.

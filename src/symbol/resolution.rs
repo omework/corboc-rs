@@ -1,6 +1,6 @@
 use super::SymbolId;
 use crate::ast::NodeId;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A value path rooted in a declared type parameter. Its namespace is supplied
 /// by a concrete type instantiation; the source path and tail nodes already exist.
@@ -10,16 +10,34 @@ pub struct DependentPath {
     pub owner: SymbolId,
     pub segments: Vec<NodeId>,
 }
+/// A compiler-provided type property, not a user declaration or runtime member.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutReference {
+    pub target: NodeId,
+    pub property: crate::ast::LayoutProperty,
+    pub builtin: Option<crate::ast::BuiltinTypeKind>,
+}
 /// Bindings established for lexical/qualified value names, named type syntax
 /// and Self types. Receiver-dependent dot-member access follows in later analyses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolutionTable {
     dependent: HashMap<NodeId, DependentPath>,
+    layouts: BTreeMap<NodeId, LayoutReference>,
     bindings: HashMap<NodeId, SymbolId>,
     imports: HashMap<NodeId, Vec<SymbolId>>,
 }
 
 impl ResolutionTable {
+    pub fn layout_reference(&self, node: NodeId) -> Option<&LayoutReference> {
+        self.layouts.get(&node)
+    }
+    pub fn layout_references(&self) -> impl Iterator<Item = (NodeId, &LayoutReference)> {
+        self.layouts.iter().map(|(&n, r)| (n, r))
+    }
+    pub(crate) fn bind_layout(&mut self, node: NodeId, reference: LayoutReference) {
+        self.layouts.insert(node, reference);
+    }
+
     pub fn dependent_path(&self, node: NodeId) -> Option<&DependentPath> {
         self.dependent.get(&node)
     }

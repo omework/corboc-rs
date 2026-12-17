@@ -25,6 +25,7 @@ pub enum PendingExpression {
     Unsupported(ExpressionForm),
     NumericContext(TypeId),
     DependentName(crate::symbol::SymbolId),
+    LayoutTarget(NodeId),
     Dependencies(Vec<NodeId>),
     OperatorOperands(Vec<NodeId>),
     OperatorCapability(Vec<TypeId>),
@@ -50,10 +51,18 @@ pub struct NumericLiteralTyping {
     pub defaulted: bool,
 }
 
+/// Saved symbolic compile-time layout query. The physical layout pass fills its
+/// integer value; no runtime owner, declaration, or source reparse is required.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TypeLayoutQuery {
+    pub target: TypeId,
+    pub property: crate::ast::LayoutProperty,
+}
 /// Results for existing expression nodes. Canonical types live in Program's
 /// shared table; source values and CST origins remain on the existing AST.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExpressionTypeTable {
+    pub(crate) layouts: HashMap<NodeId, TypeLayoutQuery>,
     pub(crate) inference: Option<Box<super::inference::InferencePlan>>,
     pub(crate) numeric: HashMap<NodeId, NumericLiteralTyping>,
     pub(crate) resolved: HashMap<NodeId, TypeId>,
@@ -62,6 +71,13 @@ pub struct ExpressionTypeTable {
     pub(crate) inferred_symbols: HashMap<SymbolId, TypeId>,
 }
 impl ExpressionTypeTable {
+    pub fn layout_query(&self, node: NodeId) -> Option<TypeLayoutQuery> {
+        self.layouts.get(&node).copied()
+    }
+    pub fn layout_queries(&self) -> impl Iterator<Item = (NodeId, TypeLayoutQuery)> + '_ {
+        self.layouts.iter().map(|(&n, &q)| (n, q))
+    }
+
     pub fn numeric(&self, node: NodeId) -> Option<&NumericLiteralTyping> {
         self.numeric.get(&node)
     }

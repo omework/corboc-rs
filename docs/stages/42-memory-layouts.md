@@ -105,3 +105,12 @@ field padding, enum union offsets, recursive order independence, closures,
 futures, concrete generic contexts, invalid layouts and transactional publication.
 See [baseline storage](43-memory-storage.md), [reclamation](44-memory-reclamation.md)
 and [final destinations](45-memory-placement.md) for consumers of these layouts.
+
+## Compile-time type properties
+
+[Stage 50](50-type-layout-constants.md) exposes the same fixed layouts as
+`T::SIZE` and `T::ALIGN`, both usize constants. `LayoutTable::size_of` and
+`align_of` read these values for any saved concrete type. `MemoryInfo::constants`
+resolves existing expression queries globally or by exact concrete BodyKey;
+`Program::layout_constants()` reads the current resource. No native host layout,
+region capacity or forbidden tail contributes to these type constants.

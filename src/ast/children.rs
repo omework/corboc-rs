@@ -189,6 +189,7 @@ component_children!(CharacterLiteral {});
 component_children!(StringLiteral {});
 component_children!(SizeLiteral {});
 component_children!(NameExpression { path });
+component_children!(TypeLayoutExpression { ty });
 component_children!(SelfExpression {});
 component_children!(UnaryExpression { operator, operand });
 component_children!(UnaryOperator {});

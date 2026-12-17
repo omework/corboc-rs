@@ -8,6 +8,8 @@ backing-region execution, pool internals and unresolved escape fallbacks remain
 subsequent work. [Stage 46](docs/stages/46-sequence-regions.md) implements unsized
 sequence types and compile-time backing-region plans. [Stage 47](docs/stages/47-bounded-addresses.md)
 adds bounded compiler addresses and unified ordinary region reservations.
+[Stage 49](docs/stages/49-linked-placement.md) adds finite linked-reservation
+fallbacks for occupied inline destinations and surviving components.
 Unsupported resource policies fail planning explicitly.
 
 This specification follows the ownership validation process and the revised
@@ -480,6 +482,23 @@ that a surviving container does not prevent reclamation of its
 construction scope. Do not assume that merely moving the descriptor
 makes the backing region survive a cursor reset.
 
+#### Compile-time type layout properties
+
+Every concrete type provides compiler-computed `T::SIZE` and `T::ALIGN`, both
+`usize` constants in bytes. SIZE is its fixed representation including links,
+inline cells and padding; separately reserved sequence backing, configured
+capacity and forbidden tails are excluded. ALIGN is a nonzero power of two.
+Unit/empty types may have SIZE zero; minimum address reservation charges remain
+separate. Generic queries resolve per concrete instantiation.
+
+These properties use the compiler ABI and saved type/ownership resources.
+Frontend passes retain typed symbolic references; the physical layout pass
+publishes their numeric values before code generation, without invoking earlier
+stages. They let std code reason about ordinary `[u8]` backing for `A<T>`/pools;
+they do not grant initialization or address-access permission and do not infer
+allocation semantics from any nominal type name. See
+[Stage 50](docs/stages/50-type-layout-constants.md).
+
 ### 4.5 Sized pools
 
 A pool is a sized reservation on the main datastack. Its backing
@@ -748,6 +767,47 @@ definitive transfer.
 No special return-value optimization or field-assignment optimization
 is required: both are final-destination placement.
 
+### 6.6 Linked reservation fallback
+
+When a value cannot be constructed in an occupied inline destination, keep its
+original independent storage if that storage already covers its lifetime.
+Otherwise, a statically identifiable containing reservation can supply separate
+linked storage, reserved before construction and retained for the required
+lifetime. This is the same ordinary reservation/address model used by backing
+regions; no relocation of an initialized value or hidden allocator is introduced.
+
+Use saved structural parent/component relationships, typed link offsets,
+allocation origins and live proof states. A local dependency requires an already
+available containing reservation whose physical lifetime covers the component
+on every saved path. Reserve the dependency with its owner; release it after
+the owner's validated finalization. The dependency may remain physically
+reserved after its value has already been finalized. This does not initialize,
+retain or destroy that value again.
+
+For externally provided result, input or persistent-frame storage, publish a
+bounded reservation requirement for the caller. The requirement has its own
+body-local identity. Its holder is a separate link location; successive values
+using one mutable field link do not thereby share storage. Caller bindings must
+provide correctly sized/aligned, nonoverlapping views and preserve guard tails.
+Nested requirements use the same dependency mechanism.
+
+Keep the saved construction, restitution and cleanup action order. Install the
+component link at its existing validated transition. Reserve bytes without
+committing pages or exposing uninitialized values. Preserve each sequence's
+creation-time capacity; duplicated call-history observations cannot replace it
+with the policy of a later scope.
+
+Allocation provenance includes the resolved source instruction and saved lexical
+invocation path. Distinguish two uses of one helper, and correlate alternative
+proof witnesses without treating witness ordinals as source CFG coordinates.
+The ownership stage saves invocation boundaries during contract replay as well
+as ordinary traversal; memory planning never reruns it to recover missing data.
+
+A repeated site cannot be collapsed into one pre-reserved owner cell without a
+finite storage proof. Cyclic/ambiguous requirements, a value that outlives the
+chosen owner, or a destination not reserved early enough remain explicit
+diagnostics when no independent valid plan exists. See Stage 49 for the contract.
+
 ## 7. Memory planning representation
 
 The planner is a separate analysis resource in Program, after successful
@@ -863,10 +923,10 @@ The following are intentionally not specified yet:
   plans are implemented; actual runtime execution remains separate.
 - Physical runtime execution of the ordinary owner-attached reservations used
   by saved async frames; Stage 47 now plans and binds those addresses normally.
-- Correct fallback planning when a surviving reservation cannot be
-  placed outside an ending scope's reclaimed interval.
-- General replacement of already initialized inline storage under address
-  stability constraints when direct final placement cannot be proven.
+- Dynamic or non-finite escaping storage that cannot use the bounded linked
+  requirements of Stage 49 or an already valid scope/result/frame destination.
+- Further inline storage reuse/packing optimizations; replacement now uses
+  independent stable linked storage when direct placement is unavailable.
 - C++ emission of the compiler-owned layout and destination-passing convention
   documented in Stages 42–45; native C++ layouts must not be assumed equivalent.
 - Pool hole-index implementation, selection, coalescing, top trimming
@@ -875,11 +935,10 @@ The following are intentionally not specified yet:
 - Later optimizations such as allocation batching, reuse and lifetime
   packing.
 
-The baseline and first placement optimization do not solve every
-physical storage problem. In particular, if a definitive transfer must
-replace an initialized inline location and early placement is impossible,
-a valid physical representation or movement policy still has to be
-designed. Do not silently relax the fixed-address guarantee as a fallback.
+The baseline, direct placement and linked fallback do not solve every physical
+storage problem. Unbounded repeated allocations and relationships that outlive
+every proved destination still require a valid storage strategy. Do not silently
+relax the fixed-address guarantee or substitute a heap/pool allocation.
 
 These are subsequent memory planning questions, not reasons to extend
 the ownership model with syntax-specific rules.

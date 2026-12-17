@@ -11,6 +11,8 @@ mod layout;
 mod planner;
 mod regions;
 pub use cursor::{CursorModel, InstanceId, MarkId, ModelError};
+mod constants;
+pub use constants::{LayoutConstant, LayoutConstantTable};
 pub use layout::{Abi, FieldLayout, Layout, LayoutKind, LayoutTable, TypeLayout};
 pub use planner::MemoryPlanner;
 pub use regions::{
@@ -113,6 +115,9 @@ pub enum SitePlacement {
     StateFrame {
         offset: u64,
     },
+    Attached {
+        requirement: ReservationId,
+    },
     Inline {
         container: SiteId,
         offset: u64,
@@ -135,8 +140,10 @@ pub enum StorageBase {
     Projection(AddressId, Component),
     StateFrame,
     Vacant,
-    /// An ordinary owned reservation supplied with this holder's address.
-    Attached(Box<StoragePlace>),
+    /// A body-local ordinary reservation requirement supplied by its caller.
+    /// Its holder is recorded separately, so successive values using the same
+    /// mutable component link still have distinct storage identities.
+    Attached(ReservationId),
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StoragePlace {
@@ -147,6 +154,7 @@ pub struct StoragePlace {
 pub enum ReservationKind {
     Value,
     Backing { descriptor: AddressId },
+    Linked { source: Box<SiteKey> },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reservation {
@@ -155,6 +163,7 @@ pub struct Reservation {
     pub witness: AddressId,
     pub address: MemoryAddressId,
     pub kind: ReservationKind,
+    pub calls: Vec<NodeId>,
     /// Full charged interval, including a forbidden tail. None is caller-sized.
     pub layout: Option<Layout>,
     pub size: AddressSize,
@@ -176,6 +185,10 @@ pub enum PlacementReason {
         component: Component,
     },
     EnclosingScope,
+    LinkedComponent {
+        parent: AddressId,
+        component: Component,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placement {
@@ -276,6 +289,7 @@ pub struct MemoryInfo {
     pub(crate) ownership: Arc<OwnershipInfo>,
     pub target: Target,
     pub layouts: LayoutTable,
+    pub constants: LayoutConstantTable,
     pub policies: AllocationPolicies,
     pub addresses: AddressResource,
     pub(crate) bodies: HashMap<BodyKey, BodyMemoryPlan>,
@@ -292,9 +306,63 @@ impl MemoryInfo {
     }
 }
 
+/// Translate an already resolved storage place through a caller-supplied ABI
+/// mapping. Attached requirements are distinct bases; their holders are metadata.
+fn remap_storage(
+    place: &StoragePlace,
+    bases: &BTreeMap<StorageBase, StoragePlace>,
+) -> Result<StoragePlace, AddressError> {
+    let mut result = bases
+        .get(&place.base)
+        .cloned()
+        .ok_or(AddressError::Unbound)?;
+    result.offset = result
+        .offset
+        .checked_add(place.offset)
+        .ok_or(AddressError::Overflow)?;
+    Ok(result)
+}
+fn attachment_root(reservations: &[Reservation], place: &StoragePlace) -> Option<StorageBase> {
+    let mut place = place;
+    let mut seen = BTreeSet::new();
+    while let StorageBase::Attached(id) = place.base {
+        if !seen.insert(id) {
+            return None;
+        }
+        place = reservations.get(id.0)?.holder.as_ref()?;
+    }
+    Some(place.base.clone())
+}
+fn same_requirement(
+    caller: &BodyMemoryPlan,
+    supplied: &Reservation,
+    callee: &BodyMemoryPlan,
+    required: &Reservation,
+    calls: &[NodeId],
+) -> bool {
+    if matches!(required.kind, ReservationKind::Backing { .. }) {
+        return matches!(supplied.kind, ReservationKind::Backing { .. });
+    }
+    let source = |plan: &BodyMemoryPlan, r: &Reservation| match &r.kind {
+        ReservationKind::Linked { source } => (**source).clone(),
+        _ => plan.sites[r.site.0].key.clone(),
+    };
+    source(caller, supplied) == source(callee, required)
+        && supplied
+            .calls
+            .iter()
+            .copied()
+            .eq(calls.iter().chain(&required.calls).copied())
+}
+
 #[cfg(test)]
 mod address_tests;
+#[cfg(test)]
+mod fallback_tests;
 #[cfg(test)]
 mod page_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod constant_tests;

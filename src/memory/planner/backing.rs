@@ -42,7 +42,7 @@ impl Pass<'_> {
                         .and_then(|g| g.region_size);
                     (
                         StoragePlace {
-                            base: StorageBase::Attached(Box::new(r.place.clone())),
+                            base: StorageBase::Attached(ReservationId(reservations.len())),
                             offset: 0,
                         },
                         None,
@@ -86,6 +86,7 @@ impl Pass<'_> {
                 site: r.site,
                 witness: r.witness,
                 address: MemoryAddressId(id.0),
+                calls: r.calls.clone(),
                 kind: ReservationKind::Backing {
                     descriptor: r.witness,
                 },

@@ -92,3 +92,26 @@ Grammar parsing, normalization, classification and index tests live in
 ```sh
 cargo test grammar::
 ```
+
+## Type layout constant expressions
+
+`T::SIZE` and `T::ALIGN` reuse named `reference_expression` paths. Primary
+expressions now use that single path alternative instead of also offering
+constant/variant alternatives for the same spelling. Those productions remain
+available in their dedicated grammar contexts. Restricted constant arithmetic
+uses REMOTE_CONST for both Self and other qualified owners.
+
+Added productions support sequence/tuple types, partial selections and explicitly
+specialized generated future types as operands:
+
+```ebnf
+LAYOUT_PROPERTY = "SIZE" | "ALIGN";
+COMPOUND_LAYOUT_TYPE = SEQUENCE_TYPE | SPECIALIZED_FUTURE_LAYOUT_TYPE
+    | LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT;
+type_layout_expression = ( COMPOUND_LAYOUT_TYPE | PARTIAL_TYPE ),
+    DOUBLE_COLON, LAYOUT_PROPERTY;
+```
+
+Both `primary_expression` and `const_numeric_operand` accept the new expression.
+See [Stage 50](50-type-layout-constants.md) for type/name resolution and numeric
+publication; the parser does not resolve a type or compute a size.

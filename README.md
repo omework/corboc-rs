@@ -68,3 +68,7 @@ storage and region reservations, including saved async activation requirements.
 The [numeric virtual-memory model](docs/stages/48-virtual-memory-model.md) separates
 virtual reservation from sparse on-demand page commitment and safe reclamation. Actual
 runtime allocation, pool internals and C++ emission remain subsequent work.
+[Linked placement fallback](docs/stages/49-linked-placement.md) supplies separate
+stable reservations when occupied inline destinations cannot hold a new value.
+[Type layout constants](docs/stages/50-type-layout-constants.md) expose compiler
+ABI `T::SIZE` and `T::ALIGN` as usize values, resolved per concrete instantiation.

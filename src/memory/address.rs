@@ -60,6 +60,7 @@ pub enum AddressError {
     InvalidSize,
     DeadAllocation,
     Uncommitted,
+    ConflictingBinding,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoundsProof {
@@ -262,6 +263,9 @@ impl AddressTable {
                 StorageBase::Reservation(id) => {
                     plan.reservations.get(id.0).and_then(|r| r.size.fixed())
                 }
+                StorageBase::Attached(id) => {
+                    plan.reservations.get(id.0).and_then(|r| r.size.fixed())
+                }
                 StorageBase::StateFrame => plan.frame.as_ref().map(|f| f.layout.size),
                 _ => None,
             };
@@ -385,35 +389,37 @@ impl AddressBindings {
         if binding.body != callee.key {
             return Err(AddressError::Unbound);
         }
-        let source = caller
+        caller
             .reservations
             .get(binding.reservation.0)
             .ok_or(AddressError::UnknownAddress)?;
-        let required = callee
+        callee
             .reservations
             .get(binding.requirement.0)
             .ok_or(AddressError::UnknownAddress)?;
         let owner = caller_addresses
             .value(binding.owner)
             .ok_or(AddressError::UnknownAddress)?;
+        let AddressLocation::Storage(owner_place) = &owner.location else {
+            return Err(AddressError::Unbound);
+        };
         let frame = self.resolve(caller_addresses, owner.id, cursor)?;
-        let frame_size = callee
-            .frame
-            .as_ref()
-            .ok_or(AddressError::Unbound)?
-            .layout
-            .size;
-        let frame = cursor.derive_address(
-            frame,
-            0,
-            frame_size,
-            callee.frame.as_ref().unwrap().layout.align,
-        )?;
-        let supplied = self.resolve(caller_addresses, source.address, cursor)?;
+        let layout = callee.frame.as_ref().ok_or(AddressError::Unbound)?.layout;
+        let frame = cursor.derive_address(frame, 0, layout.size, layout.align)?;
+        let calls = Self::creation_calls(caller, binding.owner)?;
         let mut draft = target.clone();
-        draft.bind(StorageBase::StateFrame, frame);
-        draft.bind(required.place.base.clone(), supplied);
-        draft.resolve(callee_addresses, required.address, cursor)?;
+        self.forward_root(
+            caller,
+            caller_addresses,
+            callee,
+            callee_addresses,
+            StorageBase::StateFrame,
+            owner_place,
+            frame,
+            &calls,
+            cursor,
+            &mut draft,
+        )?;
         *target = draft;
         Ok(())
     }
@@ -439,29 +445,20 @@ impl AddressBindings {
             return Err(AddressError::Unbound);
         };
         let result_address = self.resolve(caller_addresses, value.id, cursor)?;
+        let calls = Self::creation_calls(caller, result)?;
         let mut draft = target.clone();
-        draft.bind(StorageBase::Result, result_address);
-        for requirement in &callee.reservations {
-            let StorageBase::Attached(holder) = &requirement.place.base else {
-                continue;
-            };
-            if holder.base != StorageBase::Result {
-                continue;
-            }
-            let mut actual_holder = result_place.clone();
-            actual_holder.offset = actual_holder
-                .offset
-                .checked_add(holder.offset)
-                .ok_or(AddressError::Overflow)?;
-            let supplied = caller
-                .reservations
-                .iter()
-                .find(|r| r.holder.as_ref() == Some(&actual_holder))
-                .ok_or(AddressError::Unbound)?;
-            let address = self.resolve(caller_addresses, supplied.address, cursor)?;
-            draft.bind(requirement.place.base.clone(), address);
-            draft.resolve(callee_addresses, requirement.address, cursor)?;
-        }
+        self.forward_root(
+            caller,
+            caller_addresses,
+            callee,
+            callee_addresses,
+            StorageBase::Result,
+            result_place,
+            result_address,
+            &calls,
+            cursor,
+            &mut draft,
+        )?;
         for value in callee.returned.keys() {
             if let Some(address) = callee_addresses.value(*value) {
                 if matches!(
@@ -477,5 +474,123 @@ impl AddressBindings {
         }
         *target = draft;
         Ok(())
+    }
+}
+
+impl AddressBindings {
+    /// Supply linked requirements rooted in a resolved input or other external
+    /// bounded value. All storage and provenance come from the saved plans.
+    pub fn forward_external(
+        &self,
+        caller: &BodyMemoryPlan,
+        caller_addresses: &AddressTable,
+        actual: AddressId,
+        invocation: NodeId,
+        root: StorageBase,
+        callee: &BodyMemoryPlan,
+        callee_addresses: &AddressTable,
+        cursor: &CursorModel,
+        target: &mut AddressBindings,
+    ) -> Result<(), AddressError> {
+        let value = caller_addresses
+            .value(actual)
+            .ok_or(AddressError::UnknownAddress)?;
+        let AddressLocation::Storage(place) = &value.location else {
+            return Err(AddressError::Unbound);
+        };
+        let address = self.resolve(caller_addresses, value.id, cursor)?;
+        let mut draft = target.clone();
+        self.forward_root(
+            caller,
+            caller_addresses,
+            callee,
+            callee_addresses,
+            root,
+            place,
+            address,
+            &[invocation],
+            cursor,
+            &mut draft,
+        )?;
+        *target = draft;
+        Ok(())
+    }
+    fn forward_root(
+        &self,
+        caller: &BodyMemoryPlan,
+        caller_addresses: &AddressTable,
+        callee: &BodyMemoryPlan,
+        callee_addresses: &AddressTable,
+        root: StorageBase,
+        actual: &StoragePlace,
+        address: VirtualAddress,
+        calls: &[NodeId],
+        cursor: &CursorModel,
+        target: &mut AddressBindings,
+    ) -> Result<(), AddressError> {
+        let mut mapped = BTreeMap::from([(root.clone(), actual.clone())]);
+        target.bind(root.clone(), address);
+        let mut supplied_views = vec![address];
+        let mut pending: Vec<_> = callee
+            .reservations
+            .iter()
+            .filter(|r| {
+                matches!(r.place.base, StorageBase::Attached(id) if id == r.id)
+                    && r.place.offset == 0
+                    && attachment_root(&callee.reservations, &r.place) == Some(root.clone())
+            })
+            .collect();
+        while !pending.is_empty() {
+            let before = pending.len();
+            for requirement in pending.clone() {
+                let holder = requirement.holder.as_ref().ok_or(AddressError::Unbound)?;
+                let actual_holder = match remap_storage(holder, &mapped) {
+                    Ok(place) => place,
+                    Err(AddressError::Unbound) => continue,
+                    Err(e) => return Err(e),
+                };
+                let mut candidates = caller.reservations.iter().filter(|r| {
+                    r.holder.as_ref() == Some(&actual_holder)
+                        && same_requirement(caller, r, callee, requirement, calls)
+                });
+                let supplied = candidates.next().ok_or(AddressError::Unbound)?;
+                if candidates.next().is_some() {
+                    return Err(AddressError::Unbound);
+                }
+                let supplied_address = self.resolve(caller_addresses, supplied.address, cursor)?;
+                if supplied_views.iter().any(|other: &VirtualAddress| {
+                    (other.start < supplied_address.start + supplied_address.size
+                        && supplied_address.start < other.start + other.size)
+                        || (other.instance == supplied_address.instance
+                            && other.start == supplied_address.start)
+                }) {
+                    return Err(AddressError::ConflictingBinding);
+                }
+                supplied_views.push(supplied_address);
+                target.bind(requirement.place.base.clone(), supplied_address);
+                target.resolve(callee_addresses, requirement.address, cursor)?;
+                mapped.insert(requirement.place.base.clone(), supplied.place.clone());
+                pending.retain(|r| r.id != requirement.id);
+            }
+            if pending.len() == before {
+                return Err(AddressError::Unbound);
+            }
+        }
+        Ok(())
+    }
+    fn creation_calls(
+        plan: &BodyMemoryPlan,
+        value: AddressId,
+    ) -> Result<Vec<NodeId>, AddressError> {
+        let r = plan
+            .reservations
+            .iter()
+            .find(|r| r.witness == value && r.kind == ReservationKind::Value)
+            .ok_or(AddressError::UnknownAddress)?;
+        Ok(r.calls
+            .iter()
+            .copied()
+            .chain(std::iter::once(plan.sites[r.site.0].key.node))
+            .collect())
     }
 }

@@ -50,6 +50,8 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Sequence backing regions | Unsized types, saved initialization/finalization and compile-time policies | Separate per-field backing plans, caller destinations and bounds contract | [46 — Sequences and regions](46-sequence-regions.md) |
 | Bounded addresses | Saved symbols/ownership, layouts and ordinary reservations | Compiler address tables, checked virtual bindings and owned storage requirements | [47 — Bounded addresses](47-bounded-addresses.md) |
 | Numeric virtual memory | Bounded live reservations and explicit numeric page size | Sparse on-demand backing, guard preservation and dead-suffix page reclamation | [48 — Virtual memory model](48-virtual-memory-model.md) |
+| Linked placement fallback | Saved trajectories, source sites and invocation paths | Ordinary owner dependencies and bounded caller requirements for separate stable buffers | [49 — Linked placement](49-linked-placement.md) |
+| Type layout constants | Saved type queries, concrete contexts and target ABI layouts | Immutable usize SIZE/ALIGN values and exact body-context lookups | [50 — Type layout constants](50-type-layout-constants.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)

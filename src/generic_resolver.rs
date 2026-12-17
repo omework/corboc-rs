@@ -372,6 +372,19 @@ impl Pass<'_> {
         if !self.errors.is_empty() {
             return;
         }
+        for (_, reference) in program.resolutions().layout_references() {
+            if let Some(ty) = program.type_of(reference.target) {
+                if self.validate(ty, TypeKind::Type, reference.target) {
+                    self.output.applications.insert(
+                        reference.target,
+                        GenericApplication {
+                            node_id: reference.target,
+                            ty,
+                        },
+                    );
+                }
+            }
+        }
         // Freeze the input applications. Do not recursively expand newly generated
         // member types: recursive generic fields can grow without a finite closure.
         let mut inputs: HashSet<_> = program

@@ -33,6 +33,10 @@ pub(crate) struct InferencePlan {
 pub(crate) enum InputKind {
     Invalid,
     DependentName(SymbolId),
+    LayoutQuery {
+        target: NodeId,
+        property: ast::LayoutProperty,
+    },
     Literal(Option<NumericLiteralKind>),
     Name {
         symbol: SymbolId,
@@ -253,6 +257,38 @@ impl<'a> Session<'a> {
                 }
             }
         }
+        // A type property can query a partial descriptor outside a parameter.
+        // Resolve its saved selection under this body's concrete substitution.
+        let queries = self
+            .inputs
+            .iter()
+            .filter_map(|(&node, input)| match input.kind {
+                InputKind::LayoutQuery { target, .. } if self.includes(node) => Some(target),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for target in queries {
+            let Some(mut partial) = self
+                .program
+                .signatures()
+                .partial_types()
+                .find(|p| p.node_id == target)
+                .cloned()
+            else {
+                continue;
+            };
+            partial.base = self.contextual_type(partial.base);
+            if let Some(ty) = crate::types::selection::resolve_selection(
+                self.program,
+                &mut self.types,
+                &mut crate::types::FieldResolutionTable::default(),
+                partial,
+            )
+            .map_err(|e| e[0].to_string())?
+            {
+                self.base_nodes.insert(target, ty);
+            }
+        }
         for (left, right, node) in std::mem::take(&mut self.deferred_equalities) {
             if !self.includes(node) {
                 continue;
@@ -465,6 +501,9 @@ impl<'a> Session<'a> {
                         .iter()
                         .all(|&operand| self.ready(operand, &[], seen))
             }
+            InputKind::LayoutQuery { target, .. } => {
+                projection.is_empty() && self.base_nodes.contains_key(target)
+            }
             InputKind::Linked(dependencies) => {
                 projection.is_empty() && dependencies.iter().all(|&n| self.ready(n, &[], seen))
             }
@@ -503,6 +542,12 @@ impl<'a> Session<'a> {
                         },
                     );
                 }
+                if let InputKind::LayoutQuery { target, property } = input.kind {
+                    let target = self.base_nodes[&target];
+                    self.output
+                        .layouts
+                        .insert(node, crate::types::TypeLayoutQuery { target, property });
+                }
                 self.output.resolved.insert(node, ty);
                 self.add_node(node, ty);
                 if let Some(name) = self
@@ -522,6 +567,9 @@ impl<'a> Session<'a> {
                 }
             } else {
                 let reason = match &input.kind {
+                    InputKind::LayoutQuery { target, .. } => {
+                        PendingExpression::LayoutTarget(*target)
+                    }
                     InputKind::Invalid => unreachable!("invalid input prevents publication"),
                     InputKind::DependentName(owner) => PendingExpression::DependentName(*owner),
                     InputKind::Name { symbol, blocked } => blocked

@@ -156,6 +156,18 @@ impl FlowRunner<'_> {
                             proof.prefixes.extend(call.prefixes);
                             for (mut next, actions) in call.outcomes {
                                 self.record_effects(&mut next, &actions);
+                                // Preserve the same explicit invocation boundary
+                                // as FlowRunner::run. Memory consumers must not
+                                // reconstruct it from subsequent trace prefixes.
+                                proof.steps.push(FlowStep {
+                                    block: BlockId(index),
+                                    before: before.clone(),
+                                    after: next.clone(),
+                                    actions: actions.into_iter().map(|a| (*node, a)).collect(),
+                                    instruction: Some(index),
+                                    context: None,
+                                    calls: vec![],
+                                });
                                 successors.push(next);
                             }
                         }
@@ -187,6 +199,7 @@ impl FlowRunner<'_> {
                                 actions: actions.into_iter().map(|a| (located.node, a)).collect(),
                                 instruction: Some(index),
                                 context: None,
+                                calls: vec![],
                             });
                             successors.push(next);
                         }

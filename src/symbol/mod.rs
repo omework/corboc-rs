@@ -4,7 +4,7 @@
 mod scope;
 pub use scope::Scope;
 mod resolution;
-pub use resolution::{DependentPath, ResolutionTable};
+pub use resolution::{DependentPath, LayoutReference, ResolutionTable};
 
 use crate::ast::{NodeId, ScopeId, Visibility};
 use crate::program::ModuleId;

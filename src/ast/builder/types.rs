@@ -50,7 +50,7 @@ impl Builder {
                 scope_id: None,
                 span: node.span(),
             })),
-            "TYPE" | "NUMERIC_TYPE" => {
+            "TYPE" | "NUMERIC_TYPE" | "COMPOUND_LAYOUT_TYPE" => {
                 let mut cursor = Cursor::new(node);
                 if cursor.take("LEFT_PARENT").is_some() {
                     let mut elements = vec![self.ty(cursor.next()?)?];
@@ -73,15 +73,17 @@ impl Builder {
                     self.ty(single(node)?)
                 }
             }
-            "SPECIALIZED_STRUCT" | "REMOTE_TYPE" | "STRUCT_NAME" | "FUTURE_TYPE" => {
-                Ok(Type::Named(NamedType {
-                    path: self.path(node)?,
-                    syntax: node.clone(),
-                    node_id: None,
-                    scope_id: None,
-                    span: node.span(),
-                }))
-            }
+            "SPECIALIZED_STRUCT"
+            | "REMOTE_TYPE"
+            | "STRUCT_NAME"
+            | "FUTURE_TYPE"
+            | "SPECIALIZED_FUTURE_LAYOUT_TYPE" => Ok(Type::Named(NamedType {
+                path: self.path(node)?,
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
+                span: node.span(),
+            })),
             _ => Err(error(node, "unsupported type production")),
         }
     }
@@ -141,7 +143,7 @@ impl Builder {
 
     pub(super) fn path(&self, node: &cst::Node) -> Result<Path> {
         match node.production_name() {
-            "FUTURE_TYPE" => {
+            "FUTURE_TYPE" | "SPECIALIZED_FUTURE_LAYOUT_TYPE" => {
                 let mut cursor = Cursor::new(node);
                 let mut segments = vec![];
                 loop {

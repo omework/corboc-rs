@@ -54,7 +54,11 @@ are never presumed to occupy a known inline offset.
 When direct placement is ineligible, the planner retains independent baseline
 storage if its lifetime is safe. A component link can reference that independent
 storage without moving the value. If that storage escapes a reclaimed interval
-and no valid enclosing/result/frame destination exists, planning fails with
+then [Stage 49](49-linked-placement.md) can supply an ordinary linked dependency
+of a containing reservation, or publish an external caller requirement for
+results, inputs and saved frames. Its identity is separate from the component's
+mutable link. The all-path lifetime check and saved action order still apply.
+When no valid enclosing/result/frame/linked destination exists, planning fails with
 UnresolvedEscape, RepeatedEscape or IncompatiblePlacement. ConflictingDestination
 reports incompatible simultaneous destination requirements. Errors retain the
 body/source location and relevant abstract address where available.
@@ -72,8 +76,8 @@ for a std container.
 [Tests](../../src/memory/tests.rs) compare baseline and optimized planning for
 owned returns, direct constructor fields and nested retained components. They
 verify early containing reservations, preserve original action indices and order,
-reject live destination overlap and composite replacement without a safe
-fallback, preserve ordinary scalar in-place mutation and temporary input storage,
+reject live destination overlap, place composite replacements in separate stable
+linked storage, preserve ordinary scalar in-place mutation and temporary input storage,
 and distinguish repeated instances.
 Async tests retain frame storage through nested await and cancellation.
 

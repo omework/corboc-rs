@@ -2,11 +2,11 @@
 //! Availability, restitution and read checks intentionally live in Engine.
 use super::*;
 use crate::{
-    Program,
     ast::{self, Identified, NodeId, ScopeId},
     body_typer::{BodyKey, BodyTyping},
     symbol::SymbolId,
     types::{self, ParameterContract, Substitution, Type, TypeId, TypeTable},
+    Program,
 };
 use std::collections::{BTreeMap, HashMap};
 mod asynchronous;
@@ -556,7 +556,24 @@ impl<'a> Lowerer<'a> {
     fn expr(&mut self, e: &ast::Expression) -> Result<Value, ValidationError> {
         let n = id(e);
         let ty = self.ty(n)?;
+        if let Some(mut query) = self
+            .context
+            .and_then(|c| c.expressions.layout_query(n))
+            .or_else(|| self.program.expression_types().layout_query(n))
+        {
+            query.target = self.substitute(query.target)?;
+            return Ok(self.bind(
+                n,
+                LabelOrigin::Temporary(n),
+                ValueInit::Constant(ConstantValue {
+                    origin: ConstantOrigin::TypeLayout(query),
+                    ty,
+                }),
+                ty,
+            ));
+        }
         match e {
+            ast::Expression::TypeLayout(_) => Err(gap("missing saved layout query")),
             ast::Expression::Await(a) => self.await_value(a),
             ast::Expression::Literal(ast::Literal::Boolean(b)) => {
                 let shape = self.shape(ty)?;
@@ -591,7 +608,10 @@ impl<'a> Lowerer<'a> {
                     Ok(self.bind(
                         n,
                         LabelOrigin::Temporary(n),
-                        ValueInit::Constant(ConstantValue { symbol, ty }),
+                        ValueInit::Constant(ConstantValue {
+                            origin: ConstantOrigin::Symbol(symbol),
+                            ty,
+                        }),
                         ty,
                     ))
                 } else if matches!(self.types.get(ty), Some(Type::Callable(_))) {

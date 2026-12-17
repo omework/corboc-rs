@@ -10,7 +10,10 @@ fn constant(h: &mut Harness) -> ConstantValue {
             NodeId::new(1),
         )
         .unwrap();
-    ConstantValue { symbol, ty: h.text }
+    ConstantValue {
+        origin: ConstantOrigin::Symbol(symbol),
+        ty: h.text,
+    }
 }
 
 #[test]
@@ -54,11 +57,10 @@ fn explicit_materialization_creates_independent_definitive_values() {
             })
             .unwrap();
         let position = made.value.unwrap();
-        assert!(
-            made.actions
-                .iter()
-                .any(|a| a.kind == ActionKind::Materialize && a.constant == Some(constant))
-        );
+        assert!(made
+            .actions
+            .iter()
+            .any(|a| a.kind == ActionKind::Materialize && a.constant == Some(constant)));
         let tree = h.state.position(&position).unwrap();
         addresses.push(tree.address());
         assert_eq!(*tree.possession(), Possession::Definitive);
@@ -93,7 +95,10 @@ fn invalid_constant_materialization_is_transactional() {
             NodeId::new(1),
         )
         .unwrap();
-    let value = ConstantValue { symbol, ty: h.text };
+    let value = ConstantValue {
+        origin: ConstantOrigin::Symbol(symbol),
+        ty: h.text,
+    };
     let destination = h.label();
     assert_eq!(
         h.assert_rollback(Operation::Materialize {
@@ -108,9 +113,11 @@ fn invalid_constant_materialization_is_transactional() {
 #[test]
 fn scalar_constant_assignment_uses_the_recorded_index_destination() {
     let mut h = Harness::new();
-    let symbol = constant(&mut h).symbol;
+    let ConstantOrigin::Symbol(symbol) = constant(&mut h).origin else {
+        unreachable!()
+    };
     let value = ConstantValue {
-        symbol,
+        origin: ConstantOrigin::Symbol(symbol),
         ty: h.scalar,
     };
     let original = h.create(h.scalar);
@@ -151,12 +158,10 @@ fn scalar_constant_assignment_uses_the_recorded_index_destination() {
         .unwrap();
     assert_eq!(owner.label(), original);
     assert!(state.path.obligations().is_empty());
-    assert!(
-        state
-            .history
-            .iter()
-            .any(|a| a.kind == ActionKind::Mutate && a.position == owner.position())
-    );
+    assert!(state
+        .history
+        .iter()
+        .any(|a| a.kind == ActionKind::Mutate && a.position == owner.position()));
     assert_eq!(state.constants[&SlotId(1)].0, value);
 }
 
@@ -167,9 +172,11 @@ fn assigning_an_unevaluated_constant_forgets_the_old_boolean_content() {
         .types
         .intern(Type::Builtin(BuiltinTypeKind::Bool))
         .unwrap();
-    let symbol = constant(&mut h).symbol;
+    let ConstantOrigin::Symbol(symbol) = constant(&mut h).origin else {
+        unreachable!()
+    };
     let value = ConstantValue {
-        symbol,
+        origin: ConstantOrigin::Symbol(symbol),
         ty: boolean,
     };
     let target = h.create(boolean);
@@ -217,4 +224,72 @@ fn assigning_an_unevaluated_constant_forgets_the_old_boolean_content() {
         .run(&graph, state)
         .unwrap();
     assert_eq!(proof.exits.len(), 2);
+}
+
+#[test]
+fn compiler_layout_constants_share_read_materialization_and_rollback_primitives() {
+    let mut h = Harness::new();
+    let ty = h
+        .types
+        .intern(Type::Builtin(BuiltinTypeKind::Usize))
+        .unwrap();
+    let query = crate::types::TypeLayoutQuery {
+        target: h.pair,
+        property: crate::ast::LayoutProperty::Size,
+    };
+    let value = ConstantValue {
+        origin: ConstantOrigin::TypeLayout(query),
+        ty,
+    };
+    let before = h.state.clone();
+    assert!(h
+        .apply(Operation::AccessOperand {
+            source: Operand::Constant(value),
+            write: false
+        })
+        .unwrap()
+        .actions
+        .is_empty());
+    assert_eq!(h.state, before);
+    assert_eq!(
+        h.assert_rollback(Operation::AccessOperand {
+            source: Operand::Constant(value),
+            write: true
+        }),
+        ValidationError::ConstantReadOnly(value)
+    );
+    let destination = h.label();
+    let made = h
+        .apply(Operation::Materialize {
+            source: value,
+            destination,
+            shape: ValueShape::leaf(ty),
+        })
+        .unwrap();
+    assert!(made
+        .actions
+        .iter()
+        .any(|a| a.kind == ActionKind::Materialize && a.constant == Some(value)));
+    assert!(h.state.obligations().is_empty());
+    for invalid in [
+        ConstantValue {
+            ty: h.text,
+            ..value
+        },
+        ConstantValue {
+            origin: ConstantOrigin::TypeLayout(crate::types::TypeLayoutQuery {
+                target: TypeId::new(999),
+                ..query
+            }),
+            ty,
+        },
+    ] {
+        assert_eq!(
+            h.assert_rollback(Operation::AccessOperand {
+                source: Operand::Constant(invalid),
+                write: false
+            }),
+            ValidationError::InvalidConstant(invalid)
+        );
+    }
 }

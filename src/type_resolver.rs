@@ -529,6 +529,29 @@ impl<'a> Pass<'a> {
                 self.partial_type(partial);
             }
         }
+        // Save the queried type independently of the expression's usize result.
+        for (_, reference) in program.resolutions().layout_references() {
+            let node = program.node(reference.target).unwrap();
+            let ty = if let Some(kind) = reference.builtin {
+                self.intern(node, Type::Builtin(kind))
+            } else {
+                let segment = node.as_any().downcast_ref::<ast::PathSegment>().unwrap();
+                let symbol = program.symbol_of(reference.target).unwrap();
+                if segment.type_arguments.is_empty() && segment.name.text == "Self" {
+                    self.declaration_type(symbol)
+                } else {
+                    let arguments = segment
+                        .type_arguments
+                        .iter()
+                        .map(|t| self.lower(t.as_component()))
+                        .collect::<Option<Vec<_>>>();
+                    arguments.and_then(|arguments| self.described(node, symbol, arguments))
+                }
+            };
+            if let Some(ty) = ty {
+                self.nodes.insert(reference.target, ty);
+            }
+        }
         for node in program.node_ids() {
             if program.is_active(node) != Some(true) {
                 continue;

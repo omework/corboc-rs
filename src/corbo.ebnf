@@ -653,9 +653,9 @@ const_expression
     | const_arithmetical_operation;
 
 const_numeric_operand
-    = LITERAL_NUMERIC
+    = type_layout_expression
+    | LITERAL_NUMERIC
     | CONST_NAME
-    | SELF_CONST
     | REMOTE_CONST
     | LEFT_PARENT, const_arithmetical_operation, RIGHT_PARENT;
 
@@ -821,13 +821,28 @@ shift_expression
     = additive_expression,
       { ( LEFT_SHIFT | RIGHT_SHIFT ), additive_expression };
 
+LAYOUT_PROPERTY
+    = "SIZE" | "ALIGN";
+
+SPECIALIZED_FUTURE_LAYOUT_TYPE
+    = FUTURE_NAME, method_type_arguments
+    | ( (NAME - NEW) | SPECIALIZED_STRUCT ), DOUBLE_COLON,
+      { ( (NAME - NEW) | SPECIALIZED_STRUCT ), DOUBLE_COLON },
+      (NAME - NEW), method_type_arguments;
+
+COMPOUND_LAYOUT_TYPE
+    = SEQUENCE_TYPE
+    | SPECIALIZED_FUTURE_LAYOUT_TYPE
+    | LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT;
+
+(* Named types use existing qualified paths; compound owners need a type operand. *)
+type_layout_expression
+    = ( COMPOUND_LAYOUT_TYPE | PARTIAL_TYPE ), DOUBLE_COLON, LAYOUT_PROPERTY;
+
 primary_expression
-    = await_expression
+    = type_layout_expression
+    | await_expression
     | LITERAL
-    | CONST_NAME
-    | SELF_CONST
-    | REMOTE_CONST
-    | variant_value
     | reference_expression
     | indexed_place_expression
     | call

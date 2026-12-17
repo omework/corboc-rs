@@ -1,5 +1,6 @@
 use super::*;
 mod backing;
+mod fallback;
 mod owned;
 use crate::{
     ownership::{
@@ -69,6 +70,8 @@ impl MemoryPlanner {
                 .map_err(|e| vec![error(None, program.root_node(), e)])?;
         }
         let layouts = builder.table;
+        let constants = LayoutConstantTable::build(program, &layouts)
+            .map_err(|(node, e)| vec![error(None, node, e)])?;
         let mut bodies = HashMap::new();
         let mut ordered: Vec<_> = ownership.bodies().collect();
         ordered.sort_by(|a, b| {
@@ -100,6 +103,7 @@ impl MemoryPlanner {
             ownership,
             target,
             layouts,
+            constants,
             policies,
             addresses,
             bodies,
@@ -115,6 +119,7 @@ struct Birth {
     frames: Vec<ScopeInstance>,
     local: bool,
     call_frame: Option<ScopeInstance>,
+    calls: Vec<NodeId>,
 }
 #[derive(Clone)]
 struct Snapshot {
@@ -278,6 +283,61 @@ impl<'a> Pass<'a> {
             .map(|l| l.layout)
             .ok_or(MemoryErrorKind::MissingLayout(ty))
     }
+    fn source_point(
+        &self,
+        body: &BodyKey,
+        node: NodeId,
+        instruction: &FlowInstruction,
+    ) -> Result<(crate::ownership::BlockId, usize), MemoryErrorKind> {
+        let code =
+            self.info.effects().get(body).ok_or_else(|| {
+                MemoryErrorKind::MissingEvidence("missing saved caller graph".into())
+            })?;
+        let mut points = code.graph.blocks.iter().enumerate().flat_map(|(block, b)| {
+            b.instructions
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, i)| {
+                    (i.node == node && &i.instruction == instruction)
+                        .then_some((crate::ownership::BlockId(block), index))
+                })
+        });
+        let point = points.next().ok_or_else(|| {
+            MemoryErrorKind::MissingEvidence("missing saved source instruction".into())
+        })?;
+        if points.next().is_some() {
+            return Err(MemoryErrorKind::MissingEvidence(
+                "ambiguous saved source instruction".into(),
+            ));
+        }
+        Ok(point)
+    }
+    fn site_repeated(&self, key: &SiteKey) -> bool {
+        if key.body == self.body.effects.key {
+            return self.cyclic.contains(&key.node);
+        }
+        let Some(code) = self.info.effects().get(&key.body) else {
+            return true;
+        };
+        for (index, block) in code.graph.blocks.iter().enumerate() {
+            if !block.instructions.iter().any(|i| i.node == key.node) {
+                continue;
+            }
+            let mut pending = successors(&block.terminator);
+            let mut seen = BTreeSet::new();
+            while let Some(next) = pending.pop() {
+                if next.0 == index {
+                    return true;
+                }
+                if seen.insert(next) {
+                    if let Some(b) = code.graph.blocks.get(next.0) {
+                        pending.extend(successors(&b.terminator));
+                    }
+                }
+            }
+        }
+        false
+    }
     fn physical_snapshot(&self, state: &FlowState) -> Snapshot {
         let mut s = snapshot(state);
         for (&address, birth) in &self.births {
@@ -301,7 +361,10 @@ impl<'a> Pass<'a> {
             .get(&a)
             .zip(self.births.get(&b))
             .is_some_and(|(a, b)| {
-                a.call_frame.is_some() && a.call_frame == b.call_frame && a.key == b.key
+                a.call_frame.is_some()
+                    && a.call_frame == b.call_frame
+                    && a.key == b.key
+                    && a.calls == b.calls
             })
     }
     fn co_live(&self, a: AddressId, b: AddressId) -> bool {
@@ -348,6 +411,21 @@ impl<'a> Pass<'a> {
             self.own.push(own);
             for (node, action) in &step.actions {
                 if let Some(kind) = creation(action.kind) {
+                    let context = step
+                        .context
+                        .clone()
+                        .unwrap_or_else(|| self.body.effects.key.clone());
+                    // Replay ordinals identify witnesses, not static CFG sites.
+                    let point = if let Some(birth) = self.births.get(&action.region) {
+                        birth.key.point
+                    } else {
+                        match step.after.trace.steps.last() {
+                            Some(TraceStep::Instruction(loc)) => {
+                                Some(self.source_point(&context, loc.node, &loc.instruction)?)
+                            }
+                            _ => step.instruction.map(|index| (step.block, index)),
+                        }
+                    };
                     let origin = self
                         .info
                         .identities()
@@ -376,22 +454,19 @@ impl<'a> Pass<'a> {
                             .copied()
                             .or_else(|| self.policies.block_at(self.program, *node))
                         {
-                            self.region_policies.insert(action.region, setting);
+                            self.region_policies.entry(action.region).or_insert(setting);
                         }
                     }
                     self.births.entry(action.region).or_insert(Birth {
                         key: SiteKey {
-                            body: step
-                                .context
-                                .clone()
-                                .unwrap_or_else(|| self.body.effects.key.clone()),
+                            body: context,
                             node: source,
                             origin,
                             ty: action.ty,
                             kind,
                             slot: instruction_slot(step.after.trace.steps.last()),
                             path: action.position.path.clone(),
-                            point: step.instruction.map(|index| (step.block, index)),
+                            point,
                         },
                         step: i,
                         frames: fs.clone(),
@@ -399,6 +474,7 @@ impl<'a> Pass<'a> {
                             && enclosing_body(self.program, source)
                                 == Some(self.body.effects.key.declaration),
                         call_frame: None,
+                        calls: step.calls.clone(),
                     });
                 }
             }
@@ -418,12 +494,9 @@ impl<'a> Pass<'a> {
         // A new owned return uses caller-provided storage. Returning an acquisition
         // of an already live input never creates a new reservation.
         for (i, step) in self.body.proof.steps.iter().enumerate() {
-            if !self.own[i] {
-                continue;
-            }
             if let Some(TraceStep::Call {
                 node,
-                instruction: FlowInstruction::Invoke { output, callee, .. },
+                instruction: call @ FlowInstruction::Invoke { output, callee, .. },
                 ..
             }) = step.after.trace.steps.last()
             {
@@ -439,21 +512,27 @@ impl<'a> Pass<'a> {
                 }
                 if let Some(address) = value_address(&step.after, *output) {
                     if !self.physical_snapshot(&step.before).live.contains(&address) {
+                        let context = step
+                            .context
+                            .clone()
+                            .unwrap_or_else(|| self.body.effects.key.clone());
+                        let point = self.source_point(&context, *node, call)?;
                         if let Some(birth) = self.births.get_mut(&address) {
                             let original = birth.key.clone();
                             birth.key = SiteKey {
-                                body: self.body.effects.key.clone(),
+                                body: context,
                                 node: *node,
                                 origin: LabelOrigin::Temporary(*node),
                                 ty: birth.key.ty,
                                 kind: AllocationKind::CallResult,
                                 slot: Some(*output),
                                 path: vec![],
-                                point: step.instruction.map(|index| (step.block, index)),
+                                point: Some(point),
                             };
                             birth.step = i;
                             birth.frames = frames(&step.before);
-                            birth.local = true;
+                            birth.local = self.own[i];
+                            birth.calls = step.calls.clone();
                             birth.call_frame =
                                 self.info.effects().get(callee).map(|c| ScopeInstance {
                                     scope: c.parameter_scope,
@@ -466,6 +545,8 @@ impl<'a> Pass<'a> {
                                     birth.key.clone(),
                                     i,
                                     birth.frames.clone(),
+                                    birth.local,
+                                    birth.calls.clone(),
                                 ));
                             }
                         }
@@ -476,7 +557,7 @@ impl<'a> Pass<'a> {
         // Effect contracts also retain partial-execution witnesses. Match the
         // same saved construction origin inside the same invocation frame to
         // its output buffer, even when that prefix has not returned yet.
-        for (frame, original, key, step, caller_frames) in call_results {
+        for (frame, original, key, step, caller_frames, local, calls) in call_results {
             for birth in self.births.values_mut() {
                 if birth.call_frame.is_none()
                     && birth.frames.contains(&frame)
@@ -489,7 +570,8 @@ impl<'a> Pass<'a> {
                     birth.key = key.clone();
                     birth.step = step;
                     birth.frames = caller_frames.clone();
-                    birth.local = true;
+                    birth.local = local;
+                    birth.calls = calls.clone();
                     birth.call_frame = Some(frame);
                 }
             }
@@ -582,6 +664,9 @@ impl<'a> Pass<'a> {
         Ok(None)
     }
     fn can_hoist(&self, scope: ScopeId, birth: &Birth) -> bool {
+        if birth.key.body != self.body.effects.key {
+            return false;
+        }
         let graph = &self.body.effects.graph;
         let Some(target) = birth.key.point else {
             return false;
@@ -675,6 +760,7 @@ impl<'a> Pass<'a> {
             if let crate::types::Type::Future(c) = description {
                 if c.declaration == self.body.effects.key.declaration
                     && c.arguments == self.body.effects.key.arguments
+                    && !crate::types::inference::dependent(self.program.types(), ty)
                 {
                     let layout = self
                         .layouts
@@ -834,7 +920,9 @@ impl<'a> Pass<'a> {
             for (&child, parents) in &self.parents {
                 if self.births.contains_key(&child)
                     && !vacant.contains(&child)
-                    && parents.iter().any(|(p, _)| included.contains(p))
+                    && parents
+                        .iter()
+                        .any(|(p, _)| included.contains(p) || self.input.contains_key(p))
                 {
                     included.insert(child);
                 }
@@ -866,16 +954,7 @@ impl<'a> Pass<'a> {
                     key: b.key.clone(),
                     layout,
                     reservation: ReservationPoint::AtConstruction,
-                    repeated: b.key.point.is_some_and(|(block, _)| {
-                        self.body
-                            .effects
-                            .graph
-                            .blocks
-                            .get(block.0)
-                            .is_some_and(|b| {
-                                b.instructions.iter().any(|i| self.cyclic.contains(&i.node))
-                            })
-                    }),
+                    repeated: self.site_repeated(&b.key),
                     placements: vec![],
                 });
                 id
@@ -892,6 +971,7 @@ impl<'a> Pass<'a> {
                 witness: address,
                 address: MemoryAddressId(id.0),
                 kind: ReservationKind::Value,
+                calls: b.calls.clone(),
                 layout: Some(layout),
                 size: AddressSize::Known(layout.size),
                 alignment: layout.align,
@@ -932,7 +1012,8 @@ impl<'a> Pass<'a> {
                 };
                 if let Some(other) = reservations[..index].iter().find(|other| {
                     let b = &self.births[&other.witness].key;
-                    a.body == b.body
+                    self.births[&r.witness].calls == self.births[&other.witness].calls
+                        && a.body == b.body
                         && a.node == b.node
                         && a.origin == b.origin
                         && a.ty == b.ty
@@ -1199,10 +1280,20 @@ impl<'a> Pass<'a> {
                 }
             }
         }
+        self.plan_fallbacks(
+            &sites,
+            &mut reservations,
+            &mut addresses,
+            &baseline,
+            &mut placements,
+        )?;
         // Re-evaluate each independent reservation's lifetime using every saved path.
         for r in &mut reservations {
             r.place = addresses[&r.witness].clone();
             r.direct = r.place != baseline[&r.witness];
+            if r.owner.is_some() {
+                continue;
+            }
             if !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id) {
                 r.scope = None;
                 r.point = ReservationPoint::CallerResult;
@@ -1304,6 +1395,25 @@ impl<'a> Pass<'a> {
                 }
             }
         }
+        // Dependencies inherit the final lifetime/reservation point of their
+        // containing reservation after its enclosing-scope placement is settled.
+        for _ in 0..reservations.len() {
+            let previous = reservations.clone();
+            let mut changed = false;
+            for r in &mut reservations {
+                if let Some(owner) = r.owner {
+                    let parent = &previous[owner.0];
+                    if r.scope != parent.scope || r.point != parent.point {
+                        r.scope = parent.scope;
+                        r.point = parent.point.clone();
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
         for site in &mut sites {
             for r in reservations.iter().filter(|r| r.site == site.id) {
                 let placement = match r.place.base {
@@ -1313,6 +1423,7 @@ impl<'a> Pass<'a> {
                     StorageBase::StateFrame => SitePlacement::StateFrame {
                         offset: r.place.offset,
                     },
+                    StorageBase::Attached(requirement) => SitePlacement::Attached { requirement },
                     StorageBase::Reservation(id) if id == r.id => SitePlacement::Datastack {
                         scope: r
                             .scope
@@ -1371,7 +1482,9 @@ impl<'a> Pass<'a> {
             );
             entry.push(MemoryEvent::Enter(frame));
             for r in &reservations {
-                if matches!(r.point,ReservationPoint::ScopeEntry(scope) if scope==frame.scope) {
+                if r.owner.is_none()
+                    && matches!(r.point,ReservationPoint::ScopeEntry(scope) if scope==frame.scope)
+                {
                     entry.push(MemoryEvent::Reserve(r.id));
                 }
             }
@@ -1395,7 +1508,9 @@ impl<'a> Pass<'a> {
                 }
             }
             for r in &reservations {
-                if !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id) {
+                if r.owner.is_some()
+                    || !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id)
+                {
                     continue;
                 }
                 let birth = &self.births[&r.witness];
@@ -1448,7 +1563,9 @@ impl<'a> Pass<'a> {
                 }
             }
             for r in &reservations {
-                if !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id) {
+                if r.owner.is_some()
+                    || !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id)
+                {
                     continue;
                 }
                 let held = |s: &Snapshot| {
@@ -1529,7 +1646,9 @@ impl<'a> Pass<'a> {
                     })
                     .collect();
                 for r in &reservations {
-                    if !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id) {
+                    if r.owner.is_some()
+                        || !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id)
+                    {
                         continue;
                     }
                     let held = |s: &Snapshot| {
@@ -1615,6 +1734,7 @@ fn enclosing_body(program: &Program, mut node: NodeId) -> Option<NodeId> {
             a.is::<crate::ast::FunctionDefinition>()
                 || a.is::<crate::ast::MethodDefinition>()
                 || a.is::<crate::ast::ConstructorDefinition>()
+                || a.is::<crate::ast::EnumVariant>()
                 || a.is::<crate::ast::ClosureExpression>()
         }) {
             return Some(node);

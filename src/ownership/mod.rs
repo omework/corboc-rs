@@ -35,7 +35,7 @@ mod boundary;
 mod canonical;
 mod cleanup;
 mod constants;
-pub use constants::{ConstantValue, Operand};
+pub use constants::{ConstantOrigin, ConstantValue, Operand};
 mod deferred;
 mod effects;
 mod finalizers;

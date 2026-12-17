@@ -169,6 +169,10 @@ impl Program {
         self.memory = None;
         self.ownership = Some(std::sync::Arc::new(info));
     }
+    /// Compiler-computed layout constants from the current successful memory pass.
+    pub fn layout_constants(&self) -> Option<&crate::memory::LayoutConstantTable> {
+        self.memory().map(|m| &m.constants)
+    }
     /// Saved physical storage plan; upstream invalidation hides stale evidence.
     /// Reading this resource never invokes an earlier compilation stage.
     pub fn memory(&self) -> Option<&crate::memory::MemoryInfo> {

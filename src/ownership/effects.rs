@@ -310,6 +310,7 @@ impl FlowRunner<'_> {
                 .map_err(|error| error.error)?
         };
         for step in &mut proof.steps {
+            step.calls.insert(0, node);
             if step.context.is_none() {
                 step.context = Some(key.clone());
             }

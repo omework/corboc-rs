@@ -1,6 +1,20 @@
 use super::*;
 
 impl Pass {
+    fn reserved_layout_property(&mut self, name: &ast::Identifier) -> bool {
+        if ast::LayoutProperty::from_name(&name.text).is_none() {
+            return false;
+        }
+        self.errors.push(ResolutionError {
+            node_id: id(name),
+            span: name.span,
+            kind: ResolutionErrorKind::ReservedTypeProperty {
+                name: name.text.clone(),
+            },
+        });
+        true
+    }
+
     pub(super) fn register_type(
         &mut self,
         node: &dyn Component,
@@ -52,12 +66,16 @@ impl Pass {
                 ast::StructMember::Method(method) => {
                     self.declare(&method.header.name, SymbolKind::Method, id(method), members)
                 }
-                ast::StructMember::Constant(constant) => self.declare(
-                    &constant.header.name,
-                    SymbolKind::Constant,
-                    id(constant),
-                    members,
-                ),
+                ast::StructMember::Constant(constant) => {
+                    if !self.reserved_layout_property(&constant.header.name) {
+                        self.declare(
+                            &constant.header.name,
+                            SymbolKind::Constant,
+                            id(constant),
+                            members,
+                        );
+                    }
+                }
             }
         }
         self.type_contexts.insert(id(structure), (context, members));
@@ -119,6 +137,9 @@ impl Pass {
             self.symbols.attach_generics(symbol, generics);
         }
         for variant in &enumeration.variants {
+            if self.reserved_layout_property(&variant.name) {
+                continue;
+            }
             if let Some(variant_symbol) = self.register(
                 &variant.name,
                 &variant.name.text,

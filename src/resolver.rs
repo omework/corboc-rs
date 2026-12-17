@@ -25,6 +25,7 @@ mod visibility;
 pub enum ResolutionErrorKind {
     PrivateSymbol { name: String, declaration: NodeId },
     MissingTarget,
+    ReservedTypeProperty { name: String },
     NotType { name: String },
     UseBeforeDeclaration { name: String, declaration: NodeId },
     UnknownName { name: String },
@@ -49,6 +50,9 @@ impl fmt::Display for ResolutionError {
         match &self.kind {
             ResolutionErrorKind::PrivateSymbol { name, .. } => {
                 write!(out, "{name:?} is private to its defining module")
+            }
+            ResolutionErrorKind::ReservedTypeProperty { name } => {
+                write!(out, "{name} is a compiler-provided type property")
             }
             ResolutionErrorKind::MissingTarget => {
                 write!(out, "conditional compilation requires an explicit target")
@@ -464,6 +468,9 @@ impl Pass {
 
     fn name(&mut self, name: &ast::NameExpression, scope: ScopeId) {
         self.children(name, scope);
+        if self.layout_name(name, scope) {
+            return;
+        }
         if name.path.segments.len() > 1 {
             let first = &name.path.segments[0];
             if let Some(symbol) = self.symbols.lookup(scope, &first.name.text) {

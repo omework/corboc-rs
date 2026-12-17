@@ -6,6 +6,27 @@ impl Builder {
         match node.production_name() {
             "LITERAL_INT" | "LITERAL_FLOAT" | "LITERAL_BOOL" | "LITERAL_CHAR" | "LITERAL_STR"
             | "TRUE" | "FALSE" => Ok(Expression::Literal(self.literal(node)?)),
+            "type_layout_expression" => {
+                let mut cursor = Cursor::new(node);
+                let target = cursor.next()?;
+                let ty = if target.production_name() == "PARTIAL_TYPE" {
+                    LayoutType::Partial(self.partial_type(target)?)
+                } else {
+                    LayoutType::Whole(self.ty(target)?)
+                };
+                cursor.expect("DOUBLE_COLON")?;
+                let property = LayoutProperty::from_name(&text(cursor.expect("LAYOUT_PROPERTY")?))
+                    .ok_or_else(|| error(node, "unknown layout property"))?;
+                cursor.finish()?;
+                Ok(Expression::TypeLayout(TypeLayoutExpression {
+                    ty,
+                    property,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                }))
+            }
             "NAME" | "CONST_NAME" | "STRUCT_NAME" | "SELF_CONST" | "REMOTE_CONST"
             | "variant_value" | "variant_path" | "SPECIALIZED_STRUCT" => {
                 let path = self.path(node)?;

@@ -685,16 +685,22 @@ fn active_resource_policies_are_never_silently_ignored() {
 }
 
 #[test]
-fn composite_replacement_declines_live_inline_overlap_without_an_escape_fallback() {
+fn composite_replacement_uses_distinct_linked_storage_without_live_inline_overlap() {
     let mut p = typed(
         "struct Leaf{new(){}}struct Holder{leaf:Leaf;new(){self.leaf=Leaf::new();self.leaf=Leaf::new();}}fn run(){let item=Holder::new();}",
     );
-    let errors = MemoryPlanner::new().plan(&mut p).unwrap_err();
-    assert!(matches!(
-        errors[0].kind,
-        MemoryErrorKind::UnresolvedEscape(_) | MemoryErrorKind::IncompatiblePlacement(_)
-    ));
-    assert!(!p.has_memory_plan());
+    let ownership = p.ownership_resource().unwrap();
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    let memory = p.memory().unwrap();
+    assert!(std::ptr::eq(memory.ownership(), ownership.as_ref()));
+    assert!(memory.bodies().any(|b| b
+        .reservations
+        .iter()
+        .any(|r| r.owner.is_some() && r.kind == ReservationKind::Value)));
+    assert!(memory.bodies().any(|b| b
+        .reservations
+        .iter()
+        .any(|r| r.holder.is_some() && matches!(r.place.base, StorageBase::Attached(_)))));
 }
 
 #[test]

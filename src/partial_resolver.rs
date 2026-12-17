@@ -149,7 +149,18 @@ impl Pass<'_> {
         self.nodes.insert(partial.fields, resolved.ty);
         let origin = self.program.node(partial.node_id).unwrap().as_any();
         let declaration = if origin.is::<ast::PartialType>() {
-            self.program.parent(partial.node_id).unwrap()
+            let parent = self.program.parent(partial.node_id).unwrap();
+            if self
+                .program
+                .node(parent)
+                .unwrap()
+                .as_any()
+                .is::<ast::TypeLayoutExpression>()
+            {
+                partial.node_id
+            } else {
+                parent
+            }
         } else {
             partial.node_id
         };
@@ -163,8 +174,10 @@ impl Pass<'_> {
         {
             self.nodes.insert(id(&parameter.name), resolved.ty);
         }
-        for &symbol in self.program.declared_symbols(declaration).unwrap() {
-            self.symbols.insert(symbol, resolved.ty);
+        if let Some(symbols) = self.program.declared_symbols(declaration) {
+            for &symbol in symbols {
+                self.symbols.insert(symbol, resolved.ty);
+            }
         }
         for path in &resolved.paths {
             self.nodes.insert(path.node_id, path.ty);

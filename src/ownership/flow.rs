@@ -296,6 +296,9 @@ pub struct FlowStep {
     pub actions: Vec<(NodeId, Action)>,
     pub instruction: Option<usize>,
     pub context: Option<BodyKey>,
+    /// Saved lexical invocation path, outermost first; no reanalysis is needed
+    /// to distinguish repeated helper uses at different call sites.
+    pub calls: Vec<NodeId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlowExit {
@@ -433,6 +436,7 @@ impl<'a> FlowRunner<'a> {
                                 actions: actions.into_iter().map(|a| (located.node, a)).collect(),
                                 instruction: Some(index),
                                 context: None,
+                                calls: vec![],
                             });
                             pending.push_back((id, index + 1, next));
                         }
@@ -469,6 +473,7 @@ impl<'a> FlowRunner<'a> {
                             actions: actions.into_iter().map(|a| (located.node, a)).collect(),
                             instruction: Some(index),
                             context: None,
+                            calls: vec![],
                         });
                         pending.push_back((id, index + 1, state));
                     }
@@ -531,6 +536,7 @@ impl<'a> FlowRunner<'a> {
                             actions: actions.into_iter().map(|a| (NodeId::new(0), a)).collect(),
                             instruction: None,
                             context: None,
+                            calls: vec![],
                         });
                         result.exits.push(FlowExit {
                             block: id,
@@ -549,6 +555,7 @@ impl<'a> FlowRunner<'a> {
                         actions: vec![],
                         instruction: None,
                         context: None,
+                        calls: vec![],
                     });
                     continue;
                 }
@@ -637,6 +644,7 @@ impl<'a> FlowRunner<'a> {
                         actions: actions.into_iter().map(|a| (NodeId::new(0), a)).collect(),
                         instruction: None,
                         context: None,
+                        calls: vec![],
                     });
                     pending.push_back((edge.target, 0, next));
                 }

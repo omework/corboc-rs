@@ -4,6 +4,7 @@ use super::*;
 pub enum Expression {
     Literal(Literal),
     Name(NameExpression),
+    TypeLayout(TypeLayoutExpression),
     SelfValue(SelfExpression),
     Unary(UnaryExpression),
     Binary(BinaryExpression),
@@ -99,6 +100,41 @@ pub enum SizeSuffix {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameExpression {
     pub path: Path,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+
+/// Compiler properties of a concrete type; values use the target ABI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LayoutProperty {
+    Size,
+    Align,
+}
+impl LayoutProperty {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "SIZE" => Some(Self::Size),
+            "ALIGN" => Some(Self::Align),
+            _ => None,
+        }
+    }
+}
+
+/// Compound type spelling such as `[u8]::SIZE` or `(u8,u64)::ALIGN`.
+/// Named owners keep their ordinary path syntax and receive a saved resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LayoutType {
+    Whole(Type),
+    Partial(PartialType),
+}
+variant_spans!(LayoutType { Whole, Partial });
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeLayoutExpression {
+    pub ty: LayoutType,
+    pub property: LayoutProperty,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
     pub scope_id: Option<ScopeId>,
@@ -279,6 +315,7 @@ component_spans!(
     StringLiteral,
     SizeLiteral,
     NameExpression,
+    TypeLayoutExpression,
     SelfExpression,
     UnaryExpression,
     UnaryOperator,
@@ -297,6 +334,7 @@ component_spans!(
 variant_spans!(Expression {
     Literal,
     Name,
+    TypeLayout,
     SelfValue,
     Unary,
     Binary,

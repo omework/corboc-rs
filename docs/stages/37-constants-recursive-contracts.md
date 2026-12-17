@@ -25,8 +25,12 @@ rejection, scalar materialization via `=`, and origin preservation through calls
 Tests describe the current policy; they do not make it irrevocable.
 
 ```rust
+pub enum ConstantOrigin {
+    Symbol(SymbolId),
+    TypeLayout(TypeLayoutQuery),
+}
 pub struct ConstantValue {
-    pub symbol: SymbolId,
+    pub origin: ConstantOrigin,
     pub ty: TypeId,
 }
 pub enum Operand {
@@ -35,7 +39,9 @@ pub enum Operand {
 }
 ```
 
-The symbol and type come from existing semantic resolution. Constant operands
+The origin and type come from existing semantic resolution. Compiler-provided
+SIZE/ALIGN use a saved type-layout query rather than a fictitious declaration;
+[Stage 50](50-type-layout-constants.md) describes numeric publication. Constant operands
 have no label, address, owner stack or restitution link. `AccessOperand` permits
 unlimited read accesses without changing ownership state. Writes and retain
 requests reject with `ConstantReadOnly`. `Materialize` is the shared primitive
@@ -48,7 +54,7 @@ so later stages need no fictitious source address or reconstructed expression.
 depth. This is a value environment, not another mutable obligation table.
 Acquisition/relocation of a constant operand forwards its identity without
 creating ownership. Scope exits drop aliases, and a carried result preserves the
-same symbol/type. Invoke binds constant actuals directly to formal slots and
+same origin/type. Invoke binds constant actuals directly to formal slots and
 returns the same operand if the body forwards it. A helper receiving an
 unannotated argument still cannot mutate a constant actual; operations observe
 the forwarded source mode. Retain remains forbidden even with `read`.

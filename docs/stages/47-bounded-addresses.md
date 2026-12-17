@@ -46,8 +46,10 @@ that parent's accessible interval. Size and checked location determine bounds;
 there is no independently mutable upper-limit copy.
 
 A structural pointer to another owned allocation is different from a byte view
-within one allocation. StorageBase::Attached names a linked reservation supplied
-with its holder, and Projection names an already resolved indirect component.
+within one allocation. StorageBase::Attached(ReservationId) names a body-local
+linked reservation requirement supplied by a caller. Its holder is separate
+Reservation metadata, so replacements using the same link keep distinct storage
+identities. Projection names an already resolved indirect component.
 These targets have their own bounded addresses. Deriving an inline subaddress
 always stays inside its parent; following a stored link requires a valid target
 binding, never treating unrelated bytes as a wider parent view.
@@ -168,6 +170,12 @@ non-finite or resource-limit-exceeding schemas fail explicitly. They never publi
 a truncated dependency expansion. The current planning resource limit is 16384
 instantiated owned requirements.
 
+[Stage 49](49-linked-placement.md) generalizes these dependencies to independent
+value buffers, including replacements and nested backing regions. Result/frame
+forwarding and `forward_external` share dependency translation and transactional
+size, alignment, guard and nonoverlap checks. Source sites and saved call paths
+select the appropriate buffer when one helper is invoked more than once.
+
 Completion, await and cancellation keep their saved ownership action order.
 Linked reservations remain live with their owner, survive nested driving-scope
 resets, and release after the owner's validated finalization. There is no separate
@@ -190,6 +198,6 @@ name/type/target/ownership changes hide stale addresses through the existing
 Program::memory() generation check. No address getter performs missing work.
 
 
-Validation: **937 unit tests and 2 doctests pass**, including 71 memory tests
+Validation: **947 unit tests and 2 doctests pass**, including 81 memory tests
 and 191 ownership tests. Changed Rust modules pass targeted rustfmt checks;
 changed Markdown links/fences and `git diff --check` pass.
