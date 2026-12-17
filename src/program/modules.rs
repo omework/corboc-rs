@@ -92,6 +92,35 @@ impl Program {
         Ok(module)
     }
 
+    /// The caller selects an already-registered source module as the executable entry.
+    pub fn set_entry_module(&mut self, module: ModuleId) -> Result<(), ProgramError> {
+        if self.module_root(module).is_none() {
+            return Err(ProgramError::InvalidModulePath(format!(
+                "module {}",
+                module.index()
+            )));
+        }
+        self.entry_module = module;
+        self.memory = None;
+        self.constants = None;
+        self.backend = None;
+        Ok(())
+    }
+    pub fn entry_module(&self) -> ModuleId {
+        self.entry_module
+    }
+    /// Reads the namespace scope saved by successful symbol resolution.
+    pub fn entry_scope(&self) -> Option<ScopeId> {
+        if self.entry_module.index() == 0 {
+            return Some(self.root_scope());
+        }
+        self.declared_symbols(self.module_root(self.entry_module)?)?
+            .iter()
+            .filter_map(|s| self.symbols.symbol(*s))
+            .find(|s| s.kind == SymbolKind::Module)?
+            .member_scope
+    }
+
     pub(super) fn module_ast_mut(&mut self, module: ModuleId) -> Option<&mut ast::SourceFile> {
         if module.index() == 0 {
             Some(&mut self.ast)

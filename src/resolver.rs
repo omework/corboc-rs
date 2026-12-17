@@ -23,6 +23,7 @@ mod visibility;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResolutionErrorKind {
+    PackageNotDependency { name: String },
     PrivateSymbol { name: String, declaration: NodeId },
     MissingTarget,
     ReservedTypeProperty { name: String },
@@ -48,6 +49,7 @@ impl fmt::Display for ResolutionError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}:{}: ", self.span.line, self.span.column)?;
         match &self.kind {
+            ResolutionErrorKind::PackageNotDependency { name } => write!(out, "package {name:?} is not a declared direct dependency"),
             ResolutionErrorKind::PrivateSymbol { name, .. } => {
                 write!(out, "{name:?} is private to its defining module")
             }
@@ -129,6 +131,8 @@ struct Pass {
     node_visibility: HashMap<NodeId, ast::Visibility>,
     target: Option<crate::program::Target>,
     inactive: HashSet<NodeId>,
+    module_packages: HashMap<ModuleId, ModuleId>,
+    package_dependencies: HashMap<ModuleId, HashSet<ModuleId>>,
 }
 
 impl Pass {
@@ -151,6 +155,8 @@ impl Pass {
             node_visibility: HashMap::new(),
             target: None,
             inactive: HashSet::new(),
+            module_packages: HashMap::new(),
+            package_dependencies: HashMap::new(),
         }
     }
 

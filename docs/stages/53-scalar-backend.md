@@ -7,8 +7,8 @@ execution, which retains the exact memory and ownership generations. It never
 runs a predecessor pass. The explicit `emit-cpp` driver orchestrates those passes
 in order; that orchestration does not belong to a stage getter or emitter.
 
-The pass publishes `Program::backend()` transactionally after lowering the
-root `main` and its reachable direct callees. The resource retains an immutable
+The pass publishes `Program::backend()` transactionally after lowering `main`
+in the explicitly selected entry module and its reachable direct callees. The resource retains an immutable
 `Arc<ConstantInfo>`; a new constant/memory/type/name/target generation hides the
 old IR. A separately retained IR snapshot remains usable. `emit_cpp()` reads only
 that snapshot. It never looks up an AST component, resolves a name, parses a
@@ -127,7 +127,7 @@ c++ -std=c++17 -I runtime/include example.cpp \
 ./example
 ```
 
-A root `main` takes no parameters and returns unit or an explicitly annotated
+An entry-module `main` takes no parameters and returns unit or an explicitly annotated
 integer type. Omitted return types retain the language's unit contract. The
 standalone process exit status uses the low eight bits of the integer result.
 `CORBO_NO_MAIN` suppresses the bootstrap for an embedding harness;
@@ -157,3 +157,6 @@ report explicit diagnostics. Earlier frontend/memory diagnostics remain binding;
 the backend does not bypass an ambiguous CST or an unproved result placement.
 
 The constant read/materialization policy remains **provisional, to be challenged**.
+
+[Stage 54](54-package-driver.md) now adds package/file commands and a native build
+driver that bundles the current runtime sources and atomically publishes binaries.

@@ -34,6 +34,28 @@ impl Pass {
         span: Span,
     ) -> bool {
         let target = self.symbols.symbol(symbol).unwrap();
+        if target.kind == SymbolKind::Module {
+            if let (Some(source), Some(destination)) = (
+                self.module_packages.get(&self.current_module),
+                self.module_packages.get(&target.module),
+            ) {
+                if source != destination
+                    && !self
+                        .package_dependencies
+                        .get(source)
+                        .is_some_and(|d| d.contains(destination))
+                {
+                    self.errors.push(ResolutionError {
+                        node_id: usage,
+                        span,
+                        kind: ResolutionErrorKind::PackageNotDependency {
+                            name: target.name.clone(),
+                        },
+                    });
+                    return false;
+                }
+            }
+        }
         // Imports have no `pub` form. An alias belongs to its importing module,
         // while the canonical symbol still belongs to the declaring module.
         let private_alias =

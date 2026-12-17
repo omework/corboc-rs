@@ -35,7 +35,7 @@ impl RuntimeConfig {
         let capacity = memory
             .policies
             .globals
-            .get(&program.root_scope())
+            .get(&program.entry_scope().unwrap_or(program.root_scope()))
             .and_then(|p| p.datastack_size)
             .map(|p| p.bytes);
         if capacity == Some(0) {

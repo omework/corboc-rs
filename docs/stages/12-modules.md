@@ -6,8 +6,9 @@ Implementation: [program/modules.rs](../../src/program/modules.rs) and
 `Program::new` owns the main source-file AST, identified by `ModuleId(0)`.
 `add_module("util", ast)` registers an additional already-built AST.
 `add_module("pkg::util", ast)` requires `pkg` to have been registered first.
-There is no filesystem convention or implicit parser callback: the caller loads
-and builds module ASTs before handing them to the symbol-resolution stage.
+The semantic module registry has no filesystem callback: callers supply built
+ASTs. [Stage 54](54-package-driver.md) now implements a separate package/source
+loader with directory modules and companion-file origins before registration.
 
 All concrete nodes across the AST forest receive unique program-local `NodeId`s.
 Adding a module preserves earlier IDs and invalidates previous analysis tables.
@@ -69,3 +70,16 @@ and cyclic imports, collisions, registry errors, stable IDs and reruns.
 ```sh
 cargo test resolver::tests::imports
 ```
+
+## Package and entry metadata
+
+The command driver registers the root package as an ordinary named module below
+an empty compilation namespace. It saves module-to-package ownership and direct
+dependency sets; the resolver checks those namespace accesses. Explicit local
+namespace imports can anchor subsequent imports in nested modules. Plain module
+clients remain unrestricted by absent package metadata.
+
+`Program::set_entry_module` selects an existing module without rebuilding ASTs.
+`entry_scope` reads the scope from saved namespace symbols. Entry changes clear
+memory/constants/backend resources while retaining type and ownership analysis.
+The backend and native configuration consume this saved selection; see Stage 54.

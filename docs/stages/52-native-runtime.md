@@ -120,7 +120,7 @@ and mapping across suspension/migration. Default poll workers start lazily on fi
 spawn. Blocking tasks run on separate dedicated threads.
 
 [Rust RuntimeConfig::from_program](../../src/runtime.rs) reads the current saved
-root datastack policy without invoking memory planning or querying the compiler
+selected entry module's datastack policy without invoking memory planning or querying the compiler
 host. It leaves native defaults as zero; explicitly configured zero source capacity
 rejects. Region capacities and nearest-block overrides remain saved per-reservation
 allocation data, passed as reservation extents; no native region configuration

@@ -44,7 +44,7 @@ impl Backend {
         }
         let symbol = program
             .symbols()
-            .lookup(program.root_scope(), "main")
+            .lookup(program.entry_scope().unwrap_or(program.root_scope()), "main")
             .ok_or_else(|| {
                 vec![error(
                     program.root_node(),

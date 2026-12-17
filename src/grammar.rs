@@ -1,6 +1,6 @@
 use std::{char, collections::{HashMap, HashSet}};
 
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Term {
     Terminal(String),
     ProductionName(String),
@@ -135,6 +135,7 @@ pub struct ProductionRef {
     pub optional: bool,
 }
 
+#[derive(Clone)]
 pub struct Production {
     pub name: String,
     pub children: Vec<Node>,
@@ -149,6 +150,7 @@ impl Production {
     }
 }
 
+#[derive(Clone)]
 pub struct Grammar {
     pub chars: HashMap<String, Production>,
     pub identifiers: HashMap<String, Production>,

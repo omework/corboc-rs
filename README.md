@@ -55,6 +55,31 @@ runtime work is identified separately.
 - [ ] Validate the complete frontend against the standard library.
 - [ ] Pass all positive and negative frontend tests.
 
+## Package commands
+
+```sh
+cargo install --path .
+corboc-rs new demo
+cd demo
+corboc-rs check
+corboc-rs check --watch
+corboc-rs build
+./build/demo
+```
+
+`check`, `build` and `emit-cpp` also accept a single `.crb`/`.corbo` file or a
+package directory. `check FILE --watch` keeps checking that file's module/import
+context, including transitive local dependencies, and recovers after errors.
+Watching is limited to checks. `build -o OUTPUT` overrides the default artifact.
+
+Packages use `package.toml` with `[package].name`, optional `[bin].name` and
+`[dependencies]` entries using local `path` or `git` plus a full commit `rev`.
+Files in a source directory share a module; `src/math/value.crb` belongs to
+`demo::math`. Native builds bundle this compiler's C++17 runtime and require a
+C++ toolchain. Compatible STD sources can be selected with `--stdlib-dir` or
+`CORBO_STDLIB_DIR`. See the [package/driver technical documentation](docs/stages/54-package-driver.md)
+for manifests, source selection, watch behavior and implementation limits.
+
 ## Next milestone
 
 The [first scalar backend](docs/stages/53-scalar-backend.md) generates executable

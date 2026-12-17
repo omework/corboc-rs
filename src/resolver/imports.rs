@@ -12,6 +12,8 @@ struct ImportRequest {
 impl Pass {
     pub(super) fn compilation(&mut self, program: &Program) {
         self.target = program.target();
+        self.module_packages = program.module_packages.clone();
+        self.package_dependencies = program.package_dependencies.clone();
         self.node_visibility = program
             .node_ids()
             .map(|node| {
@@ -98,11 +100,30 @@ impl Pass {
         }
     }
 
-    fn import_path(&self, segments: &[(String, NodeId)]) -> Option<Vec<SymbolId>> {
+    fn import_path(
+        &self,
+        segments: &[(String, NodeId)],
+        scope: ScopeId,
+    ) -> Option<(Vec<SymbolId>, ScopeId)> {
         let mut result = Vec::new();
-        let mut symbol = self
-            .symbols
-            .lookup_local(self.symbols.root_scope(), &segments.first()?.0)?;
+        // Absolute namespaces remain the default. An explicitly imported local
+        // namespace can also anchor a later import in this same module.
+        let name = &segments.first()?.0;
+        let start =
+            if self
+                .symbols
+                .lookup_local_binding(scope, name)
+                .is_some_and(|(symbol, origin)| {
+                    self.symbols
+                        .symbol(symbol)
+                        .is_some_and(|s| origin != s.declaration)
+                })
+            {
+                scope
+            } else {
+                self.symbols.root_scope()
+            };
+        let mut symbol = self.symbols.lookup_local(start, name)?;
         result.push(symbol);
         for (name, _) in &segments[1..] {
             symbol = self
@@ -110,7 +131,7 @@ impl Pass {
                 .lookup_local(self.symbols.symbol(symbol)?.member_scope?, name)?;
             result.push(symbol);
         }
-        Some(result)
+        Some((result, start))
     }
 
     fn imports(&mut self, mut pending: Vec<ImportRequest>) {
@@ -119,12 +140,13 @@ impl Pass {
             let mut next = Vec::new();
             for request in pending {
                 self.current_module = request.module;
-                let Some(symbols) = self.import_path(&request.segments) else {
+                let Some((symbols, mut namespace)) =
+                    self.import_path(&request.segments, request.scope)
+                else {
                     next.push(request);
                     continue;
                 };
                 let target = *symbols.last().unwrap();
-                let mut namespace = self.symbols.root_scope();
                 let mut accessible = true;
                 for ((name, node), &symbol) in request.segments.iter().zip(&symbols) {
                     let (_, origin) = self.symbols.lookup_local_binding(namespace, name).unwrap();
