@@ -145,41 +145,221 @@ impl Lowerer<'_> {
         }
         selected.ok_or_else(|| self.gap("missing acquired assignment proof"))
     }
+    pub(super) fn ownership_source(
+        &self,
+        state: &crate::ownership::FlowState,
+        position: &crate::ownership::OwnershipPosition,
+    ) -> Option<crate::ownership::Place> {
+        state.bindings.iter().find_map(|(&slot, &label)| {
+            let owners = state.path.lookup(label)?.owners?;
+            owners.stack.entries().iter().find(|o| {
+                o.tree().address() == position.address
+                    && o.id() == position.owner
+                    && o.scope() == position.scope
+            })?;
+            Some(crate::ownership::Place {
+                slot,
+                path: position
+                    .path
+                    .iter()
+                    .copied()
+                    .map(crate::ownership::Projection::Static)
+                    .collect(),
+            })
+        })
+    }
+    pub(super) fn allocation_context(&self, point: (BlockId, Option<usize>)) -> AllocationContext {
+        let saved = self.plan.finalization_contexts.get(&point);
+        AllocationContext {
+            block: saved.and_then(|c| c.block.map(|s| s.bytes)),
+            global: saved.and_then(|c| c.global.map(|s| s.bytes)),
+        }
+    }
     pub(super) fn cleanups(
         &self,
         point: (BlockId, Option<usize>),
         types: &BTreeMap<SlotId, TypeId>,
     ) -> Result<Vec<Instruction>, Error> {
+        let rows = self
+            .body
+            .proof
+            .steps
+            .iter()
+            .filter(|row| {
+                (row.block, row.instruction) == point
+                    && row.calls.is_empty()
+                    && row
+                        .context
+                        .as_ref()
+                        .is_none_or(|key| key == &self.body.effects.key)
+            })
+            .map(|row| (&row.before, row.actions.iter().map(|(_, a)| a).collect()));
+        self.cleanup_boundaries(point, types, rows)
+    }
+    pub(super) fn cleanup_boundaries<'b>(
+        &self,
+        point: (BlockId, Option<usize>),
+        types: &BTreeMap<SlotId, TypeId>,
+        rows: impl IntoIterator<
+            Item = (
+                &'b crate::ownership::FlowState,
+                Vec<&'b crate::ownership::Action>,
+            ),
+        >,
+    ) -> Result<Vec<Instruction>, Error> {
+        let activated = point
+            .1
+            .and_then(|index| {
+                self.body
+                    .effects
+                    .graph
+                    .blocks
+                    .get(point.0.0)?
+                    .instructions
+                    .get(index)
+            })
+            .and_then(|loc| match &loc.instruction {
+                F::OpenCapture { source, .. } => Some(source),
+                _ => None,
+            });
         let mut variants: Vec<Vec<Instruction>> = vec![];
         let mut states = vec![];
         let mut sources = vec![];
-        for row in &self.body.proof.steps {
-            if (row.block, row.instruction) != point
-                || !row.calls.is_empty()
-                || row
-                    .context
-                    .as_ref()
-                    .is_some_and(|k| k != &self.body.effects.key)
-            {
-                continue;
-            }
+        let mut guard_sources = vec![];
+        for (state, actions) in rows {
             let mut list = vec![];
-            for (_, action) in &row.actions {
-                if action.kind == crate::ownership::ActionKind::FinalizeRecursive {
-                    let effects = self.program.ownership().unwrap().effects();
-                    let mut pending = vec![action.ty];
-                    let mut seen = BTreeSet::new();
-                    while let Some(ty) = pending.pop() {
-                        if !seen.insert(ty) {
-                            continue;
-                        }
-                        if effects.cleanup(ty).is_some() {
-                            return Err(self.unsupported(self.body.effects.key.declaration,"recursive finalization callbacks require executable recursive contracts"));
-                        }
-                        if let Some(contract) = effects.finalizer(ty) {
-                            pending.extend(contract.children.values().copied());
+            let within = |child: &crate::ownership::OwnershipPosition,
+                          parent: &crate::ownership::OwnershipPosition| {
+                child.address == parent.address
+                    && child.owner == parent.owner
+                    && child.scope == parent.scope
+                    && child.path.starts_with(&parent.path)
+            };
+            let deferred: Vec<_> = actions
+                .iter()
+                .copied()
+                .filter(|a| {
+                    a.kind == crate::ownership::ActionKind::Destroy
+                        && matches!(self.program.types().get(a.ty), Some(Type::Future(_)))
+                        && self.ownership_source(state, &a.position).is_some()
+                })
+                .collect();
+            let mut dropped = std::collections::HashSet::new();
+            for action in actions {
+                if let Some(root) = deferred
+                    .iter()
+                    .filter(|root| within(&action.position, &root.position))
+                    .min_by_key(|r| r.position.path.len())
+                {
+                    // Opening a stored activation transfers its captured inputs
+                    // into execution. The descriptor shell ends here, while its
+                    // pinned native task is consumed by the following Invoke.
+                    let opening = activated
+                        .and_then(|source| {
+                            let region = state.region(source).ok()?;
+                            let owner = state
+                                .path
+                                .lookup(region.label)?
+                                .owners?
+                                .stack
+                                .entries()
+                                .iter()
+                                .find(|o| o.label() == region.label)?;
+                            owner
+                                .tree()
+                                .at(&region.path)
+                                .map(|tree| tree.address() == root.region)
+                        })
+                        .unwrap_or(false);
+                    if opening {
+                        continue;
+                    }
+                    if dropped.insert(root.position.clone()) {
+                        let source = self
+                            .ownership_source(state, &root.position)
+                            .ok_or_else(|| self.gap("missing deferred finalization source"))?;
+                        let tree = state
+                            .path
+                            .position(&root.position)
+                            .ok_or_else(|| self.gap("missing deferred finalization state"))?;
+                        let guard_places = root
+                            .guards
+                            .iter()
+                            .map(|(position, tag)| {
+                                self.ownership_source(state, position)
+                                    .map(|p| (p, *tag))
+                                    .ok_or_else(|| self.gap("missing deferred finalization guard"))
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let guards = guard_places
+                            .iter()
+                            .map(|(p, tag)| {
+                                Ok((
+                                    self.place(p, types)?,
+                                    self.discriminant(self.place_type(p, types)?, *tag)?,
+                                ))
+                            })
+                            .collect::<Result<Vec<_>, Error>>()?;
+                        let instruction = Instruction::Finalize {
+                            source: self.place(&source, types)?,
+                            ty: root.ty,
+                            disposition: self.disposition(state, tree)?,
+                            guards,
+                            region_capacity: self.allocation_context(point),
+                        };
+                        guard_sources.push((instruction.clone(), guard_places));
+                        sources.push((instruction.clone(), source));
+                        list.push(instruction);
+                    }
+                    continue;
+                }
+
+                if matches!(
+                    action.kind,
+                    crate::ownership::ActionKind::FinalizeRecursive
+                        | crate::ownership::ActionKind::FinalizeElements
+                ) {
+                    if let Some(source) = self.ownership_source(state, &action.position) {
+                        if let Some(tree) = state.path.position(&action.position) {
+                            let guards = action
+                                .guards
+                                .iter()
+                                .map(|(position, tag)| {
+                                    let guard = self
+                                        .ownership_source(state, position)
+                                        .ok_or_else(|| self.gap("missing finalization guard"))?;
+                                    Ok((
+                                        self.place(&guard, types)?,
+                                        self.discriminant(self.place_type(&guard, types)?, *tag)?,
+                                    ))
+                                })
+                                .collect::<Result<Vec<_>, Error>>()?;
+                            let instruction = Instruction::Finalize {
+                                source: self.place(&source, types)?,
+                                ty: action.ty,
+                                disposition: self.disposition(state, tree)?,
+                                guards,
+                                region_capacity: self.allocation_context(point),
+                            };
+                            guard_sources.push((
+                                instruction.clone(),
+                                action
+                                    .guards
+                                    .iter()
+                                    .map(|(position, tag)| {
+                                        self.ownership_source(state, position)
+                                            .map(|p| (p, *tag))
+                                            .ok_or_else(|| {
+                                                self.gap("missing finalization guard source")
+                                            })
+                                    })
+                                    .collect::<Result<Vec<_>, Error>>()?,
+                            ));
+                            sources.push((instruction.clone(), source));
+                            list.push(instruction);
                         }
                     }
+                    continue;
                 }
                 if action.kind != crate::ownership::ActionKind::Clean {
                     continue;
@@ -196,8 +376,7 @@ impl Lowerer<'_> {
                 // Ignore the flattened trace inside a saved clean/callee invocation.
                 // That body executes its own CFG. Only ending caller positions
                 // visible at this boundary become calls here.
-                if !row
-                    .before
+                if !state
                     .path
                     .scopes()
                     .iter()
@@ -205,9 +384,8 @@ impl Lowerer<'_> {
                 {
                     continue;
                 }
-                let source = row.before.bindings.iter().find_map(|(&slot, &label)| {
-                    let owner = row
-                        .before
+                let source = state.bindings.iter().find_map(|(&slot, &label)| {
+                    let owner = state
                         .path
                         .lookup(label)?
                         .owners?
@@ -241,12 +419,10 @@ impl Lowerer<'_> {
                         source: self.place(&source, types)?,
                         attachments: self.attachments(key, key.declaration)?,
                         disposition: {
-                            let region = row
-                                .before
+                            let region = state
                                 .region(&source)
                                 .map_err(|_| self.gap("missing cleanup region"))?;
-                            let tree = row
-                                .before
+                            let tree = state
                                 .path
                                 .lookup(region.label)
                                 .and_then(|v| v.owners)
@@ -258,24 +434,24 @@ impl Lowerer<'_> {
                                 })
                                 .and_then(|o| o.tree().at(&region.path))
                                 .ok_or_else(|| self.gap("missing cleanup disposition"))?;
-                            self.disposition(&row.before, tree)?
+                            self.disposition(state, tree)?
                         },
+                        allocation_context: self.allocation_context(point),
                         ownership: self.call_ownership(
                             key,
                             std::slice::from_ref(&source),
                             point,
+                            types,
                         )?,
                         guards: action
                             .guards
                             .iter()
                             .map(|(position, tag)| {
-                                let guard = row
-                                    .before
+                                let guard = state
                                     .bindings
                                     .iter()
                                     .find_map(|(&slot, &label)| {
-                                        let owner = row
-                                            .before
+                                        let owner = state
                                             .path
                                             .lookup(label)?
                                             .owners?
@@ -306,12 +482,24 @@ impl Lowerer<'_> {
                             })
                             .collect::<Result<_, Error>>()?,
                     };
+                    guard_sources.push((
+                        ins.clone(),
+                        action
+                            .guards
+                            .iter()
+                            .map(|(position, tag)| {
+                                self.ownership_source(state, position)
+                                    .map(|p| (p, *tag))
+                                    .ok_or_else(|| self.gap("missing cleanup guard source"))
+                            })
+                            .collect::<Result<Vec<_>, Error>>()?,
+                    ));
                     sources.push((ins.clone(), source));
                     list.push(ins);
                 }
             }
             variants.push(list);
-            states.push(&row.before);
+            states.push(state);
         }
         // Guarded alternatives may have different callbacks at the same source
         // boundary. Merge their order constraints, never execute a proof trace.
@@ -323,17 +511,40 @@ impl Lowerer<'_> {
                 }
             }
         }
-        for node in &nodes {
-            if matches!(node, Instruction::Cleanup { guards, .. } if guards.is_empty())
-                && variants.iter().any(|v| !v.contains(node))
-            {
-                return Err(self.gap("unguarded path-dependent cleanup requires CFG refinement"));
-            }
-            // A tag guard alone cannot distinguish definitive and temporary
-            // possessions of the same active variant on different paths.
+        let originals = nodes.clone();
+        for (index, node) in originals.iter().enumerate() {
             let source = &sources.iter().find(|(i, _)| i == node).unwrap().1;
+            let mut dynamic = false;
             for (list, state) in variants.iter().zip(&states) {
                 if list.contains(node) {
+                    continue;
+                }
+                if list.iter().any(|other| same_callback(node, other)) {
+                    dynamic = true;
+                    continue;
+                }
+                let inactive = guard_sources
+                    .iter()
+                    .find(|(i, _)| i == node)
+                    .unwrap()
+                    .1
+                    .iter()
+                    .any(|(guard, tag)| {
+                        let Ok(region) = state.region(guard) else {
+                            return false;
+                        };
+                        state
+                            .path
+                            .lookup(region.label)
+                            .and_then(|v| v.owners)
+                            .and_then(|o| {
+                                o.stack.entries().iter().find(|o| o.label() == region.label)
+                            })
+                            .and_then(|o| o.tree().at(&region.path))
+                            .and_then(|t| t.alternatives())
+                            .is_some_and(|tags| !tags.contains(tag))
+                    });
+                if inactive {
                     continue;
                 }
                 let region = state
@@ -346,29 +557,63 @@ impl Lowerer<'_> {
                     .and_then(|o| o.stack.entries().iter().find(|o| o.label() == region.label))
                     .ok_or_else(|| self.gap("path-dependent cleanup owner"))?;
                 let mut tree = owner.tree();
+                let mut excluded = matches!(
+                    tree.possession(),
+                    crate::ownership::Possession::Temporary(_)
+                );
                 for component in &region.path {
                     if let crate::ownership::Component::Alternative(tag, _) = component {
                         if tree.alternatives().is_some_and(|tags| !tags.contains(tag)) {
+                            excluded = true;
                             break;
                         }
-                    }
-                    if !matches!(tree.possession(), crate::ownership::Possession::Definitive) {
-                        return Err(
-                            self.gap("path-dependent cleanup disposition requires CFG refinement")
-                        );
                     }
                     tree = tree
                         .children()
                         .get(component)
                         .ok_or_else(|| self.gap("path-dependent cleanup component"))?;
-                }
-                if !matches!(tree.possession(), crate::ownership::Possession::Definitive) {
-                    return Err(
-                        self.gap("path-dependent cleanup disposition requires CFG refinement")
+                    excluded |= matches!(
+                        tree.possession(),
+                        crate::ownership::Possession::Temporary(_)
                     );
+                }
+                if excluded {
+                    dynamic = true;
+                    continue;
+                }
+                // Transactional finalization can split an initially unknown
+                // enum without changing the boundary's before-state. The
+                // saved ordered tag guards are its executable witnesses.
+                if matches!(node,Instruction::Cleanup{guards,..}|Instruction::Finalize{guards,..} if !guards.is_empty())
+                {
+                    continue;
+                }
+                return Err(self
+                    .gap("cleanup presence has no saved runtime disposition or variant witness"));
+            }
+            if dynamic {
+                let mode = self.runtime_cleanup_disposition(source, types)?;
+                match &mut nodes[index] {
+                    Instruction::Cleanup { disposition, .. }
+                    | Instruction::Finalize { disposition, .. } => *disposition = mode,
+                    _ => unreachable!(),
                 }
             }
         }
+        for list in &mut variants {
+            for instruction in list.iter_mut() {
+                *instruction =
+                    nodes[originals.iter().position(|n| n == instruction).unwrap()].clone();
+            }
+            list.dedup();
+        }
+        let mut unique = vec![];
+        for node in nodes {
+            if !unique.contains(&node) {
+                unique.push(node);
+            }
+        }
+        let nodes = unique;
         let mut edges = BTreeSet::new();
         for list in variants {
             for pair in list.windows(2) {
@@ -400,6 +645,7 @@ impl Lowerer<'_> {
                 r.place.base == crate::memory::StorageBase::Reservation(r.id)
                     && r.site == source.site
                     && r.calls == source.calls
+                    && same_reservation_role(r, source)
             })
             .map(|r| r.id.0)
             .unwrap_or(id)
@@ -443,6 +689,7 @@ impl Lowerer<'_> {
             S::Attached(id) => LocationBase::Attached(self.requirement_index(id.0)?),
             S::Input(i) => LocationBase::Input(self.body.effects.parameters[*i].slot),
             S::Result => LocationBase::Result,
+            S::StateFrame => LocationBase::StateFrame,
             S::Projection(parent, component) => {
                 let ty = self
                     .program
@@ -478,8 +725,49 @@ impl Lowerer<'_> {
         Ok(Location {
             base,
             offset: p.offset,
-            layout,
+            extent: Extent::Fixed(layout.size),
+            alignment: layout.align,
         })
+    }
+    pub(super) fn call_destination(
+        &self,
+        point: (BlockId, usize),
+        key: &BodyKey,
+    ) -> Result<Option<Location>, Error> {
+        let ty = self
+            .program
+            .ownership()
+            .unwrap()
+            .effects()
+            .get(key)
+            .ok_or_else(|| self.gap("missing call signature"))?
+            .return_type;
+        if matches!(self.program.types().get(ty), Some(Type::Unit)) {
+            return Ok(None);
+        }
+        let layout = self
+            .program
+            .memory()
+            .unwrap()
+            .layouts
+            .get(ty)
+            .ok_or_else(|| self.gap("missing call result layout"))?
+            .layout;
+        let places = self
+            .plan
+            .calls
+            .iter()
+            .filter(|c| c.point == point)
+            .filter_map(|c| c.destination.as_ref())
+            .collect::<BTreeSet<_>>();
+        if places.len() > 1 {
+            return Err(self.gap("call destination is not stable across saved alternatives"));
+        }
+        places
+            .into_iter()
+            .next()
+            .map(|p| self.location(p, layout))
+            .transpose()
     }
     pub(super) fn attachments(
         &self,
@@ -496,7 +784,9 @@ impl Lowerer<'_> {
         for (index, id) in self.requirements(callee).into_iter().enumerate() {
             let required = &callee.reservations[id];
             let origin = |plan: &BodyMemoryPlan, r: &crate::memory::Reservation| match &r.kind {
-                ReservationKind::Linked { source } => (**source).clone(),
+                ReservationKind::Linked { source } | ReservationKind::Returned { source } => {
+                    (**source).clone()
+                }
                 _ => plan.sites[r.site.0].key.clone(),
             };
             let calls = std::iter::once(invocation)
@@ -513,16 +803,17 @@ impl Lowerer<'_> {
                             == matches!(required.kind, ReservationKind::Backing { .. })
                 })
                 .map(|r| {
-                    let Some(size) = r.size.fixed() else {
-                        return Err(self.gap("unknown linked size"));
-                    };
-                    self.location(
+                    let mut location = self.location(
                         &r.place,
                         crate::memory::Layout {
-                            size,
+                            size: r.size.fixed().unwrap_or(0),
                             align: r.alignment,
                         },
-                    )
+                    )?;
+                    if r.size.fixed().is_none() {
+                        location.extent = Extent::Bound;
+                    }
+                    Ok(location)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let mut candidates = candidates.into_iter();
@@ -535,5 +826,41 @@ impl Lowerer<'_> {
             output.push((index, first));
         }
         Ok(output)
+    }
+}
+
+// Compare a callback's physical operation separately from its saved branch's
+// disposition. Runtime evidence selects whether the operation is applicable.
+fn same_callback(a: &Instruction, b: &Instruction) -> bool {
+    fn erase(value: &Instruction) -> Instruction {
+        let mut result = value.clone();
+        match &mut result {
+            Instruction::Cleanup { disposition, .. }
+            | Instruction::Finalize { disposition, .. } => {
+                *disposition = Disposition::Definitive(true)
+            }
+            _ => {}
+        }
+        result
+    }
+    erase(a) == erase(b)
+}
+
+fn same_reservation_role(a: &crate::memory::Reservation, b: &crate::memory::Reservation) -> bool {
+    match (&a.kind, &b.kind) {
+        (ReservationKind::Value, ReservationKind::Value) => true,
+        (ReservationKind::Linked { source: a }, ReservationKind::Linked { source: b })
+        | (ReservationKind::Returned { source: a }, ReservationKind::Returned { source: b }) => {
+            a == b
+        }
+        (ReservationKind::CallDestination, ReservationKind::CallDestination) => true,
+        (ReservationKind::Backing { .. }, ReservationKind::Backing { .. })
+        | (ReservationKind::DeferredResult { .. }, ReservationKind::DeferredResult { .. }) => {
+            a.holder == b.holder
+                && a.size == b.size
+                && a.alignment == b.alignment
+                && a.forbidden_tail == b.forbidden_tail
+        }
+        _ => false,
     }
 }

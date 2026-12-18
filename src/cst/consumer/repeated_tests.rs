@@ -1,5 +1,37 @@
 use super::*;
 
+#[test]
+fn repeated_occurrences_preserve_optional_tail_partitions_for_the_following_element() {
+    let grammar = Grammar::new();
+    let pattern = vec![
+        literal("a"),
+        grammar::Node::Repeated(vec![grammar::Node::Group(vec![
+            literal("b"), grammar::Node::Optional(vec![literal("c")]),
+        ])]),
+        literal("d"),
+    ];
+    for input in ["abd", "abcd", "abcbcd", "abcbd"] {
+        let mut matcher = GroupMatcher::new(&grammar, pattern.clone());
+        matcher.enable_alternatives();
+        for (start,value) in input.chars().enumerate() {
+            assert!(!matcher.matches(&token(value,start)).contains(MatchResult::UNMATCH),"{input}");
+        }
+        assert_eq!(text(&matcher.node().unwrap()), input);
+    }
+}
+
+#[test]
+fn nullable_occurrences_do_not_create_an_extra_zero_width_continuation() {
+    let grammar = Grammar::new();
+    let pattern = vec![grammar::Node::Repeated(vec![grammar::Node::Optional(vec![literal("a")])]),literal("b")];
+    for input in ["b","ab","aab"] {
+        let mut matcher=GroupMatcher::new(&grammar,pattern.clone());
+        matcher.enable_alternatives();
+        for (start,value) in input.chars().enumerate(){matcher.matches(&token(value,start));}
+        assert_eq!(text(&matcher.node().unwrap()),input);
+    }
+}
+
 fn literal(text: &str) -> grammar::Node {
     grammar::Node::Terminal(text.into())
 }

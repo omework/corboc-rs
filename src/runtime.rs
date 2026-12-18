@@ -2,7 +2,7 @@
 //! Reads saved memory policy only; never runs a compiler stage or queries the host.
 use crate::Program;
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub const HEADER: &str = include_str!("../runtime/include/corbo/runtime.h");
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RuntimeConfig {

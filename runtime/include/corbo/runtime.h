@@ -13,7 +13,7 @@ extern "C" {
 #else
 #define CORBO_RETURNS_NONNULL
 #endif
-#define CORBO_RUNTIME_ABI_VERSION 1u
+#define CORBO_RUNTIME_ABI_VERSION 2u
 
 typedef struct CorboStack CorboStack;
 typedef struct CorboRuntime CorboRuntime;
@@ -42,6 +42,25 @@ CorboAddress corbo_stack_reserve(CorboStack *, uint64_t size,
 CorboAddress corbo_address_derive(CorboStack *, CorboAddress, uint64_t offset,
                                   uint64_t size,
                                   uint64_t alignment) CORBO_NOEXCEPT;
+/* Immutable executable data. Registration/derivation uses the same bounded
+ * address contract; static spans have program lifetime and no datastack charge. */
+CorboAddress corbo_address_static(const void *, uint64_t size,
+                                   uint64_t alignment) CORBO_NOEXCEPT;
+const void *corbo_address_read(CorboStack *, CorboAddress, uint64_t offset,
+                                uint64_t size, uint64_t alignment) CORBO_NOEXCEPT;
+/* Hidden cross-workspace component binding. The source stack must outlive
+ * its validated use; this metadata neither transfers nor validates ownership. */
+typedef struct { CorboStack *stack; CorboAddress address; } CorboBinding;
+/* Resolve the actual storage context, including program-lifetime static spans.
+   Validation/normalization commits no pages and grants no ownership. */
+CorboBinding corbo_address_binding(CorboStack *,CorboAddress) CORBO_NOEXCEPT;
+void corbo_component_binding_set(CorboStack *,CorboAddress,uint64_t link,CorboBinding) CORBO_NOEXCEPT;
+CorboBinding corbo_component_binding(CorboStack *,CorboAddress,uint64_t link,uint64_t size,uint64_t alignment) CORBO_NOEXCEPT;
+void corbo_component_clear(CorboStack *,CorboAddress,uint64_t link) CORBO_NOEXCEPT;
+/* Transport compiler-proved component finalization disposition, without
+ * performing ownership validation or touching payload pages. */
+void corbo_component_disposition_set(CorboStack *,CorboAddress,uint64_t link,uint32_t definitive) CORBO_NOEXCEPT;
+uint32_t corbo_component_disposition(CorboStack *,CorboAddress,uint64_t link) CORBO_NOEXCEPT;
 CorboAddressInfo corbo_address_info(CorboStack *, CorboAddress) CORBO_NOEXCEPT;
 void corbo_address_check(CorboStack *, CorboAddress, uint64_t offset,
                          uint64_t size, uint64_t alignment) CORBO_NOEXCEPT;
@@ -97,12 +116,27 @@ typedef enum {
   CORBO_DROP_SUSPENDED = 3,
   CORBO_DROP_LAUNCH_FAILED = 4
 } CorboDropReason;
-/* Generated callbacks own typed initialization, restitution, result movement
+/* A taken result transfers a bounded binding, never a payload copy. A unit
+   result is {NULL,{0,0,0}}. The generated plan retains/reclaims its reservations;
+   this record confers no ownership, cleanup or release policy of its own. */
+typedef struct {
+  CorboStack *stack;
+  CorboAddress address;
+  /* Existing immutable constant operands have no ownership address. Their
+     already evaluated bits travel as native metadata; the typed caller knows
+     their type. This is not storage for a constructed owned runtime value. */
+  uint64_t constant;
+  uint32_t is_constant;
+  /* Transport an already proved root disposition; the runtime does not infer
+     ownership or restitution from this metadata. */
+  uint32_t definitive;
+} CorboTaskResult;
+/* Generated callbacks own typed initialization, restitution, result binding
    and finalization. Raw frame pointers confer no initialization/access
    permission; callbacks must access their actual byte spans through bounded
    addresses. */
 typedef CorboPoll (*CorboPollFn)(void *, CorboContext *);
-typedef void (*CorboTakeFn)(void *, CorboContext *, CorboStack *, CorboAddress);
+typedef void (*CorboTakeFn)(void *, CorboContext *, CorboTaskResult *);
 typedef void (*CorboDropFn)(void *, CorboContext *, CorboDropReason);
 typedef struct {
   CorboPollFn poll;
@@ -123,21 +157,20 @@ CorboTask corbo_task_create(CorboRuntime *, CorboStack *, CorboAddress,
                             CorboTaskCallbacks,
                             CorboTaskOptions) CORBO_NOEXCEPT;
 /* Launch/take/join return 1 on success, 0 on launch failure. A failed launch
-   retains a consumable/droppable handle and never writes a result. */
+   retains a consumable/droppable handle and leaves the result record empty. */
 uint32_t corbo_task_spawn(CorboTask)
     CORBO_NOEXCEPT; /* requires compiler-certified send */
 uint32_t corbo_task_spawn_blocking(CorboTask)
     CORBO_NOEXCEPT; /* dedicated worker; never occupies poll workers */
-void corbo_task_block_on(CorboTask, CorboStack *result_stack,
-                         CorboAddress result)
+void corbo_task_block_on(CorboTask, CorboTaskResult *result)
     CORBO_NOEXCEPT; /* local; allows !send */
-uint32_t corbo_task_join(CorboTask, CorboStack *result_stack,
-                         CorboAddress result) CORBO_NOEXCEPT;
+uint32_t corbo_task_join(CorboTask, CorboTaskResult *result) CORBO_NOEXCEPT;
+/* The caller supplies only native binding metadata, not language value storage.
+   On success its backing must remain valid after frame/workspace cleanup. */
 /* Direct child execution stays on the parent's poll thread. */
 CorboPoll corbo_task_poll_child(CorboTask child,
                                 CorboContext *parent) CORBO_NOEXCEPT;
-uint32_t corbo_task_take(CorboTask, CorboStack *result_stack,
-                         CorboAddress result) CORBO_NOEXCEPT;
+uint32_t corbo_task_take(CorboTask, CorboTaskResult *result) CORBO_NOEXCEPT;
 void corbo_task_drop(CorboTask) CORBO_NOEXCEPT;
 uint32_t corbo_task_wait(CorboTask, CorboContext *parent)
     CORBO_NOEXCEPT; /* completion registration; no blocking */

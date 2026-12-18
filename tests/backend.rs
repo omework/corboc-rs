@@ -93,6 +93,7 @@ fn run_program(p: Program, optimized: bool) -> std::process::Output {
         c.arg(&cpp)
             .arg(root.join("runtime/src/memory.cpp"))
             .arg(root.join("runtime/src/platform.cpp"))
+            .arg(root.join("runtime/src/async.cpp"))
             .arg("-o")
             .arg(&exe);
         if let Some(sdk) = sdk {
@@ -339,5 +340,165 @@ mod composites;
 #[path = "support/backend_enums.rs"]
 mod enums;
 
+#[path = "support/backend_callables.rs"]
+mod callables;
+#[path = "support/backend_partials.rs"]
+mod partials;
 #[path = "support/backend_ranges.rs"]
 mod ranges;
+#[path = "support/backend_sequences.rs"]
+mod sequences;
+#[path = "support/backend_strings.rs"]
+mod strings;
+
+fn native_runs(source: &str, modes: &[&str]) -> Vec<std::process::Output> {
+    static NEXT_NATIVE: AtomicUsize = AtomicUsize::new(0);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!(
+        "corbo-native-fixture-{}-{}",
+        std::process::id(),
+        NEXT_NATIVE.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cpp = dir.join("native.cpp");
+    let exe = dir.join("native");
+    std::fs::write(&cpp, source).unwrap();
+    let compilation = compile_with_sdk(|sdk| {
+        let mut command = Command::new(std::env::var_os("CXX").unwrap_or("c++".into()));
+        command
+            .args([
+                "-std=c++17",
+                "-O3",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pthread",
+                "-I",
+            ])
+            .arg(root.join("runtime/include"))
+            .arg(&cpp);
+        for file in ["memory.cpp", "platform.cpp", "async.cpp"] {
+            command.arg(root.join("runtime/src").join(file));
+        }
+        command.arg("-o").arg(&exe);
+        if let Some(sdk) = sdk {
+            command.arg("-isysroot").arg(sdk);
+        }
+        command.output().unwrap()
+    });
+    assert!(
+        compilation.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&compilation.stderr),
+        cpp.display()
+    );
+    let outputs = modes
+        .iter()
+        .map(|mode| Command::new(&exe).arg(mode).output().unwrap())
+        .collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    outputs
+}
+
+#[test]
+fn unstarted_future_uses_shared_pipeline_and_drops_without_running_the_body() {
+    let output =
+        run("async fn value()i64{yield;return 7;}fn main()i64{let future=value();return 0;}");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[path = "support/backend_async.rs"]
+mod asynchronous;
+
+#[test]
+fn reserved_boolean_literals_pass_the_shared_parser_and_native_pipeline() {
+    returns(
+        "fn inspect(value:bool)bool{return value;}fn main()i64{if inspect(true){if !inspect(false){return 7;}}return 0;}",
+        7,
+    );
+}
+
+#[test]
+fn caller_reserves_distinct_result_slots_for_colive_choices() {
+    for (flag, expected) in [("true", 11), ("false", 29)] {
+        let source = format!(
+            "struct Data{{value:i64;new(value:i64){{self.value=value;}}}}fn choose(flag:bool)Data{{let first=Data::new(11);let second=Data::new(29);if flag{{return first;}}return second;}}fn main()i64{{let result=choose({flag});let value=result.value;return value;}}"
+        );
+        let output = run(&source);
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn forwarded_result_choices_keep_caller_storage_through_scope_exits() {
+    for (flag, expected) in [("true", 11), ("false", 29)] {
+        let source = format!(
+            "struct Data{{value:i64;new(value:i64){{self.value=value;}}}}fn choose(flag:bool)Data{{let first=Data::new(11);let second=Data::new(29);if flag{{return first;}}return second;}}fn forward(flag:bool)Data{{return choose(flag);}}fn main()i64{{let result=forward({flag});let value=result.value;return value;}}"
+        );
+        let output = run(&source);
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn unused_default_result_storage_is_not_the_selected_acquisition() {
+    for (old, expected) in [(11, 7), (29, 29)] {
+        let source = format!(
+            "fn choose(old:i64)i64{{let fresh=7;if old==11{{return fresh;}}return old;}}fn main()i64{{let old={old};let value=choose(old);return value;}}"
+        );
+        let output = run(&source);
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn native_entry_supplies_distinct_live_scalar_result_slots() {
+    for (flag, expected) in [("true", 11), ("false", 29)] {
+        let output = run(&format!(
+            "fn main()i64{{let first=11;let second=29;if {flag}{{return first;}}return second;}}"
+        ));
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn known_variant_return_still_supplies_the_unused_default_construction_slot() {
+    let source = "enum Choice{First,Second}fn choose(choice:Choice)i64{let first=11;let second=29;match choice{Choice::First=>{return first;},Choice::Second=>{return second;}}}fn main()i64{return choose(Choice::Second);}";
+    let p = ready(source);
+    assert!(p.memory().unwrap().bodies().any(|b| {
+        b.reservations
+            .iter()
+            .any(|r| r.kind == memory::ReservationKind::CallDestination)
+    }));
+    let output = run_program(p, false);
+    assert_eq!(
+        output.status.code(),
+        Some(29),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

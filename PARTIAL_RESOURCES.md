@@ -494,6 +494,14 @@ regions.
 Keep parsing, type resolution, region resolution and ownership
 validation as distinct responsibilities.
 
+### Literal backing decision
+
+Literal bytes use immutable program-lifetime storage and the existing bounded
+str descriptor. String construction remains an ordinary std API. This does not
+introduce a text-specific interval primitive. **The entire constant ownership
+model remains provisional and to be challenged**, including materialization and
+assignment restrictions. See [the backend completion ledger](docs/stages/61-backend-completion.md).
+
 ## 9. Decisions not yet made
 
 The following are deliberately not decided by this document:
@@ -503,7 +511,7 @@ The following are deliberately not decided by this document:
 - The concrete String/str and other container API contracts, including the
   meaning of their integer arguments and handling of invalid text boundaries.
   These are ordinary APIs over bounded [u8] positions, not core interval modes.
-- String-literal storage and std construction contracts.
+- Std construction contracts for materializing independent containers from literals.
 - Logical item-count handling for zero-stride element layouts; address bounds
   alone do not retain their multiplicity.
 - Concrete array/vector API construction contracts, subject to same-type partial

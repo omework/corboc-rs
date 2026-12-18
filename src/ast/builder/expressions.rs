@@ -540,10 +540,30 @@ impl Builder {
         } else {
             let mut segments = vec![self.path_segment(base)?];
             let mut span = base.span();
+            if let Some(arguments) = cursor.take("method_type_arguments") {
+                let segment = segments.last_mut().unwrap();
+                if !segment.type_arguments.is_empty() {
+                    return Err(error(arguments, "path segment already has type arguments"));
+                }
+                segment.type_arguments = self.type_arguments(arguments)?;
+                segment.span = segment.span.through(arguments.span());
+                segment.syntax = node.clone();
+                span = span.through(arguments.span());
+            }
             while cursor.take("DOUBLE_COLON").is_some() {
                 let segment = cursor.next()?;
                 span = span.through(segment.span());
-                segments.push(self.path_segment(segment)?);
+                let mut segment = self.path_segment(segment)?;
+                if let Some(arguments) = cursor.take("method_type_arguments") {
+                    if !segment.type_arguments.is_empty() {
+                        return Err(error(arguments, "path segment already has type arguments"));
+                    }
+                    segment.type_arguments = self.type_arguments(arguments)?;
+                    segment.span = segment.span.through(arguments.span());
+                    segment.syntax = node.clone();
+                    span = span.through(arguments.span());
+                }
+                segments.push(segment);
             }
             Expression::Name(NameExpression {
                 path: Path {

@@ -1,10 +1,9 @@
 use super::*;
 use crate::{
-    ast,
+    Program, ast,
     ownership::OwnershipAnalyzer,
     program::{Architecture, OperatingSystem, Target},
     types::Type,
-    Program,
 };
 pub(super) fn typed(source: &str) -> Program {
     typed_with_target(
@@ -40,6 +39,52 @@ fn layouts(p: &Program) -> LayoutTable {
     }
     b.table
 }
+
+#[test]
+fn finalization_callbacks_save_the_nearest_active_capacity_for_later_emission() {
+    let p = planned(
+        "#(datastack:region_size=4K)struct Data{items:[i64];new(){}}fn run(){#(stack_region:max_size=8K){let data=Data::new();}}",
+    );
+    let body = p
+        .ownership()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.symbols()
+                .symbol(p.symbols().lookup(p.root_scope(), "run").unwrap())
+                .unwrap()
+                .declaration
+                == b.effects.key.declaration
+        })
+        .unwrap();
+    let plan = p.memory().unwrap().body(&body.effects.key).unwrap();
+    let mut found = false;
+    for row in &body.proof.steps {
+        if !row.calls.is_empty()
+            || row
+                .context
+                .as_ref()
+                .is_some_and(|key| key != &body.effects.key)
+        {
+            continue;
+        }
+        if row
+            .actions
+            .iter()
+            .any(|(_, action)| action.kind == crate::ownership::ActionKind::FinalizeElements)
+        {
+            assert_eq!(
+                plan.finalization_contexts[&(row.block, row.instruction)]
+                    .block
+                    .unwrap()
+                    .bytes,
+                8192
+            );
+            found = true;
+        }
+    }
+    assert!(found);
+}
 #[test]
 fn layouts_use_saved_field_types_alignment_padding_tags_and_links() {
     let p = typed(
@@ -67,10 +112,11 @@ fn layouts_use_saved_field_types_alignment_padding_tags_and_links() {
         .0;
     let e = layouts.get(e).unwrap();
     assert_eq!(e.layout, Layout { size: 24, align: 8 });
-    assert!(e
-        .fields
-        .values()
-        .all(|f| f.link_offset == 8 && f.inline_offset == Some(16)));
+    assert!(
+        e.fields
+            .values()
+            .all(|f| f.link_offset == 8 && f.inline_offset == Some(16))
+    );
 }
 #[test]
 fn recursive_inline_layouts_are_rejected_in_any_build_order() {
@@ -267,10 +313,11 @@ fn baseline_reserves_on_demand_and_resets_only_finalized_scope_ranges() {
             .iter()
             .any(|e| matches!(e, MemoryEvent::Reset { .. }))
     }));
-    assert!(body
-        .reservations
-        .iter()
-        .all(|r| r.point == ReservationPoint::AtConstruction));
+    assert!(
+        body.reservations
+            .iter()
+            .all(|r| r.point == ReservationPoint::AtConstruction)
+    );
     for step in &body.steps {
         let events = &step.events;
         if let Some(reset) = events
@@ -301,10 +348,11 @@ fn transfers_and_returned_temporary_values_keep_input_storage() {
         .find(|b| b.key.declaration == declaration)
         .unwrap();
     assert!(body.reservations.is_empty());
-    assert!(body
-        .returned
-        .values()
-        .all(|p| matches!(p.base, StorageBase::Input(0))));
+    assert!(
+        body.returned
+            .values()
+            .all(|p| matches!(p.base, StorageBase::Input(0)))
+    );
 }
 #[test]
 fn owned_returns_use_pre_reserved_caller_destinations_and_preserve_actions() {
@@ -397,17 +445,24 @@ fn branch_results_share_a_destination_only_without_overlap() {
     assert_eq!(body.returned.values().collect::<BTreeSet<_>>().len(), 1);
     let mut p =
         typed("fn choose(flag:bool)i64{let left=1;let right=2;if flag{return left;}return right;}");
-    assert!(MemoryPlanner::new().plan(&mut p).is_err());
-    assert!(!p.has_memory_plan());
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    let body = p.memory().unwrap().bodies().next().unwrap();
+    assert_eq!(body.returned.values().collect::<BTreeSet<_>>().len(), 2);
+    assert!(
+        body.returned
+            .values()
+            .any(|p| matches!(p.base, StorageBase::Attached(_)))
+    );
 }
 #[test]
 fn input_field_projections_remain_dynamic_links_and_are_not_assumed_inline() {
     let p = planned("struct Item{number:i64;}fn get(value:Item)i64{return value.number;}");
     let body = p.memory().unwrap().bodies().next().unwrap();
-    assert!(body
-        .returned
-        .values()
-        .all(|p| matches!(p.base, StorageBase::Projection(_, _))));
+    assert!(
+        body.returned
+            .values()
+            .all(|p| matches!(p.base, StorageBase::Projection(_, _)))
+    );
     assert!(body.reservations.is_empty());
 }
 #[test]
@@ -429,15 +484,17 @@ fn memory_publication_is_transactional_reusable_and_invalidated_by_upstream_chan
     let before = p.ast().clone();
     let saved = p.clone();
     let info = p.memory().unwrap() as *const _;
-    assert!(MemoryPlanner {
-        abi: Abi {
-            pointer_size: 3,
-            pointer_align: 2
-        },
-        optimize: true
-    }
-    .plan(&mut p)
-    .is_err());
+    assert!(
+        MemoryPlanner {
+            abi: Abi {
+                pointer_size: 3,
+                pointer_align: 2
+            },
+            optimize: true
+        }
+        .plan(&mut p)
+        .is_err()
+    );
     assert_eq!(p.memory().unwrap() as *const _, info);
     assert_eq!(p.ast(), &before);
     MemoryPlanner::new().plan(&mut p).unwrap();
@@ -458,21 +515,23 @@ fn closure_capture_descriptors_are_planned() {
 #[test]
 fn pure_temporary_ownership_changes_do_not_create_datastack_reservations() {
     let p = planned("fn run(v:i64){let t:=v;}");
-    assert!(p
-        .memory()
-        .unwrap()
-        .bodies()
-        .all(|b| b.reservations.is_empty()));
+    assert!(
+        p.memory()
+            .unwrap()
+            .bodies()
+            .all(|b| b.reservations.is_empty())
+    );
 }
 #[test]
 fn unstarted_futures_have_layouts_without_running_their_bodies() {
     let p = planned("async fn work(v:i64){yield;}fn run(v:i64){let task=work(v);}");
-    assert!(p
-        .memory()
-        .unwrap()
-        .layouts
-        .iter()
-        .any(|(_, l)| l.kind == LayoutKind::Future));
+    assert!(
+        p.memory()
+            .unwrap()
+            .layouts
+            .iter()
+            .any(|(_, l)| l.kind == LayoutKind::Future)
+    );
 }
 
 #[test]
@@ -534,23 +593,25 @@ fn cancellation_reuses_saved_actions_and_preserves_persistent_frames() {
             .any(|e| matches!(e, MemoryEvent::Reset { .. }))
     }));
     let p = planned("async fn work(){let value=1;yield;}");
-    assert!(p
-        .memory()
-        .unwrap()
-        .bodies()
-        .any(|b| b.sites.iter().any(|s| s
-            .placements
-            .iter()
-            .any(|p| matches!(p, SitePlacement::StateFrame { .. })))));
+    assert!(
+        p.memory()
+            .unwrap()
+            .bodies()
+            .any(|b| b.sites.iter().any(|s| s
+                .placements
+                .iter()
+                .any(|p| matches!(p, SitePlacement::StateFrame { .. }))))
+    );
 }
 #[test]
 fn uninitialized_binding_placeholders_do_not_allocate_value_storage() {
     let p = planned("fn run(){let value=1;}");
     let body = p.memory().unwrap().bodies().next().unwrap();
-    assert!(body
-        .reservations
-        .iter()
-        .all(|r| r.site.0 < body.sites.len()));
+    assert!(
+        body.reservations
+            .iter()
+            .all(|r| r.site.0 < body.sites.len())
+    );
     let before = p
         .ownership()
         .unwrap()
@@ -567,10 +628,11 @@ fn uninitialized_binding_placeholders_do_not_allocate_value_storage() {
         })
         .count();
     assert!(before > 0);
-    assert!(body
-        .addresses
-        .values()
-        .any(|p| p.base == StorageBase::Vacant));
+    assert!(
+        body.addresses
+            .values()
+            .any(|p| p.base == StorageBase::Vacant)
+    );
 }
 
 #[test]
@@ -585,9 +647,10 @@ fn async_suspensions_keep_locals_and_pending_call_results_in_persistent_frame_sl
         })));
     for body in plan.bodies() {
         for live in &body.suspension_live {
-            assert!(live
-                .iter()
-                .all(|p| !matches!(p.base, StorageBase::Reservation(_))));
+            assert!(
+                live.iter()
+                    .all(|p| !matches!(p.base, StorageBase::Reservation(_)))
+            );
         }
     }
 }
@@ -634,9 +697,11 @@ fn emitted_baseline_events_execute_with_finalization_before_storage_release() {
             .iter()
             .position(|e| matches!(e, MemoryEvent::Release(_)))
         {
-            assert!(step.events[release..]
-                .iter()
-                .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. })));
+            assert!(
+                step.events[release..]
+                    .iter()
+                    .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. }))
+            );
         }
     }
 }
@@ -675,14 +740,16 @@ fn initialized_destinations_are_not_overwritten_during_early_construction() {
         constructor.addresses[&mutation.region].base,
         StorageBase::Result
     ));
-    assert!(constructor
-        .sites
-        .iter()
-        .filter(|s| s.key.kind == AllocationKind::Create)
-        .all(|s| s
-            .placements
+    assert!(
+        constructor
+            .sites
             .iter()
-            .all(|p| matches!(p, SitePlacement::Datastack { .. }))));
+            .filter(|s| s.key.kind == AllocationKind::Create)
+            .all(|s| s
+                .placements
+                .iter()
+                .all(|p| matches!(p, SitePlacement::Datastack { .. })))
+    );
 }
 
 #[test]
@@ -701,10 +768,11 @@ fn nested_owned_construction_keeps_one_containing_reservation_and_original_effec
                 .is_some_and(|f| f.header.name.text == "run")
         })
         .unwrap();
-    assert!(run
-        .reservations
-        .iter()
-        .any(|r| matches!(r.point, ReservationPoint::BeforeSite(_))));
+    assert!(
+        run.reservations
+            .iter()
+            .any(|r| matches!(r.point, ReservationPoint::BeforeSite(_)))
+    );
     for step in &run.steps {
         let saved = &info.ownership().body(&run.key).unwrap().proof.steps[step.proof_step];
         let actions: Vec<_> = step
@@ -777,11 +845,12 @@ fn active_resource_policies_are_never_silently_ignored() {
         errors[0].kind,
         MemoryErrorKind::UnsupportedResource(_)
     ));
-    assert!(p
-        .node(errors[0].node)
-        .unwrap()
-        .as_any()
-        .is::<ast::DataStackRegionSpec>());
+    assert!(
+        p.node(errors[0].node)
+            .unwrap()
+            .as_any()
+            .is::<ast::DataStackRegionSpec>()
+    );
     assert_eq!(errors[0].span, p.node(errors[0].node).unwrap().span());
 }
 
@@ -794,14 +863,16 @@ fn composite_replacement_uses_distinct_linked_storage_without_live_inline_overla
     MemoryPlanner::new().plan(&mut p).unwrap();
     let memory = p.memory().unwrap();
     assert!(std::ptr::eq(memory.ownership(), ownership.as_ref()));
-    assert!(memory.bodies().any(|b| b
-        .reservations
-        .iter()
-        .any(|r| r.owner.is_some() && r.kind == ReservationKind::Value)));
-    assert!(memory.bodies().any(|b| b
-        .reservations
-        .iter()
-        .any(|r| r.holder.is_some() && matches!(r.place.base, StorageBase::Attached(_)))));
+    assert!(memory.bodies().any(|b| {
+        b.reservations
+            .iter()
+            .any(|r| r.owner.is_some() && r.kind == ReservationKind::Value)
+    }));
+    assert!(memory.bodies().any(|b| {
+        b.reservations
+            .iter()
+            .any(|r| r.holder.is_some() && matches!(r.place.base, StorageBase::Attached(_)))
+    }));
 }
 
 #[test]
@@ -837,9 +908,11 @@ fn saved_cancellation_events_keep_original_destruction_order() {
                 .iter()
                 .position(|e| matches!(e, MemoryEvent::Reset { .. }))
             {
-                assert!(cancellation.events[reset..]
-                    .iter()
-                    .all(|e| !matches!(e, MemoryEvent::CancellationAction { .. })));
+                assert!(
+                    cancellation.events[reset..]
+                        .iter()
+                        .all(|e| !matches!(e, MemoryEvent::CancellationAction { .. }))
+                );
             }
         }
     }
@@ -854,17 +927,18 @@ fn sequence_fields_have_saved_types_empty_initialization_and_element_finalizers(
         .find(|(_, t)| matches!(t, Type::Sequence(_)))
         .unwrap()
         .0;
-    assert!(p
-        .node_ids()
-        .any(|id| p.node(id).unwrap().as_any().is::<ast::SequenceType>()));
+    assert!(
+        p.node_ids()
+            .any(|id| p.node(id).unwrap().as_any().is::<ast::SequenceType>())
+    );
     let info = p.ownership().unwrap();
-    assert!(info
-        .bodies()
-        .flat_map(|b| &b.proof.steps)
-        .flat_map(|s| &s.actions)
-        .any(
-            |(_, a)| a.ty == sequence && a.kind == crate::ownership::ActionKind::InitializeSequence
-        ));
+    assert!(
+        info.bodies()
+            .flat_map(|b| &b.proof.steps)
+            .flat_map(|s| &s.actions)
+            .any(|(_, a)| a.ty == sequence
+                && a.kind == crate::ownership::ActionKind::InitializeSequence)
+    );
     assert!(
         info.bodies()
             .flat_map(|b| &b.proof.steps)
@@ -872,12 +946,13 @@ fn sequence_fields_have_saved_types_empty_initialization_and_element_finalizers(
             .any(|(_, a)| a.ty == sequence
                 && a.kind == crate::ownership::ActionKind::FinalizeElements)
     );
-    assert!(info
-        .effects()
-        .finalizer(sequence)
-        .unwrap()
-        .element
-        .is_some());
+    assert!(
+        info.effects()
+            .finalizer(sequence)
+            .unwrap()
+            .element
+            .is_some()
+    );
 }
 
 #[test]
@@ -987,10 +1062,11 @@ fn sequence_regions_select_nearest_block_and_preserve_inner_callee_policy() {
                 .is_some_and(|f| f.header.name.text == "run")
         })
         .unwrap();
-    assert!(run
-        .regions
-        .iter()
-        .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(8192)));
+    assert!(
+        run.regions
+            .iter()
+            .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(8192))
+    );
 }
 
 #[test]
@@ -1011,10 +1087,11 @@ fn multiple_unsized_fields_get_independent_regions_and_transfers_reuse_them() {
         .unwrap();
     assert_eq!(run.regions.len(), 2);
     assert_ne!(run.regions[0].descriptor, run.regions[1].descriptor);
-    assert!(run
-        .regions
-        .iter()
-        .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(2048)));
+    assert!(
+        run.regions
+            .iter()
+            .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(2048))
+    );
     let p = planned("struct Bytes{data:[u8];}fn run(value:Bytes){let b:=value;}");
     assert!(p.memory().unwrap().bodies().all(|b| b.regions.is_empty()));
 }
@@ -1127,10 +1204,11 @@ fn sequence_region_output_templates_and_block_creation_preserve_capacity() {
                 .is::<ast::FunctionDefinition>()
         })
         .unwrap();
-    assert!(run
-        .regions
-        .iter()
-        .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(2048)));
+    assert!(
+        run.regions
+            .iter()
+            .all(|r| run.reservations[r.reservation.0].size.fixed() == Some(2048))
+    );
     assert_eq!(
         p.types()
             .iter()
@@ -1220,14 +1298,15 @@ fn async_captures_and_new_persistent_regions_use_ordinary_storage_requirements()
         "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}async fn work(){let value=Bytes::new();yield;}",
     );
     MemoryPlanner::new().plan(&mut p).unwrap();
-    assert!(p
-        .memory()
-        .unwrap()
-        .bodies()
-        .any(|b| b.regions.iter().any(|region| matches!(
-            b.reservations[region.reservation.0].place.base,
-            StorageBase::Attached(_)
-        ))));
+    assert!(
+        p.memory()
+            .unwrap()
+            .bodies()
+            .any(|b| b.regions.iter().any(|region| matches!(
+                b.reservations[region.reservation.0].place.base,
+                StorageBase::Attached(_)
+            )))
+    );
 }
 
 #[test]
@@ -1283,13 +1362,31 @@ fn sequence_bounds_check_region_overflow_before_construction_and_finalize_only_l
 fn internal_materialization_origins_keep_their_saved_construction_location() {
     let mut p = typed("const N:i64=3;fn main()i64{let value=N;return value;}");
     MemoryPlanner::new().plan(&mut p).unwrap();
-    let plan = p.memory().unwrap().bodies().find(|p| !p.returned.is_empty()).unwrap();
+    let plan = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|p| !p.returned.is_empty())
+        .unwrap();
     for site in &plan.sites {
         let point = site.key.point.unwrap();
-        let effects = p.ownership().unwrap().effects().get(&site.key.body).unwrap();
+        let effects = p
+            .ownership()
+            .unwrap()
+            .effects()
+            .get(&site.key.body)
+            .unwrap();
         let source = effects.graph.blocks[point.0.0].instructions[point.1].node;
         assert_eq!(site.key.node, source);
     }
-    assert!(plan.sites.iter().any(|s| s.key.kind == AllocationKind::Materialize));
-    assert!(plan.sites.iter().any(|s| s.key.kind == AllocationKind::Copy));
+    assert!(
+        plan.sites
+            .iter()
+            .any(|s| s.key.kind == AllocationKind::Materialize)
+    );
+    assert!(
+        plan.sites
+            .iter()
+            .any(|s| s.key.kind == AllocationKind::Copy)
+    );
 }

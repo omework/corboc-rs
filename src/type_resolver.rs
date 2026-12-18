@@ -233,12 +233,22 @@ impl<'a> Pass<'a> {
             env.insert(formal, actual);
             bindings.push((formal, actual));
         }
-        if let Some(named) = node.as_any().downcast_ref::<ast::NamedType>() {
-            for segment in named
-                .path
+        let owner_path = node
+            .as_any()
+            .downcast_ref::<ast::NamedType>()
+            .map(|named| &named.path)
+            .or_else(|| {
+                self.program
+                    .parent(id(node))
+                    .and_then(|parent| self.program.node(parent))
+                    .and_then(|parent| parent.as_any().downcast_ref::<ast::Path>())
+            });
+        if let Some(path) = owner_path {
+            for segment in path
                 .segments
                 .iter()
-                .take(named.path.segments.len().saturating_sub(1))
+                .take(path.segments.len().saturating_sub(1))
+                .take_while(|segment| id(*segment) != id(node))
             {
                 let Some(owner) = self
                     .program

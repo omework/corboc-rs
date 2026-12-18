@@ -208,24 +208,42 @@ fn publication_is_transactional_and_requires_saved_resources() {
     }
 }
 #[test]
-fn unsupported_reachable_storage_reports_source_but_unused_bodies_do_not_block() {
-    let mut p = ready("fn main(){let text=\"unsupported\";}");
-    let e = Backend::new().lower(&mut p).unwrap_err();
-    assert!(matches!(e[0].kind, BackendErrorKind::Unsupported(_)));
-    assert!(p.backend().is_none());
+fn reachable_string_storage_is_lowered_and_unused_bodies_do_not_block() {
+    let mut p = ready("fn main(){let text=\"supported\";}");
+    Backend::new().lower(&mut p).unwrap();
+    assert!(
+        p.backend()
+            .unwrap()
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.instructions)
+            .any(|i| matches!(i.instruction, Instruction::String { .. }))
+    );
     let mut p = ready("struct Cell{value:i64;}fn unused(c:Cell){}fn main(){}");
     Backend::new().lower(&mut p).unwrap();
     assert_eq!(p.backend().unwrap().functions.len(), 1);
 }
 
 #[test]
-fn function_values_are_rejected_until_runtime_dispatch_is_represented() {
+fn function_values_use_materialized_saved_callable_descriptors() {
     let mut p = ready("fn helper()i64{return 4;}fn main()i64{let f=helper;return f();}");
-    let error = Backend::new().lower(&mut p).unwrap_err();
+    Backend::new().lower(&mut p).unwrap();
     assert!(
-        matches!(&error[0].kind,BackendErrorKind::Unsupported(message) if message.contains("descriptor"))
+        p.backend()
+            .unwrap()
+            .functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.instructions)
+            .any(|i| matches!(
+                i.instruction,
+                Instruction::Compose {
+                    callable: Some(_),
+                    ..
+                }
+            ))
     );
-    assert!(p.backend().is_none());
 }
 
 #[test]
@@ -272,7 +290,7 @@ fn acquisitions_always_use_one_restricted_nonnull_entry_including_unchecked() {
         .filter(|(_, f)| !f.access.acquisitions.is_empty())
     {
         assert_eq!(function.access.acquisitions.len(), 1);
-        assert!(cpp.contains(&format!("[[gnu::nonnull(4)]]\nstatic Ref f{index}(CorboStack* stack, Ref result, Ref a0, unsigned char* __restrict__ p0) noexcept {{")));
+        assert!(cpp.contains(&format!("[[gnu::nonnull(4)]]\nstatic Ref f{index}(CorboStack* stack, Ref result, Ref a0, unsigned char* __restrict__ p0, uint64_t allocation_context) noexcept {{")));
     }
     assert!(!cpp.contains("_checked") && !cpp.contains("_exclusive"));
 }

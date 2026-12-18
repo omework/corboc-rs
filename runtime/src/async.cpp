@@ -430,8 +430,9 @@ extern "C" uint32_t corbo_task_wait(CorboTask h, CorboContext *parent) noexcept
 } catch (...) {
   corbo::fail("native runtime exception");
 }
-extern "C" uint32_t corbo_task_take(CorboTask h, CorboStack *destination,
-                                    CorboAddress result) noexcept try {
+extern "C" uint32_t corbo_task_take(CorboTask h, CorboTaskResult *result) noexcept try {
+  if (!result) corbo::fail("null result binding destination");
+  *result = {};
   auto t = lookup(h);
   auto r = h.runtime;
   {
@@ -445,8 +446,22 @@ extern "C" uint32_t corbo_task_take(CorboTask h, CorboStack *destination,
   if (!t->failed) {
     auto ctx = context(r, t);
     try {
-      t->callbacks.take(pointer(t->frame_stack, t->frame), &ctx, destination,
-                        result);
+      t->callbacks.take(pointer(t->frame_stack, t->frame), &ctx, result);
+      if (result->is_constant > 1 || result->definitive > 1 || (result->is_constant && result->stack))
+        corbo::fail("invalid constant result metadata");
+      if (result->stack) {
+        auto binding=corbo_address_binding(result->stack,result->address);
+        result->stack=binding.stack;
+        if (result->stack == t->workspace)
+          corbo::fail("taken result cannot outlive its task workspace");
+        auto info = corbo_address_info(result->stack, result->address);
+        (void)info;
+        if (t->options.release_frame && result->address.stack == t->frame.stack &&
+            result->address.slot == t->frame.slot)
+          corbo::fail("taken result cannot reside in a released frame");
+      } else if (result->address.stack || result->address.slot || result->address.view) {
+        corbo::fail("invalid unit result binding");
+      }
     } catch (...) {
       corbo::fail("result callback threw an exception");
     }
@@ -456,8 +471,7 @@ extern "C" uint32_t corbo_task_take(CorboTask h, CorboStack *destination,
 } catch (...) {
   corbo::fail("native runtime exception");
 }
-extern "C" uint32_t corbo_task_join(CorboTask h, CorboStack *destination,
-                                    CorboAddress result) noexcept try {
+extern "C" uint32_t corbo_task_join(CorboTask h, CorboTaskResult *result) noexcept try {
   auto t = lookup(h);
   auto r = h.runtime;
   {
@@ -467,12 +481,11 @@ extern "C" uint32_t corbo_task_join(CorboTask h, CorboStack *destination,
       corbo::fail("join requires a launched task");
     r->ready.wait(guard, [&] { return t->done; });
   }
-  return corbo_task_take(h, destination, result);
+  return corbo_task_take(h, result);
 } catch (...) {
   corbo::fail("native runtime exception");
 }
-extern "C" void corbo_task_block_on(CorboTask h, CorboStack *destination,
-                                    CorboAddress result) noexcept try {
+extern "C" void corbo_task_block_on(CorboTask h, CorboTaskResult *result) noexcept try {
   auto t = lookup(h);
   auto r = h.runtime;
   {
@@ -490,7 +503,7 @@ extern "C" void corbo_task_block_on(CorboTask h, CorboStack *destination,
     std::unique_lock<std::mutex> guard(r->lock);
     r->ready.wait(guard, [&] { return t->notified; });
   }
-  corbo_task_take(h, destination, result);
+  corbo_task_take(h, result);
 } catch (...) {
   corbo::fail("native runtime exception");
 }

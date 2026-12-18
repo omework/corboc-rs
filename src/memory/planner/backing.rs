@@ -48,14 +48,8 @@ impl Pass<'_> {
                 region.descriptors.push(r.witness);
                 continue;
             }
-            let element_cell = if matches!(
-                self.program.types().get(*element),
-                Some(crate::types::Type::Builtin(crate::ast::BuiltinTypeKind::U8))
-            ) {
-                self.layout(*element)?
-            } else {
-                regions::cell_layout(self.layout(*element)?, self.layouts.abi)?
-            };
+            let element_cell =
+                regions::sequence_cell_layout(*element, self.layouts, self.program.types())?;
             let local = self.region_policies.get(&r.witness).copied();
             let (place, scope, owner, point, policy) = match r.place.base {
                 StorageBase::Result | StorageBase::StateFrame | StorageBase::Attached(_) => {
@@ -119,6 +113,7 @@ impl Pass<'_> {
                 forbidden_tail: tail,
                 owner,
                 holder: Some(r.place.clone()),
+                retainer: None,
                 scope,
                 place,
                 point,

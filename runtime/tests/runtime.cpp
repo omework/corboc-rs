@@ -86,6 +86,9 @@ struct Frame {
   int pc;
   CorboStack *workspace;
   CorboTask child;
+  CorboAddress result;
+  CorboPollFn body;
+  bool taken;
 };
 static Frame *frame(void *raw, CorboContext *ctx) {
   CHECK(raw == corbo_address_access(ctx->frame_stack, ctx->frame, 0,
@@ -115,11 +118,38 @@ static CorboPoll waking(void *raw, CorboContext *ctx) {
   f->value = 73;
   return CORBO_READY;
 }
-static void take(void *raw, CorboContext *ctx, CorboStack *s,
-                 CorboAddress out) {
-  auto f = frame(raw, ctx);
-  ++f->counts->takes;
-  *static_cast<uint64_t *>(corbo_address_access(s, out, 0, 8, 8)) = f->value;
+static CorboPoll poll_fixture(void *raw, CorboContext *ctx) {
+  auto f = frame(raw,ctx);
+  auto status = f->body(raw,ctx);
+  if(status==CORBO_READY)
+    *static_cast<uint64_t*>(corbo_address_access(ctx->frame_stack,f->result,0,8,8))=f->value;
+  return status;
+}
+static void take(void *raw, CorboContext *ctx, CorboTaskResult *out) {
+  auto f=frame(raw,ctx); ++f->counts->takes;f->taken=true;
+  *out={ctx->frame_stack,f->result,0,0,1};
+}
+// These fixtures deliberately copy a scalar after taking its original binding.
+// This helper is not the runtime take ABI or a language aggregate transfer.
+static uint32_t take_to(CorboTask t,CorboStack*s,CorboAddress destination) {
+  CorboTaskResult result{};auto ok=corbo_task_take(t,&result);
+  if(ok){*static_cast<uint64_t*>(corbo_address_access(s,destination,0,8,8))=
+    *static_cast<const uint64_t*>(corbo_address_read(result.stack,result.address,0,8,8));
+    corbo_stack_release(result.stack,result.address);}
+  return ok;
+}
+static uint32_t join_to(CorboTask t,CorboStack*s,CorboAddress destination) {
+  CorboTaskResult result{};auto ok=corbo_task_join(t,&result);
+  if(ok){*static_cast<uint64_t*>(corbo_address_access(s,destination,0,8,8))=
+    *static_cast<const uint64_t*>(corbo_address_read(result.stack,result.address,0,8,8));
+    corbo_stack_release(result.stack,result.address);}
+  return ok;
+}
+static void block_on_to(CorboTask t,CorboStack*s,CorboAddress destination) {
+  CorboTaskResult result{};corbo_task_block_on(t,&result);
+  *static_cast<uint64_t*>(corbo_address_access(s,destination,0,8,8))=
+    *static_cast<const uint64_t*>(corbo_address_read(result.stack,result.address,0,8,8));
+  corbo_stack_release(result.stack,result.address);
 }
 static void drop(void *raw, CorboContext *ctx, CorboDropReason reason) {
   auto f = frame(raw, ctx);
@@ -129,15 +159,17 @@ static void drop(void *raw, CorboContext *ctx, CorboDropReason reason) {
     corbo_task_drop(f->child);
     f->child = {};
   }
+  if(!f->taken)corbo_stack_release(ctx->frame_stack,f->result);
   f->~Frame();
 }
 static CorboTask task(CorboRuntime *r, CorboStack *s, Counts *c, CorboPollFn fn,
                       bool send = true, CorboTask child = {}) {
+  auto result = corbo_stack_reserve(s,8,8,0);
   auto addr = corbo_stack_reserve(s, sizeof(Frame), alignof(Frame), 0);
   auto f = static_cast<Frame *>(
       corbo_address_access(s, addr, 0, sizeof(Frame), alignof(Frame)));
-  ::new (f) Frame{c, 0, 0, nullptr, child};
-  return corbo_task_create(r, s, addr, {fn, take, drop}, {uint32_t(send), 1});
+  ::new (f) Frame{c, 0, 0, nullptr, child, result, fn, false};
+  return corbo_task_create(r, s, addr, {poll_fixture, take, drop}, {uint32_t(send), 1});
 }
 static void execution() {
   auto r = corbo_runtime_open(config());
@@ -151,7 +183,7 @@ static void execution() {
         lazy.reason == CORBO_DROP_UNSTARTED);
   Counts local;
   auto b = task(r, s, &local, yielding, false);
-  corbo_task_block_on(b, s, out);
+  block_on_to(b, s, out);
   CHECK(local.polls == 4 && local.takes == 1 && local.drops == 1 &&
         local.reason == CORBO_DROP_CONSUMED);
   CHECK(*static_cast<uint64_t *>(corbo_address_access(s, out, 0, 8, 8)) == 91);
@@ -159,7 +191,7 @@ static void execution() {
   auto c = task(r, s, &wake, waking);
   auto stale = c;
   CHECK(corbo_task_spawn(c));
-  CHECK(corbo_task_join(c, s, out));
+  CHECK(join_to(c, s, out));
   CHECK(wake.polls == 2 && wake.drops == 1);
   corbo_wake(stale);
   Counts abandoned;
@@ -170,6 +202,27 @@ static void execution() {
   CHECK(abandoned.polls == 4 && abandoned.drops == 1 && abandoned.takes == 0);
   corbo_stack_release(s, out);
   CHECK(corbo_stack_info(s).live_slots == 0);
+  corbo_stack_close(s);
+}
+static void stable_result_binding() {
+  auto r=corbo_runtime_open(config());auto s=corbo_stack_open(1u<<20);
+  Counts counts;auto t=task(r,s,&counts,yielding,false);
+  // Creation reserves the result before the first poll; it initializes no result.
+  CHECK(counts.polls==0);
+  auto expected_frame=corbo_stack_info(s).live_slots;
+  CHECK(expected_frame==2);
+  CorboTaskResult result{};corbo_task_block_on(t,&result);
+  CHECK(result.stack==s && counts.takes==1 && counts.drops==1);
+  CHECK(corbo_stack_info(s).live_slots==1); // frame gone, result still live
+  auto first=corbo_address_info(s,result.address);
+  CHECK(first.size==8);
+  CHECK(*static_cast<const uint64_t*>(corbo_address_read(s,result.address,0,8,8))==91);
+  auto scratch=corbo_stack_reserve(s,512,8,0);corbo_stack_release(s,scratch);
+  auto after=corbo_address_info(s,result.address);
+  CHECK(first.offset==after.offset && first.size==after.size);
+  corbo_runtime_close(r); // result is independent of task/control/workspace
+  CHECK(*static_cast<const uint64_t*>(corbo_address_read(s,result.address,0,8,8))==91);
+  corbo_stack_release(s,result.address);CHECK(corbo_stack_info(s).live_slots==0);
   corbo_stack_close(s);
 }
 static std::atomic<bool> blocking_entered{false}, unblock{false};
@@ -193,10 +246,10 @@ static void blocking_isolation() {
     std::this_thread::yield();
   auto b = task(r, s, &fast, waking);
   CHECK(corbo_task_spawn(b));
-  CHECK(corbo_task_join(b, outstack, out));
+  CHECK(join_to(b, outstack, out));
   CHECK(!unblock && fast.polls == 2);
   unblock = true;
-  CHECK(corbo_task_join(a, outstack, out));
+  CHECK(join_to(a, outstack, out));
   corbo_runtime_close(r);
   corbo_stack_close(s);
   corbo_stack_release(outstack, out);
@@ -209,7 +262,7 @@ static CorboPoll child_parent(void *raw, CorboContext *ctx) {
     return CORBO_PENDING;
   auto destination = corbo_address_derive(ctx->frame_stack, ctx->frame,
                                           offsetof(Frame, value), 8, 8);
-  CHECK(corbo_task_take(f->child, ctx->frame_stack, destination));
+  CHECK(take_to(f->child, ctx->frame_stack, destination));
   f->child = {};
   return CORBO_READY;
 }
@@ -220,7 +273,7 @@ static void nested() {
   Counts c, p;
   auto child = task(r, s, &c, waking, false);
   auto parent = task(r, s, &p, child_parent, false, child);
-  corbo_task_block_on(parent, s, out);
+  block_on_to(parent, s, out);
   CHECK(c.polls == 2 && p.polls == 2 && c.drops == 1 && p.drops == 1);
   CHECK(*static_cast<uint64_t *>(corbo_address_access(s, out, 0, 8, 8)) == 73);
   corbo_runtime_close(r);
@@ -234,7 +287,7 @@ static CorboPoll waiting_parent(void *raw, CorboContext *ctx) {
     return CORBO_PENDING;
   auto destination = corbo_address_derive(ctx->frame_stack, ctx->frame,
                                           offsetof(Frame, value), 8, 8);
-  CHECK(corbo_task_take(f->child, ctx->frame_stack, destination));
+  CHECK(take_to(f->child, ctx->frame_stack, destination));
   f->child = {};
   return CORBO_READY;
 }
@@ -273,7 +326,7 @@ static void completion_wait() {
     std::this_thread::yield();
   completion_go = true;
   corbo_wake(child_waker);
-  CHECK(corbo_task_join(parent, s, out));
+  CHECK(join_to(parent, s, out));
   CHECK(c.drops == 1 && p.drops == 1);
   corbo_runtime_close(r);
   corbo_stack_release(s, out);
@@ -296,7 +349,7 @@ static void suspended_destruction() {
   Counts c, p;
   auto child = task(r, s, &c, pending_child, false);
   auto parent = task(r, s, &p, discard_child, false, child);
-  corbo_task_block_on(parent, s, out);
+  block_on_to(parent, s, out);
   CHECK(c.drops == 1 && c.reason == CORBO_DROP_SUSPENDED);
   corbo_runtime_close(r);
   corbo_stack_release(s, out);
@@ -337,7 +390,7 @@ static void replacement() {
       scheduler.ready.pop_front();
       corbo_task_poll(t);
     }
-    CHECK(bool(corbo_task_join(a, s, out)) == !reject);
+    CHECK(bool(join_to(a, s, out)) == !reject);
     CHECK(c.drops == 1 && c.reason == (reject ? CORBO_DROP_LAUNCH_FAILED
                                               : CORBO_DROP_CONSUMED));
     corbo_runtime_close(r);
@@ -406,7 +459,7 @@ static void registered_scheduler_worker() {
   Counts counts;
   auto t = task(r, s, &counts, yielding);
   CHECK(corbo_task_spawn(t));
-  CHECK(corbo_task_join(t, s, out));
+  CHECK(join_to(t, s, out));
   corbo_runtime_close(r);
   CHECK(scheduler.exited);
   corbo_stack_release(s, out);
@@ -433,7 +486,7 @@ static void contention() {
   for (auto &thread : wakers)
     thread.join();
   for (auto t : tasks)
-    CHECK(corbo_task_join(t, s, out));
+    CHECK(join_to(t, s, out));
   CHECK(counts.polls == 800 && counts.takes == 200 && counts.drops == 200);
   corbo_runtime_close(r);
   corbo_stack_release(s, out);
@@ -527,7 +580,7 @@ static void fatal(const char *which) {
     corbo_runtime_close(r);
   if (!std::strcmp(which, "late-scheduler")) {
     auto out = corbo_stack_reserve(s, 8, 8, 0);
-    corbo_task_block_on(t, s, out);
+    block_on_to(t, s, out);
     Custom c;
     corbo_runtime_set_scheduler(r, custom(), &c);
   }
@@ -557,6 +610,7 @@ int main(int argc, char **argv) {
   };
   run("memory", memory);
   run("execution", execution);
+  run("stable-result",stable_result_binding);
   run("blocking", blocking_isolation);
   run("nested", nested);
   run("completion", completion_wait);

@@ -12,7 +12,12 @@ impl Lowerer<'_> {
             out: &mut Vec<OwnershipInput>,
             effects: &crate::ownership::EffectTable,
         ) {
-            if effects.cleanup(shape.ty).is_some() {
+            if effects.cleanup(shape.ty).is_some()
+                || !shape.children.is_empty()
+                || effects
+                    .finalizer(shape.ty)
+                    .is_some_and(|f| f.element.is_some())
+            {
                 out.push(OwnershipInput {
                     parameter,
                     path: path.clone(),
@@ -80,6 +85,7 @@ impl Lowerer<'_> {
         key: &BodyKey,
         arguments: &[crate::ownership::Place],
         point: (BlockId, Option<usize>),
+        types: &BTreeMap<SlotId, TypeId>,
     ) -> Result<Vec<Disposition>, Error> {
         let inputs = self.ownership_inputs(key);
         if inputs.is_empty() {
@@ -158,9 +164,8 @@ impl Lowerer<'_> {
                     .as_ref()
                     .is_some_and(|old| old != &disposition)
                 {
-                    return Err(
-                        self.gap("path-dependent input dispositions require CFG refinement")
-                    );
+                    result[index] = Some(self.runtime_disposition(source, &input.path, types)?);
+                    continue;
                 }
                 result[index] = Some(disposition);
             }
@@ -169,5 +174,52 @@ impl Lowerer<'_> {
             .into_iter()
             .map(|d| d.unwrap_or(Disposition::Definitive(false)))
             .collect())
+    }
+
+    pub(super) fn runtime_disposition(
+        &self,
+        source: &crate::ownership::Place,
+        path: &[Component],
+        types: &BTreeMap<SlotId, TypeId>,
+    ) -> Result<Disposition, Error> {
+        // The source is already typed. Read the saved signature schema to form
+        // its component path; this does not resolve or validate the call again.
+        let mut current = crate::ownership::Place::whole(source.slot);
+        let mut guards = vec![];
+        let mut combined = vec![];
+        for projection in &source.path {
+            let crate::ownership::Projection::Static(component) = projection else {
+                return Err(self.gap("missing dynamic disposition path"));
+            };
+            combined.push(*component);
+        }
+        combined.extend_from_slice(path);
+        for component in &combined {
+            if let Component::Alternative(tag, _) = component {
+                guards.push((
+                    self.place(&current, types)?,
+                    self.discriminant(self.place_type(&current, types)?, *tag)?,
+                ));
+            }
+            current = current.component(*component);
+        }
+        Ok(Disposition::Value {
+            source: self.place(&current, types)?,
+            guards,
+        })
+    }
+
+    pub(super) fn runtime_cleanup_disposition(
+        &self,
+        source: &crate::ownership::Place,
+        types: &BTreeMap<SlotId, TypeId>,
+    ) -> Result<Disposition, Error> {
+        let mut current = crate::ownership::Place::whole(source.slot);
+        let mut values = vec![self.runtime_disposition(&current, &[], types)?];
+        for projection in &source.path {
+            current.path.push(projection.clone());
+            values.push(self.runtime_disposition(&current, &[], types)?);
+        }
+        Ok(Disposition::All(values))
     }
 }

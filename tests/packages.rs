@@ -370,3 +370,30 @@ fn installed_compiler_discovers_std_through_an_executable_alias() {
     success(output);
     assert!(!t.0.join("build").exists());
 }
+
+#[test]
+fn closure_source_passes_the_shared_pipeline_and_runs_as_native_binary() {
+    let t = Temp::new();
+    t.write(
+        "closure.corbo",
+        "fn main()i64{let n=7;let f=|x:i64|{n+x};return f(3);}",
+    );
+    success(t.run(&["check", "closure.corbo"]));
+    success(t.run(&["build", "closure.corbo", "-o", "closure"]));
+    assert_eq!(
+        Command::new(t.0.join("closure")).status().unwrap().code(),
+        Some(10)
+    );
+}
+
+#[test]
+fn generic_alias_specializations_pass_the_shared_pipeline_and_run() {
+    let t = Temp::new();
+    t.write("generic.corbo", "#(type:T)fn identity(value:T)T{return value;}fn main()i64{let f=identity;let a=f(4);let b=f<u8>(3);if b==3{a+=1;}return a;}");
+    success(t.run(&["check", "generic.corbo"]));
+    success(t.run(&["build", "generic.corbo", "-o", "generic"]));
+    assert_eq!(
+        Command::new(t.0.join("generic")).status().unwrap().code(),
+        Some(5)
+    );
+}

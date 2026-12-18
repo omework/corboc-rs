@@ -1,6 +1,9 @@
+mod asynchronous;
 mod enums;
+mod evidence;
 mod ownership;
 mod places;
+mod views;
 use super::*;
 use crate::{
     Program,
@@ -73,12 +76,37 @@ impl Backend {
                 BackendErrorKind::InvalidEntry,
             )]);
         }
+        let mut finalizer_types = BTreeSet::new();
         let mut keys = vec![entry.effects.key.clone()];
         let mut queue = VecDeque::from([0]);
         while let Some(index) = queue.pop_front() {
             let effects = ownership.effects().get(&keys[index]).unwrap();
+            if effects.is_async {
+                include_finalizers(
+                    ownership,
+                    effects.return_type,
+                    &mut finalizer_types,
+                    &mut keys,
+                    &mut queue,
+                );
+            }
             if let Some(body) = ownership.body(&keys[index]) {
                 for (_, action) in body.proof.steps.iter().flat_map(|s| &s.actions) {
+                    if matches!(
+                        action.kind,
+                        crate::ownership::ActionKind::FinalizeElements
+                            | crate::ownership::ActionKind::FinalizeRecursive
+                    ) || (action.kind == crate::ownership::ActionKind::Destroy
+                        && matches!(program.types().get(action.ty), Some(Type::Future(_))))
+                    {
+                        include_finalizers(
+                            ownership,
+                            action.ty,
+                            &mut finalizer_types,
+                            &mut keys,
+                            &mut queue,
+                        );
+                    }
                     if action.kind == crate::ownership::ActionKind::Clean {
                         if let Some(key) = ownership.effects().cleanup(action.ty) {
                             if !keys.contains(key) {
@@ -95,6 +123,56 @@ impl Backend {
                     continue;
                 }
                 for instruction in &block.instructions {
+                    let value_type = match &instruction.instruction {
+                        F::Bind {
+                            value: V::Fresh(shape),
+                            ..
+                        }
+                        | F::Rebind {
+                            value: V::Fresh(shape),
+                            ..
+                        } => Some(shape.ty),
+                        F::Bind {
+                            value: V::Aggregate { ty, .. },
+                            ..
+                        }
+                        | F::Rebind {
+                            value: V::Aggregate { ty, .. },
+                            ..
+                        } => Some(*ty),
+                        F::Capture { ty, .. } => Some(*ty),
+                        _ => None,
+                    };
+                    if let Some(Type::Future(future)) =
+                        value_type.and_then(|ty| program.types().get(ty))
+                    {
+                        let key = BodyKey {
+                            declaration: future.declaration,
+                            arguments: future.arguments.clone(),
+                        };
+                        if !keys.contains(&key) {
+                            keys.push(key);
+                            queue.push_back(keys.len() - 1);
+                        }
+                    }
+                    if let Some(ty) =
+                        value_type.filter(|_| !direct_callee(program, instruction.node))
+                    {
+                        if let Some(callee) =
+                            saved_callable_key(program, ty).map_err(|message| {
+                                vec![error(
+                                    instruction.node,
+                                    Some(effects.key.clone()),
+                                    BackendErrorKind::InconsistentEvidence(message),
+                                )]
+                            })?
+                        {
+                            if !keys.contains(&callee) {
+                                keys.push(callee);
+                                queue.push_back(keys.len() - 1);
+                            }
+                        }
+                    }
                     if let F::Invoke { callee, .. } = &instruction.instruction {
                         if !keys.contains(callee) {
                             keys.push(callee.clone());
@@ -141,17 +219,67 @@ impl Backend {
                 BackendErrorKind::Unsupported(e.to_string()),
             )]
         })?;
+        let finalizers = super::finalization::build(program, &keys, &functions, &finalizer_types)
+            .map_err(|message| {
+            vec![error(
+                declaration,
+                None,
+                BackendErrorKind::InconsistentEvidence(message),
+            )]
+        })?;
         program.install_backend(BackendInfo {
             constants,
             target: memory.target,
             runtime,
             entry: 0,
             functions,
+            finalizers,
         });
         Ok(())
     }
 }
 
+fn direct_callee(program: &Program, node: NodeId) -> bool {
+    use crate::ast::Identified;
+    program
+        .parent(node)
+        .and_then(|n| program.node(n))
+        .and_then(|n| n.as_any().downcast_ref::<ast::CallExpression>())
+        .is_some_and(|call| call.callee.node_id() == Some(node))
+}
+fn saved_callable_key(program: &Program, ty: TypeId) -> Result<Option<BodyKey>, String> {
+    let Some(Type::Callable(callable)) = program.types().get(ty) else {
+        return Ok(None);
+    };
+    // An open generic value is a known compile-time callable identity. Each
+    // Invoke already names its exact specialization in the saved effects.
+    if !callable.generic_parameters.is_empty()
+        || crate::types::inference::dependent(program.types(), ty)
+    {
+        return Ok(None);
+    }
+    let mut keys = program
+        .ownership()
+        .unwrap()
+        .effects()
+        .iter()
+        .filter(|body| {
+            body.key.declaration == callable.declaration
+                && body
+                    .key
+                    .arguments
+                    .iter()
+                    .all(|arg| callable.arguments.contains(arg))
+        })
+        .map(|body| body.key.clone());
+    let key = keys
+        .next()
+        .ok_or_else(|| format!("no saved concrete callable body for {ty:?}"))?;
+    if keys.next().is_some() {
+        return Err(format!("ambiguous saved callable body for {ty:?}"));
+    }
+    Ok(Some(key))
+}
 type Error = (NodeId, BackendErrorKind);
 fn visited_blocks(body: &BodyOwnership) -> BTreeSet<BlockId> {
     body.proof
@@ -177,6 +305,17 @@ impl Lowerer<'_> {
             self.body.effects.key.declaration,
             BackendErrorKind::InconsistentEvidence(message.into()),
         )
+    }
+    fn callable_index(&self, ty: TypeId) -> Result<Option<usize>, Error> {
+        saved_callable_key(self.program, ty)
+            .map_err(|m| self.gap(m))?
+            .map(|key| {
+                self.keys
+                    .iter()
+                    .position(|k| *k == key)
+                    .ok_or_else(|| self.gap("missing callable entry"))
+            })
+            .transpose()
     }
     fn value_kind(&self, ty: TypeId) -> Result<ValueKind, Error> {
         Ok(match self.program.types().get(ty) {
@@ -218,23 +357,19 @@ impl Lowerer<'_> {
                 B::F64 => ValueKind::F64,
                 B::Bool => ValueKind::Bool,
                 B::Char => ValueKind::Char,
-                _ => {
-                    return Err(self.unsupported(
-                        self.body.effects.key.declaration,
-                        "unsupported builtin storage",
-                    ));
-                }
+                B::Str => ValueKind::Aggregate,
             },
-            Some(Type::Callable(_)) => ValueKind::DirectCallable,
-            Some(Type::Struct { .. } | Type::Tuple(_) | Type::Enum { .. }) => ValueKind::Aggregate,
-            Some(Type::Sequence(element))
-                if matches!(
-                    self.program.types().get(*element),
-                    Some(Type::Builtin(B::U8))
-                ) =>
+            Some(Type::Callable(c))
+                if !c.generic_parameters.is_empty()
+                    || crate::types::inference::dependent(self.program.types(), ty) =>
             {
-                ValueKind::Aggregate
+                ValueKind::DirectCallable
             }
+            Some(Type::Callable(_)) => ValueKind::Aggregate,
+            Some(
+                Type::Struct { .. } | Type::Tuple(_) | Type::Enum { .. } | Type::Partial { .. },
+            ) => ValueKind::Aggregate,
+            Some(Type::Sequence(_) | Type::Future(_)) => ValueKind::Aggregate,
             _ => {
                 return Err(self.unsupported(
                     self.body.effects.key.declaration,
@@ -358,25 +493,7 @@ impl Lowerer<'_> {
     }
     fn lower(&self) -> Result<Function, Error> {
         let effects = &self.body.effects;
-        if effects.is_async {
-            return Err(self.unsupported(
-                effects.key.declaration,
-                "async state-machine emission is not implemented",
-            ));
-        }
-        if effects.parameters.iter().any(|p| p.descriptor) {
-            return Err(self.unsupported(
-                effects.key.declaration,
-                "descriptor parameter emission is not implemented",
-            ));
-        }
         let return_kind = self.value_kind(effects.return_type)?;
-        if return_kind == ValueKind::DirectCallable {
-            return Err(self.unsupported(
-                effects.key.declaration,
-                "function-value results require descriptor emission",
-            ));
-        }
         let return_layout = self
             .program
             .memory()
@@ -387,12 +504,6 @@ impl Lowerer<'_> {
             .layout;
         let mut types = BTreeMap::new();
         for p in &effects.parameters {
-            if self.value_kind(p.ty)? == ValueKind::DirectCallable {
-                return Err(self.unsupported(
-                    effects.key.declaration,
-                    "function-value parameters require descriptor emission",
-                ));
-            }
             types.insert(p.slot, p.ty);
         }
         // Static slot types are saved on creations/signatures. Aliases propagate
@@ -435,6 +546,30 @@ impl Lowerer<'_> {
                                 }
                             }
                         }
+                        F::Capture { ty, output, .. } => {
+                            types.insert(*output, *ty);
+                        }
+                        F::OpenCapture {
+                            source, outputs, ..
+                        } => {
+                            if let Some(ty) = types.get(&source.slot).copied() {
+                                let fields = &self
+                                    .program
+                                    .memory()
+                                    .unwrap()
+                                    .layouts
+                                    .get(ty)
+                                    .ok_or_else(|| self.gap("missing capture layout"))?
+                                    .fields;
+                                for (index, slot) in outputs.iter().enumerate() {
+                                    if let Some(field) = fields
+                                        .get(&crate::ownership::Component::Index(index as u64))
+                                    {
+                                        types.insert(*slot, field.ty);
+                                    }
+                                }
+                            }
+                        }
                         F::ByteRange { output, ty, .. } => {
                             types.insert(*output, *ty);
                         }
@@ -465,6 +600,7 @@ impl Lowerer<'_> {
             let mut selected = None;
             for placement in site.placements.iter().filter(|_| {
                 site.key.body == effects.key
+                    && !(site.key.kind == AllocationKind::CallResult && site.placements.len() > 1)
                     && !matches!(self.program.types().get(site.key.ty), Some(Type::Unit))
             }) {
                 let storage = match placement {
@@ -486,6 +622,7 @@ impl Lowerer<'_> {
                         };
                         Storage::Resource(self.resource(id.0))
                     }
+                    SitePlacement::StateFrame { offset } => Storage::StateFrame { offset: *offset },
                     SitePlacement::Result { offset } => Storage::Result { offset: *offset },
                     SitePlacement::Inline { container, offset } => Storage::Inline {
                         container: *container,
@@ -495,12 +632,6 @@ impl Lowerer<'_> {
                         requirement: self.requirement_index(requirement.0)?,
                         offset: 0,
                     },
-                    _ => {
-                        return Err(self.unsupported(
-                            site.key.node,
-                            "aggregate/frame/attached placement requires a later backend slice",
-                        ));
-                    }
                 };
                 if selected.is_some_and(|s| s != storage) {
                     return Err(self.gap(
@@ -561,7 +692,11 @@ impl Lowerer<'_> {
                 if self.unit_resource(r.id.0) {
                     continue;
                 }
-                if !r.calls.is_empty() && r.owner.is_none() {
+                if !r.calls.is_empty()
+                    && r.owner.is_none()
+                    && !self.plan.reservation_dependencies.contains_key(&r.id)
+                    && !matches!(r.kind, ReservationKind::Returned { .. })
+                {
                     continue;
                 }
                 let crate::memory::StorageBase::Reservation(root) = r.place.base else {
@@ -745,7 +880,10 @@ impl Lowerer<'_> {
                                     target: self.place(&source, &types)?,
                                     backing: self.location(
                                         &backing.place,
-                                        crate::memory::Layout { size: 0, align: 1 },
+                                        crate::memory::Layout {
+                                            size: 0,
+                                            align: region.element_cell.align,
+                                        },
                                     )?,
                                 };
                                 if !initialized.contains(&initialization) {
@@ -755,6 +893,98 @@ impl Lowerer<'_> {
                             }
                         }
                     }
+                    F::Capture {
+                        ty,
+                        operands,
+                        output,
+                        ..
+                    } => {
+                        let Some(Type::Future(future)) = self.program.types().get(*ty) else {
+                            return Err(self.gap("deferred capture has no future type"));
+                        };
+                        let key = BodyKey {
+                            declaration: future.declaration,
+                            arguments: future.arguments.clone(),
+                        };
+                        let callee = self
+                            .keys
+                            .iter()
+                            .position(|k| k == &key)
+                            .ok_or_else(|| self.gap("missing deferred code"))?;
+                        let site = required(AllocationKind::Create)?;
+                        let record = self
+                            .plan
+                            .deferred_results
+                            .iter()
+                            .find(|r| r.created && r.site == site)
+                            .ok_or_else(|| self.gap("missing reserved deferred output"))?;
+                        let layout = self.program.memory().unwrap().layouts.get(*ty).unwrap();
+                        let captures = operands
+                            .iter()
+                            .enumerate()
+                            .map(|(index, operand)| {
+                                Ok((
+                                    self.cell(
+                                        layout
+                                            .fields
+                                            .get(&crate::ownership::Component::Index(index as u64))
+                                            .ok_or_else(|| {
+                                                self.gap("missing captured operand layout")
+                                            })?,
+                                    )?,
+                                    self.place(operand, &types)?,
+                                ))
+                            })
+                            .collect::<Result<Vec<_>, Error>>()?;
+                        let output_location = record
+                            .reservation
+                            .map(|id| {
+                                self.location(
+                                    &record.result,
+                                    self.plan.reservations[id.0].layout.unwrap(),
+                                )
+                            })
+                            .transpose()?;
+                        push(Instruction::CaptureDeferred {
+                            callee,
+                            target: *output,
+                            site,
+                            captures,
+                            output: output_location,
+                            attachments: self.attachments(&key, n)?,
+                            ownership: self.call_ownership(&key, operands, point, &types)?,
+                            allocation_context: self.allocation_context(point),
+                            is_send: self
+                                .program
+                                .send_types()
+                                .status(*ty)
+                                .map(|p| matches!(p, crate::types::SendStatus::Send))
+                                .ok_or_else(|| self.gap("missing future send fact"))?,
+                        });
+                    }
+                    F::OpenCapture {
+                        source, outputs, ..
+                    } => {
+                        for (index, output) in outputs.iter().enumerate() {
+                            push(Instruction::Alias {
+                                target: Place::whole(*output),
+                                source: self.place(
+                                    &source.component(crate::ownership::Component::Index(
+                                        index as u64,
+                                    )),
+                                    &types,
+                                )?,
+                                definitive: None,
+                            });
+                        }
+                    }
+                    F::Suspend => push(Instruction::Checkpoint {
+                        node: n,
+                        yielding: self
+                            .program
+                            .node(n)
+                            .is_some_and(|node| node.as_any().is::<ast::YieldInstruction>()),
+                    }),
                     F::ByteRange {
                         source,
                         interval,
@@ -790,6 +1020,7 @@ impl Lowerer<'_> {
                             push(Instruction::Alias {
                                 target: Place::whole(*slot),
                                 source: self.place(&source.component(*component), &types)?,
+                                definitive: None,
                             });
                         }
                     }
@@ -827,9 +1058,56 @@ impl Lowerer<'_> {
                                 .unwrap()
                                 .operand(c)
                                 .ok_or_else(|| self.gap("constant operand was not evaluated"))?;
+                            if let ConstantData::String(value) = value.data {
+                                push(Instruction::String {
+                                    target: *slot,
+                                    bytes: value.into_bytes(),
+                                    site: None,
+                                });
+                            } else {
+                                push(Instruction::Constant {
+                                    target: *slot,
+                                    bits: self.bits(value.data)?,
+                                    definitive: false,
+                                });
+                            }
+                        }
+                        V::Fresh(shape)
+                            if matches!(
+                                self.program.types().get(shape.ty),
+                                Some(Type::Builtin(B::Str))
+                            ) =>
+                        {
+                            let literal = self
+                                .program
+                                .node(n)
+                                .and_then(|n| n.as_any().downcast_ref::<ast::StringLiteral>())
+                                .ok_or_else(|| self.gap("missing saved string literal value"))?;
+                            push(Instruction::String {
+                                target: *slot,
+                                bytes: literal.value.as_bytes().to_vec(),
+                                site: Some(required(AllocationKind::Create)?),
+                            });
+                        }
+                        V::Fresh(shape)
+                            if matches!(
+                                self.program.types().get(shape.ty),
+                                Some(Type::Callable(_))
+                            ) && direct_callee(self.program, n) =>
+                        {
+                            push(Instruction::Vacant(*slot))
+                        }
+                        V::Fresh(shape)
+                            if self.value_kind(shape.ty)? == ValueKind::DirectCallable =>
+                        {
+                            let Some(Type::Callable(callable)) = self.program.types().get(shape.ty)
+                            else {
+                                unreachable!()
+                            };
                             push(Instruction::Constant {
                                 target: *slot,
-                                bits: self.bits(value.data)?,
+                                bits: callable.declaration.index() as u64,
+                                definitive: true,
                             });
                         }
                         V::Fresh(_) | V::Boolean(_, _) => {
@@ -839,12 +1117,15 @@ impl Lowerer<'_> {
                                     target: *slot,
                                     site: required(AllocationKind::Create)?,
                                     fields: vec![],
-                                    discriminant: Some(self.creation_tag(
-                                        block,
-                                        ii,
-                                        *slot,
-                                        types[slot],
-                                    )?),
+                                    discriminant: if matches!(
+                                        self.program.types().get(types[slot]),
+                                        Some(Type::Enum { .. })
+                                    ) {
+                                        Some(self.creation_tag(block, ii, *slot, types[slot])?)
+                                    } else {
+                                        None
+                                    },
+                                    callable: self.callable_index(types[slot])?,
                                 });
                             } else {
                                 let value = if let V::Boolean(_, v) = value {
@@ -876,9 +1157,15 @@ impl Lowerer<'_> {
                                 register: n,
                             });
                         }
-                        V::Move(source) | V::Acquire { source, .. } => push(Instruction::Alias {
+                        V::Move(source) => push(Instruction::Alias {
                             target: Place::whole(*slot),
                             source: self.place(source, &types)?,
+                            definitive: None,
+                        }),
+                        V::Acquire { source, contract } => push(Instruction::Alias {
+                            target: Place::whole(*slot),
+                            source: self.place(source, &types)?,
+                            definitive: Some(contract.retain),
                         }),
                         V::Copy(source) => push(Instruction::Copy {
                             target: *slot,
@@ -914,6 +1201,7 @@ impl Lowerer<'_> {
                                 target: *slot,
                                 site: required(AllocationKind::Create)?,
                                 fields,
+                                callable: self.callable_index(*ty)?,
                                 discriminant: if matches!(
                                     self.program.types().get(*ty),
                                     Some(Type::Enum { .. })
@@ -924,10 +1212,8 @@ impl Lowerer<'_> {
                                 },
                             });
                         }
-                        V::View { .. } => {
-                            return Err(
-                                self.unsupported(n, "partial views require descriptor lowering")
-                            );
+                        V::View { source, shape, .. } => {
+                            push(self.view(*slot, source, shape, point, &types)?)
                         }
                     },
                     F::Assign {
@@ -943,19 +1229,18 @@ impl Lowerer<'_> {
                         };
                         let target = &actual;
                         let target_kind = self.value_kind(self.place_type(target, &types)?)?;
-                        if target_kind == ValueKind::DirectCallable {
-                            return Err(self.unsupported(
-                                n,
-                                "function-value bindings require descriptor emission",
-                            ));
-                        }
                         if *effect == AssignmentEffect::Temporary
-                            || matches!(target_kind, ValueKind::Unit | ValueKind::Aggregate)
+                            || matches!(
+                                target_kind,
+                                ValueKind::Unit | ValueKind::Aggregate | ValueKind::DirectCallable
+                            )
                             || *effect == AssignmentEffect::Produced
                         {
                             push(Instruction::Alias {
                                 target: self.place(target, &types)?,
                                 source: self.place(source, &types)?,
+                                definitive: (*effect == AssignmentEffect::Temporary)
+                                    .then_some(false),
                             });
                         } else {
                             push(Instruction::Write {
@@ -981,26 +1266,59 @@ impl Lowerer<'_> {
                         descriptor,
                         ..
                     } => {
-                        if descriptor.is_some() {
-                            return Err(self.unsupported(n, "indirect callable invocation"));
+                        if self
+                            .program
+                            .ownership()
+                            .unwrap()
+                            .effects()
+                            .get(callee)
+                            .is_some_and(|c| c.is_async)
+                        {
+                            let source = block.instructions[..ii]
+                                .iter()
+                                .rev()
+                                .find_map(|loc| match &loc.instruction {
+                                    F::OpenCapture { source, .. } if loc.node == n => Some(source),
+                                    _ => None,
+                                })
+                                .ok_or_else(|| self.gap("missing awaited capture source"))?;
+                            push(Instruction::AwaitDeferred {
+                                source: self.place(source, &types)?,
+                                output: *output,
+                            });
+                        } else {
+                            let mut arguments = arguments.clone();
+                            if let Some(descriptor) = descriptor {
+                                arguments.push(descriptor.clone());
+                            }
+                            push(Instruction::Call {
+                                descriptor: descriptor
+                                    .as_ref()
+                                    .map(|p| self.place(p, &types))
+                                    .transpose()?,
+                                callee: self
+                                    .keys
+                                    .iter()
+                                    .position(|k| k == callee)
+                                    .ok_or_else(|| self.gap("unlinked callee"))?,
+                                arguments: arguments
+                                    .iter()
+                                    .map(|p| self.place(p, &types))
+                                    .collect::<Result<_, _>>()?,
+                                output: *output,
+                                result_site: site(AllocationKind::CallResult)?,
+                                result: self.call_destination((bid, ii), callee)?,
+                                attachments: self.attachments(callee, n)?,
+                                ownership: self
+                                    .call_ownership(callee, &arguments, point, &types)?,
+                                allocation_context: self.allocation_context(point),
+                            });
                         }
-                        push(Instruction::Call {
-                            callee: self
-                                .keys
-                                .iter()
-                                .position(|k| k == callee)
-                                .ok_or_else(|| self.gap("unlinked callee"))?,
-                            arguments: arguments
-                                .iter()
-                                .map(|p| self.place(p, &types))
-                                .collect::<Result<_, _>>()?,
-                            output: *output,
-                            result_site: site(AllocationKind::CallResult)?,
-                            attachments: self.attachments(callee, n)?,
-                            ownership: self.call_ownership(callee, arguments, point)?,
-                        });
                     }
                     other => return Err(self.unsupported(n, format!("flow instruction {other:?}"))),
+                }
+                for evidence in self.evidence(point, &types)? {
+                    push(evidence);
                 }
                 if matches!(located.instruction, F::Invoke { .. }) {
                     for i in cleanup {
@@ -1038,6 +1356,9 @@ impl Lowerer<'_> {
             }
             for i in self.cleanups((bid, None), &types)? {
                 instructions.push(self.at(n, i));
+            }
+            for evidence in self.evidence((bid, None), &types)? {
+                instructions.push(self.at(n, evidence));
             }
             // Return/branch sources may be aliases to storage released by this
             // terminator only when validated impossible. Save the handle, never
@@ -1079,6 +1400,29 @@ impl Lowerer<'_> {
                     negative,
                     yes,
                     no,
+                } if matches!(
+                    self.program.types().get(self.place_type(source, &types)?),
+                    Some(Type::Builtin(B::Str))
+                ) =>
+                {
+                    let literal = self
+                        .program
+                        .node(*operand)
+                        .and_then(|n| n.as_any().downcast_ref::<ast::StringLiteral>())
+                        .ok_or_else(|| self.gap("missing decoded string pattern"))?;
+                    Terminator::StringEqual {
+                        source: self.place(source, &types)?,
+                        bytes: literal.value.as_bytes().to_vec(),
+                        yes: yes.target,
+                        no: no.target,
+                    }
+                }
+                crate::ownership::Terminator::TestEqual {
+                    source,
+                    operand,
+                    negative,
+                    yes,
+                    no,
                 } => Terminator::Equal {
                     source: self.place(source, &types)?,
                     kind: self.value_kind(self.place_type(source, &types)?)?,
@@ -1110,11 +1454,22 @@ impl Lowerer<'_> {
                 })
             })
             .collect();
+        let deferred = if effects.is_async {
+            Some(self.deferred_function(&types, &blocks)?)
+        } else {
+            None
+        };
         Ok(Function {
+            deferred,
             access: AccessContract { acquisitions },
             key: effects.key.clone(),
             entry: effects.graph.entry,
             parameters: effects.parameters.iter().map(|p| p.slot).collect(),
+            descriptor: effects
+                .parameters
+                .iter()
+                .find(|p| p.descriptor)
+                .map(|p| p.slot),
             ownership_inputs: self.ownership_inputs(&effects.key),
             slots: types.keys().next_back().map(|s| s.0 + 1).unwrap_or(0),
             allocations,
@@ -1122,9 +1477,59 @@ impl Lowerer<'_> {
             resource_slots: resources.len(),
             resources,
             requirements: self.requirements(self.plan),
+            requirement_resources: self
+                .requirements(self.plan)
+                .iter()
+                .enumerate()
+                .map(|(id, required)| {
+                    let r = &self.plan.reservations[*required];
+                    let size = match &r.size {
+                        crate::memory::AddressSize::Known(n) => CallbackSize::Fixed(*n),
+                        crate::memory::AddressSize::Capacity(
+                            crate::memory::RegionCapacity::Fixed(s),
+                        ) => CallbackSize::Fixed(s.bytes),
+                        crate::memory::AddressSize::Capacity(
+                            crate::memory::RegionCapacity::Inherited { fallback },
+                        ) => CallbackSize::CallerCapacity {
+                            fallback: fallback.map(|s| s.bytes),
+                        },
+                    };
+                    CallbackResource {
+                        id,
+                        size,
+                        alignment: r.alignment,
+                        tail: r.forbidden_tail,
+                    }
+                })
+                .collect(),
             blocks,
             return_kind,
             return_layout,
         })
+    }
+}
+
+fn include_finalizers(
+    ownership: &crate::ownership::OwnershipInfo,
+    ty: TypeId,
+    types: &mut BTreeSet<TypeId>,
+    keys: &mut Vec<BodyKey>,
+    queue: &mut VecDeque<usize>,
+) {
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        if !types.insert(ty) {
+            continue;
+        }
+        if let Some(contract) = ownership.effects().finalizer(ty) {
+            pending.extend(contract.children.values().copied());
+            pending.extend(contract.element);
+            if let Some(key) = &contract.cleanup {
+                if !keys.contains(key) {
+                    keys.push(key.clone());
+                    queue.push_back(keys.len() - 1);
+                }
+            }
+        }
     }
 }

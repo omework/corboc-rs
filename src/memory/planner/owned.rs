@@ -5,6 +5,7 @@ use super::*;
 pub(super) fn instantiate(
     program: &Program,
     policies: &AllocationPolicies,
+    pointer_size: u64,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
     let mut keys: Vec<_> = bodies.keys().cloned().collect();
@@ -16,33 +17,91 @@ pub(super) fn instantiate(
     // Propagate requirements along finite stored-future schemas. Recursive schemas
     // must converge; an incomplete dependency expansion is never published.
     for round in 0..=keys.len() {
+        super::deferred::resolve_transferred(program, pointer_size, bodies)?;
+        super::deferred::route_outputs(bodies)?;
         let snapshot = bodies.clone();
         let mut changed = false;
         let mut requirement_count: usize = bodies.values().map(|b| b.owned_bindings.len()).sum();
         for key in &keys {
             let plan = bodies.get_mut(key).unwrap();
-            let holders: Vec<_> = plan
-                .reservations
-                .iter()
-                .filter(|r| r.kind == ReservationKind::Value)
-                .cloned()
-                .collect();
-            for holder in holders {
-                let Some(crate::types::Type::Future(future)) =
-                    program.types().get(plan.sites[holder.site.0].key.ty)
-                else {
+            let mut jobs = vec![];
+            // Stored activations instantiate their schemas only at descriptor
+            // creation. A later transfer forwards these existing resources.
+            for output in plan.deferred_results.iter().filter(|r| r.created) {
+                let holder = plan
+                    .reservations
+                    .iter()
+                    .find(|r| {
+                        r.kind == ReservationKind::Value
+                            && r.site == output.site
+                            && r.place == output.holder
+                    })
+                    .cloned()
+                    .ok_or_else(|| {
+                        MemoryErrorKind::MissingEvidence(
+                            "missing deferred descriptor reservation".into(),
+                        )
+                    })?;
+                let mut mapped = BTreeMap::from([(StorageBase::StateFrame, holder.place.clone())]);
+                mapped.insert(StorageBase::Result, output.result.clone());
+                let prefix: Vec<_> = holder
+                    .calls
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once(plan.sites[holder.site.0].key.node))
+                    .collect();
+                jobs.push((holder, output.body.clone(), mapped, prefix, true));
+            }
+            changed |= super::calls::prepare(program, plan, &snapshot)?;
+            let mut points = BTreeSet::new();
+            for call in &plan.calls {
+                if !points.insert(call.point) {
+                    continue;
+                }
+                if program
+                    .ownership()
+                    .unwrap()
+                    .effects()
+                    .get(&call.callee)
+                    .is_some_and(|e| e.is_async)
+                {
+                    continue;
+                }
+                let Some(destination) = &call.destination else {
                     continue;
                 };
-                let target = BodyKey {
-                    declaration: future.declaration,
-                    arguments: future.arguments.clone(),
-                };
+                let holder = plan
+                    .reservations
+                    .iter()
+                    .find(|r| {
+                        r.place == *destination
+                            && matches!(
+                                r.kind,
+                                ReservationKind::Value
+                                    | ReservationKind::Returned { .. }
+                                    | ReservationKind::CallDestination
+                            )
+                    })
+                    .cloned()
+                    .ok_or_else(|| {
+                        MemoryErrorKind::MissingEvidence(
+                            "missing call destination reservation".into(),
+                        )
+                    })?;
+                jobs.push((
+                    holder,
+                    call.callee.clone(),
+                    BTreeMap::from([(StorageBase::Result, destination.clone())]),
+                    vec![call.node],
+                    false,
+                ));
+            }
+            for (holder, target, mut mapped, prefix, stored) in jobs {
                 let Some(callee) = snapshot.get(&target) else {
                     return Err(MemoryErrorKind::MissingEvidence(
-                        "stored future is missing its saved allocation schema".into(),
+                        "invocation is missing its saved allocation schema".into(),
                     ));
                 };
-                let mut mapped = BTreeMap::from([(StorageBase::StateFrame, holder.place.clone())]);
                 let mut pending: Vec<_> = callee
                     .reservations
                     .iter()
@@ -50,24 +109,12 @@ pub(super) fn instantiate(
                         matches!(r.place.base, StorageBase::Attached(id) if id == r.id)
                             && r.place.offset == 0
                             && attachment_root(&callee.reservations, &r.place)
-                                == Some(StorageBase::StateFrame)
+                                .is_some_and(|root| mapped.contains_key(&root))
                     })
                     .collect();
                 while !pending.is_empty() {
                     let before = pending.len();
                     for requirement in pending.clone() {
-                        if let Some(binding) = plan.owned_bindings.iter().find(|b| {
-                            b.holder == holder.place
-                                && b.body == target
-                                && b.requirement == requirement.id
-                        }) {
-                            mapped.insert(
-                                requirement.place.base.clone(),
-                                plan.reservations[binding.reservation.0].place.clone(),
-                            );
-                            pending.retain(|r| r.id != requirement.id);
-                            continue;
-                        }
                         let source_holder = requirement.holder.as_ref().ok_or_else(|| {
                             MemoryErrorKind::MissingEvidence(
                                 "missing attached reservation holder".into(),
@@ -78,12 +125,125 @@ pub(super) fn instantiate(
                             Err(AddressError::Unbound) => continue,
                             Err(_) => return Err(MemoryErrorKind::Overflow),
                         };
+                        if matches!(
+                            requirement.kind,
+                            ReservationKind::Value | ReservationKind::Returned { .. }
+                        ) && callee
+                            .returned
+                            .values()
+                            .any(|place| place == &requirement.place)
+                        {
+                            if let Some(existing) = plan
+                                .reservations
+                                .iter()
+                                .find(|r| {
+                                    matches!(
+                                        r.kind,
+                                        ReservationKind::Value | ReservationKind::Returned { .. }
+                                    ) && super::calls::origin_matches(
+                                        plan,
+                                        r,
+                                        callee,
+                                        requirement,
+                                        &prefix,
+                                    )
+                                })
+                                .cloned()
+                            {
+                                if let Some(default) = mapped.get(&StorageBase::Result) {
+                                    changed |= super::calls::separate(plan, &existing, default)?;
+                                }
+                                let existing = plan.reservations[existing.id.0].clone();
+                                let source = match &requirement.kind {
+                                    ReservationKind::Returned { source } => source.clone(),
+                                    _ => Box::new(callee.sites[requirement.site.0].key.clone()),
+                                };
+                                let saved = &mut plan.reservations[existing.id.0];
+                                let calls =
+                                    prefix.iter().chain(&requirement.calls).copied().collect();
+                                if saved.kind
+                                    != (ReservationKind::Returned {
+                                        source: source.clone(),
+                                    })
+                                    || saved.calls != calls
+                                {
+                                    saved.kind = ReservationKind::Returned { source };
+                                    saved.calls = calls;
+                                    changed = true;
+                                }
+                                let links = plan.supplied_bindings.entry(existing.id).or_default();
+                                if !links.contains(&descriptor_place) {
+                                    links.push(descriptor_place.clone());
+                                    changed = true;
+                                }
+                                mapped
+                                    .insert(requirement.place.base.clone(), existing.place.clone());
+                                pending.retain(|r| r.id != requirement.id);
+                                continue;
+                            }
+                        }
+                        let deferred = matches!(
+                            requirement.kind,
+                            ReservationKind::DeferredResult { .. }
+                        ) || matches!(&requirement.kind,ReservationKind::Linked{source} if source.kind==AllocationKind::DeferredResult);
+                        if let Some(existing) = plan
+                            .reservations
+                            .iter()
+                            .find(|r| {
+                                (r.holder.as_ref() == Some(&descriptor_place) || deferred)
+                                    && same_requirement(plan, r, callee, requirement, &prefix)
+                            })
+                            .cloned()
+                        {
+                            if deferred && existing.holder.as_ref() != Some(&descriptor_place) {
+                                let root =
+                                    attachment_root(&callee.reservations, &requirement.place)
+                                        .and_then(|r| mapped.get(&r))
+                                        .ok_or_else(|| {
+                                            MemoryErrorKind::MissingEvidence(
+                                                "missing output requirement root".into(),
+                                            )
+                                        })?;
+                                let anchor =
+                                    reservation_base(root, &plan.addresses, &mut BTreeSet::new());
+                                plan.reservations[existing.id.0].holder =
+                                    Some(descriptor_place.clone());
+                                if let Some(anchor) = anchor {
+                                    plan.reservation_dependencies.insert(existing.id, anchor);
+                                } else {
+                                    plan.reservation_dependencies.remove(&existing.id);
+                                }
+                                changed = true;
+                            }
+                            mapped.insert(requirement.place.base.clone(), existing.place.clone());
+                            if stored
+                                && !plan.owned_bindings.iter().any(|b| {
+                                    b.owner == holder.witness
+                                        && b.body == target
+                                        && b.requirement == requirement.id
+                                })
+                            {
+                                plan.owned_bindings.push(OwnedReservationBinding {
+                                    owner: holder.witness,
+                                    holder: holder.place.clone(),
+                                    body: target.clone(),
+                                    requirement: requirement.id,
+                                    reservation: existing.id,
+                                });
+                            }
+                            pending.retain(|r| r.id != requirement.id);
+                            continue;
+                        }
                         let metadata = callee
                             .regions
                             .iter()
                             .find(|r| r.reservation == requirement.id);
+                        let anchor_place =
+                            attachment_root(&callee.reservations, &requirement.place)
+                                .and_then(|root| mapped.get(&root))
+                                .unwrap_or(&holder.place);
                         let anchor =
-                            reservation_base(&holder.place, &plan.addresses, &mut BTreeSet::new());
+                            reservation_base(anchor_place, &plan.addresses, &mut BTreeSet::new());
                         let id = ReservationId(plan.reservations.len());
                         let node = plan.sites[holder.site.0].key.node;
                         let mut size = requirement.size.clone();
@@ -136,18 +296,17 @@ pub(super) fn instantiate(
                             requirement.alignment,
                             requirement.forbidden_tail,
                         )?;
+                        if deferred {
+                            if let Some(anchor) = anchor {
+                                plan.reservation_dependencies.insert(id, anchor);
+                            }
+                        }
                         plan.reservations.push(Reservation {
                             id,
                             site: holder.site,
                             witness: holder.witness,
                             address: MemoryAddressId(id.0),
-                            calls: holder
-                                .calls
-                                .iter()
-                                .copied()
-                                .chain(std::iter::once(plan.sites[holder.site.0].key.node))
-                                .chain(requirement.calls.iter().copied())
-                                .collect(),
+                            calls: prefix.iter().chain(&requirement.calls).copied().collect(),
                             kind: match &requirement.kind {
                                 ReservationKind::Backing { .. } => ReservationKind::Backing {
                                     descriptor: holder.witness,
@@ -155,16 +314,35 @@ pub(super) fn instantiate(
                                 ReservationKind::Linked { source } => ReservationKind::Linked {
                                     source: source.clone(),
                                 },
-                                ReservationKind::Value => ReservationKind::Linked {
-                                    source: Box::new(callee.sites[requirement.site.0].key.clone()),
+                                ReservationKind::Returned { source } => ReservationKind::Linked {
+                                    source: source.clone(),
                                 },
+                                ReservationKind::Value
+                                | ReservationKind::CallDestination
+                                | ReservationKind::DeferredResult { .. } => {
+                                    ReservationKind::Linked {
+                                        source: Box::new(
+                                            callee.sites[requirement.site.0].key.clone(),
+                                        ),
+                                    }
+                                }
                             },
                             layout,
                             size,
                             alignment: requirement.alignment,
                             forbidden_tail: requirement.forbidden_tail,
-                            owner: anchor,
+                            owner: if deferred { None } else { anchor },
                             holder: Some(descriptor_place.clone()),
+                            retainer: requirement
+                                .retainer
+                                .as_ref()
+                                .map(|p| remap_storage(p, &mapped))
+                                .transpose()
+                                .map_err(|_| {
+                                    MemoryErrorKind::MissingEvidence(
+                                        "missing requirement lifetime holder".into(),
+                                    )
+                                })?,
                             scope,
                             place,
                             point,
@@ -185,13 +363,15 @@ pub(super) fn instantiate(
                                 element_cell: metadata.element_cell,
                             });
                         }
-                        plan.owned_bindings.push(OwnedReservationBinding {
-                            owner: holder.witness,
-                            holder: holder.place.clone(),
-                            body: target.clone(),
-                            requirement: requirement.id,
-                            reservation: id,
-                        });
+                        if stored {
+                            plan.owned_bindings.push(OwnedReservationBinding {
+                                owner: holder.witness,
+                                holder: holder.place.clone(),
+                                body: target.clone(),
+                                requirement: requirement.id,
+                                reservation: id,
+                            });
+                        }
                         changed = true;
                     }
                     if pending.len() == before {
@@ -206,26 +386,102 @@ pub(super) fn instantiate(
             // Rebuild dependency events once from the value-only witness stream,
             // so iterative expansion cannot duplicate a reservation instruction.
             for plan in bodies.values_mut() {
+                for &id in plan.reservation_dependencies.keys() {
+                    let r = &mut plan.reservations[id.0];
+                    if let Some(scope) = r.scope {
+                        r.point = ReservationPoint::ScopeEntry(scope.scope);
+                    }
+                }
                 let values: HashSet<_> = plan
                     .reservations
                     .iter()
-                    .filter(|r| r.kind == ReservationKind::Value && r.owner.is_none())
+                    .filter(|r| {
+                        r.owner.is_none()
+                            && r.place.base == StorageBase::Reservation(r.id)
+                            && !plan.reservation_dependencies.contains_key(&r.id)
+                    })
                     .map(|r| r.id)
                     .collect();
+                let independent: HashSet<_> = plan
+                    .reservations
+                    .iter()
+                    .filter(|r| r.owner.is_none() && r.place.base == StorageBase::Reservation(r.id))
+                    .map(|r| r.id)
+                    .collect();
+                let releases: Vec<_> = plan
+                    .reservations
+                    .iter()
+                    .filter(|r| {
+                        plan.reservation_dependencies.contains_key(&r.id)
+                            || r.kind == ReservationKind::CallDestination
+                            || (matches!(r.kind, ReservationKind::Returned { .. })
+                                && r.place.base == StorageBase::Reservation(r.id))
+                    })
+                    .map(|r| r.id)
+                    .collect();
+                for &id in &releases {
+                    if let Some(scope) = plan.reservations[id.0].scope {
+                        plan.reservations[id.0].point = ReservationPoint::ScopeEntry(scope.scope);
+                    }
+                }
                 let clean = |events: &mut Vec<MemoryEvent>| {
                     events.retain(|e| match e {
-                        MemoryEvent::Reserve(id) | MemoryEvent::Release(id) => values.contains(id),
+                        MemoryEvent::Reserve(id) => {
+                            values.contains(id)
+                                && !matches!(
+                                    plan.reservations[id.0].kind,
+                                    ReservationKind::Returned { .. }
+                                        | ReservationKind::CallDestination
+                                )
+                        }
+                        MemoryEvent::Release(id) => {
+                            independent.contains(id)
+                                && !matches!(
+                                    plan.reservations[id.0].kind,
+                                    ReservationKind::Returned { .. }
+                                        | ReservationKind::CallDestination
+                                )
+                        }
                         _ => true,
                     })
                 };
+                let finish = |events: &mut Vec<MemoryEvent>| {
+                    let mut out = vec![];
+                    for mut e in events.drain(..) {
+                        if let MemoryEvent::Enter(scope) = &e {
+                            out.push(e.clone());
+                            for &id in &releases {
+                                if plan.reservations[id.0].scope == Some(*scope) {
+                                    out.push(MemoryEvent::Reserve(id));
+                                }
+                            }
+                            continue;
+                        }
+                        if let MemoryEvent::Reset { scope, dead } = &mut e {
+                            for &id in releases.iter().rev() {
+                                if plan.reservations[id.0].scope == Some(*scope) {
+                                    out.push(MemoryEvent::Release(id));
+                                    if !dead.contains(&id) {
+                                        dead.push(id);
+                                    }
+                                }
+                            }
+                        }
+                        out.push(e);
+                    }
+                    *events = out;
+                };
                 clean(&mut plan.entry);
+                finish(&mut plan.entry);
                 super::backing::expand_owned_events(&mut plan.entry, &plan.reservations);
                 for step in &mut plan.steps {
                     clean(&mut step.events);
+                    finish(&mut step.events);
                     super::backing::expand_owned_events(&mut step.events, &plan.reservations);
                 }
                 for cancellation in &mut plan.cancellations {
                     clean(&mut cancellation.events);
+                    finish(&mut cancellation.events);
                     super::backing::expand_owned_events(
                         &mut cancellation.events,
                         &plan.reservations,

@@ -441,11 +441,44 @@ impl AddressBindings {
         let value = caller_addresses
             .value(result)
             .ok_or(AddressError::UnknownAddress)?;
-        let AddressLocation::Storage(result_place) = &value.location else {
+        let AddressLocation::Storage(actual_place) = &value.location else {
             return Err(AddressError::Unbound);
         };
-        let result_address = self.resolve(caller_addresses, value.id, cursor)?;
-        let calls = Self::creation_calls(caller, result)?;
+        let call = caller
+            .calls
+            .iter()
+            .find(|c| c.callee == callee.key && c.output == Some(result));
+        let result_place = call
+            .and_then(|c| c.destination.as_ref())
+            .unwrap_or(actual_place);
+        let result_address = if result_place == actual_place {
+            self.resolve(caller_addresses, value.id, cursor)?
+        } else {
+            let base = *self
+                .bases
+                .get(&result_place.base)
+                .ok_or(AddressError::Unbound)?;
+            cursor.derive_address(
+                base,
+                result_place.offset,
+                value.size.fixed().ok_or(AddressError::Unbound)?,
+                value.alignment,
+            )?
+        };
+        let calls = if let Some(call) = call {
+            vec![call.node]
+        } else {
+            let r = caller
+                .reservations
+                .iter()
+                .find(|r| r.witness == result)
+                .ok_or(AddressError::UnknownAddress)?;
+            r.calls
+                .iter()
+                .copied()
+                .chain(std::iter::once(caller.sites[r.site.0].key.node))
+                .collect()
+        };
         let mut draft = target.clone();
         self.forward_root(
             caller,
@@ -528,16 +561,50 @@ impl AddressBindings {
         cursor: &CursorModel,
         target: &mut AddressBindings,
     ) -> Result<(), AddressError> {
-        let mut mapped = BTreeMap::from([(root.clone(), actual.clone())]);
-        target.bind(root.clone(), address);
-        let mut supplied_views = vec![address];
+        self.forward_roots(
+            caller,
+            caller_addresses,
+            callee,
+            callee_addresses,
+            &[(root, actual.clone(), address)],
+            calls,
+            cursor,
+            target,
+        )
+    }
+    fn forward_roots(
+        &self,
+        caller: &BodyMemoryPlan,
+        caller_addresses: &AddressTable,
+        callee: &BodyMemoryPlan,
+        callee_addresses: &AddressTable,
+        roots: &[(StorageBase, StoragePlace, VirtualAddress)],
+        calls: &[NodeId],
+        cursor: &CursorModel,
+        target: &mut AddressBindings,
+    ) -> Result<(), AddressError> {
+        let mut mapped = BTreeMap::new();
+        let mut supplied_views: Vec<VirtualAddress> = vec![];
+        for (root, place, address) in roots {
+            if supplied_views.iter().any(|other| {
+                (other.instance == address.instance && other.start == address.start)
+                    || (other.start < address.start + address.size
+                        && address.start < other.start + other.size)
+            }) {
+                return Err(AddressError::ConflictingBinding);
+            }
+            supplied_views.push(*address);
+            mapped.insert(root.clone(), place.clone());
+            target.bind(root.clone(), *address);
+        }
         let mut pending: Vec<_> = callee
             .reservations
             .iter()
             .filter(|r| {
                 matches!(r.place.base, StorageBase::Attached(id) if id == r.id)
                     && r.place.offset == 0
-                    && attachment_root(&callee.reservations, &r.place) == Some(root.clone())
+                    && attachment_root(&callee.reservations, &r.place)
+                        .is_some_and(|root| mapped.contains_key(&root))
             })
             .collect();
         while !pending.is_empty() {
@@ -550,7 +617,11 @@ impl AddressBindings {
                     Err(e) => return Err(e),
                 };
                 let mut candidates = caller.reservations.iter().filter(|r| {
-                    r.holder.as_ref() == Some(&actual_holder)
+                    (r.holder.as_ref() == Some(&actual_holder)
+                        || caller
+                            .supplied_bindings
+                            .get(&r.id)
+                            .is_some_and(|links| links.contains(&actual_holder)))
                         && same_requirement(caller, r, callee, requirement, calls)
                 });
                 let supplied = candidates.next().ok_or(AddressError::Unbound)?;
@@ -582,15 +653,66 @@ impl AddressBindings {
         plan: &BodyMemoryPlan,
         value: AddressId,
     ) -> Result<Vec<NodeId>, AddressError> {
-        let r = plan
-            .reservations
-            .iter()
-            .find(|r| r.witness == value && r.kind == ReservationKind::Value)
+        let origin = plan
+            .origins
+            .get(&value)
             .ok_or(AddressError::UnknownAddress)?;
-        Ok(r.calls
+        Ok(origin
+            .calls
             .iter()
             .copied()
-            .chain(std::iter::once(plan.sites[r.site.0].key.node))
+            .chain(std::iter::once(origin.site.node))
             .collect())
+    }
+}
+
+impl AddressBindings {
+    /// Activate a stored body using its already reserved frame and output, plus
+    /// every linked requirement. No reservation, payload commitment or value
+    /// relocation occurs. Publish all roots together because a result may retain
+    /// a reservation whose creation link belongs to the stored frame.
+    pub fn forward_deferred(
+        &self,
+        caller: &BodyMemoryPlan,
+        caller_addresses: &AddressTable,
+        binding: &DeferredResult,
+        callee: &BodyMemoryPlan,
+        callee_addresses: &AddressTable,
+        cursor: &CursorModel,
+        target: &mut AddressBindings,
+    ) -> Result<(), AddressError> {
+        if binding.body != callee.key {
+            return Err(AddressError::Unbound);
+        }
+        let owner = *binding.descriptors.first().ok_or(AddressError::Unbound)?;
+        let frame_value = caller_addresses
+            .value(owner)
+            .ok_or(AddressError::UnknownAddress)?;
+        let frame = self.resolve(caller_addresses, frame_value.id, cursor)?;
+        let layout = callee.frame.as_ref().ok_or(AddressError::Unbound)?.layout;
+        let frame = cursor.derive_address(frame, 0, layout.size, layout.align)?;
+        let mut roots = vec![(StorageBase::StateFrame, binding.holder.clone(), frame)];
+        if let Some(id) = binding.reservation {
+            let record = caller
+                .reservations
+                .get(id.0)
+                .ok_or(AddressError::UnknownAddress)?;
+            let output = self.resolve(caller_addresses, record.address, cursor)?;
+            roots.push((StorageBase::Result, binding.result.clone(), output));
+        }
+        let calls = Self::creation_calls(caller, owner)?;
+        let mut draft = target.clone();
+        self.forward_roots(
+            caller,
+            caller_addresses,
+            callee,
+            callee_addresses,
+            &roots,
+            &calls,
+            cursor,
+            &mut draft,
+        )?;
+        *target = draft;
+        Ok(())
     }
 }

@@ -355,7 +355,7 @@ TYPE_SELF
     = "Self";
 
 REMOTE_TYPE
-    = (NAME - NEW), DOUBLE_COLON, { (NAME - NEW), DOUBLE_COLON }, SPECIALIZED_STRUCT;
+    = (NAME - RESERVED_NAME), DOUBLE_COLON, { (NAME - RESERVED_NAME), DOUBLE_COLON }, SPECIALIZED_STRUCT;
 
 TYPE
     = NUMERIC_TYPE
@@ -373,15 +373,15 @@ SEQUENCE_TYPE
     = LEFT_BRACKET, TYPE, RIGHT_BRACKET;
 
 FUTURE_NAME
-    = NAME - (NEW | "read" | "retain" | "send" | "mut" | "await" | "yield" | "self" | "bool" | "char" | "str" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64");
+    = NAME - (RESERVED_NAME | "read" | "retain" | "send" | "mut" | "await" | "yield" | "self" | "bool" | "char" | "str" | "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64");
 
 FUTURE_TYPE
     = FUTURE_NAME, [ method_type_arguments ]
-    | ( (NAME - NEW) | SPECIALIZED_STRUCT ), DOUBLE_COLON,
-      { ( (NAME - NEW) | SPECIALIZED_STRUCT ), DOUBLE_COLON }, (NAME - NEW), [ method_type_arguments ];
+    | ( (NAME - RESERVED_NAME) | SPECIALIZED_STRUCT ), DOUBLE_COLON,
+      { ( (NAME - RESERVED_NAME) | SPECIALIZED_STRUCT ), DOUBLE_COLON }, (NAME - RESERVED_NAME), [ method_type_arguments ];
 
 PARTIAL_FIELD_PATH
-    = (NAME - NEW), { DOT, (NAME - NEW) };
+    = (NAME - RESERVED_NAME), { DOT, (NAME - RESERVED_NAME) };
 
 PARTIAL_FIELDS
     = LEFT_BRACE, PARTIAL_FIELD_PATH, { COMMA, PARTIAL_FIELD_PATH }, RIGHT_BRACE;
@@ -389,7 +389,11 @@ PARTIAL_FIELDS
 PARTIAL_TYPE
     = ( TYPE_SELF | SPECIALIZED_STRUCT | REMOTE_TYPE ), PARTIAL_FIELDS;
 
-(* NAME is the lexical spelling. Identifier uses exclude the reserved NEW word. *)
+(* NAME is the lexical spelling. Every identifier position excludes these
+   reserved words; the included NAME node and its source locations are preserved. *)
+RESERVED_NAME
+    = NEW | TRUE | FALSE;
+
 NAME
     = LOWERCASE_LETTER, [ { LOWERCASE_LETTER
     | UPPERCASE_LETTER
@@ -402,7 +406,7 @@ PACKAGE_SYMBOL_GROUP
     = LEFT_BRACE, PACKAGE_PATH, { COMMA, PACKAGE_PATH }, RIGHT_BRACE;
 
 PACKAGE_PATH
-    = (NAME - NEW), { DOUBLE_COLON, (NAME - NEW) },
+    = (NAME - RESERVED_NAME), { DOUBLE_COLON, (NAME - RESERVED_NAME) },
       [ DOUBLE_COLON, ( STRUCT_NAME | CONST_NAME | PACKAGE_SYMBOL_GROUP ) ]
     | STRUCT_NAME
     | CONST_NAME;
@@ -446,7 +450,7 @@ LITERAL
     | LITERAL_BOOL;
 
 STRUCT_FIELD_DEFINITION
-    = [ PUB ], (NAME - NEW), COLON, TYPE, SEMICOLON;
+    = [ PUB ], (NAME - RESERVED_NAME), COLON, TYPE, SEMICOLON;
 
 (*
     Sans RETAIN, la restitution est obligatoire. Avec RETAIN, elle est interdite.
@@ -483,20 +487,20 @@ INFERRED_PARAM_CONTRACT
     = [ COLON, NONEMPTY_PARAM_CONTRACT ];
 
 WITH_PARAM
-    = WITH_CONTRACT, ( (NAME - NEW) | SELF )
-    | PARTIAL_WITH_CONTRACT, ( (NAME - NEW) | SELF ), PARTIAL_FIELDS;
+    = WITH_CONTRACT, ( (NAME - RESERVED_NAME) | SELF )
+    | PARTIAL_WITH_CONTRACT, ( (NAME - RESERVED_NAME) | SELF ), PARTIAL_FIELDS;
 
 METHOD_SELF_PARAM
     = SELF, SELF_CONTRACT
     | SELF, PARTIAL_SELF_CONTRACT, PARTIAL_FIELDS;
 
 METHOD_IDENTIFIER_PARAM
-    = (NAME - (NEW | "self")), COLON, PARAM_CONTRACT, TYPE
-    | (NAME - (NEW | "self")), COLON, PARTIAL_PARAM_CONTRACT, PARTIAL_TYPE;
+    = (NAME - (RESERVED_NAME | "self")), COLON, PARAM_CONTRACT, TYPE
+    | (NAME - (RESERVED_NAME | "self")), COLON, PARTIAL_PARAM_CONTRACT, PARTIAL_TYPE;
 
 CLOSURE_PARAM
     = METHOD_IDENTIFIER_PARAM
-    | (NAME - NEW), INFERRED_PARAM_CONTRACT;
+    | (NAME - RESERVED_NAME), INFERRED_PARAM_CONTRACT;
 
 FUNCTION_PARAMS
     = [ METHOD_IDENTIFIER_PARAM, { COMMA, METHOD_IDENTIFIER_PARAM } ];
@@ -518,8 +522,8 @@ SELF_CONST
     = TYPE_SELF, DOUBLE_COLON, CONST_NAME;
 
 REMOTE_CONST
-    = ( (NAME - NEW) | SPECIALIZED_STRUCT ),
-      { DOUBLE_COLON, ( (NAME - NEW) | SPECIALIZED_STRUCT ) },
+    = ( (NAME - RESERVED_NAME) | SPECIALIZED_STRUCT ),
+      { DOUBLE_COLON, ( (NAME - RESERVED_NAME) | SPECIALIZED_STRUCT ) },
       DOUBLE_COLON, CONST_NAME;
 
 LINE_COMMENT
@@ -608,7 +612,7 @@ LOCK_ANNOTATION
     = SHARP, LEFT_PARENT, "lock", RIGHT_PARENT;
 
 LOCK_ON_ANNOTATION
-    = SHARP, LEFT_PARENT, "lock", COLON, "on", EQUAL, ( (NAME - NEW) | SELF ),
+    = SHARP, LEFT_PARENT, "lock", COLON, "on", EQUAL, ( (NAME - RESERVED_NAME) | SELF ),
       [ COMMA, "through_result", EQUAL, "true" ], RIGHT_PARENT;
 
 FREE_PAGES_ANNOTATION
@@ -702,7 +706,7 @@ function_definition
 
 
 function_header_definition
-    = { function_annotation }, [ PUB ], [ ASYNC ], FN, (NAME - NEW), LEFT_PARENT, FUNCTION_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE;
+    = { function_annotation }, [ PUB ], [ ASYNC ], FN, (NAME - RESERVED_NAME), LEFT_PARENT, FUNCTION_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE;
 
 method_annotation
     = TYPE_ANNOTATION
@@ -710,7 +714,7 @@ method_annotation
     | LOCK_ON_ANNOTATION;
 
 method_header_definition
-    = { method_annotation }, [ PUB ], [ ASYNC ], FN, (NAME - NEW), LEFT_PARENT, METHOD_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE;
+    = { method_annotation }, [ PUB ], [ ASYNC ], FN, (NAME - RESERVED_NAME), LEFT_PARENT, METHOD_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE;
 
 method_definition
     = method_header_definition, bloc;
@@ -765,8 +769,8 @@ question_expression
 
 (* Un champ ne peut pas être passé directement en argument, même via un tuple. *)
 field_argument
-    = ( (NAME - (NEW | "self")) | SELF ), { index_access }, DOT, (NAME - NEW),
-      { ( DOT, (NAME - NEW) ) | index_access }
+    = ( (NAME - (RESERVED_NAME | "self")) | SELF ), { index_access }, DOT, (NAME - RESERVED_NAME),
+      { ( DOT, (NAME - RESERVED_NAME) ) | index_access }
     | LEFT_PARENT, { expression, COMMA }, field_argument,
       { COMMA, expression }, RIGHT_PARENT;
 
@@ -778,14 +782,14 @@ method_type_arguments
     = LEFT_CHEVRON, TYPE, { COMMA, TYPE }, RIGHT_CHEVRON;
 
 reference_expression
-    = ( ( (NAME - (NEW | "self")) | SPECIALIZED_STRUCT ),
-        { DOUBLE_COLON, ( (NAME - NEW) | NEW | SPECIALIZED_STRUCT ) }
+    = ( ( (NAME - (RESERVED_NAME | "self")), [ method_type_arguments ] | SPECIALIZED_STRUCT ),
+        { DOUBLE_COLON, ( (NAME - RESERVED_NAME), [ method_type_arguments ] | NEW | SPECIALIZED_STRUCT ) }
       | SELF ),
       { [ call_arguments ], (
-          DOT, (NAME - (NEW | "await")), [ method_type_arguments ]
+          DOT, (NAME - (RESERVED_NAME | "await")), [ method_type_arguments ]
         | range_access
         | question_suffix, { question_suffix }, DOT,
-          (NAME - (NEW | "await" | "return" | "break" | "continue")),
+          (NAME - (RESERVED_NAME | "await" | "return" | "break" | "continue")),
           [ method_type_arguments ]
         ) };
 
@@ -808,13 +812,13 @@ index_access
     = LEFT_BRACKET, expression, RIGHT_BRACKET;
 
 place_expression
-    = ( (NAME - (NEW | "self")) | SELF ),
-      { (DOT, (NAME - NEW)) | index_access };
+    = ( (NAME - (RESERVED_NAME | "self")) | SELF ),
+      { (DOT, (NAME - RESERVED_NAME)) | index_access };
 
 indexed_place_expression
-    = ( (NAME - (NEW | "self")) | SELF ), { DOT, (NAME - NEW) },
+    = ( (NAME - (RESERVED_NAME | "self")) | SELF ), { DOT, (NAME - RESERVED_NAME) },
       index_access,
-      { ( DOT, (NAME - NEW) ) | index_access };
+      { ( DOT, (NAME - RESERVED_NAME) ) | index_access };
 
 assignment_target
     = place_expression;
@@ -842,15 +846,8 @@ shift_expression
 LAYOUT_PROPERTY
     = "SIZE" | "ALIGN";
 
-SPECIALIZED_FUTURE_LAYOUT_TYPE
-    = FUTURE_NAME, method_type_arguments
-    | ( (NAME - NEW) | SPECIALIZED_STRUCT ), DOUBLE_COLON,
-      { ( (NAME - NEW) | SPECIALIZED_STRUCT ), DOUBLE_COLON },
-      (NAME - NEW), method_type_arguments;
-
 COMPOUND_LAYOUT_TYPE
     = SEQUENCE_TYPE
-    | SPECIALIZED_FUTURE_LAYOUT_TYPE
     | LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT;
 
 (* Named types use existing qualified paths; compound owners need a type operand. *)
@@ -908,8 +905,8 @@ assignment_value
     = expression;
 
 var_declaration
-    = LET, ( (NAME - NEW), [ COLON, TYPE ], INITIALIZATION_OPERATOR, assignment_value, SEMICOLON
-    | LEFT_PARENT, (NAME - NEW), COMMA, (NAME - NEW), { COMMA, (NAME - NEW) }, RIGHT_PARENT, [ COLON, LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT ], INITIALIZATION_OPERATOR, ( call
+    = LET, ( (NAME - RESERVED_NAME), [ COLON, TYPE ], INITIALIZATION_OPERATOR, assignment_value, SEMICOLON
+    | LEFT_PARENT, (NAME - RESERVED_NAME), COMMA, (NAME - RESERVED_NAME), { COMMA, (NAME - RESERVED_NAME) }, RIGHT_PARENT, [ COLON, LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT ], INITIALIZATION_OPERATOR, ( call
     | place_expression
     | tuple_expression ), SEMICOLON );
 
@@ -977,7 +974,7 @@ unchecked_instruction
     = UNCHECKED, bloc;
 
 let_condition
-    = LET, (NAME - NEW), EQUAL, ( call | range_call );
+    = LET, (NAME - RESERVED_NAME), EQUAL, ( call | range_call );
 
 control_condition
     = boolean_operation
@@ -998,7 +995,7 @@ range_expression
     | LEFT_PARENT, range_expression, RIGHT_PARENT;
 
 for_instruction
-    = FOR, (NAME - NEW), IN, ( range_expression | expression ), bloc;
+    = FOR, (NAME - RESERVED_NAME), IN, ( range_expression | expression ), bloc;
 
 match_instruction
     = MATCH, expression, LEFT_BRACE,
@@ -1010,7 +1007,7 @@ match_arm
 
 match_pattern
     = UNDERSCORE
-    | (NAME - (NEW | "true" | "false"))
+    | (NAME - RESERVED_NAME)
     | LITERAL
     | MINUS, LITERAL_NUMERIC
     | variant_pattern;

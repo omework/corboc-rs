@@ -125,6 +125,18 @@ Async bodies may call synchronous helpers; blocking offload is the programmer's
 runtime choice. Ordinary closures are synchronous boundaries. Futures inherit
 send from captured inputs and stored suspension state; async alone requires no
 send marker. See process section 10.7 and docs/stages/39-async-validation.md.
+Result storage is reserved in the caller's planned datastack scope before the
+call, including before a future is created. Keep the output payload separate from
+the future state; the future stores only an internal compiler binding. Completion
+must not perform a partial definitive move out of a future field. A single return
+binding selects existing storage, preserving addresses; source ownership remains
+with the callee until transfer. Placement must cover the selected value's full
+lifetime. Preserve existing acquisitions and leave unused storage uninitialized.
+No executor-provided replacement buffer or relocation at await/take is permitted.
+See MEMORY_ALLOCATION.md section 6.5 and docs/stages/61-backend-completion.md.
+Boolean words `true` and `false` are reserved throughout identifier positions.
+Keep NAME as lexical spelling and exclude RESERVED_NAME at identifier uses;
+booleans must have a unique literal CST rather than compete with names.
 Constructors use dedicated `new(...) { ... }` syntax without `fn`, an explicit
 receiver or return annotation. `new` is reserved; invocation is `Type::new(...)`.
 Reserve implicit self and use the shared initialization-completion operation at

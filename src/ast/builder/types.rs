@@ -73,17 +73,15 @@ impl Builder {
                     self.ty(single(node)?)
                 }
             }
-            "SPECIALIZED_STRUCT"
-            | "REMOTE_TYPE"
-            | "STRUCT_NAME"
-            | "FUTURE_TYPE"
-            | "SPECIALIZED_FUTURE_LAYOUT_TYPE" => Ok(Type::Named(NamedType {
-                path: self.path(node)?,
-                syntax: node.clone(),
-                node_id: None,
-                scope_id: None,
-                span: node.span(),
-            })),
+            "SPECIALIZED_STRUCT" | "REMOTE_TYPE" | "STRUCT_NAME" | "FUTURE_TYPE" => {
+                Ok(Type::Named(NamedType {
+                    path: self.path(node)?,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                }))
+            }
             _ => Err(error(node, "unsupported type production")),
         }
     }
@@ -143,7 +141,7 @@ impl Builder {
 
     pub(super) fn path(&self, node: &cst::Node) -> Result<Path> {
         match node.production_name() {
-            "FUTURE_TYPE" | "SPECIALIZED_FUTURE_LAYOUT_TYPE" => {
+            "FUTURE_TYPE" => {
                 let mut cursor = Cursor::new(node);
                 let mut segments = vec![];
                 loop {
@@ -155,8 +153,12 @@ impl Builder {
                     };
                     let mut segment = self.path_segment(word)?;
                     if let Some(args) = cursor.take("method_type_arguments") {
+                        if !segment.type_arguments.is_empty() {
+                            return Err(error(args, "path segment already has type arguments"));
+                        }
                         segment.type_arguments = self.type_arguments(args)?;
                         segment.span = segment.span.through(args.span());
+                        segment.syntax = node.clone();
                     }
                     segments.push(segment);
                     if cursor.take("DOUBLE_COLON").is_none() {

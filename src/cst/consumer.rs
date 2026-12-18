@@ -1817,14 +1817,14 @@ impl<'a> RepeatedMatcher <'a> {
 
     fn accept_occurrence(&mut self, nodes: Vec<cst::Node>) {
         let Some(last) = nodes.last() else {
-            self.close();
+            if self.must_extend { self.state = MatchResult::UNMATCH; } else { self.close(); }
             return;
         };
         let end = node_bound(last).1;
         if nodes.first().is_some_and(|first| node_bound(first).0 == end) {
             // A named nullable production is zero-width too, even though its
             // CST contains a Tree node. Do not repeat it indefinitely.
-            self.close();
+            if self.must_extend { self.state = MatchResult::UNMATCH; } else { self.close(); }
             return;
         }
         let count = self.pending.partition_point(|node| node_bound(node).1 <= end);
@@ -1942,9 +1942,35 @@ impl<'a> Matcher for RepeatedMatcher <'a> {
     }
 
     fn fork<'b>(&self) -> Option<Vec<Box<dyn Matcher + 'b>>> where Self: 'b {
-        if !self.exhaustive || self.forked || !self.pending.is_empty()
+        if !self.exhaustive || self.forked
             || self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
             return None;
+        }
+        // An occurrence can itself have a complete prefix and a continuing
+        // branch (for example a group ending in an optional). Preserve these
+        // branches before choosing an occurrence boundary; node() alone would
+        // collapse the longer valid occurrence into an ambiguous failure.
+        if !self.pending.is_empty() {
+            let candidates = self.current.as_ref()?.fork()?;
+            return Some(candidates.into_iter().map(|mut current| {
+                let mut candidate = RepeatedMatcher {
+                    grammar: self.grammar, pattern: self.pattern.clone(),
+                    current: None, result: self.result.clone(), pending: self.pending.clone(),
+                    cursor: self.cursor, state: self.state, bound: self.bound,
+                    forked: true, exhaustive: self.exhaustive, must_extend: self.must_extend,
+                };
+                if current.is_unique_match() {
+                    match current.node() {
+                        Some(nodes) => {
+                            candidate.accept_occurrence(nodes);
+                            candidate.process_pending();
+                            candidate.forked = false;
+                        },
+                        None => candidate.state=MatchResult::UNMATCH,
+                    }
+                } else { candidate.current=Some(current); }
+                Box::new(candidate) as Box<dyn Matcher + 'b>
+            }).collect());
         }
         let mut stopped = self.clone();
         stopped.close();

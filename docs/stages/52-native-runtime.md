@@ -8,15 +8,15 @@ and task execution, alongside the existing numeric reference model. It does not
 parse Corbo, run compiler passes, validate language ownership again, or infer
 runtime behavior from nominal type names. Pool and `A<T>` remain std facilities.
 
-[Stage 53](53-scalar-backend.md) now emits synchronous scalar programs using
-this memory ABI. Async state-machine emission and source-level scheduler/std
-bindings remain backend work. The native async tests supply explicit callbacks
-as generated async code eventually will.
+[Stage 53](53-scalar-backend.md) emits synchronous scalar programs using this
+memory ABI. [Stage 61](61-backend-completion.md) adds generated deferred machines,
+yield/resume, await and typed cancellation callbacks. Native fixtures drive those
+source-generated callbacks; public std executor/scheduler bindings remain std work.
 
 | Layer | Responsibility |
 | --- | --- |
 | Saved type/ownership/memory/constant resources | Types, actual layouts, placement, accessible ownership, initialization and finalization plans |
-| Future backend | Emit control flow, checked accesses and typed callbacks using those resources |
+| Backend | Emit control flow, checked accesses and typed callbacks using those resources |
 | Native memory kernel | Stable reservations, bounded access, page backing, storage leases, release/reset/reclamation |
 | Native task kernel | Lazy task identity, exclusive polling, ready/wake/completion transitions, callback ordering and worker lifetime |
 | std | Pool/A allocation policies, synchronization, I/O adapters and public executor/handle contracts |
@@ -141,7 +141,7 @@ Callbacks receive the task's frame capability and a stable task workspace:
 | Callback | Contract |
 | --- | --- |
 | poll | Resume generated state; return Pending, Yield, or Ready |
-| take | Move/construct the typed result in a caller-supplied bounded destination |
+| take | Transfer the actual result’s bounded binding, preserving its storage |
 | drop | Finalize remaining captures/state/result for its explicit destruction reason |
 
 Raw callback frame pointers do not commit an entire frame or confer initialization
@@ -229,3 +229,33 @@ access requests backing for its span. See
 Component-cell address export/import and native metadata are documented in
 [Stage 56](56-composite-backend.md). Address words remain subject to proved
 lifetimes; exact imported bounds and actual access checks are preserved.
+
+## ABI 2: caller-reserved output and transferred result bindings
+
+The caller's planned datastack scope reserves output storage before a call,
+including before future creation. It is separate from the future's state layout;
+the future holds only a compiler binding. Completion never performs a partial
+definitive move out of a future field. The reservation does not initialize an
+output, commit pages or execute the lazy body.
+
+`CorboTaskResult { stack, address, constant, is_constant, definitive }` transports
+the actual bounded result binding or an existing immediate operand, with its saved
+root disposition. Unit uses an empty binding. `take`, `join` and `block_on` accept
+a pointer to this native metadata record. They initialize it empty and leave it
+empty on launch failure. This record supplies no replacement payload destination
+at take time. The runtime does not allocate, copy or finalize language results.
+
+Generated code constructs fresh outputs in their previously supplied storage.
+An acquired output keeps its original binding and obligations. The take callback
+supplies the selected binding before ordinary drop finalizes remaining state and
+closes the task workspace. A result in that workspace or in a frame about to be
+released is rejected. Static capabilities normalize to their program-lifetime
+storage context before these checks. **The entire constant policy remains
+provisional and to be challenged.**
+
+Native kernel tests verify result survival after frame cleanup, scratch allocation
+and runtime shutdown, followed by explicit storage release. Source-generated
+callback tests additionally cover lazy creation/drop, suspension, child await,
+retained capture cleanup, concrete generic methods and immediate/static operands.
+The saved compiler plan controls reservation lifetimes and typed finalization;
+the native result record does not infer a storage or ownership policy.

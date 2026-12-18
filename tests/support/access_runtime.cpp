@@ -22,6 +22,18 @@ int main(int argc, char **argv) {
   }
   using namespace corbo_generated;
   auto *s = corbo_stack_open(1024 * 1024);
+  static const unsigned char literal[]={1,0,3,4};
+  auto immutable=corbo_address_static(literal,4,1);
+  const auto initial=corbo_stack_info(s);
+  auto middle=corbo_address_derive(s,immutable,1,2,1);
+  assert(corbo_address_read(s,middle,0,2,1)==literal+1);
+  auto static_word=corbo_address_export(s,middle);
+  auto imported_static=corbo_address_import(s,static_word,2,1);
+  assert(corbo_address_pointer(s,imported_static,0,2,1)==literal+1);
+  assert(corbo_stack_info(s).committed_bytes==initial.committed_bytes);
+  assert(corbo_stack_info(s).live_slots==initial.live_slots);
+  if(argc>1 && std::string(argv[1])=="static-write")corbo_address_access(s,middle,0,1,1);
+  if(argc>1 && std::string(argv[1])=="static-bounds")corbo_address_read(s,middle,0,3,1);
   auto page = corbo_stack_info(s).page_size;
   Ref root;
   reserve(s, root, page * 3, 8, page);

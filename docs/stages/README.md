@@ -62,6 +62,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Enum backend | Saved sum layouts, selection graphs, ownership dispositions and memory plans | Tagged construction, match/let/question branches, bounded payloads and guarded finalization | [57 — Enum execution](57-enum-backend.md) |
 | Bracket range access | Range CST and saved call/type/ownership resources | Integer-argument range dispatch through shared calls, storage plans and C++ emission | [59 — Range access](59-range-access.md) |
 | Byte interval selection | Saved byte interfaces, owner positions and bounded reservations | Same-type ranges, label-bound extents, exact restitution and native byte descriptors | [60 — Byte intervals](60-byte-intervals.md) |
+| Backend completion ledger | Saved representations of the same compiler pipeline | Tested callable, partial, literal and finalization execution; remaining integration tracked explicitly | [61 — Backend completion](61-backend-completion.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)

@@ -780,6 +780,52 @@ definitive transfer.
 No special return-value optimization or field-assignment optimization
 is required: both are final-destination placement.
 
+#### Caller-reserved result storage
+
+The caller reserves result storage on the datastack before the call. For an async
+call, this happens before future creation, independently of when the body is
+first polled. The future carries an internal compiler binding to that separate
+output reservation. Its state does not contain the output as a source value
+field: completion must not extract it through a partial definitive move.
+
+Source ownership and physical reservation are separate. The callee owns its
+constructed values until the validated transfer, even when their storage was
+reserved in the caller's destination. There is one returned binding. Selecting
+an existing value changes that binding without copying its bytes. Placement must
+cover every simultaneously live construction and the selected value's complete
+lifetime, including escape to a longer-lived destination.
+
+Reserve the finite concrete layouts through the same bounded reservation
+primitives as other values. Reservation is virtual; it neither executes a body,
+initializes a value nor commits its payload pages. Fresh results construct in
+their planned storage. An existing acquisition keeps its original storage and
+obligations; an unused output reservation does not become an initialized value.
+An executor must not supply a replacement destination at poll/take/await or
+relocate a completed value.
+
+A single returned binding does not imply a single construction slot. Saved
+liveness must keep coexisting constructions in disjoint reservations, supplied
+before the call through the same bounded requirement mechanism. Mutually
+exclusive construction witnesses may share a compatible slot. Preserve original
+creation provenance when forwarding these requirements through another function.
+The supplied default destination and the selected returned binding are separate
+planning facts. An unused default slot is uninitialized compiler storage, not a
+fabricated ownership value.
+
+Where physical release witnesses differ at one source CFG point, retain the
+finite local reservation until its proved common lexical scope exits. Reserve it
+at that scope's entry and release before reset. Keep construction, cleanup and
+restitution at their validated points. This is the ordinary scope baseline from
+Section 4.3; it neither indexes holes nor moves payloads.
+
+Keep creation links separate from later lifetime holders. Publish these bindings
+and reservation trajectories before emission. Forwarded futures keep their
+existing supplied reservations. Bind frame and output roots together before
+activation, without allocating, committing or moving payload. Native take
+transfers the actual bounded result binding. See
+[Stage 61](docs/stages/61-backend-completion.md) for verified integration and
+remaining placement work.
+
 ### 6.6 Linked reservation fallback
 
 When a value cannot be constructed in an occupied inline destination, keep its

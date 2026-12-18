@@ -229,6 +229,8 @@ fn virtual_pointers_preserve_bounds_derivation_commitment_and_exception_boundary
     );
     for (mode, diagnostic) in [
         ("allocation", "native runtime exception"),
+        ("static-write", "immutable static storage"),
+        ("static-bounds", "out of bounds"),
         ("bounds", "out of bounds"),
         ("tail", "out of bounds"),
         ("stale", "unknown address view"),

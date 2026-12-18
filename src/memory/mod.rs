@@ -98,6 +98,8 @@ pub enum AllocationKind {
     Copy,
     Materialize,
     CallResult,
+    CallDestination,
+    DeferredResult,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ScopeInstance {
@@ -161,8 +163,22 @@ pub struct StoragePlace {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReservationKind {
     Value,
-    Backing { descriptor: AddressId },
-    Linked { source: Box<SiteKey> },
+    /// A returned construction whose original source identifies an ABI slot.
+    Returned {
+        source: Box<SiteKey>,
+    },
+    /// Uninitialized caller-supplied output storage, never an ownership value.
+    CallDestination,
+    Backing {
+        descriptor: AddressId,
+    },
+    Linked {
+        source: Box<SiteKey>,
+    },
+    /// Uninitialized output storage belonging to a deferred activation.
+    DeferredResult {
+        descriptor: AddressId,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reservation {
@@ -180,6 +196,8 @@ pub struct Reservation {
     pub owner: Option<ReservationId>,
     /// Storage position holding the reference to this ordinary reservation.
     pub holder: Option<StoragePlace>,
+    /// A later physical lifetime holder, distinct from the creation-time link.
+    pub retainer: Option<StoragePlace>,
     pub scope: Option<ScopeInstance>,
     pub place: StoragePlace,
     pub point: ReservationPoint,
@@ -236,6 +254,8 @@ pub enum MemoryEvent {
 pub struct StepPlan {
     pub proof_step: usize,
     pub events: Vec<MemoryEvent>,
+    pub before: StorageState,
+    pub after: StorageState,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeRange {
@@ -247,6 +267,19 @@ pub struct ScopeRange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorBoundary {
     CurrentTop,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllocationContext {
+    pub block: Option<CapacitySetting>,
+    pub global: Option<CapacitySetting>,
+}
+impl Default for AllocationContext {
+    fn default() -> Self {
+        Self {
+            block: None,
+            global: None,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BodyMemoryPlan {
@@ -262,10 +295,70 @@ pub struct BodyMemoryPlan {
     /// External result references keep their saved restitution origin/storage.
     pub returned: BTreeMap<AddressId, StoragePlace>,
     pub suspension_live: Vec<BTreeSet<StoragePlace>>,
+    pub suspension_states: Vec<StorageState>,
     pub cancellations: Vec<CancellationPlan>,
     pub regions: Vec<BackingRegion>,
     pub owned_bindings: Vec<OwnedReservationBinding>,
+    /// Creation dependencies for independent auxiliary resources. Their saved
+    /// scope/result lifetime is separate from the creating root's release.
+    pub reservation_dependencies: BTreeMap<ReservationId, ReservationId>,
     pub allocation_contexts: BTreeMap<AddressId, CapacitySetting>,
+    /// Saved active allocation policy at executable finalization boundaries.
+    pub finalization_contexts:
+        BTreeMap<(crate::ownership::BlockId, Option<usize>), AllocationContext>,
+    pub deferred_results: Vec<DeferredResult>,
+    /// Physical liveness already established from the saved ownership proof.
+    pub storage_states: Vec<StorageState>,
+    pub deferred_invocations: Vec<DeferredInvocation>,
+    /// Original call boundaries and storage supplied before execution. These
+    /// destinations remain distinct from the actual selected output bindings.
+    pub calls: Vec<CallStorage>,
+    /// Additional ABI links to existing storage; these do not change its lifetime.
+    pub supplied_bindings: BTreeMap<ReservationId, Vec<StoragePlace>>,
+    pub origins: BTreeMap<AddressId, StorageOrigin>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeferredResult {
+    pub created: bool,
+    pub site: SiteId,
+    pub descriptors: Vec<AddressId>,
+    pub holder: StoragePlace,
+    pub body: BodyKey,
+    pub output: TypeId,
+    pub reservation: Option<ReservationId>,
+    pub result: StoragePlace,
+    pub outputs: BTreeSet<AddressId>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageState {
+    pub parents: BTreeMap<AddressId, (AddressId, Component)>,
+    pub live: BTreeSet<AddressId>,
+    pub scopes: Vec<ScopeInstance>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeferredInvocation {
+    pub node: NodeId,
+    pub context: BodyKey,
+    pub calls: Vec<NodeId>,
+    pub point: (crate::ownership::BlockId, usize),
+    pub descriptor: AddressId,
+    pub output: AddressId,
+    pub fresh: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallStorage {
+    pub node: NodeId,
+    pub point: (crate::ownership::BlockId, usize),
+    pub callee: BodyKey,
+    pub output: Option<AddressId>,
+    pub inputs: Vec<Option<AddressId>>,
+    pub destination: Option<StoragePlace>,
+    pub scopes: Vec<ScopeInstance>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageOrigin {
+    pub site: SiteKey,
+    pub calls: Vec<NodeId>,
 }
 impl BodyMemoryPlan {
     pub fn place(&self, address: AddressId) -> Option<&StoragePlace> {
@@ -337,7 +430,11 @@ fn attachment_root(reservations: &[Reservation], place: &StoragePlace) -> Option
         if !seen.insert(id) {
             return None;
         }
-        place = reservations.get(id.0)?.holder.as_ref()?;
+        let reservation = reservations.get(id.0)?;
+        place = reservation
+            .retainer
+            .as_ref()
+            .or(reservation.holder.as_ref())?;
     }
     Some(place.base.clone())
 }
@@ -352,7 +449,9 @@ fn same_requirement(
         return matches!(supplied.kind, ReservationKind::Backing { .. });
     }
     let source = |plan: &BodyMemoryPlan, r: &Reservation| match &r.kind {
-        ReservationKind::Linked { source } => (**source).clone(),
+        ReservationKind::Linked { source } | ReservationKind::Returned { source } => {
+            (**source).clone()
+        }
         _ => plan.sites[r.site.0].key.clone(),
     };
     source(caller, supplied) == source(callee, required)
@@ -366,11 +465,17 @@ fn same_requirement(
 #[cfg(test)]
 mod address_tests;
 #[cfg(test)]
+mod deferred_tests;
+#[cfg(test)]
 mod fallback_tests;
 #[cfg(test)]
 mod page_tests;
+#[cfg(test)]
+mod result_tests;
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod constant_tests;
+
+pub(crate) use regions::sequence_cell_layout;

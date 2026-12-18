@@ -18,7 +18,8 @@ pub fn syntax(source: &str) -> ast::SourceFile {
     } else {
         let at = source.find('{').unwrap();
         let header_text = &source[..at];
-        let open = header_text.find('(').unwrap();
+        let function_start=header_text.find("fn ").unwrap();
+        let open = function_start+header_text[function_start..].find('(').unwrap();
         let mut depth = 0;
         let close = header_text
             .char_indices()

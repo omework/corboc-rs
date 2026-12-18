@@ -732,9 +732,11 @@ fn rejects_unknown_trailing_children_and_invalid_literal_values() {
         ("LITERAL_CHAR", "'ab'"),
         ("LITERAL_STR", r#""\x""#),
     ] {
-        assert!(Builder::new()
-            .literal(&cst::Node::from_word(production, value, span))
-            .is_err());
+        assert!(
+            Builder::new()
+                .literal(&cst::Node::from_word(production, value, span))
+                .is_err()
+        );
     }
 }
 
@@ -1214,16 +1216,20 @@ fn builds_inline_non_send_qualifiers_with_their_original_syntax_and_spans() {
     let value = Builder::new().structure(&source).unwrap();
     assert!(value.not_send.is_some());
     assert!(matches!(value.annotations[0], Annotation::Type(_)));
-    assert!(Builder::new()
-        .structure(&cst("struct_definition", "struct Plain{}"))
-        .unwrap()
-        .not_send
-        .is_none());
-    assert!(Builder::new()
-        .enumeration(&cst("enum_definition", "enum Plain{Value}"))
-        .unwrap()
-        .not_send
-        .is_none());
+    assert!(
+        Builder::new()
+            .structure(&cst("struct_definition", "struct Plain{}"))
+            .unwrap()
+            .not_send
+            .is_none()
+    );
+    assert!(
+        Builder::new()
+            .enumeration(&cst("enum_definition", "enum Plain{Value}"))
+            .unwrap()
+            .not_send
+            .is_none()
+    );
 }
 
 #[test]
@@ -1514,4 +1520,39 @@ fn rejects_unselected_bracket_range_forms() {
             "{input}"
         );
     }
+}
+
+#[test]
+fn lowercase_callable_type_arguments_reuse_located_path_segments() {
+    for source in ["f<u8>(3)", "module::identity<u8>(3)"] {
+        let Expression::Call(call) = expression(source) else {
+            panic!()
+        };
+        let Expression::Name(name) = &*call.callee else {
+            panic!()
+        };
+        let segment = name.path.segments.last().unwrap();
+        assert_eq!(segment.type_arguments.len(), 1);
+        assert_eq!(segment.span.end, source.find('>').unwrap() + 1);
+        assert_eq!(call.span.end, source.len());
+        assert_eq!(name.path.span.end, segment.span.end);
+    }
+    assert!(matches!(expression("a<b"), Expression::Binary(_)));
+    assert!(matches!(expression("Box<u8>::new()"), Expression::Call(_)));
+}
+
+#[test]
+fn boolean_literal_words_are_reserved_and_longer_names_keep_their_spelling() {
+    for (spelling,expected) in [("true",true),("false",false)] {
+        let Expression::Literal(Literal::Boolean(value))=expression(spelling) else {panic!("expected a boolean literal");};
+        assert_eq!(value.value,expected);
+    }
+    for spelling in ["true_value","falseValue"] {assert_eq!(name(&expression(spelling)),spelling);}
+    for source in ["fn true(){}","fn main(){let false=1;}","struct Data{true:i64;}"] {
+        let mut grammar=crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));grammar.parse().unwrap();
+        let mut input=crate::cst::consumer::Source::new(source);
+        assert!(crate::cst::consumer::Parser::new(grammar.grammar,&mut input).parse().is_err(),"{source}");
+    }
+    let source=cst("source_file","const VALUE:bool=true;fn test(value:bool)bool{return value;}fn main(){let result=test(false);}");
+    Builder::new().source_file(&source).unwrap();
 }

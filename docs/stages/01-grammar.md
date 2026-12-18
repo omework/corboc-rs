@@ -115,3 +115,11 @@ type_layout_expression = ( COMPOUND_LAYOUT_TYPE | PARTIAL_TYPE ),
 Both `primary_expression` and `const_numeric_operand` accept the new expression.
 See [Stage 50](50-type-layout-constants.md) for type/name resolution and numeric
 publication; the parser does not resolve a type or compute a size.
+
+## Reserved boolean words
+
+`true` and `false` are reserved literal words, alongside the reserved constructor
+word `new`. `RESERVED_NAME` is excluded at identifier uses; `NAME` retains its
+lexical spelling production. This avoids duplicate name/literal CSTs while
+preserving identifiers such as `true_value` and `falseValue`. The parser continues
+to assemble productions through its existing character, word and tree stages.

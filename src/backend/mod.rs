@@ -12,6 +12,7 @@ use std::sync::Arc;
 mod access;
 pub use access::{AccessContract, Acquisition};
 mod cpp;
+mod finalization;
 mod lower;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,7 @@ pub enum Storage {
     Result { offset: u64 },
     Inline { container: SiteId, offset: u64 },
     Attached { requirement: usize, offset: u64 },
+    StateFrame { offset: u64 },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Allocation {
@@ -98,6 +100,12 @@ pub struct Discriminant {
 pub enum Disposition {
     Definitive(bool),
     Input(usize),
+    /// Native metadata transporting a path-dependent, already proved fact.
+    Value {
+        source: Place,
+        guards: Vec<(Place, Discriminant)>,
+    },
+    All(Vec<Disposition>),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipInput {
@@ -117,14 +125,22 @@ pub enum LocationBase {
     Resource(usize),
     Input(SlotId),
     Result,
+    StateFrame,
     Attached(usize),
     Component(Box<Location>, ComponentLayout),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Extent {
+    Fixed(u64),
+    /// The remaining checked span of the supplied bounded capability.
+    Bound,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Location {
     pub base: LocationBase,
     pub offset: u64,
-    pub layout: Layout,
+    pub extent: Extent,
+    pub alignment: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resource {
@@ -146,7 +162,62 @@ pub enum Rvalue {
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewSource {
+    Value(Place),
+    Descriptor(Location),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewPart {
+    pub destination: Location,
+    pub fields: Vec<(ComponentLayout, ViewSource)>,
+}
+/// Saved allocation environment; caller context precedes a definition's fallback.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AllocationContext {
+    pub block: Option<u64>,
+    pub global: Option<u64>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instruction {
+    CaptureDeferred {
+        callee: usize,
+        target: SlotId,
+        site: SiteId,
+        captures: Vec<(ComponentLayout, Place)>,
+        output: Option<Location>,
+        attachments: Vec<(usize, Location)>,
+        ownership: Vec<Disposition>,
+        allocation_context: AllocationContext,
+        is_send: bool,
+    },
+    Checkpoint {
+        node: NodeId,
+        yielding: bool,
+    },
+    AwaitDeferred {
+        source: Place,
+        output: SlotId,
+    },
+    Finalize {
+        source: Place,
+        ty: crate::types::TypeId,
+        disposition: Disposition,
+        guards: Vec<(Place, Discriminant)>,
+        region_capacity: AllocationContext,
+    },
+    Evidence {
+        values: Vec<(Place, Disposition)>,
+    },
+    String {
+        target: SlotId,
+        bytes: Vec<u8>,
+        site: Option<SiteId>,
+    },
+    View {
+        target: SlotId,
+        root: Location,
+        parts: Vec<ViewPart>,
+    },
     ByteRange {
         source: Place,
         interval: Option<crate::ownership::ByteRange>,
@@ -178,10 +249,12 @@ pub enum Instruction {
     Constant {
         target: SlotId,
         bits: u64,
+        definitive: bool,
     },
     Alias {
         target: Place,
         source: Place,
+        definitive: Option<bool>,
     },
     Vacant(SlotId),
     Cleanup {
@@ -191,6 +264,7 @@ pub enum Instruction {
         guards: Vec<(Place, Discriminant)>,
         disposition: Disposition,
         ownership: Vec<Disposition>,
+        allocation_context: AllocationContext,
     },
     BindStorage {
         target: SlotId,
@@ -205,6 +279,7 @@ pub enum Instruction {
         site: SiteId,
         fields: Vec<(ComponentLayout, Place)>,
         discriminant: Option<Discriminant>,
+        callable: Option<usize>,
     },
 
     Copy {
@@ -222,15 +297,25 @@ pub enum Instruction {
     },
     Call {
         callee: usize,
+        descriptor: Option<Place>,
         arguments: Vec<Place>,
         output: SlotId,
         result_site: Option<SiteId>,
+        /// Supplied storage is distinct from the returned value binding.
+        result: Option<Location>,
         attachments: Vec<(usize, Location)>,
         ownership: Vec<Disposition>,
+        allocation_context: AllocationContext,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Terminator {
+    StringEqual {
+        source: Place,
+        bytes: Vec<u8>,
+        yes: BlockId,
+        no: BlockId,
+    },
     Jump(BlockId),
     Branch {
         source: Place,
@@ -265,11 +350,22 @@ pub struct Block {
     pub terminator: Terminator,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeferredFunction {
+    pub is_send: bool,
+    pub return_type: crate::types::TypeId,
+    pub frame: Layout,
+    pub captures: Vec<ComponentLayout>,
+    pub checkpoints: std::collections::BTreeMap<NodeId, Vec<Instruction>>,
+    pub snapshots: std::collections::BTreeMap<(NodeId, usize), ComponentLayout>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
+    pub deferred: Option<DeferredFunction>,
     pub access: AccessContract,
     pub key: BodyKey,
     pub entry: BlockId,
     pub parameters: Vec<SlotId>,
+    pub descriptor: Option<SlotId>,
     pub ownership_inputs: Vec<OwnershipInput>,
     pub slots: usize,
     pub allocations: Vec<Allocation>,
@@ -277,9 +373,48 @@ pub struct Function {
     pub prologue: Vec<usize>,
     pub resource_slots: usize,
     pub requirements: Vec<usize>,
+    pub requirement_resources: Vec<CallbackResource>,
     pub blocks: Vec<Block>,
     pub return_kind: ValueKind,
     pub return_layout: Layout,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimePath {
+    pub fields: Vec<ComponentLayout>,
+    pub guards: Vec<(Vec<ComponentLayout>, Discriminant)>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinalizerCleanup {
+    pub function: usize,
+    pub attachments: Vec<CallbackResource>,
+    pub ownership: Vec<RuntimePath>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallbackSize {
+    Fixed(u64),
+    CallerCapacity { fallback: Option<u64> },
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallbackResource {
+    pub id: usize,
+    pub size: CallbackSize,
+    pub alignment: u64,
+    pub tail: u64,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceFinalizer {
+    pub element: crate::types::TypeId,
+    pub stride: u64,
+    pub alignment: u64,
+    pub cell: Option<ComponentLayout>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finalizer {
+    pub deferred: bool,
+    pub ty: crate::types::TypeId,
+    pub cleanup: Option<FinalizerCleanup>,
+    pub fields: Vec<(ComponentLayout, Option<Discriminant>)>,
+    pub sequence: Option<SequenceFinalizer>,
 }
 #[derive(Clone, Debug)]
 pub struct BackendInfo {
@@ -288,6 +423,7 @@ pub struct BackendInfo {
     pub runtime: crate::runtime::RuntimeConfig,
     pub entry: usize,
     pub functions: Vec<Function>,
+    pub finalizers: Vec<Finalizer>,
 }
 impl BackendInfo {
     /// Self-contained emission from saved IR, without requesting AST/type/memory work.

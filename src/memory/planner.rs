@@ -1,6 +1,9 @@
 use super::*;
 mod backing;
+mod calls;
+mod deferred;
 mod fallback;
+mod lifetime;
 mod owned;
 use crate::{
     Program,
@@ -112,8 +115,41 @@ impl MemoryPlanner {
             .map_err(|e| vec![error(Some(key.clone()), key.declaration, e)])?;
             bodies.insert(key, plan);
         }
-        owned::instantiate(program, &policies, &mut bodies)
+        deferred::reserve_results(program, &layouts, &mut bodies)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
+        deferred::route_outputs(&mut bodies)
+            .map_err(|e| vec![error(None, program.root_node(), e)])?;
+        owned::instantiate(program, &policies, layouts.abi.pointer_size, &mut bodies)
+            .map_err(|e| vec![error(None, program.root_node(), e)])?;
+        for plan in bodies.values_mut() {
+            let body = ownership.body(&plan.key).ok_or_else(|| {
+                vec![error(
+                    Some(plan.key.clone()),
+                    plan.key.declaration,
+                    MemoryErrorKind::MissingEvidence("missing saved lifetime proof".into()),
+                )]
+            })?;
+            lifetime::normalize(plan, body)
+                .map_err(|e| vec![error(Some(plan.key.clone()), plan.key.declaration, e)])?;
+        }
+        // Validate persistence after all physical bindings (including deferred
+        // outputs) are resolved. Intermediate candidates are not final plans.
+        for plan in bodies.values_mut() {
+            plan.suspension_live.clear();
+            for state in &plan.suspension_states {
+                let mut places = BTreeSet::new();
+                for address in &state.live {
+                    if let Some(place) = plan.addresses.get(address) {
+                        if reservation_base(place, &plan.addresses, &mut BTreeSet::new()).is_some()
+                        {
+                            return Err(vec![error(Some(plan.key.clone()),plan.key.declaration,MemoryErrorKind::IncompatiblePlacement("suspending local storage needs a proved persistent frame destination".into()))]);
+                        }
+                        places.insert(place.clone());
+                    }
+                }
+                plan.suspension_live.push(places);
+            }
+        }
         let addresses = AddressResource::build(&ownership, &layouts, &bodies)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         program.install_memory(MemoryInfo {
@@ -162,6 +198,7 @@ struct Pass<'a> {
     call_holds: Vec<(ScopeInstance, BTreeSet<AddressId>)>,
     region_policies: BTreeMap<AddressId, CapacitySetting>,
     proof_aliases: BTreeMap<AddressId, AddressId>,
+    creation_origins: BTreeMap<AddressId, StorageOrigin>,
 }
 fn frames(state: &FlowState) -> Vec<ScopeInstance> {
     state
@@ -258,6 +295,29 @@ fn value_address(state: &FlowState, slot: crate::ownership::SlotId) -> Option<Ad
             .address(),
     )
 }
+fn constructed_path(
+    state: &FlowState,
+    slot: crate::ownership::SlotId,
+    address: AddressId,
+) -> Option<Vec<Component>> {
+    fn find(tree: &OwnershipTree, address: AddressId, path: &mut Vec<Component>) -> bool {
+        if tree.address() == address {
+            return true;
+        }
+        for (component, child) in tree.children() {
+            path.push(*component);
+            if find(child, address, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let label = *state.bindings.get(&slot)?;
+    let owner = state.path.lookup(label)?.owners?.stack.active()?;
+    let mut path = vec![];
+    find(owner.tree(), address, &mut path).then_some(path)
+}
 fn creation(kind: ActionKind) -> Option<AllocationKind> {
     Some(match kind {
         ActionKind::Reserve => AllocationKind::Reserve,
@@ -294,6 +354,7 @@ impl<'a> Pass<'a> {
             call_holds: vec![],
             region_policies: BTreeMap::new(),
             proof_aliases: BTreeMap::new(),
+            creation_origins: BTreeMap::new(),
         }
     }
     fn layout(&self, ty: TypeId) -> Result<Layout, MemoryErrorKind> {
@@ -487,17 +548,26 @@ impl<'a> Pass<'a> {
                             self.region_policies.entry(action.region).or_insert(setting);
                         }
                     }
+                    let key = SiteKey {
+                        body: context,
+                        node: source,
+                        origin,
+                        ty: action.ty,
+                        kind,
+                        slot: instruction_slot(step.after.trace.steps.last()),
+                        path: instruction_slot(step.after.trace.steps.last())
+                            .and_then(|slot| constructed_path(&step.after, slot, action.region))
+                            .unwrap_or_else(|| action.position.path.clone()),
+                        point,
+                    };
+                    self.creation_origins
+                        .entry(action.region)
+                        .or_insert(StorageOrigin {
+                            site: key.clone(),
+                            calls: step.calls.clone(),
+                        });
                     self.births.entry(action.region).or_insert(Birth {
-                        key: SiteKey {
-                            body: context,
-                            node: source,
-                            origin,
-                            ty: action.ty,
-                            kind,
-                            slot: instruction_slot(step.after.trace.steps.last()),
-                            path: action.position.path.clone(),
-                            point,
-                        },
+                        key,
                         step: i,
                         frames: fs.clone(),
                         local: own
@@ -1010,6 +1080,7 @@ impl<'a> Pass<'a> {
                 forbidden_tail: 0,
                 owner: None,
                 holder: None,
+                retainer: None,
                 scope: b.frames.last().copied(),
                 place,
                 point: ReservationPoint::AtConstruction,
@@ -1022,7 +1093,13 @@ impl<'a> Pass<'a> {
         let mut aliases = BTreeMap::new();
         for (index, r) in reservations.iter().enumerate() {
             if let Some(first) = reservations[..index].iter().find(|other| {
-                self.same_invocation(r.witness, other.witness)
+                (self.same_invocation(r.witness, other.witness)
+                    || (self.births[&r.witness].key == self.births[&other.witness].key
+                        && self.births[&r.witness].key.kind == AllocationKind::Copy
+                        && self.births[&r.witness].frames == self.births[&other.witness].frames
+                        && self.births[&r.witness].key.body == self.body.effects.key
+                        && self.births[&r.witness].calls == self.births[&other.witness].calls
+                        && !self.cyclic.contains(&self.births[&r.witness].key.node)))
                     && !self.co_live(r.witness, other.witness)
             }) {
                 addresses.insert(r.witness, addresses[&first.witness].clone());
@@ -1051,6 +1128,7 @@ impl<'a> Pass<'a> {
                         && a.ty == b.ty
                         && a.kind == b.kind
                         && a.path == b.path
+                        && !self.co_live(r.witness, other.witness)
                         && self.parents.get(&r.witness) != self.parents.get(&other.witness)
                         && common_parent(other.witness, &self.parents, &aliases) == Some(parent)
                 }) {
@@ -1112,7 +1190,11 @@ impl<'a> Pass<'a> {
                         .iter()
                         .any(|(&other, p)| other != a && p == &place && self.co_live(a, other));
                     if conflict {
-                        return Err(MemoryErrorKind::ConflictingDestination(a));
+                        // This inline candidate is an optimization, not a
+                        // required shared buffer. Keep independent storage or
+                        // a later structural destination rather than overlap
+                        // two simultaneously live values in one frame field.
+                        continue;
                     }
                     addresses.insert(a, place);
                 }
@@ -1124,12 +1206,10 @@ impl<'a> Pass<'a> {
                 .copied()
                 .filter(|a| included.contains(a))
                 .collect();
-            // One result buffer cannot hold simultaneously live alternative values.
-            for &a in &fresh_results {
-                if fresh_results.iter().any(|&b| a != b && self.co_live(a, b)) {
-                    return Err(MemoryErrorKind::ConflictingDestination(a));
-                }
-            }
+            // One returned binding can select several co-live constructions.
+            // Give interfering values distinct caller-supplied destinations;
+            // mutually exclusive witnesses may share the same destination.
+            let mut result_slots: Vec<Vec<AddressId>> = vec![];
             for a in fresh_results {
                 let b = &self.births[&a];
                 if b.key.ty != self.body.effects.return_type {
@@ -1137,11 +1217,45 @@ impl<'a> Pass<'a> {
                         "result layout/type mismatch".into(),
                     ));
                 }
-                let before = addresses[&a].clone();
-                let after = StoragePlace {
-                    base: StorageBase::Result,
-                    offset: 0,
+                let color = result_slots
+                    .iter()
+                    .position(|slot| slot.iter().all(|other| !self.co_live(a, *other)))
+                    .unwrap_or(result_slots.len());
+                if color == result_slots.len() {
+                    result_slots.push(vec![]);
+                }
+                let after = if color == 0 {
+                    StoragePlace {
+                        base: StorageBase::Result,
+                        offset: 0,
+                    }
+                } else {
+                    let representative = result_slots[color].first().copied().unwrap_or(a);
+                    let id = reservations
+                        .iter()
+                        .find(|r| r.witness == representative)
+                        .ok_or_else(|| {
+                            MemoryErrorKind::MissingEvidence(
+                                "missing result reservation witness".into(),
+                            )
+                        })?
+                        .id;
+                    let record = &mut reservations[id.0];
+                    record.holder = Some(StoragePlace {
+                        base: StorageBase::Result,
+                        offset: 0,
+                    });
+                    record.retainer = record.holder.clone();
+                    record.owner = None;
+                    record.scope = None;
+                    record.point = ReservationPoint::CallerResult;
+                    StoragePlace {
+                        base: StorageBase::Attached(id),
+                        offset: 0,
+                    }
                 };
+                result_slots[color].push(a);
+                let before = addresses[&a].clone();
                 addresses.insert(a, after.clone());
                 placements.push(Placement {
                     address: a,
@@ -1515,7 +1629,10 @@ impl<'a> Pass<'a> {
                     site.placements.push(placement);
                 }
             }
-            if site.key.body == self.body.effects.key && site.placements.len() > 1 {
+            if site.key.body == self.body.effects.key
+                && site.placements.len() > 1
+                && site.key.kind != AllocationKind::CallResult
+            {
                 return Err(MemoryErrorKind::IncompatiblePlacement(
                     "one source site has incompatible physical destinations".into(),
                 ));
@@ -1657,6 +1774,16 @@ impl<'a> Pass<'a> {
             steps.push(StepPlan {
                 proof_step: i,
                 events,
+                before: StorageState {
+                    parents: before.parents.clone(),
+                    live: before.live.clone(),
+                    scopes: before.frames.clone(),
+                },
+                after: StorageState {
+                    parents: after.parents.clone(),
+                    live: after.live.clone(),
+                    scopes: after.frames.clone(),
+                },
             });
         }
         // A symbolic result/frame is external to this activation's cursor range.
@@ -1680,12 +1807,6 @@ impl<'a> Pass<'a> {
             let mut places = BTreeSet::new();
             for a in live {
                 if let Some(place) = addresses.get(&a) {
-                    if matches!(place.base, StorageBase::Reservation(_)) {
-                        return Err(MemoryErrorKind::IncompatiblePlacement(
-                            "suspending local storage needs a proved persistent frame destination"
-                                .into(),
-                        ));
-                    }
                     places.insert(place.clone());
                 }
             }
@@ -1736,6 +1857,202 @@ impl<'a> Pass<'a> {
             &mut steps,
             &mut cancellations,
         )?;
+        let mut finalization_contexts = BTreeMap::new();
+        for step in &self.body.proof.steps {
+            if !step.calls.is_empty()
+                || step
+                    .context
+                    .as_ref()
+                    .is_some_and(|key| key != &self.body.effects.key)
+            {
+                continue;
+            }
+            let node = step
+                .instruction
+                .map(|index| self.body.effects.graph.blocks[step.block.0].instructions[index].node)
+                .or_else(|| self.body.effects.origins.get(&step.block).copied())
+                .unwrap_or(self.body.effects.key.declaration);
+            let block = step
+                .before
+                .path
+                .scopes()
+                .iter()
+                .rev()
+                .find_map(|frame| self.policies.blocks.get(&frame.scope()))
+                .copied()
+                .or_else(|| self.policies.block_at(self.program, node));
+            let global = self
+                .program
+                .scope_of(node)
+                .and_then(|scope| self.policies.global(self.program, scope))
+                .and_then(|config| config.region_size);
+            let capacity = AllocationContext { block, global };
+            let point = (step.block, step.instruction);
+            if finalization_contexts
+                .get(&point)
+                .is_some_and(|old| old != &capacity)
+            {
+                return Err(MemoryErrorKind::IncompatiblePlacement(
+                    "path-dependent finalization allocation context".into(),
+                ));
+            }
+            finalization_contexts.insert(point, capacity);
+        }
+        let mut deferred_invocations = vec![];
+        for step in &self.body.proof.steps {
+            let Some(TraceStep::Call {
+                node,
+                instruction: instruction @ FlowInstruction::Invoke { callee, output, .. },
+                ..
+            }) = step.after.trace.steps.last()
+            else {
+                continue;
+            };
+            if !self
+                .info
+                .effects()
+                .get(callee)
+                .is_some_and(|code| code.is_async)
+            {
+                continue;
+            }
+            let source = step
+                .before
+                .trace
+                .steps
+                .iter()
+                .rev()
+                .find_map(|trace| {
+                    let TraceStep::Instruction(loc) = trace else {
+                        return None;
+                    };
+                    if loc.node != *node {
+                        return None;
+                    }
+                    let FlowInstruction::OpenCapture { source, .. } = &loc.instruction else {
+                        return None;
+                    };
+                    Some(source)
+                })
+                .ok_or_else(|| {
+                    MemoryErrorKind::MissingEvidence(
+                        "async invocation has no saved opened descriptor".into(),
+                    )
+                })?;
+            let descriptor = step
+                .before
+                .bindings
+                .get(&source.slot)
+                .and_then(|label| step.before.path.lookup(*label))
+                .map(|view| view.address)
+                .ok_or_else(|| {
+                    MemoryErrorKind::MissingEvidence(
+                        "opened descriptor has no saved storage identity".into(),
+                    )
+                })?;
+            let Some(output) = value_address(&step.after, *output) else {
+                continue;
+            };
+            let context = step
+                .context
+                .clone()
+                .unwrap_or_else(|| self.body.effects.key.clone());
+            let point = self.source_point(&context, *node, instruction)?;
+            let record = DeferredInvocation {
+                node: *node,
+                context,
+                calls: step.calls.clone(),
+                point,
+                descriptor,
+                output,
+                fresh: !self.physical_snapshot(&step.before).live.contains(&output),
+            };
+            if !deferred_invocations.contains(&record) {
+                deferred_invocations.push(record);
+            }
+        }
+        let mut calls = vec![];
+        for step in &self.body.proof.steps {
+            if !step.calls.is_empty()
+                || step
+                    .context
+                    .as_ref()
+                    .is_some_and(|key| key != &self.body.effects.key)
+            {
+                continue;
+            }
+            let Some(TraceStep::Call {
+                node,
+                instruction:
+                    instruction @ FlowInstruction::Invoke {
+                        callee,
+                        output,
+                        arguments,
+                        descriptor,
+                        ..
+                    },
+                ..
+            }) = step.after.trace.steps.last()
+            else {
+                continue;
+            };
+            let point = self.source_point(&self.body.effects.key, *node, instruction)?;
+            let mut inputs = arguments
+                .iter()
+                .map(|p| {
+                    let region = step.before.region(p).ok()?;
+                    let owner = step
+                        .before
+                        .path
+                        .lookup(region.label)?
+                        .owners?
+                        .stack
+                        .entries()
+                        .iter()
+                        .find(|o| o.label() == region.label)?;
+                    owner.tree().at(&region.path).map(|t| t.address())
+                })
+                .collect::<Vec<_>>();
+            if let Some(p) = descriptor {
+                let address = step.before.region(p).ok().and_then(|region| {
+                    step.before
+                        .path
+                        .lookup(region.label)?
+                        .owners?
+                        .stack
+                        .entries()
+                        .iter()
+                        .find(|o| o.label() == region.label)?
+                        .tree()
+                        .at(&region.path)
+                        .map(|t| t.address())
+                });
+                inputs.push(address);
+            }
+            let output = value_address(&step.after, *output);
+            let destination = reservations
+                .iter()
+                .find(|r| {
+                    r.kind == ReservationKind::Value
+                        && r.calls.is_empty()
+                        && sites[r.site.0].key.body == self.body.effects.key
+                        && sites[r.site.0].key.kind == AllocationKind::CallResult
+                        && sites[r.site.0].key.point == Some(point)
+                })
+                .map(|r| r.place.clone());
+            let record = CallStorage {
+                node: *node,
+                point,
+                callee: callee.clone(),
+                output,
+                inputs,
+                destination,
+                scopes: self.physical_snapshot(&step.before).frames,
+            };
+            if !calls.contains(&record) {
+                calls.push(record);
+            }
+        }
         Ok(BodyMemoryPlan {
             key: self.body.effects.key.clone(),
             sites,
@@ -1748,10 +2065,40 @@ impl<'a> Pass<'a> {
             placements,
             returned: result_bindings,
             suspension_live,
+            suspension_states: self
+                .body
+                .proof
+                .suspensions
+                .iter()
+                .map(|proof| {
+                    let state = self.physical_snapshot(&proof.state);
+                    StorageState {
+                        parents: state.parents,
+                        live: state.live,
+                        scopes: state.frames,
+                    }
+                })
+                .collect(),
             cancellations,
             regions,
             owned_bindings: vec![],
+            reservation_dependencies: BTreeMap::new(),
             allocation_contexts: self.region_policies.clone(),
+            finalization_contexts,
+            deferred_results: vec![],
+            storage_states: self
+                .snapshots
+                .iter()
+                .map(|state| StorageState {
+                    parents: state.parents.clone(),
+                    live: state.live.clone(),
+                    scopes: state.frames.clone(),
+                })
+                .collect(),
+            deferred_invocations,
+            calls,
+            supplied_bindings: BTreeMap::new(),
+            origins: self.creation_origins.clone(),
         })
     }
 }
