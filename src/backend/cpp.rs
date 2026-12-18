@@ -427,6 +427,18 @@ fn place(p: &Place) -> String {
     }
     s
 }
+fn binding_location(p: &Place) -> String {
+    let mut parent = p.clone();
+    if let Some(field) = parent.fields.pop() {
+        format!(
+            "reinterpret_cast<uintptr_t>(view(stack,{},{},8,8).data)",
+            place(&parent),
+            field.link_offset
+        )
+    } else {
+        format!("reinterpret_cast<uintptr_t>(&v[{}])", p.slot.0)
+    }
+}
 fn bind(out: &mut String, target: &Place, source: &str) {
     if target.fields.is_empty() {
         writeln!(out, "  v[{}]={source};", target.slot.0).unwrap();
@@ -493,6 +505,9 @@ fn disposition(value: &Disposition) -> String {
                 .collect::<Vec<_>>();
             conditions.push(format!("{}.definitive", place(source)));
             format!("({})", conditions.join(" && "))
+        }
+        Disposition::Selected { receipt, candidate } => {
+            format!("same_binding({},{})", place(receipt), place(candidate))
         }
         Disposition::All(values) => format!(
             "({})",
@@ -656,6 +671,52 @@ fn emit_instruction(
     instruction: &Instruction,
 ) {
     match instruction {
+        Instruction::AssignSelected {
+            receipt,
+            candidates,
+            source,
+            alias,
+            definitive,
+            site,
+            materialize,
+            kind: k,
+        } => {
+            writeln!(out,"  {{ Ref selected_value={};uint32_t selected=UINT32_MAX;uintptr_t selected_binding=0;",place(receipt)).unwrap();
+            for (index, candidate) in candidates.iter().enumerate() {
+                let mut guards = vec![format!("v[{}].valid", candidate.place.slot.0)];
+                guards.extend(candidate.guards.iter().map(|(p, tag)| {
+                    format!(
+                        "load(stack,view(stack,{},{}ULL,4,4),K{{32,0}})=={}ULL",
+                        place(p),
+                        tag.offset,
+                        tag.value
+                    )
+                }));
+                writeln!(out,"  if({}){{Ref candidate={};if(same_binding(selected_value,candidate)){{auto binding={};if(selected!=UINT32_MAX && selected_binding!=binding)fail(\"ambiguous assignment binding\");selected={index}U;selected_binding=binding;}}}}",guards.join(" && "),place(&candidate.place),binding_location(&candidate.place)).unwrap();
+            }
+            out.push_str("  (void)selected_binding;switch(selected){\n");
+            for (index, candidate) in candidates.iter().enumerate() {
+                writeln!(out, "  case {index}U:{{").unwrap();
+                let instruction = if *alias {
+                    Instruction::Alias {
+                        target: candidate.place.clone(),
+                        source: source.clone(),
+                        definitive: *definitive,
+                    }
+                } else {
+                    Instruction::Write {
+                        target: candidate.place.clone(),
+                        source: source.clone(),
+                        site: *site,
+                        materialize: *materialize,
+                        kind: *k,
+                    }
+                };
+                emit_instruction(out, info, f, &instruction);
+                out.push_str("  break;}\n");
+            }
+            out.push_str("  default:fail(\"missing selected assignment binding\");}}\n");
+        }
         Instruction::CaptureDeferred {
             callee,
             target,
@@ -727,12 +788,27 @@ fn emit_instruction(
                 "  const bool evidence[]={{ {} }};",
                 values
                     .iter()
-                    .map(|(_, d)| disposition(d))
+                    .map(|(_, _, d)| disposition(d))
                     .collect::<Vec<_>>()
                     .join(",")
             )
             .unwrap();
-            for (index, (target, _)) in values.iter().enumerate() {
+            for (index, (target, guards, _)) in values.iter().enumerate() {
+                let condition = guards
+                    .iter()
+                    .map(|(p, tag)| {
+                        format!(
+                            "load(stack,view(stack,{},{}ULL,4,4),K{{32,0}})=={}ULL",
+                            place(p),
+                            tag.offset,
+                            tag.value
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" && ");
+                if !guards.is_empty() {
+                    writeln!(out, "  if({condition}){{").unwrap();
+                }
                 if target.fields.is_empty() {
                     writeln!(out, "  v[{}].definitive=evidence[{index}];", target.slot.0).unwrap();
                 } else {
@@ -745,6 +821,9 @@ fn emit_instruction(
                         field.link_offset
                     )
                     .unwrap();
+                }
+                if !guards.is_empty() {
+                    out.push_str("  }\n");
                 }
             }
             out.push_str("  }\n");
@@ -1002,6 +1081,26 @@ fn emit_instruction(
         } => {
             let expression = match value {
                 Rvalue::Bits(bits) => format!("{bits}ULL"),
+                Rvalue::ComputedBinary {
+                    operator,
+                    operands,
+                    input,
+                } => {
+                    let expression = |index: usize| match &operands[index] {
+                        ScalarInput::Place(p) => {
+                            format!("load(stack,{},{})", place(p), kind(input[index]))
+                        }
+                        ScalarInput::Bits(bits) => format!("{bits}ULL"),
+                    };
+                    format!(
+                        "binary(Op::{},{},{},{},{})",
+                        binary(*operator),
+                        kind(input[0]),
+                        kind(input[1]),
+                        expression(0),
+                        expression(1)
+                    )
+                }
                 Rvalue::Unary { operator, input } => format!(
                     "unary(Op::{},{},r{}[0])",
                     unary(*operator),

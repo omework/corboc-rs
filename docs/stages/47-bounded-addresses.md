@@ -201,3 +201,15 @@ Program::memory() generation check. No address getter performs missing work.
 Validation: **947 unit tests and 2 doctests pass**, including 81 memory tests
 and 191 ownership tests. Changed Rust modules pass targeted rustfmt checks;
 changed Markdown links/fences and `git diff --check` pass.
+
+## Physical component recipes across stored invocations
+
+`StorageBase::Component` retains a physical parent place, its saved TypeId and
+component. Remapping translates the parent ABI root recursively, preserving its
+offsets and the component recipe; it never imports another body's ownership
+AddressId. Native lowering uses the ordinary bounded component-cell operation.
+The holder recipe and its common reservation lifetime remain separate. Numeric
+forwarding consumes an explicitly selected binding when proof alternatives have
+different actual places, and checks it against those alternatives. A captured
+input may be a saved subregion of its own frame; independent output slots must
+remain disjoint. See [Stage 62](62-backend-execution-gaps.md) for tests and limits.

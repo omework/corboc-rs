@@ -1,10 +1,10 @@
 //! Validates send marker requirements from saved type/name/capture data.
 //! This pass neither performs ownership transfers nor invokes earlier passes.
 use crate::{
+    Program,
     ast::{self, Identified, NodeId, Span},
     body_typer::{BodyKey, BodyTyping},
     types::{SendCheck, SendStatus, SendTable, Substitution, Type, TypeId, TypeTable},
-    Program,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -359,6 +359,22 @@ impl Pass<'_> {
                 } else if let Some(index) = value.downcast_ref::<ast::IndexExpression>() {
                     if id(&*index.index) == child {
                         live.push(id(&*index.receiver));
+                    }
+                } else if let Some(loop_) = value.downcast_ref::<ast::ForInstruction>() {
+                    if let ast::ForIterator::Range(range) = &loop_.iterator {
+                        let iteration = context
+                            .and_then(|c| c.values.iteration(p))
+                            .or_else(|| self.program.value_types().iteration(p))
+                            .ok_or_else(|| "missing saved range element type".to_owned())?;
+                        let element = env
+                            .apply(&mut self.types, iteration.element)
+                            .map_err(|e| e.to_string())?;
+                        // The executable range cursor and copied upper bound are
+                        // compiler locals with these stable source identities.
+                        children.push(element);
+                        stored.push((id(range), element));
+                        children.push(element);
+                        stored.push((p, element));
                     }
                 } else if let Some(binary) = value.downcast_ref::<ast::BinaryExpression>() {
                     if id(&*binary.right) == child {

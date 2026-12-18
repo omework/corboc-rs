@@ -60,8 +60,27 @@ pub enum ValueInit {
     },
 }
 
+/// A typed primitive operand already evaluated before this computation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScalarOperand {
+    Place(Place),
+    Bits(u64),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScalarComputation {
+    pub operator: crate::ast::BinaryOperatorKind,
+    pub operands: [ScalarOperand; 2],
+    pub operand_types: [TypeId; 2],
+    pub shape: ValueShape,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowInstruction {
+    Compute {
+        output: SlotId,
+        origin: LabelOrigin,
+        computation: ScalarComputation,
+    },
     ByteRange {
         source: Place,
         interval: Option<ByteRange>,
@@ -653,12 +672,13 @@ impl<'a> FlowRunner<'a> {
                         let mut actions = initial_actions.clone();
                         for _ in 0..edge.unwind {
                             actions.extend(runner.leave_scope(next, edge.carry)?);
-                            next.trace
-                                .steps
-                                .push(TraceStep::Instruction(LocatedInstruction {
-                                    node: NodeId::new(0),
-                                    instruction: FlowInstruction::LeaveScope { carry: edge.carry },
-                                }));
+                        }
+                        if edge.unwind > 0 {
+                            next.trace.steps.push(TraceStep::Unwind {
+                                block: id,
+                                unwind: edge.unwind,
+                                carry: edge.carry,
+                            });
                         }
                         Ok(actions)
                     })
@@ -796,6 +816,62 @@ impl<'a> FlowRunner<'a> {
         instruction: &FlowInstruction,
     ) -> Result<Vec<Action>, ValidationError> {
         let operation = match instruction {
+            FlowInstruction::Compute {
+                output,
+                origin,
+                computation,
+            } => {
+                if !self.engine.is_scalar(computation.shape.ty) {
+                    return Err(ValidationError::NotScalar(computation.shape.ty));
+                }
+                let mut actions = vec![];
+                for (operand, expected) in
+                    computation.operands.iter().zip(computation.operand_types)
+                {
+                    if !self.engine.is_scalar(expected) {
+                        return Err(ValidationError::NotScalar(expected));
+                    }
+                    if let ScalarOperand::Place(place) = operand {
+                        match state.operand(place)? {
+                            Operand::Owned(source) => {
+                                let actual = self
+                                    .engine
+                                    .type_of(self.engine.resolve(&state.path, &source, false)?.1)?;
+                                if actual != expected {
+                                    return Err(ValidationError::TypeMismatch { expected, actual });
+                                }
+                                actions.extend(
+                                    self.engine
+                                        .apply(
+                                            &mut state.path,
+                                            &Operation::Access {
+                                                source,
+                                                write: false,
+                                            },
+                                        )?
+                                        .actions,
+                                );
+                            }
+                            Operand::Constant(value) => {
+                                self.engine.check_constant(value)?;
+                                if value.ty != expected {
+                                    return Err(ValidationError::TypeMismatch {
+                                        expected,
+                                        actual: value.ty,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+                actions.extend(self.bind(
+                    state,
+                    *output,
+                    *origin,
+                    &ValueInit::Fresh(computation.shape.clone()),
+                )?);
+                return Ok(actions);
+            }
             FlowInstruction::Capture {
                 ty,
                 operands,

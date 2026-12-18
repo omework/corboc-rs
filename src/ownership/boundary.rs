@@ -314,6 +314,7 @@ impl Engine<'_> {
                 if expected != actual {
                     return Err(ValidationError::TypeMismatch { expected, actual });
                 }
+                self.retarget_live_children(state, position, &target.position, &tree)?;
                 let mut replacement = tree.clone();
                 replacement.set_possession(&[], predecessor.possession().clone())?;
                 replacement.set_read(&[], predecessor.is_read())?;

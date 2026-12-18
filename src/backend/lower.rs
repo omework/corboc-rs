@@ -519,6 +519,13 @@ impl Lowerer<'_> {
             for b in &effects.graph.blocks {
                 for i in &b.instructions {
                     match &i.instruction {
+                        F::Compute {
+                            output,
+                            computation,
+                            ..
+                        } => {
+                            types.insert(*output, computation.shape.ty);
+                        }
                         F::Reserve { slot, shape, .. } => {
                             types.insert(*slot, shape.ty);
                         }
@@ -1222,14 +1229,27 @@ impl Lowerer<'_> {
                         effect,
                         acquired,
                     } => {
-                        let actual = if *acquired {
-                            self.assignment_target(target, point)?
-                        } else {
-                            target.clone()
-                        };
-                        let target = &actual;
                         let target_kind = self.value_kind(self.place_type(target, &types)?)?;
-                        if *effect == AssignmentEffect::Temporary
+                        if *acquired {
+                            push(Instruction::AssignSelected {
+                                receipt: self.place(target, &types)?,
+                                candidates: self.assignment_candidates(target, point, &types)?,
+                                source: self.place(source, &types)?,
+                                alias: *effect == AssignmentEffect::Temporary
+                                    || matches!(
+                                        target_kind,
+                                        ValueKind::Unit
+                                            | ValueKind::Aggregate
+                                            | ValueKind::DirectCallable
+                                    )
+                                    || *effect == AssignmentEffect::Produced,
+                                definitive: (*effect == AssignmentEffect::Temporary)
+                                    .then_some(false),
+                                site: site(AllocationKind::Copy)?,
+                                materialize: site(AllocationKind::Materialize)?,
+                                kind: target_kind,
+                            });
+                        } else if *effect == AssignmentEffect::Temporary
                             || matches!(
                                 target_kind,
                                 ValueKind::Unit | ValueKind::Aggregate | ValueKind::DirectCallable
@@ -1251,6 +1271,37 @@ impl Lowerer<'_> {
                                 kind: target_kind,
                             });
                         }
+                    }
+                    F::Compute {
+                        output,
+                        computation,
+                        ..
+                    } => {
+                        let mut inputs = vec![];
+                        for operand in &computation.operands {
+                            inputs.push(match operand {
+                                crate::ownership::ScalarOperand::Place(p) => {
+                                    ScalarInput::Place(self.place(p, &types)?)
+                                }
+                                crate::ownership::ScalarOperand::Bits(bits) => {
+                                    ScalarInput::Bits(*bits)
+                                }
+                            });
+                        }
+                        push(Instruction::Value {
+                            target: *output,
+                            site: required(AllocationKind::Create)?,
+                            kind: self.value_kind(computation.shape.ty)?,
+                            value: Rvalue::ComputedBinary {
+                                operator: computation.operator,
+                                operands: inputs.try_into().unwrap(),
+                                input: [
+                                    self.value_kind(computation.operand_types[0])?,
+                                    self.value_kind(computation.operand_types[1])?,
+                                ],
+                            },
+                            register: n,
+                        });
                     }
                     F::Write { target, source } => push(Instruction::Write {
                         target: self.place(target, &types)?,

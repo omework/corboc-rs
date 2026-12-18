@@ -1,7 +1,8 @@
 # Backend completion work ledger
 
-Status: implementation in progress. This ledger distinguishes tested portions
-from the remaining work; it does not mark the backend complete.
+Status: the completion checklist and four reproduced execution gaps are implemented.
+This ledger records tested contracts and integration boundaries; see
+[Stage 62](62-backend-execution-gaps.md) for the final four fixes and verification.
 
 The shared source/CST/AST/symbol/type/ownership/memory/constant/IR/C++/native
 pipeline remains mandatory. Std Vector/String/Pool APIs and external dependency
@@ -130,9 +131,9 @@ remains with the callee until the validated transfer; physical caller reservatio
 does not change it. One returned binding selects the actual existing storage.
 
 Memory planning, shared IR, generated state-machine callbacks and native result
-transport are implemented for the source regressions below. Remaining result
-selection/placement work is tracked separately; std executor bindings remain
-outside this loop.
+transport are implemented for the source regressions below. Std executor bindings
+remain outside this backend loop. Unsupported finite-placement proofs reject
+explicitly rather than relocating a live value.
 
 `BodyMemoryPlan::deferred_results` publishes each finite activation's body,
 concrete output type, descriptor witnesses and separate optional caller-supplied output
@@ -238,10 +239,9 @@ Native ABI fixtures drive generated yield/resume, nested await, saved left opera
 across a mutating awaited call, parent/child cancellation and constant results.
 Those fixtures supplement normal source compilation; they do not define std APIs.
 
-The audit also exposed missing executable facts for integer `for` ranges: the
-ownership graph currently branches abstractly and does not publish runtime cursor
-operations. That must be represented upstream and consumed by the ordinary IR;
-it cannot be patched by emitting directly from the AST.
+Integer `for` ranges now publish executable cursor/comparison/advance computations
+upstream. The ordinary IR consumes them, including suspension inventory and scope
+unwind provenance. See [Stage 62](62-backend-execution-gaps.md).
 
 ## Reserved boolean words
 
@@ -282,7 +282,9 @@ and its owned dependencies until the already proved scope exit. Reserve on scope
 entry, release before its reset. Only storage lifetime changes; validated
 construction, cleanup, restitution and observable expression evaluation keep their
 original positions. This avoids executing proof rows or speculating about which
-branch ran. Other unresolved placement or dynamic destination cases still reject.
+branch ran. Runtime-selected assignment and async captured-input requirements use the saved
+selection/binding resources described in [Stage 62](62-backend-execution-gaps.md).
+Unsupported finite-storage policies still reject explicitly.
 
 Source-driven numeric tests verify disjoint supplied slots before invocation,
 unchanged forwarded addresses and zero committed bytes. Native source tests

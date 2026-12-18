@@ -51,6 +51,26 @@ const void *corbo_address_read(CorboStack *, CorboAddress, uint64_t offset,
 /* Hidden cross-workspace component binding. The source stack must outlive
  * its validated use; this metadata neither transfers nor validates ownership. */
 typedef struct { CorboStack *stack; CorboAddress address; } CorboBinding;
+/* Native transport for an already validated operand, used by component cells
+ * and task results. Constants have no ownership address or payload reservation. */
+typedef struct {
+  CorboStack *stack;
+  CorboAddress address;
+  /* Existing immutable constant operands have no ownership address. Their
+     already evaluated bits travel as native metadata; the typed caller knows
+     their type. This is not storage for a constructed owned runtime value. */
+  uint64_t constant;
+  uint32_t is_constant;
+  /* Transport an already proved root disposition; the runtime does not infer
+     ownership or restitution from this metadata. */
+  uint32_t definitive;
+} CorboOperand;
+/* A taken result transfers a bounded binding, never a payload copy. A unit
+   result is {NULL,{0,0,0}}. The generated plan retains/reclaims its reservations;
+   this record confers no ownership, cleanup or release policy of its own. */
+typedef CorboOperand CorboTaskResult;
+void corbo_component_operand_set(CorboStack *,CorboAddress,uint64_t link,CorboOperand) CORBO_NOEXCEPT;
+CorboOperand corbo_component_operand(CorboStack *,CorboAddress,uint64_t link,uint64_t size,uint64_t alignment) CORBO_NOEXCEPT;
 /* Resolve the actual storage context, including program-lifetime static spans.
    Validation/normalization commits no pages and grants no ownership. */
 CorboBinding corbo_address_binding(CorboStack *,CorboAddress) CORBO_NOEXCEPT;
@@ -116,21 +136,6 @@ typedef enum {
   CORBO_DROP_SUSPENDED = 3,
   CORBO_DROP_LAUNCH_FAILED = 4
 } CorboDropReason;
-/* A taken result transfers a bounded binding, never a payload copy. A unit
-   result is {NULL,{0,0,0}}. The generated plan retains/reclaims its reservations;
-   this record confers no ownership, cleanup or release policy of its own. */
-typedef struct {
-  CorboStack *stack;
-  CorboAddress address;
-  /* Existing immutable constant operands have no ownership address. Their
-     already evaluated bits travel as native metadata; the typed caller knows
-     their type. This is not storage for a constructed owned runtime value. */
-  uint64_t constant;
-  uint32_t is_constant;
-  /* Transport an already proved root disposition; the runtime does not infer
-     ownership or restitution from this metadata. */
-  uint32_t definitive;
-} CorboTaskResult;
 /* Generated callbacks own typed initialization, restitution, result binding
    and finalization. Raw frame pointers confer no initialization/access
    permission; callbacks must access their actual byte spans through bounded

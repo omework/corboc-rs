@@ -26,6 +26,13 @@ impl EffectTrace {
                     set.insert(format!("{}:{instruction:?}", node.index()));
                     pending.extend(&body.steps);
                 }
+                TraceStep::Unwind {
+                    block,
+                    unwind,
+                    carry,
+                } => {
+                    set.insert(format!("unwind:{block:?}:{unwind}:{carry:?}"));
+                }
                 TraceStep::Exit { unwind, value } => {
                     set.insert(format!("exit:{unwind}:{value:?}"));
                 }
@@ -37,6 +44,12 @@ impl EffectTrace {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TraceStep {
+    /// A scope-settlement edge retains its original CFG coordinate.
+    Unwind {
+        block: BlockId,
+        unwind: usize,
+        carry: Option<SlotId>,
+    },
     Instruction(LocatedInstruction),
     Call {
         node: NodeId,
@@ -175,6 +188,33 @@ impl FlowRunner<'_> {
                     }
                     TraceStep::Call { .. } => {
                         return Err(super::lowering::gap("invalid contract call instruction"));
+                    }
+                    TraceStep::Unwind {
+                        block,
+                        unwind,
+                        carry,
+                    } => {
+                        for (mut next, actions) in self.explore(&state, |runner, next| {
+                            let mut actions = vec![];
+                            for _ in 0..*unwind {
+                                actions.extend(runner.leave_scope(next, *carry)?);
+                            }
+                            next.trace.steps.push(step.clone());
+                            Ok(actions)
+                        })? {
+                            self.record_effects(&mut next, &actions);
+                            proof.steps.append(&mut self.cleanup_observations);
+                            proof.steps.push(FlowStep {
+                                block: *block,
+                                before: before.clone(),
+                                after: next.clone(),
+                                actions: actions.into_iter().map(|a| (NodeId::new(0), a)).collect(),
+                                instruction: None,
+                                context: None,
+                                calls: vec![],
+                            });
+                            successors.push(next);
+                        }
                     }
                     TraceStep::Instruction(located) => {
                         if matches!(located.instruction, FlowInstruction::Suspend) {

@@ -1,6 +1,36 @@
 use super::*;
 
 impl Lowerer<'_> {
+    fn compute(
+        &mut self,
+        node: NodeId,
+        operator: ast::BinaryOperatorKind,
+        operands: [ScalarOperand; 2],
+        input: TypeId,
+        result: TypeId,
+    ) -> Result<Value, ValidationError> {
+        let output = self.slot();
+        let shape = self.shape(result)?;
+        self.emit(
+            node,
+            FlowInstruction::Compute {
+                output,
+                origin: LabelOrigin::Temporary(node),
+                computation: ScalarComputation {
+                    operator,
+                    operands,
+                    operand_types: [input, input],
+                    shape,
+                },
+            },
+        );
+        Ok(Value {
+            place: Place::whole(output),
+            ty: result,
+            owned: true,
+        })
+    }
+
     pub(super) fn byte_range(&mut self, c: &ast::CallExpression) -> Result<Value, ValidationError> {
         let n = id(c);
         let ast::Expression::FieldAccess(field) = &*c.callee else {
@@ -299,6 +329,7 @@ impl Lowerer<'_> {
             .cloned()
             .ok_or_else(|| gap("missing saved iteration typing"))?;
         let mut iterator = None;
+        let mut range = None;
         if let ast::ForIterator::Expression(e) = &f.iterator {
             let source = self.expr(e)?;
             let symbol = info
@@ -306,13 +337,11 @@ impl Lowerer<'_> {
                 .ok_or_else(|| gap("missing resolved iter implementation"))?;
             iterator = Some(self.method(n, symbol, source, vec![])?);
         } else if let ast::ForIterator::Range(r) = &f.iterator {
-            for e in [&r.start, &r.end] {
-                let value = self.expr(e)?;
-                self.read(id(e), &value);
-                if value.owned {
-                    self.emit(n, FlowInstruction::Finalize(value.place));
-                }
-            }
+            let start = self.expr(&r.start)?;
+            let cursor = self.initialized(id(r), start);
+            let last = self.expr(&r.end)?;
+            let limit = self.initialized(n, last);
+            range = Some((cursor, limit, r.inclusive));
         }
         let header = self.block(n);
         let yes = self.block(n);
@@ -320,6 +349,7 @@ impl Lowerer<'_> {
         let end = self.block(n);
         self.end(Terminator::Jump(Edge::direct(header)));
         self.current = Some(header);
+        let mut predicate = None;
         let next = if let Some(iterator) = &iterator {
             let symbol = info
                 .next
@@ -342,20 +372,47 @@ impl Lowerer<'_> {
             });
             Some((value, success))
         } else {
-            self.end(Terminator::Branch {
-                truth: Truth::Unknown,
+            let (cursor, limit, inclusive) =
+                range.as_ref().ok_or_else(|| gap("missing range state"))?;
+            let boolean = self
+                .types
+                .intern(Type::Builtin(ast::BuiltinTypeKind::Bool))
+                .map_err(|e| gap(e.to_string()))?;
+            let test = self.compute(
+                n,
+                if *inclusive {
+                    ast::BinaryOperatorKind::LessOrEqual
+                } else {
+                    ast::BinaryOperatorKind::LessThan
+                },
+                [
+                    ScalarOperand::Place(cursor.place.clone()),
+                    ScalarOperand::Place(limit.place.clone()),
+                ],
+                cursor.ty,
+                boolean,
+            )?;
+            self.end(Terminator::TestBoolean {
+                source: test.place.clone(),
                 yes: Edge::direct(yes),
                 no: Edge::direct(no),
             });
+            predicate = Some(test);
             None
         };
         self.current = Some(no);
+        if let Some(test) = &predicate {
+            self.emit(n, FlowInstruction::Finalize(test.place.clone()));
+        }
         if let Some((value, _)) = &next {
             self.emit(n, FlowInstruction::Finalize(value.place.clone()));
         }
         self.end(Terminator::Jump(Edge::direct(end)));
         let prior = self.env.clone();
         self.current = Some(yes);
+        if let Some(test) = &predicate {
+            self.emit(n, FlowInstruction::Finalize(test.place.clone()));
+        }
         let scope = self.opened(n)?;
         self.emit(n, FlowInstruction::EnterScope(scope));
         self.depth += 1;
@@ -363,7 +420,13 @@ impl Lowerer<'_> {
         let element = if let Some((value, tag)) = &next {
             self.take_payload(n, value, *tag, ty)?
         } else {
-            self.fresh(n, ty)?
+            let cursor = &range.as_ref().ok_or_else(|| gap("missing range cursor"))?.0;
+            self.bind(
+                id(&f.binding),
+                LabelOrigin::Temporary(id(&f.binding)),
+                ValueInit::Copy(cursor.place.clone()),
+                ty,
+            )
         };
         self.bind_name(&f.binding, element)?;
         let again = self.block(n);
@@ -388,11 +451,65 @@ impl Lowerer<'_> {
                     },
                 );
             }
+            if block == again {
+                if let Some((cursor, limit, inclusive)) = &range {
+                    if *inclusive {
+                        let boolean = self
+                            .types
+                            .intern(Type::Builtin(ast::BuiltinTypeKind::Bool))
+                            .map_err(|e| gap(e.to_string()))?;
+                        let test = self.compute(
+                            n,
+                            ast::BinaryOperatorKind::Equal,
+                            [
+                                ScalarOperand::Place(cursor.place.clone()),
+                                ScalarOperand::Place(limit.place.clone()),
+                            ],
+                            cursor.ty,
+                            boolean,
+                        )?;
+                        let completed = self.block(n);
+                        let increment = self.block(n);
+                        self.end(Terminator::TestBoolean {
+                            source: test.place.clone(),
+                            yes: Edge::direct(completed),
+                            no: Edge::direct(increment),
+                        });
+                        self.current = Some(completed);
+                        self.emit(n, FlowInstruction::Finalize(test.place.clone()));
+                        self.end(Terminator::Jump(Edge::direct(end)));
+                        self.current = Some(increment);
+                        self.emit(n, FlowInstruction::Finalize(test.place));
+                    }
+                    let next = self.compute(
+                        n,
+                        ast::BinaryOperatorKind::Add,
+                        [
+                            ScalarOperand::Place(cursor.place.clone()),
+                            ScalarOperand::Bits(1),
+                        ],
+                        cursor.ty,
+                        cursor.ty,
+                    )?;
+                    self.emit(
+                        n,
+                        FlowInstruction::Write {
+                            target: cursor.place.clone(),
+                            source: next.place.clone(),
+                        },
+                    );
+                    self.emit(n, FlowInstruction::Finalize(next.place));
+                }
+            }
             self.end(Terminator::Jump(Edge::direct(target)));
         }
         self.depth -= 1;
         self.env = prior;
         self.current = Some(end);
+        if let Some((cursor, limit, _)) = range {
+            self.emit(n, FlowInstruction::Finalize(cursor.place));
+            self.emit(n, FlowInstruction::Finalize(limit.place));
+        }
         if let Some(iterator) = iterator {
             self.emit(n, FlowInstruction::Finalize(iterator.place));
         }

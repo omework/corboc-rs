@@ -62,7 +62,8 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Enum backend | Saved sum layouts, selection graphs, ownership dispositions and memory plans | Tagged construction, match/let/question branches, bounded payloads and guarded finalization | [57 — Enum execution](57-enum-backend.md) |
 | Bracket range access | Range CST and saved call/type/ownership resources | Integer-argument range dispatch through shared calls, storage plans and C++ emission | [59 — Range access](59-range-access.md) |
 | Byte interval selection | Saved byte interfaces, owner positions and bounded reservations | Same-type ranges, label-bound extents, exact restitution and native byte descriptors | [60 — Byte intervals](60-byte-intervals.md) |
-| Backend completion ledger | Saved representations of the same compiler pipeline | Tested callable, partial, literal and finalization execution; remaining integration tracked explicitly | [61 — Backend completion](61-backend-completion.md) |
+| Backend completion ledger | Saved representations of the same compiler pipeline | Tested callable, partial, literal, finalization and async execution | [61 — Backend completion](61-backend-completion.md) |
+| Backend execution closure | Saved computations, selected predecessors, capture roots and immutable operands | Executable integer ranges, selected writes, input-rooted async reservations and constant captures | [62 — Backend execution gaps](62-backend-execution-gaps.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)
@@ -180,8 +181,10 @@ pointer-sized literal ranges or target conditions. See the
 [completion contract](30-type-analysis.md) for supported capabilities and the
 [remaining stages](11-planned-stages.md) for ownership, flow and backend work.
 
-The current [CLI](../../src/main.rs) only loads the grammar and prints a
-production count. It does not yet invoke this complete library sequence.
+The current [CLI](../../src/main.rs) invokes the shared driver pipeline for
+check, C++ emission and native builds. It also provides packages and check/watch;
+see [Stage 54](54-package-driver.md). The snippet above illustrates type analysis
+only and is not an alternate executable pipeline.
 
 ## Shared locations and IDs
 

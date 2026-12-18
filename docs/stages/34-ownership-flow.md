@@ -148,3 +148,14 @@ changing ownership transitions. [Stage 49](49-linked-placement.md) consumes thes
 saved origins for caller-supplied storage; it never requests another flow run.
 Cleanup observations are also retained when replay crosses an Exit, including
 callbacks invoked during retained-input destruction.
+
+## Executable scalar and boundary facts
+
+Compute saves typed scalar operands and an operator while using common read and
+Create operations for ownership. Its result has independent storage; input
+restrictions and restitution links stay on their original positions. Compiler
+control state can use this vocabulary without inventing AST expressions.
+`TraceStep::Unwind` retains the source block of an implicit scope exit across
+contract replay, so later memory planning uses original coordinates. See
+[Stage 62](62-backend-execution-gaps.md) for executable integer range composition
+and its primitive/source/native coverage.

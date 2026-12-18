@@ -29,3 +29,49 @@ fn nested_partial_descriptors_and_with_blocks_reuse_saved_nested_links() {
     );
     assert_eq!(output.status.code(), Some(9), "{output:?}");
 }
+
+#[test]
+fn selected_scalar_assignments_write_the_actual_component_and_invoke_the_getter_once() {
+    for (index, expected) in [(0, 21), (1, 16)] {
+        let source = format!(
+            "struct Data{{a:i64;b:i64;calls:i64;new(){{self.a=2;self.b=7;self.calls=0;}}fn index(self,i:usize)i64{{self.calls+=1;if i==0{{return self.a;}}return self.b;}}}}fn main()i64{{let data=Data::new();data[{index}]=4;return data.calls*10+data.a+data.b;}}"
+        );
+        let output = run(&source);
+        assert_eq!(output.status.code(), Some(expected), "{source}: {output:?}");
+    }
+}
+
+#[test]
+fn selected_composite_assignments_rebind_only_the_actual_component() {
+    for (index, expected) in [(0, 11), (1, 10)] {
+        let source = format!(
+            "struct Leaf{{n:i64;new(n:i64){{self.n=n;}}}}struct Data{{a:Leaf;b:Leaf;new(){{self.a=Leaf::new(1);self.b=Leaf::new(2);}}fn index(self,i:usize)Leaf{{if i==0{{return self.a;}}return self.b;}}}}fn main()i64{{let data=Data::new();data[{index}]=Leaf::new(9);return data.a.n+data.b.n;}}"
+        );
+        let output = run(&source);
+        assert_eq!(output.status.code(), Some(expected), "{source}: {output:?}");
+    }
+}
+
+#[test]
+fn selected_composite_replacement_finalizes_old_and_new_values_once() {
+    let prefix = "struct Counters{a:i64;b:i64;c:i64;new(){self.a=0;self.b=0;self.c=0;}}struct Leaf{n:i64;new(n:i64){self.n:=n;}fn clean(self){self.n+=1;}}struct Data{a:Leaf;b:Leaf;new(c:Counters){let a:=c.a;let b:=c.b;self.a=Leaf::new(a);self.b=Leaf::new(b);}fn index(self,i:usize)Leaf{if i==0{return self.a;}return self.b;}}";
+    for index in [0, 1] {
+        let source = format!(
+            "{prefix}fn main()i64{{let counters=Counters::new();{{let data=Data::new(counters);let third:=counters.c;data[{index}]=Leaf::new(third);}}return counters.a+counters.b+counters.c;}}"
+        );
+        let output = run(&source);
+        assert_eq!(output.status.code(), Some(3), "{source}: {output:?}");
+    }
+}
+
+#[test]
+fn selected_nested_variant_assignment_checks_tags_before_accessing_payload_cells() {
+    let prefix = "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Wrap{pad:i64;leaf:Leaf;new(){self.pad=0;self.leaf=Leaf::new(2);}}enum Choice{Direct(Leaf),Nested(Wrap)}struct Data{choice:Choice;new(flag:bool){if flag{self.choice=Choice::Direct(Leaf::new(1));}else{self.choice=Choice::Nested(Wrap::new());}}fn index(self,i:usize)Leaf{match self.choice{Choice::Direct(leaf)=>{return leaf;},Choice::Nested(wrapper)=>{return wrapper.leaf;}}}}";
+    for flag in ["true", "false"] {
+        let source = format!(
+            "{prefix}fn main()i64{{let data=Data::new({flag});data[0]=Leaf::new(9);let selected=data[0];let n=selected.n;return n;}}"
+        );
+        let output = run(&source);
+        assert_eq!(output.status.code(), Some(9), "{source}: {output:?}");
+    }
+}

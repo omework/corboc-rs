@@ -1572,6 +1572,49 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    // Rewrite incoming links to contained positions when a boundary rebases a
+    // partial owner. Transferred snapshots may already designate a surviving
+    // owner; only exact recorded links to the ending position change.
+    pub(super) fn retarget_live_children(
+        &mut self,
+        state: &mut PathState,
+        from: &OwnershipPosition,
+        to: &OwnershipPosition,
+        tree: &OwnershipTree,
+    ) -> Result<(), ValidationError> {
+        fn visit(
+            engine: &mut Engine<'_>,
+            state: &mut PathState,
+            from: &OwnershipPosition,
+            to: &OwnershipPosition,
+            tree: &OwnershipTree,
+            suspended: bool,
+        ) -> Result<(), ValidationError> {
+            let suspended = suspended || tree.availability() == Availability::Transferred;
+            for (&component, child) in tree.children() {
+                let mut old = from.clone();
+                old.path.push(component);
+                let mut new = to.clone();
+                new.path.push(component);
+                if let Possession::Temporary(target) = child.possession() {
+                    let root = engine.owner_tree_mut(state, &target.position)?;
+                    if root
+                        .at(&target.position.path)
+                        .and_then(OwnershipTree::transfer)
+                        == Some(&old)
+                    {
+                        root.mark_unavailable(&target.position.path, Some(new.clone()))?;
+                    } else if !suspended && child.availability() != Availability::Transferred {
+                        return Err(ValidationError::InvalidLink(target.position.clone()));
+                    }
+                }
+                visit(engine, state, &old, &new, child, suspended)?;
+            }
+            Ok(())
+        }
+        visit(self, state, from, to, tree, false)
+    }
+
     pub(super) fn retarget_tree(
         &mut self,
         state: &mut PathState,

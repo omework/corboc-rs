@@ -259,3 +259,14 @@ callback tests additionally cover lazy creation/drop, suspension, child await,
 retained capture cleanup, concrete generic methods and immediate/static operands.
 The saved compiler plan controls reservation lifetimes and typed finalization;
 the native result record does not infer a storage or ownership policy.
+
+## Shared component operand transport
+
+Component cells and task outputs share `CorboOperand` native metadata.
+`CorboTaskResult` remains an alias with the unchanged ABI 2 layout. A bounded
+operand preserves its stack/capability; an immediate constant preserves bits
+without a source ownership address or payload reservation. Operand registration
+and lookup perform bounded checks without page commitment. Clear/release erases
+both forms. These operations transport proved facts; generated typed code still
+performs restitution/finalization. See [Stage 62](62-backend-execution-gaps.md).
+The constant policy remains **provisional and to be challenged**.

@@ -56,6 +56,13 @@ inline Ref remaining_view(CorboStack* s,Ref parent,uint64_t offset,uint64_t alig
   if(offset>size)fail("bounded storage offset overflow");
   return view(s,parent,offset,size-offset,alignment);
 }
+// Compare an already selected value with saved predecessor candidates. This
+// transports a validated selection; it neither calls the getter nor reads payload.
+inline bool same_binding(Ref selected,Ref candidate) noexcept {
+  if(!selected.valid || !candidate.valid)return false;
+  if(selected.immediate || candidate.immediate)return selected.immediate && candidate.immediate && selected.bits==candidate.bits;
+  return selected.data==candidate.data;
+}
 inline uint64_t callback_capacity(uint64_t current,uint64_t fallback) noexcept {
   auto selected=current?current:fallback;
   if(!selected)fail("missing saved callback region capacity");
@@ -103,6 +110,8 @@ struct Cell {uint64_t link,offset,size,align;};
 inline void clear_cell(CorboStack* s,Ref parent,uint64_t link) noexcept {store(s,view(s,parent,link,8,8),K{64,0},0);corbo_component_clear(parent.home?parent.home:s,parent.address,link);}
 inline Ref component(CorboStack* s,Ref parent,Cell c) noexcept {
   auto* home=parent.home?parent.home:s;
+  auto operand=corbo_component_operand(home,parent.address,c.link,c.size,c.align);
+  if(operand.is_constant)return constant(operand.constant);
   auto word=load(s,view(s,parent,c.link,8,8),K{64,0});Ref value;
   if(!word) {
     if(c.offset==UINT64_MAX)fail("unbound component");
@@ -115,8 +124,13 @@ inline Ref component(CorboStack* s,Ref parent,Cell c) noexcept {
   value.definitive=corbo_component_disposition(home,parent.address,c.link)!=0;return value;
 }
 inline void bind_cell(CorboStack* s,Ref parent,Cell c,Ref value) noexcept {
-  if(!value.valid || value.immediate)fail("component requires saved materialized storage");
+  if(!value.valid)fail("component requires saved operand");
   auto* home=parent.home?parent.home:s;auto* source=value.home?value.home:s;
+  if(value.immediate) {
+    store(s,view(s,parent,c.link,8,8),K{64,0},0);
+    corbo_component_operand_set(home,parent.address,c.link,CorboOperand{nullptr,{},value.bits,1,0});
+    corbo_component_disposition_set(home,parent.address,c.link,0);return;
+  }
   auto word=c.offset!=UINT64_MAX && value.data==parent.data+c.offset ? 0 : corbo_address_export(source,value.address);
   store(s,view(s,parent,c.link,8,8),K{64,0},word);
   corbo_component_binding_set(home,parent.address,c.link,CorboBinding{source,value.address});

@@ -77,3 +77,11 @@ stored there. Taking a result selects existing storage, without a partial
 definitive move from the future or a replacement buffer supplied by an executor.
 ABI 2 also preserves existing immediate operands and root disposition in native
 metadata. **The whole constant model remains provisional and to be challenged.**
+
+Component cells also preserve immediate immutable operands using `CorboOperand`,
+the same bounded-or-immediate native record used by task results.
+`CorboTaskResult` is an alias with the unchanged ABI 2 layout. Constants have no
+ownership address, definitive disposition or payload reservation. Ordinary
+bindings retain their exact source capability; replacement/clear/release removes
+old metadata. See [Stage 62](../docs/stages/62-backend-execution-gaps.md).
+The whole constant model remains **provisional and to be challenged**.

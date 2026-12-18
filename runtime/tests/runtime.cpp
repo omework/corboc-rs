@@ -77,6 +77,27 @@ static void memory() {
   corbo_stack_reset(s, mark);
   corbo_stack_close(s);
 }
+static void component_operands() {
+  auto* s=corbo_stack_open(16384);
+  auto cell=corbo_stack_reserve(s,16,8,0);
+  auto payload=corbo_stack_reserve(s,8,8,0);
+  corbo_component_operand_set(s,cell,0,CorboOperand{nullptr,{},UINT64_MAX,1,0});
+  auto constant=corbo_component_operand(s,cell,0,8,8);
+  CHECK(constant.is_constant && constant.constant==UINT64_MAX && !constant.stack && !constant.definitive);
+  CHECK(corbo_stack_info(s).committed_bytes==0);
+  corbo_component_binding_set(s,cell,0,CorboBinding{s,payload});
+  auto owned=corbo_component_operand(s,cell,0,8,8);
+  CHECK(!owned.is_constant && owned.stack==s && owned.address.slot==payload.slot);
+  corbo_component_clear(s,cell,0);
+  auto empty=corbo_component_operand(s,cell,0,8,8);
+  CHECK(!empty.is_constant && !empty.stack);
+  corbo_component_operand_set(s,cell,0,CorboOperand{nullptr,{},7,1,0});
+  corbo_stack_release(s,cell);
+  auto replacement=corbo_stack_reserve(s,16,8,0);
+  CHECK(!corbo_component_operand(s,replacement,0,8,8).is_constant);
+  CHECK(corbo_stack_info(s).committed_bytes==0);
+  corbo_stack_release(s,replacement);corbo_stack_release(s,payload);corbo_stack_close(s);
+}
 struct Counts {
   std::atomic<int> polls{0}, takes{0}, drops{0}, reason{-1};
 };
@@ -609,6 +630,7 @@ int main(int argc, char **argv) {
     fn();
   };
   run("memory", memory);
+  run("component-operands",component_operands);
   run("execution", execution);
   run("stable-result",stable_result_binding);
   run("blocking", blocking_isolation);

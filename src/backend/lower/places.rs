@@ -77,12 +77,13 @@ impl Lowerer<'_> {
             .map(|f| self.cell(f))
             .collect::<Result<_, _>>()?)
     }
-    pub(super) fn assignment_target(
+    pub(super) fn assignment_candidates(
         &self,
         target: &crate::ownership::Place,
         point: (BlockId, Option<usize>),
-    ) -> Result<crate::ownership::Place, Error> {
-        let mut selected = None;
+        types: &BTreeMap<SlotId, TypeId>,
+    ) -> Result<Vec<AssignmentCandidate>, Error> {
+        let mut selected = vec![];
         for row in &self.body.proof.steps {
             if (row.block, row.instruction) != point
                 || !row.calls.is_empty()
@@ -120,7 +121,9 @@ impl Lowerer<'_> {
                 .find_map(|(&slot, &label)| {
                     let owners = row.before.path.lookup(label)?.owners?;
                     if owners.stack.entries().iter().any(|o| {
-                        o.scope() == origin.position.scope
+                        o.id() == origin.position.owner
+                            && o.label() == label
+                            && o.scope() == origin.position.scope
                             && o.tree().address() == origin.position.address
                     }) {
                         Some(crate::ownership::Place {
@@ -138,12 +141,57 @@ impl Lowerer<'_> {
                     }
                 })
                 .ok_or_else(|| self.gap("assignment predecessor is not a callable place"))?;
-            if selected.as_ref().is_some_and(|p| p != &place) {
-                return Err(self.gap("assignment predecessor depends on path"));
+            let (place, guards) = self.guarded_place(&place, types)?;
+            let candidate = AssignmentCandidate { place, guards };
+            if !selected.contains(&candidate) {
+                selected.push(candidate);
             }
-            selected = Some(place);
         }
-        selected.ok_or_else(|| self.gap("missing acquired assignment proof"))
+        if selected.is_empty() {
+            return Err(self.gap("missing acquired assignment proof"));
+        }
+        Ok(selected)
+    }
+    pub(super) fn guarded_place(
+        &self,
+        source: &crate::ownership::Place,
+        types: &BTreeMap<SlotId, TypeId>,
+    ) -> Result<(Place, Vec<(Place, Discriminant)>), Error> {
+        let mut guards = vec![];
+        let mut prefix = Place::whole(source.slot);
+        let mut ty = types[&source.slot];
+        for projection in &source.path {
+            let crate::ownership::Projection::Static(component) = projection else {
+                return Err(self.gap("selected place requires saved component layout"));
+            };
+            let layout = self
+                .program
+                .memory()
+                .unwrap()
+                .layouts
+                .get(ty)
+                .ok_or_else(|| self.gap("missing selected container layout"))?;
+            if let crate::ownership::Component::Alternative(tag, _) = component {
+                let enumeration = layout
+                    .enumeration
+                    .as_ref()
+                    .ok_or_else(|| self.gap("missing selected variant layout"))?;
+                guards.push((
+                    prefix.clone(),
+                    Discriminant {
+                        offset: enumeration.tag_offset,
+                        value: enumeration.variants[tag],
+                    },
+                ));
+            }
+            let field = layout
+                .fields
+                .get(component)
+                .ok_or_else(|| self.gap("missing selected field layout"))?;
+            prefix.fields.push(self.cell(field)?);
+            ty = field.ty;
+        }
+        Ok((prefix, guards))
     }
     pub(super) fn ownership_source(
         &self,
@@ -515,6 +563,62 @@ impl Lowerer<'_> {
         for (index, node) in originals.iter().enumerate() {
             let source = &sources.iter().find(|(i, _)| i == node).unwrap().1;
             let mut dynamic = false;
+            // A saved acquired assignment selects one predecessor. Its receipt
+            // is also the runtime witness for cleanup of the replaced subtree.
+            let selection = point
+                .1
+                .and_then(|i| {
+                    match &self.body.effects.graph.blocks[point.0.0].instructions[i].instruction {
+                        F::Assign {
+                            target,
+                            acquired: true,
+                            ..
+                        } => Some(target),
+                        _ => None,
+                    }
+                })
+                .and_then(|receipt| {
+                    let mut candidate = None;
+                    for (list, state) in variants.iter().zip(&states) {
+                        let region = state.region(receipt).ok()?;
+                        let view = state.path.lookup(region.label)?;
+                        let tree = view
+                            .owners?
+                            .stack
+                            .entries()
+                            .iter()
+                            .find(|o| o.label() == region.label)?
+                            .tree()
+                            .at(&region.path)?;
+                        let crate::ownership::Possession::Temporary(origin) = tree.possession()
+                        else {
+                            return None;
+                        };
+                        let selected = self.ownership_source(state, &origin.position)?;
+                        let contains =
+                            source.slot == selected.slot && source.path.starts_with(&selected.path);
+                        if list.contains(node) != contains {
+                            return None;
+                        }
+                        if contains {
+                            candidate = Some(selected);
+                        }
+                    }
+                    Some(Disposition::Selected {
+                        receipt: self.place(receipt, types).ok()?,
+                        candidate: self.place(&candidate?, types).ok()?,
+                    })
+                });
+            if let Some(selection) = selection {
+                match &mut nodes[index] {
+                    Instruction::Cleanup { disposition, .. }
+                    | Instruction::Finalize { disposition, .. } => {
+                        *disposition = Disposition::All(vec![disposition.clone(), selection])
+                    }
+                    _ => unreachable!(),
+                }
+                continue;
+            }
             for (list, state) in variants.iter().zip(&states) {
                 if list.contains(node) {
                     continue;
@@ -690,6 +794,22 @@ impl Lowerer<'_> {
             S::Input(i) => LocationBase::Input(self.body.effects.parameters[*i].slot),
             S::Result => LocationBase::Result,
             S::StateFrame => LocationBase::StateFrame,
+            S::Component(parent, ty, component) => {
+                let layout = self
+                    .program
+                    .memory()
+                    .unwrap()
+                    .layouts
+                    .get(*ty)
+                    .ok_or_else(|| self.gap("missing projected parent layout"))?;
+                let field = self.cell(
+                    layout
+                        .fields
+                        .get(component)
+                        .ok_or_else(|| self.gap("missing projected component layout"))?,
+                )?;
+                LocationBase::Component(Box::new(self.location(parent, layout.layout)?), field)
+            }
             S::Projection(parent, component) => {
                 let ty = self
                     .program

@@ -44,13 +44,75 @@ pub(super) fn instantiate(
                     })?;
                 let mut mapped = BTreeMap::from([(StorageBase::StateFrame, holder.place.clone())]);
                 mapped.insert(StorageBase::Result, output.result.clone());
+                let schema = snapshot.get(&output.body).ok_or_else(|| {
+                    MemoryErrorKind::MissingEvidence("missing stored activation schema".into())
+                })?;
+                let mut lifetime_roots = mapped.clone();
+                for (&index, values) in &output.inputs {
+                    if !schema.reservations.iter().any(|r| {
+                        matches!(r.place.base,StorageBase::Attached(id) if id==r.id)
+                            && attachment_root(&schema.reservations, &r.place)
+                                == Some(StorageBase::Input(index))
+                    }) {
+                        continue;
+                    }
+                    let places: BTreeSet<_> = values
+                        .iter()
+                        .map(|value| {
+                            plan.place(*value).cloned().ok_or_else(|| {
+                                MemoryErrorKind::MissingEvidence(
+                                    "missing captured input storage".into(),
+                                )
+                            })
+                        })
+                        .collect::<Result<_, _>>()?;
+                    let (place, lifetime) = if places.len() == 1 {
+                        let place = places.into_iter().next().unwrap();
+                        (place.clone(), place)
+                    } else {
+                        // A selected capture remains a runtime component binding.
+                        // Its finite backing follows the common existing enclosing
+                        // reservation, never the shorter-lived activation frame.
+                        let roots = places
+                            .iter()
+                            .map(|p| lifetime_root(plan, p, &mut BTreeSet::new()))
+                            .collect::<BTreeSet<_>>();
+                        if roots.len() != 1 || roots.contains(&None) {
+                            return Err(MemoryErrorKind::IncompatiblePlacement(
+                                "captured inputs have no common finite reservation lifetime".into(),
+                            ));
+                        }
+                        let lifetime = roots.into_iter().next().unwrap().unwrap();
+                        (
+                            StoragePlace {
+                                base: StorageBase::Component(
+                                    Box::new(holder.place.clone()),
+                                    plan.sites[holder.site.0].key.ty,
+                                    Component::Index(index as u64),
+                                ),
+                                offset: 0,
+                            },
+                            lifetime,
+                        )
+                    };
+                    lifetime_roots.insert(StorageBase::Input(index), lifetime);
+                    mapped.insert(StorageBase::Input(index), place);
+                }
+
                 let prefix: Vec<_> = holder
                     .calls
                     .iter()
                     .copied()
                     .chain(std::iter::once(plan.sites[holder.site.0].key.node))
                     .collect();
-                jobs.push((holder, output.body.clone(), mapped, prefix, true));
+                jobs.push((
+                    holder,
+                    output.body.clone(),
+                    mapped,
+                    lifetime_roots,
+                    prefix,
+                    true,
+                ));
             }
             changed |= super::calls::prepare(program, plan, &snapshot)?;
             let mut points = BTreeSet::new();
@@ -92,11 +154,12 @@ pub(super) fn instantiate(
                     holder,
                     call.callee.clone(),
                     BTreeMap::from([(StorageBase::Result, destination.clone())]),
+                    BTreeMap::from([(StorageBase::Result, destination.clone())]),
                     vec![call.node],
                     false,
                 ));
             }
-            for (holder, target, mut mapped, prefix, stored) in jobs {
+            for (holder, target, mut mapped, lifetime_roots, prefix, stored) in jobs {
                 let Some(callee) = snapshot.get(&target) else {
                     return Err(MemoryErrorKind::MissingEvidence(
                         "invocation is missing its saved allocation schema".into(),
@@ -198,7 +261,9 @@ pub(super) fn instantiate(
                             if deferred && existing.holder.as_ref() != Some(&descriptor_place) {
                                 let root =
                                     attachment_root(&callee.reservations, &requirement.place)
-                                        .and_then(|r| mapped.get(&r))
+                                        .and_then(|r| {
+                                            lifetime_roots.get(&r).or_else(|| mapped.get(&r))
+                                        })
                                         .ok_or_else(|| {
                                             MemoryErrorKind::MissingEvidence(
                                                 "missing output requirement root".into(),
@@ -240,7 +305,9 @@ pub(super) fn instantiate(
                             .find(|r| r.reservation == requirement.id);
                         let anchor_place =
                             attachment_root(&callee.reservations, &requirement.place)
-                                .and_then(|root| mapped.get(&root))
+                                .and_then(|root| {
+                                    lifetime_roots.get(&root).or_else(|| mapped.get(&root))
+                                })
                                 .unwrap_or(&holder.place);
                         let anchor =
                             reservation_base(anchor_place, &plan.addresses, &mut BTreeSet::new());
@@ -336,13 +403,24 @@ pub(super) fn instantiate(
                             retainer: requirement
                                 .retainer
                                 .as_ref()
-                                .map(|p| remap_storage(p, &mapped))
+                                .map(|p| {
+                                    remap_storage(p, &lifetime_roots)
+                                        .or_else(|_| remap_storage(p, &mapped))
+                                })
                                 .transpose()
                                 .map_err(|_| {
                                     MemoryErrorKind::MissingEvidence(
                                         "missing requirement lifetime holder".into(),
                                     )
-                                })?,
+                                })?
+                                .or_else(|| {
+                                    attachment_root(&callee.reservations, &requirement.place)
+                                        .and_then(|root| {
+                                            let lifetime = lifetime_roots.get(&root)?;
+                                            (mapped.get(&root) != Some(lifetime))
+                                                .then(|| lifetime.clone())
+                                        })
+                                }),
                             scope,
                             place,
                             point,
@@ -497,4 +575,39 @@ pub(super) fn instantiate(
         }
     }
     unreachable!()
+}
+
+// Follow saved physical holder/lifetime links; no ownership transition is rerun.
+fn lifetime_root(
+    plan: &BodyMemoryPlan,
+    place: &StoragePlace,
+    seen: &mut BTreeSet<StorageBase>,
+) -> Option<StoragePlace> {
+    if !seen.insert(place.base.clone()) {
+        return None;
+    }
+    match place.base {
+        StorageBase::Attached(id) => {
+            let r = plan.reservations.get(id.0)?;
+            lifetime_root(plan, r.retainer.as_ref().or(r.holder.as_ref())?, seen)
+        }
+        StorageBase::Projection(parent, _) => lifetime_root(plan, plan.place(parent)?, seen),
+        StorageBase::Component(ref parent, ..) => lifetime_root(plan, parent, seen),
+        StorageBase::Reservation(id) => {
+            let r = plan.reservations.get(id.0)?;
+            if let Some(owner) = r.owner {
+                lifetime_root(plan, &plan.reservations[owner.0].place, seen)
+            } else {
+                Some(StoragePlace {
+                    base: place.base.clone(),
+                    offset: 0,
+                })
+            }
+        }
+        StorageBase::Vacant => None,
+        _ => Some(StoragePlace {
+            base: place.base.clone(),
+            offset: 0,
+        }),
+    }
 }

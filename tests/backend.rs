@@ -502,3 +502,6 @@ fn known_variant_return_still_supplies_the_unused_default_construction_slot() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[path = "support/backend_for.rs"]
+mod integer_for;

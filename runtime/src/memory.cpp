@@ -15,7 +15,7 @@ struct CorboStack {
   std::unordered_map<uint64_t, View> views;
   std::vector<uint64_t> order;
   std::map<std::pair<uint64_t,uint64_t>,bool> dispositions;
-  std::map<std::pair<uint64_t,uint64_t>,CorboBinding> bindings;
+  std::map<std::pair<uint64_t,uint64_t>,CorboOperand> bindings;
   std::vector<std::pair<uint64_t, uint64_t>> marks;
   /* Sparse, coalesced accessible page ranges. Never a bitmap of virtual
    * capacity. */
@@ -267,19 +267,29 @@ extern "C" const void* corbo_address_read(CorboStack* s,CorboAddress a,uint64_t 
   return base(s,a)+at;
 } catch (...) {corbo::fail("native runtime exception");}
 
-extern "C" void corbo_component_binding_set(CorboStack* s,CorboAddress a,uint64_t link,CorboBinding source) noexcept try {
-  source.stack=storage(source.stack,source.address);
-  corbo_address_check(source.stack,source.address,0,0,1);
+extern "C" void corbo_component_operand_set(CorboStack* s,CorboAddress a,uint64_t link,CorboOperand source) noexcept try {
+  if(source.is_constant) {
+    if(source.stack || source.address.stack || source.address.slot || source.address.view || source.definitive)corbo::fail("invalid constant operand");
+  } else {
+    source.stack=storage(source.stack,source.address);
+    corbo_address_check(source.stack,source.address,0,0,1);
+  }
   s=storage(s,a);std::lock_guard<std::mutex> guard(s->lock);auto at=check(s,a,link,8,8);
   if(s->slots.at(a.slot).external)corbo::fail("static binding mutation");
   s->bindings[{a.slot,at}]=source;
 } catch (...) {corbo::fail("native runtime exception");}
-extern "C" CorboBinding corbo_component_binding(CorboStack* s,CorboAddress a,uint64_t link,uint64_t size,uint64_t alignment) noexcept try {
-  s=storage(s,a);CorboBinding result{};
+extern "C" CorboOperand corbo_component_operand(CorboStack* s,CorboAddress a,uint64_t link,uint64_t size,uint64_t alignment) noexcept try {
+  s=storage(s,a);CorboOperand result{};
   {std::lock_guard<std::mutex> guard(s->lock);auto at=check(s,a,link,8,8);auto found=s->bindings.find({a.slot,at});if(found!=s->bindings.end())result=found->second;}
   if(result.stack)corbo_address_check(result.stack,result.address,0,size,alignment);
   return result;
 } catch (...) {corbo::fail("native runtime exception");}
+extern "C" void corbo_component_binding_set(CorboStack* s,CorboAddress a,uint64_t link,CorboBinding source) noexcept {
+  corbo_component_operand_set(s,a,link,CorboOperand{source.stack,source.address,0,0,0});
+}
+extern "C" CorboBinding corbo_component_binding(CorboStack* s,CorboAddress a,uint64_t link,uint64_t size,uint64_t alignment) noexcept {
+  auto value=corbo_component_operand(s,a,link,size,alignment);return {value.stack,value.address};
+}
 extern "C" void corbo_component_clear(CorboStack* s,CorboAddress a,uint64_t link) noexcept try {
   s=storage(s,a);std::lock_guard<std::mutex> guard(s->lock);auto at=check(s,a,link,8,8);
   if(s->slots.at(a.slot).external)corbo::fail("static component mutation");

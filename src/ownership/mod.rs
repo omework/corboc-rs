@@ -53,8 +53,8 @@ pub use shapes::{ShapeBuilder, ShapeTable};
 mod flow;
 pub use flow::{
     BlockId, Edge, FlowBlock, FlowError, FlowExit, FlowGraph, FlowInstruction, FlowResult,
-    FlowRunner, FlowState, FlowStep, InputRegion, LocatedInstruction, Place, Projection, SlotId,
-    SuspensionProof, Terminator, Truth, ValueInit,
+    FlowRunner, FlowState, FlowStep, InputRegion, LocatedInstruction, Place, Projection,
+    ScalarComputation, ScalarOperand, SlotId, SuspensionProof, Terminator, Truth, ValueInit,
 };
 mod engine;
 pub use boundary::{BoundaryEffect, Survivor};

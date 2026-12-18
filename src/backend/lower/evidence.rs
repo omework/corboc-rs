@@ -53,10 +53,14 @@ impl Lowerer<'_> {
             return Ok(vec![]);
         };
         let mut result = vec![];
-        for (target, mode) in first {
+        for (target, guards, mode) in first {
             let modes: Option<Vec<_>> = variants
                 .iter()
-                .map(|list| list.iter().find(|(p, _)| p == target).map(|(_, d)| d))
+                .map(|list| {
+                    list.iter()
+                        .find(|(p, g, _)| p == target && g == guards)
+                        .map(|(_, _, d)| d)
+                })
                 .collect();
             // Variant-only fields are populated on their original selected edge;
             // never read an inactive field just to publish common metadata.
@@ -96,7 +100,9 @@ impl Lowerer<'_> {
                                 return false;
                             }
                         }
-                        before.iter().any(|(p, d)| p == target && d == *expected)
+                        before
+                            .iter()
+                            .any(|(p, g, d)| p == target && g == guards && d == *expected)
                     })
                 {
                     continue;
@@ -130,7 +136,7 @@ impl Lowerer<'_> {
                     guards: vec![],
                 }
             };
-            result.push((target.clone(), disposition));
+            result.push((target.clone(), guards.clone(), disposition));
         }
         Ok(if result.is_empty() {
             vec![]
@@ -206,17 +212,17 @@ impl Lowerer<'_> {
         tree: &crate::ownership::OwnershipTree,
         source: &crate::ownership::Place,
         types: &BTreeMap<SlotId, TypeId>,
-        out: &mut Vec<(Place, Disposition)>,
+        out: &mut Vec<(Place, Vec<(Place, Discriminant)>, Disposition)>,
     ) -> Result<(), Error> {
         if tree.initialization() != crate::ownership::Initialization::Initialized
             || tree.availability() == crate::ownership::Availability::Transferred
         {
             return Ok(());
         }
-        let Ok(place) = self.place(source, types) else {
+        let Ok((place, guards)) = self.guarded_place(source, types) else {
             return Ok(());
         };
-        out.push((place, self.disposition(state, tree)?));
+        out.push((place, guards, self.disposition(state, tree)?));
         for (component, child) in tree.children() {
             self.tree_evidence(state, child, &source.component(*component), types, out)?;
         }

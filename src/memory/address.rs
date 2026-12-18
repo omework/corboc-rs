@@ -584,16 +584,34 @@ impl AddressBindings {
         target: &mut AddressBindings,
     ) -> Result<(), AddressError> {
         let mut mapped = BTreeMap::new();
-        let mut supplied_views: Vec<VirtualAddress> = vec![];
+        let mut supplied_views: Vec<(StorageBase, StoragePlace, VirtualAddress)> = vec![];
         for (root, place, address) in roots {
-            if supplied_views.iter().any(|other| {
-                (other.instance == address.instance && other.start == address.start)
+            for (other_root, other_place, other) in &supplied_views {
+                let overlap = (other.instance == address.instance && other.start == address.start)
                     || (other.start < address.start + address.size
-                        && address.start < other.start + other.size)
-            }) {
-                return Err(AddressError::ConflictingBinding);
+                        && address.start < other.start + other.size);
+                // A captured input may be physically contained in its own stored
+                // frame. This saved structural relationship is not an independent
+                // result buffer alias. Preserve the matching bounded derivation.
+                let containment = match (root, other_root) {
+                    (StorageBase::Input(_), StorageBase::StateFrame) => {
+                        address.start >= other.start
+                            && address.start + address.size <= other.start + other.size
+                    }
+                    (StorageBase::StateFrame, StorageBase::Input(_)) => {
+                        other.start >= address.start
+                            && other.start + other.size <= address.start + address.size
+                    }
+                    _ => false,
+                } && place.base == other_place.base
+                    && address.instance == other.instance
+                    && address.start.checked_sub(place.offset)
+                        == other.start.checked_sub(other_place.offset);
+                if overlap && !containment {
+                    return Err(AddressError::ConflictingBinding);
+                }
             }
-            supplied_views.push(*address);
+            supplied_views.push((root.clone(), place.clone(), *address));
             mapped.insert(root.clone(), place.clone());
             target.bind(root.clone(), *address);
         }
@@ -629,7 +647,7 @@ impl AddressBindings {
                     return Err(AddressError::Unbound);
                 }
                 let supplied_address = self.resolve(caller_addresses, supplied.address, cursor)?;
-                if supplied_views.iter().any(|other: &VirtualAddress| {
+                if supplied_views.iter().any(|(_, _, other)| {
                     (other.start < supplied_address.start + supplied_address.size
                         && supplied_address.start < other.start + other.size)
                         || (other.instance == supplied_address.instance
@@ -637,7 +655,11 @@ impl AddressBindings {
                 }) {
                     return Err(AddressError::ConflictingBinding);
                 }
-                supplied_views.push(supplied_address);
+                supplied_views.push((
+                    requirement.place.base.clone(),
+                    supplied.place.clone(),
+                    supplied_address,
+                ));
                 target.bind(requirement.place.base.clone(), supplied_address);
                 target.resolve(callee_addresses, requirement.address, cursor)?;
                 mapped.insert(requirement.place.base.clone(), supplied.place.clone());
@@ -699,6 +721,45 @@ impl AddressBindings {
                 .ok_or(AddressError::UnknownAddress)?;
             let output = self.resolve(caller_addresses, record.address, cursor)?;
             roots.push((StorageBase::Result, binding.result.clone(), output));
+        }
+        for (&index, values) in &binding.inputs {
+            let mut candidates = vec![];
+            for value in values {
+                let address = caller_addresses
+                    .value(*value)
+                    .ok_or(AddressError::UnknownAddress)?;
+                let AddressLocation::Storage(place) = &address.location else {
+                    return Err(AddressError::Unbound);
+                };
+                candidates.push((
+                    place.clone(),
+                    self.resolve(caller_addresses, address.id, cursor)?,
+                ));
+            }
+            candidates.dedup();
+            if let Some(first) = candidates.first() {
+                let (place, address) = if candidates.iter().all(|c| c == first) {
+                    first.clone()
+                } else {
+                    let projection = StorageBase::Component(
+                        Box::new(binding.holder.clone()),
+                        caller.sites[binding.site.0].key.ty,
+                        Component::Index(index as u64),
+                    );
+                    let selected = *self.bases.get(&projection).ok_or(AddressError::Unbound)?;
+                    if !candidates.iter().any(|(_, address)| *address == selected) {
+                        return Err(AddressError::ConflictingBinding);
+                    }
+                    (
+                        StoragePlace {
+                            base: projection,
+                            offset: 0,
+                        },
+                        selected,
+                    )
+                };
+                roots.push((StorageBase::Input(index), place, address));
+            }
         }
         let calls = Self::creation_calls(caller, owner)?;
         let mut draft = target.clone();

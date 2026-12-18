@@ -8,6 +8,7 @@ pub(super) fn reserve_results(
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
     for plan in bodies.values_mut() {
+        let captures = capture_inventory(program, plan);
         let values: Vec<_> = plan
             .reservations
             .iter()
@@ -37,11 +38,15 @@ pub(super) fn reserve_results(
             else {
                 continue;
             };
+            let captured = captures.get(&holder.witness).cloned().unwrap_or_default();
             if let Some(existing) = plan
                 .deferred_results
                 .iter_mut()
                 .find(|r| r.holder == holder.place && r.site == holder.site)
             {
+                for (index, values) in captured {
+                    existing.inputs.entry(index).or_default().extend(values);
+                }
                 if !existing.descriptors.contains(&holder.witness) {
                     existing.descriptors.push(holder.witness);
                 }
@@ -62,6 +67,7 @@ pub(super) fn reserve_results(
             let output = code.return_type;
             if matches!(program.types().get(output), Some(crate::types::Type::Unit)) {
                 plan.deferred_results.push(DeferredResult {
+                    inputs: captures.get(&holder.witness).cloned().unwrap_or_default(),
                     created: true,
                     site: holder.site,
                     descriptors: vec![holder.witness],
@@ -150,6 +156,7 @@ pub(super) fn reserve_results(
             }
             plan.sites.push(site);
             plan.deferred_results.push(DeferredResult {
+                inputs: captures.get(&holder.witness).cloned().unwrap_or_default(),
                 created: true,
                 site: holder.site,
                 descriptors: vec![holder.witness],
@@ -589,6 +596,7 @@ pub(super) fn resolve_transferred(
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
     for plan in bodies.values_mut() {
+        let captures = capture_inventory(program, plan);
         for holder in plan.reservations.iter().filter(|r| {
             matches!(
                 r.kind,
@@ -642,6 +650,7 @@ pub(super) fn resolve_transferred(
                 })?
                 .return_type;
             plan.deferred_results.push(DeferredResult {
+                inputs: captures.get(&holder.witness).cloned().unwrap_or_default(),
                 created: false,
                 site: holder.site,
                 descriptors: vec![holder.witness],
@@ -655,4 +664,42 @@ pub(super) fn resolve_transferred(
         }
     }
     Ok(())
+}
+
+fn capture_inventory(
+    program: &Program,
+    plan: &BodyMemoryPlan,
+) -> BTreeMap<AddressId, BTreeMap<usize, BTreeSet<AddressId>>> {
+    fn visit(
+        tree: &crate::ownership::OwnershipTree,
+        inventory: &mut BTreeMap<AddressId, BTreeMap<usize, BTreeSet<AddressId>>>,
+    ) {
+        for (&component, child) in tree.children() {
+            if let Component::Index(index) = component {
+                inventory
+                    .entry(tree.address())
+                    .or_default()
+                    .entry(index as usize)
+                    .or_default()
+                    .insert(child.address());
+            }
+            visit(child, inventory);
+        }
+    }
+    let mut inventory = BTreeMap::new();
+    if let Some(body) = program.ownership().unwrap().body(&plan.key) {
+        // A physical snapshot has one placement parent per address and can omit
+        // a descriptor edge when the predecessor retains a suspended mirror.
+        // Read each descriptor's saved ownership tree once per body inventory.
+        for step in &body.proof.steps {
+            for frame in step.after.path.scopes() {
+                for stack in frame.ownership().owners().values() {
+                    if let Some(owner) = stack.active() {
+                        visit(owner.tree(), &mut inventory);
+                    }
+                }
+            }
+        }
+    }
+    inventory
 }

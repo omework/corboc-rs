@@ -700,6 +700,29 @@ ownership validator or per-element allocator is introduced. Capacity selection
 and whole-region reservation/release belong to memory planning. See
 [Stage 46](docs/stages/46-sequence-regions.md) for supported operations and limits.
 
+### 6.9 Saved scalar computation
+
+`FlowInstruction::Compute` retains a typed scalar operator, prepared operands,
+operand types and a result shape. Operands are existing places or compiler-known
+bits. It validates reads through the common Access operation and creates one
+independent result through Create. It never acquires or mutates an operand,
+inherits its read restriction, or copies its restitution links. Reject non-scalar
+shapes and mismatched operand types. Actual arithmetic and checked overflow are
+executed by the backend from this saved instruction; ownership exploration does
+not presume a numeric result to prune paths.
+
+Syntax lowering composes this with existing Copy, Write, Finalize and scope
+operations. Integer range loops snapshot their lower and upper bounds in source
+order, compare the cursor with the copied bound and advance the cursor. Each
+iteration receives an independent scalar copy. An inclusive range exits before
+incrementing its final item, including at the integer maximum. Hidden cursor and
+bound locals spanning suspension are recorded in the existing future inventory.
+There is no range-specific ownership validator.
+
+Scope-unwind witnesses retain their original CFG block in TraceStep::Unwind.
+Contract replay preserves that coordinate; memory planning must not reinterpret a
+witness ordinal or manufacture an AST instruction for an implicit scope exit.
+
 ## 7. Restitution contracts
 
 ### 7.1 Build the contract at the point of acquisition
@@ -1489,7 +1512,10 @@ Implemented by [boundary settlement](docs/stages/33-ownership-boundaries.md).
 `Rebase` is a common relationship primitive that bypasses an ending intermediate
 owner while preserving its effective mirror and outgoing component links. A
 partial rebase transfers the existing unavailability to the surviving predecessor;
-it does not assert full restitution of outstanding regions. The same settlement
+recorded incoming links to its contained positions must also follow that
+predecessor. Links already redirected to a surviving owner remain there;
+suspended snapshots cannot overwrite those surviving relationships.
+It does not assert full restitution of outstanding regions. The same settlement
 algorithm accepts explicit ending possession IDs for call lifetimes, without
 inventing lexical scope IDs or an independent call-side validator.
 

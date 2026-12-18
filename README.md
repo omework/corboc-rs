@@ -14,10 +14,10 @@ runtime work is identified separately.
 
 ## Compiler pipeline checklist
 
-Checked items are implemented and covered by tests for the supported language
-constructs. Native binary generation works today; complete backend coverage of
-all validated constructs remains an open milestone. Unchecked audit and std
-items are tracked separately and do not imply that binary linking is missing.
+Checked items are implemented and tested through their documented stages. The
+backend completion checklist is covered through native binary generation. Std
+APIs and external dependency integration remain separate work; see the
+[verification scope](docs/stages/62-backend-execution-gaps.md).
 
 ### 1. Grammar and lexical analysis
 
@@ -73,18 +73,22 @@ items are tracked separately and do not imply that binary linking is missing.
 - [x] Build and link native executables from a single file or a package.
 - [x] Execute generated binaries in end-to-end tests, including their expected exit statuses.
 - [x] Provide package/dependency management and check-only watch mode.
-- [ ] Emit closures and function-value bindings, parameters and results.
-- [ ] Emit indirect callable invocation and captured descriptors.
-- [ ] Emit async state machines, suspension/resumption and await callbacks.
-- [ ] Emit the remaining partial descriptors and runtime-selected component paths.
-- [ ] Emit stored sequence types beyond the current `[u8]` support.
-- [ ] Emit string literals and builtin str storage using the selected byte-storage model.
-- [ ] Execute recursive finalization contracts requiring recursive cleanup callbacks.
-- [ ] Handle remaining path-dependent placement/release schedules requiring CFG refinement.
+- [x] Emit closures and function-value bindings, parameters and results.
+- [x] Emit indirect callable invocation and captured descriptors.
+- [x] Emit async state machines, suspension/resumption and await callbacks.
+- [x] Emit partial descriptors and method-selected component reads/assignments.
+- [x] Emit stored sequence descriptors, backing and element finalization; std initialization APIs are deferred.
+- [x] Emit string literals and builtin str storage using the selected byte-storage model.
+- [x] Execute recursive finalization contracts requiring recursive cleanup callbacks.
+- [x] Preserve branch-dependent storage lifetimes using saved lexical reservations and caller-supplied slots.
+- [x] Execute integer for ranges, including boundary values and suspended cursors.
+- [x] Forward async reservations rooted in captured inputs, preserving their lifetimes.
+- [x] Preserve constant operands across capture, suspension and await.
 
-The native async runtime and async validation are implemented. Generated async
-state machines remain unchecked because they are a separate backend integration.
-See [Stages 52–60](docs/stages/README.md) for precise implementation boundaries.
+The native runtime, async validation and generated state machines are tested.
+Native executor harnesses drive source-generated callbacks; public std executor
+bindings are deferred. See [Stages 52–62](docs/stages/README.md) for exact contracts
+and tested boundaries.
 
 ### 7. Standard library integration — deferred
 
@@ -138,10 +142,10 @@ with status 42, derived from main's integer return value; it does not print 42.
 This source-to-executable path has been built and executed, and file/package
 build behavior is covered by [native build tests](tests/packages.rs).
 
-The next compiler milestone is complete backend coverage of the validated
-language, starting with closures/function values and indirect invocation, then
-async state-machine emission. The unchecked backend entries above track the
-remaining execution gaps. Std container and allocation APIs remain deferred.
+The backend completion work, including callable execution, async state machines
+and the four reproduced execution gaps, is covered by source-driven native tests.
+Std container/allocation/executor APIs and external dependency contracts remain
+separate integration work. The constant model remains provisional.
 
 Build the standalone native runtime with the [runtime guide](runtime/README.md).
 

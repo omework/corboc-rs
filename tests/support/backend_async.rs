@@ -405,3 +405,198 @@ CorboTaskResult result{{}};corbo_task_block_on(control->task,&result);assert(res
         assert!(result.status.success(), "{result:?}");
     }
 }
+
+// The source defines both construction and nested invocation. The native driver
+// supplies only the std executor boundary, driving the emitted outer callbacks.
+fn drive_source_body(code: &str, body: &str, check: &str) {
+    let p = ready(code);
+    let declaration = p
+        .symbols()
+        .symbol(p.symbols().lookup(p.root_scope(), body).unwrap())
+        .unwrap()
+        .declaration;
+    let info = p.backend().unwrap();
+    let (index, f) = info
+        .functions
+        .iter()
+        .enumerate()
+        .find(|(_, f)| f.key.declaration == declaration)
+        .unwrap();
+    assert!(f.deferred.as_ref().unwrap().captures.is_empty());
+    let mut allocation = String::new();
+    let mut release = String::new();
+    for r in &f.requirement_resources {
+        let backend::CallbackSize::Fixed(size) = r.size else {
+            panic!("fixed test resources")
+        };
+        allocation += &format!(
+            "reserve(stack,supplied[{}],{size}ULL,{}ULL,{}ULL);",
+            r.id, r.alignment, r.tail
+        );
+        release = format!("release(stack,supplied[{}]);{release}", r.id);
+    }
+    let source = format!(
+        r#"
+#include <cassert>
+#define CORBO_NO_MAIN
+{cpp}
+int main() noexcept {{using namespace corbo_generated;auto* stack=corbo_stack_open(1024*1024);deferred_runtime=corbo_runtime_open(CorboRuntimeConfig{{CORBO_RUNTIME_ABI_VERSION,1,1024*1024}});
+Ref frame,output,supplied[{count}]{{}};reserve(stack,frame,{frame_size}ULL,{frame_align}ULL,0);reserve(stack,output,{size}ULL,{align}ULL,0);{allocation}
+create_deferred{index}(stack,frame,output,supplied,nullptr,0,true);CorboTaskResult result{{}};corbo_task_block_on(deferred_control(stack,frame)->task,&result);
+release(stack,frame);corbo_runtime_close(deferred_runtime);deferred_runtime=nullptr;{check}{release}release(stack,output);assert(corbo_stack_info(stack).live_slots==0);corbo_stack_close(stack);}}
+"#,
+        cpp = info.emit_cpp(),
+        count = f.requirements.len().max(1),
+        frame_size = f.deferred.as_ref().unwrap().frame.size,
+        frame_align = f.deferred.as_ref().unwrap().frame.align,
+        size = f.return_layout.size,
+        align = f.return_layout.align
+    );
+    for result in native_runs(&source, &["normal"]) {
+        assert!(result.status.success(), "{code}: {result:?}");
+    }
+    let dropped = run_program(p, false);
+    assert!(dropped.status.success(), "unstarted: {code}: {dropped:?}");
+}
+
+#[test]
+fn async_captured_input_requirements_are_reserved_before_creation_and_survive_await() {
+    let code = "struct Leaf{n:i64;new(){self.n=9;}}struct Data{leaf:Leaf;new(){self.leaf=Leaf::new();}async fn replace(self){self.leaf=Leaf::new();yield;self.leaf.n+=1;}}async fn parent()i64{let data=Data::new();data.replace().await;yield;let result=data.leaf.n;return result;}fn main(){let future=parent();}";
+    drive_source_body(code, "parent", "assert(load(stack,output,K{64,1})==10);");
+}
+
+#[test]
+fn async_constant_capture_returns_an_owner_free_operand_after_all_frames_end() {
+    // The entire constant model remains provisional and to be challenged.
+    let code = "const N:i64=7;async fn child(n:read i64)i64{yield;return n;}async fn parent()i64{return child(N).await;}fn main(){let future=parent();}";
+    drive_source_body(
+        code,
+        "parent",
+        "assert(result.is_constant && !result.stack && result.constant==7 && !result.definitive);",
+    );
+}
+
+#[test]
+fn async_constant_captures_preserve_typed_bits_and_program_lifetime_text() {
+    for (code, check) in [
+        (
+            "const N:u8=255;async fn child(n:read u8)u8{yield;return n;}async fn parent()u8{return child(N).await;}fn main(){let future=parent();}",
+            "assert(result.is_constant && result.constant==255 && !result.definitive);",
+        ),
+        (
+            "const N:bool=true;async fn child(n:read bool)bool{yield;return n;}async fn parent()bool{return child(N).await;}fn main(){let future=parent();}",
+            "assert(result.is_constant && result.constant==1 && !result.definitive);",
+        ),
+        (
+            "const N:f64=1.5;async fn child(n:read f64)f64{yield;return n;}async fn parent()f64{return child(N).await;}fn main(){let future=parent();}",
+            "assert(result.is_constant && decode<double>(result.constant)==1.5 && !result.definitive);",
+        ),
+        (
+            "const N:str=\"hello\";async fn child(n:read str)str{yield;return n;}async fn parent()str{return child(N).await;}fn main(){let future=parent();}",
+            "assert(result.stack && !result.is_constant && !result.definitive);Ref value{result.address,0,false,true,static_cast<unsigned char*>(corbo_address_pointer(result.stack,result.address,0,16,8))};value.home=result.stack;assert(string_equal(stack,value,reinterpret_cast<const unsigned char*>(\"hello\"),5));",
+        ),
+    ] {
+        drive_source_body(code, "parent", check);
+    }
+}
+
+#[test]
+fn async_input_replacement_keeps_its_bounded_storage_after_completion_and_cancellation() {
+    let p = ready(
+        "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Data{leaf:Leaf;new(){self.leaf=Leaf::new(1);}async fn replace(self){self.leaf=Leaf::new(9);yield;}}fn main()i64{let data=Data::new();{let future=data.replace();}let n=data.leaf.n;return n;}",
+    );
+    let info = p.backend().unwrap();
+    let (index, f) = info
+        .functions
+        .iter()
+        .enumerate()
+        .find(|(_, f)| f.deferred.is_some())
+        .unwrap();
+    let deferred = f.deferred.as_ref().unwrap();
+    let capture = &deferred.captures[0];
+    assert!(!f.requirements.is_empty());
+    let data = p.memory().unwrap().layouts.get(capture.ty).unwrap();
+    let leaf = data.fields.values().next().unwrap();
+    let leaf_layout = p.memory().unwrap().layouts.get(leaf.ty).unwrap();
+    let number = leaf_layout.fields.values().next().unwrap();
+    let constructor = info
+        .functions
+        .iter()
+        .position(|f| {
+            p.node(f.key.declaration)
+                .unwrap()
+                .as_any()
+                .is::<ast::ConstructorDefinition>()
+                && p.ownership()
+                    .unwrap()
+                    .effects()
+                    .get(&f.key)
+                    .unwrap()
+                    .return_type
+                    == capture.ty
+        })
+        .unwrap();
+    let mut allocation = String::new();
+    let mut release = String::new();
+    for r in &f.requirement_resources {
+        let backend::CallbackSize::Fixed(size) = r.size else {
+            panic!("fixed replacement resources")
+        };
+        allocation += &format!(
+            "reserve(stack,supplied[{}],{size}ULL,{}ULL,{}ULL);",
+            r.id, r.alignment, r.tail
+        );
+        release = format!("release(stack,supplied[{}]);{release}", r.id);
+    }
+    let source = format!(
+        r#"
+#include <cassert>
+#define CORBO_NO_MAIN
+{cpp}
+struct Root{{CorboTask child;}};
+static CorboPoll root_poll(void* raw,CorboContext* ctx){{auto* root=static_cast<Root*>(corbo_address_access(ctx->frame_stack,ctx->frame,0,sizeof(Root),alignof(Root)));assert(root==raw);assert(corbo_task_poll_child(root->child,ctx)==CORBO_PENDING);corbo_task_drop(root->child);root->child={{}};return CORBO_READY;}}
+static void root_take(void*,CorboContext*,CorboTaskResult*){{}}
+static void root_drop(void* raw,CorboContext*,CorboDropReason){{static_cast<Root*>(raw)->~Root();}}
+int main(int argc,char** argv) noexcept {{using namespace corbo_generated;bool lazy=argc>1 && std::strcmp(argv[1],"lazy")==0;bool cancel=argc>1 && std::strcmp(argv[1],"cancel")==0;auto* stack=corbo_stack_open(1024*1024);deferred_runtime=corbo_runtime_open(CorboRuntimeConfig{{CORBO_RUNTIME_ABI_VERSION,1,1024*1024}});
+Ref frame,data,supplied[{count}]{{}};reserve(stack,data,{data_size},8,0);(void)f{constructor}(stack,data,0);{allocation}reserve(stack,frame,{frame_size}ULL,{frame_align}ULL,0);
+auto receiver=data;receiver.definitive=false;bind_cell(stack,frame,Cell{{{capture_link},{capture_inline},{data_size},8}},receiver);const bool ownership[]={{false,true,true}};create_deferred{index}(stack,frame,Ref{{}},supplied,ownership,0,true);auto* control=deferred_control(stack,frame);
+if(lazy)drop_deferred(stack,frame);else if(cancel){{auto root_address=corbo_stack_reserve(stack,sizeof(Root),alignof(Root),0);::new(corbo_address_access(stack,root_address,0,sizeof(Root),alignof(Root)))Root{{control->task}};auto root=corbo_task_create(deferred_runtime,stack,root_address,CorboTaskCallbacks{{root_poll,root_take,root_drop}},CorboTaskOptions{{0,1}});CorboTaskResult result{{}};corbo_task_block_on(root,&result);}}else{{CorboTaskResult result{{}};corbo_task_block_on(control->task,&result);}}
+release(stack,frame);corbo_runtime_close(deferred_runtime);deferred_runtime=nullptr;
+auto selected=component(stack,data,Cell{{{leaf_link},{leaf_inline},{leaf_size},8}});assert(load(stack,component(stack,selected,Cell{{{number_link},{number_inline},8,8}}),K{{64,1}})==(lazy?1U:9U));
+finalize_{ty}(stack,data,0);{release}release(stack,data);assert(corbo_stack_info(stack).live_slots==0);corbo_stack_close(stack);}}
+"#,
+        cpp = info.emit_cpp(),
+        count = f.requirements.len().max(1),
+        data_size = data.layout.size,
+        frame_size = deferred.frame.size,
+        frame_align = deferred.frame.align,
+        capture_link = capture.link_offset,
+        capture_inline = capture.inline_offset.unwrap(),
+        leaf_link = leaf.link_offset,
+        leaf_inline = leaf.inline_offset.unwrap(),
+        leaf_size = leaf_layout.layout.size,
+        number_link = number.link_offset,
+        number_inline = number.inline_offset.unwrap(),
+        ty = capture.ty.index()
+    );
+    for output in native_runs(&source, &["normal", "cancel", "lazy"]) {
+        assert!(output.status.success(), "{output:?}");
+    }
+    let output = run_program(p, false);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+}
+
+#[test]
+fn async_selected_receiver_preserves_its_saved_input_and_replacement_binding() {
+    let prefix = "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Part{leaf:Leaf;new(){self.leaf=Leaf::new(1);}async fn replace(self){self.leaf=Leaf::new(9);yield;}}struct Data{a:Part;b:Part;new(){self.a=Part::new();self.b=Part::new();}fn index(self,i:usize)Part{if i==0{return self.a;}return self.b;}}";
+    for (index, expected) in [(0, 91), (1, 19)] {
+        let code = format!(
+            "{prefix}async fn parent()i64{{let data=Data::new();{{let selected=data[{index}];selected.replace().await;}}return data.a.leaf.n*10+data.b.leaf.n;}}fn main(){{let future=parent();}}"
+        );
+        drive_source_body(
+            &code,
+            "parent",
+            &format!("assert(load(stack,output,K{{64,1}})=={expected});"),
+        );
+    }
+}

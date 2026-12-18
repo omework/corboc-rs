@@ -1,4 +1,4 @@
-//! Executable synchronous value IR, built from saved control-flow and resources.
+//! Executable value IR, including stored activations, from saved flow/resources.
 //! Proof witnesses establish placement/release; they are never an instruction stream.
 use crate::{
     ast::{self, NodeId, Span},
@@ -106,6 +106,10 @@ pub enum Disposition {
         guards: Vec<(Place, Discriminant)>,
     },
     All(Vec<Disposition>),
+    Selected {
+        receipt: Place,
+        candidate: Place,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipInput {
@@ -149,8 +153,18 @@ pub struct Resource {
     pub tail: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScalarInput {
+    Place(Place),
+    Bits(u64),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Bits(u64),
+    ComputedBinary {
+        operator: ast::BinaryOperatorKind,
+        operands: [ScalarInput; 2],
+        input: [ValueKind; 2],
+    },
     Unary {
         operator: ast::UnaryOperatorKind,
         input: ValueKind,
@@ -178,7 +192,22 @@ pub struct AllocationContext {
     pub global: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssignmentCandidate {
+    pub place: Place,
+    pub guards: Vec<(Place, Discriminant)>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instruction {
+    AssignSelected {
+        receipt: Place,
+        candidates: Vec<AssignmentCandidate>,
+        source: Place,
+        alias: bool,
+        definitive: Option<bool>,
+        site: Option<SiteId>,
+        materialize: Option<SiteId>,
+        kind: ValueKind,
+    },
     CaptureDeferred {
         callee: usize,
         target: SlotId,
@@ -206,7 +235,7 @@ pub enum Instruction {
         region_capacity: AllocationContext,
     },
     Evidence {
-        values: Vec<(Place, Disposition)>,
+        values: Vec<(Place, Vec<(Place, Discriminant)>, Disposition)>,
     },
     String {
         target: SlotId,

@@ -148,6 +148,9 @@ pub enum StorageBase {
     Input(usize),
     Result,
     Projection(AddressId, Component),
+    /// A projected binding whose parent is a physical ABI place, allowing the
+    /// saved recipe to cross bodies without a foreign ownership witness ID.
+    Component(Box<StoragePlace>, TypeId, Component),
     StateFrame,
     Vacant,
     /// A body-local ordinary reservation requirement supplied by its caller.
@@ -319,6 +322,9 @@ pub struct BodyMemoryPlan {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeferredResult {
+    /// Owned captured-input identities saved at descriptor construction. Constant
+    /// operands have no ownership/address entry. Alternatives retain their IDs.
+    pub inputs: BTreeMap<usize, BTreeSet<AddressId>>,
     pub created: bool,
     pub site: SiteId,
     pub descriptors: Vec<AddressId>,
@@ -413,10 +419,16 @@ fn remap_storage(
     place: &StoragePlace,
     bases: &BTreeMap<StorageBase, StoragePlace>,
 ) -> Result<StoragePlace, AddressError> {
-    let mut result = bases
-        .get(&place.base)
-        .cloned()
-        .ok_or(AddressError::Unbound)?;
+    let mut result = if let Some(mapped) = bases.get(&place.base) {
+        mapped.clone()
+    } else if let StorageBase::Component(parent, ty, component) = &place.base {
+        StoragePlace {
+            base: StorageBase::Component(Box::new(remap_storage(parent, bases)?), *ty, *component),
+            offset: 0,
+        }
+    } else {
+        return Err(AddressError::Unbound);
+    };
     result.offset = result
         .offset
         .checked_add(place.offset)
@@ -426,15 +438,21 @@ fn remap_storage(
 fn attachment_root(reservations: &[Reservation], place: &StoragePlace) -> Option<StorageBase> {
     let mut place = place;
     let mut seen = BTreeSet::new();
-    while let StorageBase::Attached(id) = place.base {
-        if !seen.insert(id) {
-            return None;
+    loop {
+        match &place.base {
+            StorageBase::Attached(id) => {
+                if !seen.insert(*id) {
+                    return None;
+                }
+                let reservation = reservations.get(id.0)?;
+                place = reservation
+                    .retainer
+                    .as_ref()
+                    .or(reservation.holder.as_ref())?;
+            }
+            StorageBase::Component(parent, ..) => place = parent,
+            _ => break,
         }
-        let reservation = reservations.get(id.0)?;
-        place = reservation
-            .retainer
-            .as_ref()
-            .or(reservation.holder.as_ref())?;
     }
     Some(place.base.clone())
 }

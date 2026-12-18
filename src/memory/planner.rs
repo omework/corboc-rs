@@ -500,6 +500,7 @@ impl<'a> Pass<'a> {
                         birth.key.point
                     } else {
                         match step.after.trace.steps.last() {
+                            Some(TraceStep::Unwind { .. }) => None,
                             Some(TraceStep::Instruction(loc)) => {
                                 Some(self.source_point(&context, loc.node, &loc.instruction)?)
                             }
@@ -531,6 +532,19 @@ impl<'a> Pass<'a> {
                     let source =
                         if enclosing_body(self.program, source) == Some(context.declaration) {
                             source
+                        } else if let Some(TraceStep::Unwind { block, .. }) =
+                            step.after.trace.steps.last()
+                        {
+                            *self
+                                .info
+                                .effects()
+                                .get(&context)
+                                .and_then(|code| code.origins.get(block))
+                                .ok_or_else(|| {
+                                    MemoryErrorKind::MissingEvidence(
+                                        "missing saved boundary origin".into(),
+                                    )
+                                })?
                         } else {
                             *node
                         };
@@ -2121,9 +2135,9 @@ fn instruction_slot(step: Option<&TraceStep>) -> Option<crate::ownership::SlotId
             FlowInstruction::Bind { slot, .. }
             | FlowInstruction::Rebind { slot, .. }
             | FlowInstruction::Reserve { slot, .. } => Some(*slot),
-            FlowInstruction::Capture { output, .. } | FlowInstruction::ByteRange { output, .. } => {
-                Some(*output)
-            }
+            FlowInstruction::Compute { output, .. }
+            | FlowInstruction::Capture { output, .. }
+            | FlowInstruction::ByteRange { output, .. } => Some(*output),
             _ => None,
         },
         _ => None,
@@ -2158,6 +2172,7 @@ fn reservation_base(
 ) -> Option<ReservationId> {
     match place.base {
         StorageBase::Reservation(id) => Some(id),
+        StorageBase::Component(ref parent, ..) => reservation_base(parent, addresses, seen),
         StorageBase::Projection(parent, _) => {
             if !seen.insert(parent) {
                 return None;
