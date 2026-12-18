@@ -35,21 +35,30 @@ let text = String::new("Hello World");
 let part := text[0..5];
 ```
 
-Here, the illustrative String `index` method returns `str`, representing
+Here, the illustrative String `range` method returns `str`, representing
 the selected portion of `text`.
 
 This syntax also applies to indexed containers such as arrays and
-`Vector<T>` when their types provide the required `index` method.
+`Vector<T>` when their types provide the required `range` method.
 
-### 2.1 Index method protocol and result type
+### 2.1 Separate index and range protocols
 
-An object must provide an `index` method to support indexed range access.
-Conceptually, `object[range]` invokes `object.index(range)`. This follows
-the protocol approach used for `iter`/`next` in for loops: method resolution,
-argument typing, result typing and parameter contracts use the existing
-call machinery and type-constraint annotations.
+Single-element access and interval access select different instance methods:
 
-The method's declared return type determines the kind of partial resource
+| Syntax | Selected method | Argument | Result |
+| --- | --- | --- | --- |
+| `object[i]` | `index` | The element index | One contained element |
+| `object[a..b]` and the other range forms | `range` | `Range<I>` | The bounded portion declared by the API |
+
+An object must provide a `range` method to support bracket range access.
+Conceptually, the compiler forms the Range<I> argument described in section 4.3
+and invokes `object.range(argument)`. Single-element indexing keeps its existing
+index protocol. This follows the protocol approach used for `iter`/`next` in for
+loops: method resolution, argument typing, result typing and parameter contracts
+use the existing call machinery and type-constraint annotations. Implementations
+and generic requirements express `index` and `range` as separate method signatures.
+
+The `range` method's declared return type determines the kind of partial resource
 produced. For String, that result type decides whether selection exposes
 a text/UTF-8 resource or a byte resource. The API defines the indexing unit
 and validates the corresponding bounds and text boundaries. UTF-8 encoding
@@ -112,7 +121,7 @@ Internally, normalize ranges to half-open intervals [start, end).
 Resolve omitted bounds against the current accessible resource's extent.
 Inclusive bounds must be normalized without integer overflow.
 
-The argument passed to `index` describes a requested range, before this
+The argument passed to `range` describes a requested range, before this
 normalization. It is distinct from the resolved bounded resource returned
 by the method. Omitted bounds, inclusiveness and the method's indexing unit
 must be preserved until the API resolves them against its accessible extent.
@@ -167,8 +176,8 @@ The example defines a library-level enum; no builtin Bound type or range-dispatc
 protocol is introduced by this grammar extension.
 
 The six bracket forms generate Included or Unbounded for the lower bound and
-Included, Excluded or Unbounded for the upper bound. The wrapper carrying these
-two bounds and the element/range method-dispatch choice remain separate decisions.
+Included, Excluded or Unbounded for the upper bound. The selected wrapper is
+Range<I>, described in section 4.3; bracket range access selects `range`.
 
 ### 4.2 Combining type and method constraints
 
@@ -190,6 +199,48 @@ alternatives. Existing alternative with blocks retain their existing meaning.
 Without is, the method constraint is checked without an explicit allowed-type
 list; without with, only the allowed-type constraint applies. An annotation with
 neither clause remains an unconstrained type-parameter declaration.
+
+### 4.3 Range argument
+
+The selected range argument is an ordinary generic struct with two typed bounds.
+Its field shape is:
+
+```corbo
+#(type:I is i8 | i16 | i32 | i64 | isize
+        | u8 | u16 | u32 | u64 | usize)
+struct Range {
+    start: Bound<I>;
+    end: Bound<I>;
+}
+```
+
+Both fields use the same I. Endpoint expressions retain their integer type;
+ordinary type inference and the selected method signature determine I. The
+wrapper is a description of the requested interval. It does not contain the
+source's storage identity, grant access to that storage, or replace the bounded
+resource returned by `range`.
+
+Bracket syntax supplies the fields as follows:
+
+| Syntax | `start` | `end` |
+| --- | --- | --- |
+| `data[x..y]` | `Bound<I>::Included(x)` | `Bound<I>::Excluded(y)` |
+| `data[x..=y]` | `Bound<I>::Included(x)` | `Bound<I>::Included(y)` |
+| `data[x..]` | `Bound<I>::Included(x)` | `Bound<I>::Unbounded` |
+| `data[..y]` | `Bound<I>::Unbounded` | `Bound<I>::Excluded(y)` |
+| `data[..=y]` | `Bound<I>::Unbounded` | `Bound<I>::Included(y)` |
+| `data[..]` | `Bound<I>::Unbounded` | `Bound<I>::Unbounded` |
+
+These are field/variant mappings, not a new struct-literal construction syntax.
+The ordinary std definitions and their construction entry points must be bound
+explicitly for compiler lowering. The concrete std API is still to be specified.
+Preserve source evaluation order and evaluate each supplied endpoint once.
+Omitted bounds produce Unbounded; they are resolved against the accessible
+extent by the API, rather than replaced with guessed integer limits.
+
+The Range<I> shape and separate index/range dispatch are selected. Their std
+bindings, bracket-range lowering and bounded-resource validation are not yet
+implemented. The existing is-constraint implementation does not supply them.
 
 ## 5. Acquisition, availability and restitution
 
@@ -305,11 +356,14 @@ Extend the grammar and AST with range selection for indexed access.
 Preserve the distinction between omitted bounds and inclusive/exclusive
 upper bounds until normalization.
 
-Resolve range access through the receiver's `index` method, using its
-declared argument/result types and parameter contracts. The current
-integer-only `index` signature must be extended to accept the agreed range
-argument. Text/byte interpretation follows the result type and API contract;
-read-only behavior follows the existing qualifiers and effective restrictions.
+Resolve element access through `index` and range access through `range`,
+using each method's declared argument/result types and parameter contracts.
+Range access constructs the selected Range<I> with start/end Bound<I> values;
+the element-index protocol remains separate. Consume saved std declaration and
+variant identities when lowering the wrapper, using ordinary construction and
+call resources. Text/byte interpretation follows the range result type and API
+contract; read-only behavior follows the existing qualifiers and effective
+restrictions.
 
 Integrate interval selection into the existing structural region
 resolution layer. Reuse the ownership engine, scoped state transitions,
@@ -328,9 +382,8 @@ validation as distinct responsibilities.
 
 The following are deliberately not decided by this document:
 
-- The wrapper carrying the selected Bound<I> values.
-- How a receiver supports single-element and range arguments: the current
-  index protocol versus separate index and range methods.
+- The concrete std construction API and canonical bindings for the selected
+  Bound<I> and Range<I> declarations.
 - The concrete text and byte API contracts, including their indexing units
   and handling of invalid text boundaries. These belong to those APIs and
   result types rather than a universal rule attached to brackets.
@@ -346,7 +399,11 @@ where implementation requires one.
 
 - Parse all six range forms.
 - Reject malformed range expressions.
-- Require a resolved `index` method and validate its argument, result and
+- Preserve single-element `index` dispatch and select `range` for all six
+  bracket-range forms.
+- Build the specified start/end Bound<I> variants in Range<I>, preserve one
+  integer type I, and evaluate supplied endpoints once in source order.
+- Require a resolved `range` method and validate its argument, result and
   acquisition contracts through the existing method-call machinery.
 - Preserve the result API's distinction between text and byte access.
 - Propagate explicit and inherited read restrictions without making `str`
