@@ -12,7 +12,12 @@ lexical symbol resolver, type analysis, ownership validation and physical storag
 planning, including their APIs, state, invariants, errors and tests. Backend and
 runtime work is identified separately.
 
-## Roadmap to C++ code generation
+## Compiler pipeline checklist
+
+Checked items are implemented and covered by tests for the supported language
+constructs. Native binary generation works today; complete backend coverage of
+all validated constructs remains an open milestone. Unchecked audit and std
+items are tracked separately and do not imply that binary linking is missing.
 
 ### 1. Grammar and lexical analysis
 
@@ -24,36 +29,71 @@ runtime work is identified separately.
 
 ### 2. Syntax analysis
 
-- [ ] Implement or complete the parser and AST.
+- [x] Implement staged CST parsing, the AST model and CST-to-AST construction.
 - [ ] Audit every grammar production against the parser.
-- [ ] Parse the entire standard library.
 - [ ] Extend the independent grammar oracle to all syntax categories.
-- [ ] Test valid and invalid syntax and error reporting.
+- [x] Test valid and invalid syntax, source locations and error reporting.
 
 ### 3. Semantic analysis
 
-- [ ] Resolve modules, imports, names and scopes.
-- [ ] Resolve types, generics, functions and methods.
-- [ ] Validate expressions, assignments and function calls.
-- [ ] Evaluate compile-time constants and validate annotations.
-- [ ] Validate control flow and return types.
+- [x] Resolve modules, imports, names and scopes.
+- [x] Resolve types, generics, functions and methods, including type constraints.
+- [x] Validate expressions, assignments and function calls.
+- [x] Evaluate compile-time constants and validate supported annotations.
+- [x] Validate control flow and return types.
 
 ### 4. Memory and concurrency safety
 
-- [ ] Validate ownership, moves and initialization.
-- [ ] Validate restitution contracts, read-only access and partial transfers.
-- [ ] Validate pool allocations and allocation lifetimes.
-- [ ] Validate stack regions and object lifetime guarantees.
-- [ ] Validate thread transfers and asynchronous safety.
-- [ ] Determine destruction and cleanup order.
+- [x] Validate ownership, definitive/temporary transfers and initialization.
+- [x] Validate restitution contracts, read-only access and partial transfers.
+- [x] Plan storage lifetimes, finite layouts, safe reclamation and placement fallbacks.
+- [x] Validate stack regions, bounded addresses and object lifetime guarantees.
+- [x] Validate retain/send contracts, async acquisition, suspension and restitution.
+- [x] Determine destruction and cleanup order.
 
 ### 5. Code generation readiness
 
-- [ ] Define the validated representation consumed by the C++ backend.
-- [ ] Make ownership transfers and cleanup operations explicit.
-- [ ] Resolve compile-time constructs required by the backend.
-- [ ] Validate the complete frontend against the standard library.
-- [ ] Pass all positive and negative frontend tests.
+- [x] Define saved typed, ownership, control-flow and memory resources for the backend.
+- [x] Make ownership transfers, restitution and cleanup operations explicit.
+- [x] Resolve compile-time constants, concrete generics and T::SIZE / T::ALIGN.
+- [x] Pass the existing positive and negative frontend regression tests.
+
+### 6. Backend and native binary generation
+
+- [x] Lower saved validated resources to executable backend IR and C++17.
+- [x] Emit scalar arithmetic, direct calls, concrete generics and control flow.
+- [x] Emit structs, tuples, constructors and component access.
+- [x] Emit enums, variant selection, match, if let, while let and question propagation.
+- [x] Emit cleanup, replacement and restitution for supported stored values.
+- [x] Emit integer-argument range calls and same-type bounded `[u8]` ranges.
+- [x] Preserve fixed storage identities, bounded accesses and forbidden tails.
+- [x] Use the native runtime for virtual reservations and sparse page commitment.
+- [x] Expose validated restricted/non-null acquisitions and exception-free generated code.
+- [x] Provide optimized/debug profiles and explicit backend target configuration.
+- [x] Build and link native executables from a single file or a package.
+- [x] Execute generated binaries in end-to-end tests, including their expected exit statuses.
+- [x] Provide package/dependency management and check-only watch mode.
+- [ ] Emit closures and function-value bindings, parameters and results.
+- [ ] Emit indirect callable invocation and captured descriptors.
+- [ ] Emit async state machines, suspension/resumption and await callbacks.
+- [ ] Emit the remaining partial descriptors and runtime-selected component paths.
+- [ ] Emit stored sequence types beyond the current `[u8]` support.
+- [ ] Emit string literals and builtin str storage using the selected byte-storage model.
+- [ ] Execute recursive finalization contracts requiring recursive cleanup callbacks.
+- [ ] Handle remaining path-dependent placement/release schedules requiring CFG refinement.
+
+The native async runtime and async validation are implemented. Generated async
+state machines remain unchecked because they are a separate backend integration.
+See [Stages 52–60](docs/stages/README.md) for precise implementation boundaries.
+
+### 7. Standard library integration — deferred
+
+- [ ] Implement and integrate std Vector/String APIs, including initialization and growth.
+- [ ] Implement std Pool/A facilities and their resource contracts.
+- [ ] Expose the std executor/thread APIs over the native runtime.
+- [ ] Parse the entire standard library and validate its complete frontend integration.
+
+The constant ownership/materialization policy remains **provisional, to be challenged**.
 
 ## Package commands
 
@@ -80,36 +120,28 @@ C++ toolchain. Compatible STD sources can be selected with `--stdlib-dir` or
 `CORBO_STDLIB_DIR`. See the [package/driver technical documentation](docs/stages/54-package-driver.md)
 for manifests, source selection, watch behavior and implementation limits.
 
-## Next milestone
+## Native binaries and next milestone
 
-The [first scalar backend](docs/stages/53-scalar-backend.md) generates executable
-C++ from validated Corbo programs using saved control-flow, ownership, memory
-and constant resources. `cargo run -- emit-cpp example.corbo -o example.cpp`
-produces a module that links to the native runtime.
-The four initial memory layers are implemented: layouts, baseline reservations
-and lifetimes, safe scope reclamation, and final-destination construction.
-See [the memory-stage contracts](docs/stages/42-memory-layouts.md). The numeric
-cursor model validates storage operations. [Unsized sequence fields and configured
-backing-region plans](docs/stages/46-sequence-regions.md) are implemented.
-[Bounded compiler addresses](docs/stages/47-bounded-addresses.md) unify ordinary
-storage and region reservations, including saved async activation requirements.
-The [numeric virtual-memory model](docs/stages/48-virtual-memory-model.md) separates
-virtual reservation from sparse on-demand page commitment and safe reclamation. Actual
-[native runtime execution](docs/stages/52-native-runtime.md) now implements these
-memory primitives plus lazy async execution and configurable scheduling. [Fixed-size struct/tuple execution](docs/stages/56-composite-backend.md),
-constructors, bounded fields, linked replacements and user cleanup are now emitted.
-[Enum execution](docs/stages/57-enum-backend.md) adds tagged variants, match/let/question
-control flow and guarded payload finalization with preserved restitution.
-Pool internals, source-level runtime bindings, sequences/strings and async
-C++ state-machine emission remain subsequent work.
-[Linked placement fallback](docs/stages/49-linked-placement.md) supplies separate
-stable reservations when occupied inline destinations cannot hold a new value.
-[Type layout constants](docs/stages/50-type-layout-constants.md) expose compiler
-ABI `T::SIZE` and `T::ALIGN` as usize values, resolved per concrete instantiation.
+`corboc-rs build example.corbo -o example` runs the compiler pipeline, generates
+C++, and invokes the selected C++ toolchain to compile and link a native
+executable with the bundled runtime. The resulting program runs independently
+of the Rust compiler process. Corboc does not directly emit machine instructions.
 
-[Compile-time constant evaluation](docs/stages/51-constant-evaluation.md) computes
-checked arithmetic and declaration dependencies, rejects cycles/overflow and
-retains concrete generic values through saved operand origins.
+For this input:
+
+```corbo
+fn main()i64{let n=40;n+=2;return n;}
+```
+
+A successful `build` exits with status 0. Running the generated executable exits
+with status 42, derived from main's integer return value; it does not print 42.
+This source-to-executable path has been built and executed, and file/package
+build behavior is covered by [native build tests](tests/packages.rs).
+
+The next compiler milestone is complete backend coverage of the validated
+language, starting with closures/function values and indirect invocation, then
+async state-machine emission. The unchecked backend entries above track the
+remaining execution gaps. Std container and allocation APIs remain deferred.
 
 Build the standalone native runtime with the [runtime guide](runtime/README.md).
 
