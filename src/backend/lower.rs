@@ -1,3 +1,5 @@
+mod enums;
+mod ownership;
 mod places;
 use super::*;
 use crate::{
@@ -87,7 +89,11 @@ impl Backend {
                     }
                 }
             }
-            for block in &effects.graph.blocks {
+            let visited = visited_blocks(ownership.body(&keys[index]).unwrap());
+            for (bi, block) in effects.graph.blocks.iter().enumerate() {
+                if !visited.contains(&BlockId(bi)) {
+                    continue;
+                }
                 for instruction in &block.instructions {
                     if let F::Invoke { callee, .. } = &instruction.instruction {
                         if !keys.contains(callee) {
@@ -147,6 +153,15 @@ impl Backend {
 }
 
 type Error = (NodeId, BackendErrorKind);
+fn visited_blocks(body: &BodyOwnership) -> BTreeSet<BlockId> {
+    body.proof
+        .steps
+        .iter()
+        .filter(|s| s.calls.is_empty() && s.context.as_ref().is_none_or(|k| k == &body.effects.key))
+        .map(|s| s.block)
+        .chain(std::iter::once(body.effects.graph.entry))
+        .collect()
+}
 struct Lowerer<'a> {
     program: &'a Program,
     body: &'a BodyOwnership,
@@ -211,7 +226,7 @@ impl Lowerer<'_> {
                 }
             },
             Some(Type::Callable(_)) => ValueKind::DirectCallable,
-            Some(Type::Struct { .. } | Type::Tuple(_)) => ValueKind::Aggregate,
+            Some(Type::Struct { .. } | Type::Tuple(_) | Type::Enum { .. }) => ValueKind::Aggregate,
             _ => {
                 return Err(self.unsupported(
                     self.body.effects.key.declaration,
@@ -437,11 +452,10 @@ impl Lowerer<'_> {
         for site in &self.plan.sites {
             self.value_kind(site.key.ty)?;
             let mut selected = None;
-            for placement in site
-                .placements
-                .iter()
-                .filter(|_| site.key.body == effects.key)
-            {
+            for placement in site.placements.iter().filter(|_| {
+                site.key.body == effects.key
+                    && !matches!(self.program.types().get(site.key.ty), Some(Type::Unit))
+            }) {
                 let storage = match placement {
                     SitePlacement::Datastack { .. } => {
                         let r = self
@@ -484,7 +498,11 @@ impl Lowerer<'_> {
                 }
                 selected = Some(storage);
             }
-            let storage = selected.unwrap_or(Storage::EvidenceOnly);
+            let storage = if matches!(self.program.types().get(site.key.ty), Some(Type::Unit)) {
+                Storage::Unit
+            } else {
+                selected.unwrap_or(Storage::EvidenceOnly)
+            };
             let mut tail = None;
             for r in self
                 .plan
@@ -529,6 +547,9 @@ impl Lowerer<'_> {
                     _ => continue,
                 };
                 let r = &self.plan.reservations[id.0];
+                if self.unit_resource(r.id.0) {
+                    continue;
+                }
                 if !r.calls.is_empty() && r.owner.is_none() {
                     continue;
                 }
@@ -564,6 +585,9 @@ impl Lowerer<'_> {
         let mut prologue = vec![];
         for event in &self.plan.entry {
             if let MemoryEvent::Reserve(id) = event {
+                if self.unit_resource(id.0) {
+                    continue;
+                }
                 if let crate::memory::StorageBase::Reservation(root) =
                     self.plan.reservations[id.0].place.base
                 {
@@ -579,7 +603,8 @@ impl Lowerer<'_> {
             .reservations
             .iter()
             .filter(|r| {
-                r.place.base == crate::memory::StorageBase::Reservation(r.id)
+                !self.unit_resource(r.id.0)
+                    && r.place.base == crate::memory::StorageBase::Reservation(r.id)
                     && r.place.offset == 0
                     && self.canonical_resource(r.id.0) == r.id.0
             })
@@ -599,9 +624,21 @@ impl Lowerer<'_> {
             .collect::<Result<Vec<_>, Error>>()?;
         let mut blocks = vec![];
         let mut snapshots: HashMap<NodeId, usize> = HashMap::new();
+        // Successful proofs retain all visited source blocks. An enum constraint
+        // can prove an entire arm unreachable; such an arm has no allocations
+        // and must not be emitted as if it had a physical plan.
+        let visited = visited_blocks(self.body);
         for (bi, block) in effects.graph.blocks.iter().enumerate() {
             let bid = BlockId(bi);
+            if !visited.contains(&bid) {
+                blocks.push(Block {
+                    instructions: vec![],
+                    terminator: Terminator::Unreachable,
+                });
+                continue;
+            }
             let mut instructions = vec![];
+            let mut diverges = false;
             for (ii, located) in block.instructions.iter().enumerate() {
                 let n = located.node;
                 let point = (bid, Some(ii));
@@ -649,6 +686,7 @@ impl Lowerer<'_> {
                     | F::Finalize(_)
                     | F::CheckTemporarySource(_)
                     | F::Expand { .. }
+                    | F::RestrictAlternatives { .. }
                     | F::CompleteInitialization(_) => {}
                     F::Reserve { slot, .. } => {
                         if let Some(site) = site(AllocationKind::Reserve)? {
@@ -713,18 +751,32 @@ impl Lowerer<'_> {
                         }
                         V::Fresh(_) | V::Boolean(_, _) => {
                             let kind = kind(*slot)?;
-                            let value = if let V::Boolean(_, v) = value {
-                                Rvalue::Bits((*v).into())
+                            if kind == ValueKind::Aggregate {
+                                push(Instruction::Compose {
+                                    target: *slot,
+                                    site: required(AllocationKind::Create)?,
+                                    fields: vec![],
+                                    discriminant: Some(self.creation_tag(
+                                        block,
+                                        ii,
+                                        *slot,
+                                        types[slot],
+                                    )?),
+                                });
                             } else {
-                                self.rvalue(n, kind)?
-                            };
-                            push(Instruction::Value {
-                                target: *slot,
-                                site: required(AllocationKind::Create)?,
-                                kind,
-                                value,
-                                register: n,
-                            });
+                                let value = if let V::Boolean(_, v) = value {
+                                    Rvalue::Bits((*v).into())
+                                } else {
+                                    self.rvalue(n, kind)?
+                                };
+                                push(Instruction::Value {
+                                    target: *slot,
+                                    site: required(AllocationKind::Create)?,
+                                    kind,
+                                    value,
+                                    register: n,
+                                });
+                            }
                         }
                         V::Materialize { source, .. } => {
                             let value = self
@@ -779,6 +831,14 @@ impl Lowerer<'_> {
                                 target: *slot,
                                 site: required(AllocationKind::Create)?,
                                 fields,
+                                discriminant: if matches!(
+                                    self.program.types().get(*ty),
+                                    Some(Type::Enum { .. })
+                                ) {
+                                    Some(self.creation_tag(block, ii, *slot, *ty)?)
+                                } else {
+                                    None
+                                },
                             });
                         }
                         V::View { .. } => {
@@ -854,6 +914,7 @@ impl Lowerer<'_> {
                             output: *output,
                             result_site: site(AllocationKind::CallResult)?,
                             attachments: self.attachments(callee, n)?,
+                            ownership: self.call_ownership(callee, arguments, point)?,
                         });
                     }
                     other => return Err(self.unsupported(n, format!("flow instruction {other:?}"))),
@@ -866,6 +927,23 @@ impl Lowerer<'_> {
                 for &site in after.get(&point).into_iter().flatten() {
                     instructions.push(self.at(n, Instruction::Release(site)));
                 }
+                if matches!(located.instruction, F::Invoke { .. })
+                    && !self.body.proof.steps.iter().any(|r| {
+                        r.calls.is_empty()
+                            && r.context.as_ref().is_none_or(|k| k == &effects.key)
+                            && (r.block, r.instruction) == point
+                    })
+                {
+                    diverges = true;
+                    break;
+                }
+            }
+            if diverges {
+                blocks.push(Block {
+                    instructions,
+                    terminator: Terminator::Unreachable,
+                });
+                continue;
             }
             let n = effects
                 .origins
@@ -900,6 +978,31 @@ impl Lowerer<'_> {
                         no: no.target,
                     }
                 }
+                crate::ownership::Terminator::TestAlternative {
+                    source,
+                    alternative,
+                    yes,
+                    no,
+                } => Terminator::Variant {
+                    source: self.place(source, &types)?,
+                    discriminant: self
+                        .discriminant(self.place_type(source, &types)?, *alternative)?,
+                    yes: yes.target,
+                    no: no.target,
+                },
+                crate::ownership::Terminator::TestEqual {
+                    source,
+                    operand,
+                    negative,
+                    yes,
+                    no,
+                } => Terminator::Equal {
+                    source: self.place(source, &types)?,
+                    kind: self.value_kind(self.place_type(source, &types)?)?,
+                    bits: self.pattern_bits(*operand, *negative)?,
+                    yes: yes.target,
+                    no: no.target,
+                },
                 crate::ownership::Terminator::Exit { value, .. } => Terminator::Return(*value),
                 crate::ownership::Terminator::Halt => Terminator::Unreachable,
                 _ => return Err(self.unsupported(n, "non-scalar branch selection")),
@@ -929,6 +1032,7 @@ impl Lowerer<'_> {
             key: effects.key.clone(),
             entry: effects.graph.entry,
             parameters: effects.parameters.iter().map(|p| p.slot).collect(),
+            ownership_inputs: self.ownership_inputs(&effects.key),
             slots: types.keys().next_back().map(|s| s.0 + 1).unwrap_or(0),
             allocations,
             prologue,

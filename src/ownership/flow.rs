@@ -196,6 +196,15 @@ pub enum Terminator {
         yes: Edge,
         no: Edge,
     },
+    /// Equality against an immutable typed operand. The node references saved
+    /// numeric/character data; it is never evaluated by the ownership engine.
+    TestEqual {
+        source: Place,
+        operand: NodeId,
+        negative: bool,
+        yes: Edge,
+        no: Edge,
+    },
     Exit {
         unwind: usize,
         value: Option<SlotId>,
@@ -513,6 +522,9 @@ impl<'a> FlowRunner<'a> {
                     (yes.clone(), Some(Constraint::Boolean(source.clone(), true))),
                     (no.clone(), Some(Constraint::Boolean(source.clone(), false))),
                 ],
+                Terminator::TestEqual { yes, no, .. } => {
+                    vec![(yes.clone(), None), (no.clone(), None)]
+                }
                 Terminator::Exit { unwind, value } => {
                     let mut prefix = state.clone();
                     prefix.trace.steps.push(TraceStep::Exit {

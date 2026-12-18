@@ -90,6 +90,102 @@ fn constant_generation_replacement_invalidates_ir() {
         .unwrap();
     assert!(p.backend().is_none());
 }
+
+#[test]
+fn enum_ir_keeps_saved_layouts_predicates_and_predecessor_resources() {
+    let mut p = ready_parts(&[
+        "enum Maybe{Value(i64),#(?)Empty}",
+        "fn get(flag:bool)Maybe{if flag{return Maybe::Value(7);}return Maybe::Empty;}",
+        "fn next(flag:bool)Maybe{let n=get(flag)?;return Maybe::Value(n+1);}",
+        "fn main()i64{let result=0;let value=next(1==0);match value{Maybe::Value(8)=>{result=8;},_=>{result=3;}}return result;}",
+    ]);
+    let ast = p.ast().clone();
+    let ownership = p.ownership_resource().unwrap();
+    let memory = p.memory_resource().unwrap();
+    let layout = memory
+        .layouts
+        .iter()
+        .find_map(|(_, l)| l.enumeration.as_ref())
+        .unwrap();
+    assert_eq!(layout.tag_offset, 0);
+    assert_eq!(layout.tag_layout, Layout { size: 4, align: 4 });
+    assert_eq!(
+        layout.variants.values().copied().collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    Backend::new().lower(&mut p).unwrap();
+    assert_eq!(p.ast(), &ast);
+    assert!(std::ptr::eq(p.ownership().unwrap(), ownership.as_ref()));
+    assert!(std::ptr::eq(p.memory().unwrap(), memory.as_ref()));
+    let ir = p.backend().unwrap().clone();
+    assert!(
+        ir.functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .any(|b| matches!(b.terminator, Terminator::Variant { .. }))
+    );
+    assert!(
+        ir.functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .any(|b| matches!(b.terminator, Terminator::Equal { bits: 8, .. }))
+    );
+    assert!(
+        ir.functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.instructions)
+            .any(|i| matches!(
+                i.instruction,
+                Instruction::Compose {
+                    discriminant: Some(_),
+                    ..
+                }
+            ))
+    );
+    let cpp = ir.emit_cpp();
+    assert!(cpp.contains("__restrict__"));
+    assert!(cpp.contains("gnu::nonnull"));
+    p.set_target(Target {
+        os: OperatingSystem::Macos,
+        arch: Architecture::Aarch64,
+    });
+    assert!(p.backend().is_none());
+    assert_eq!(ir.emit_cpp(), cpp);
+}
+
+#[test]
+fn unreachable_variant_arms_and_nonreturning_calls_need_no_phantom_allocations() {
+    let mut p = ready_parts(&[
+        "enum Choice{Value(i64),Empty}",
+        "fn unsupported(){let value=\"unsupported\";}",
+        "fn main()i64{let value=Choice::Empty;match value{Choice::Value(n)=>{unsupported();},_=>{}}return 3;}",
+    ]);
+    Backend::new().lower(&mut p).unwrap();
+    assert_eq!(p.backend().unwrap().functions.len(), 1);
+    let mut p = ready("fn spin(){loop{}}fn main(){spin();let unreachable=1;}");
+    Backend::new().lower(&mut p).unwrap();
+    let main = &p.backend().unwrap().functions[0];
+    assert!(
+        main.blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .any(|i| matches!(i.instruction, Instruction::Call { .. }))
+    );
+    assert!(
+        !main
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .any(|i| matches!(
+                i.instruction,
+                Instruction::Value {
+                    value: Rvalue::Bits(1),
+                    ..
+                }
+            ))
+    );
+}
 #[test]
 fn publication_is_transactional_and_requires_saved_resources() {
     let mut empty = ready("fn main(){}");

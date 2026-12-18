@@ -168,3 +168,9 @@ witnesses to dense static resource slots while allocating fresh runtime instance
 Retain cleanup invocation provenance through traversal and replay; execute each
 saved clean body once, preserving child finalization and storage release order.
 See docs/stages/56-composite-backend.md.
+Enum execution uses saved declaration-order discriminants and original selection
+edges. Proof narrowing never writes a runtime tag. Preserve ordered variant
+guards and parametric incoming finalization dispositions: retaining a wrapper
+does not convert its temporary payloads into definitive possessions. Keep
+callback evidence through contract-replay exits and use exact owner identities.
+See docs/stages/57-enum-backend.md.

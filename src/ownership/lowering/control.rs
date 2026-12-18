@@ -244,17 +244,21 @@ impl Lowerer<'_> {
                         no: Edge::direct(no),
                     });
                 } else {
-                    self.end(Terminator::Branch {
-                        truth: Truth::Unknown,
+                    self.end(Terminator::TestEqual {
+                        source: source.place.clone(),
+                        operand: id(&p.literal),
+                        negative: false,
                         yes: Edge::direct(yes),
                         no: Edge::direct(no),
                     });
                 }
             }
-            ast::Pattern::Negative(_) => {
+            ast::Pattern::Negative(p) => {
                 self.read(n, source);
-                self.end(Terminator::Branch {
-                    truth: Truth::Unknown,
+                self.end(Terminator::TestEqual {
+                    source: source.place.clone(),
+                    operand: id(&p.literal),
+                    negative: true,
                     yes: Edge::direct(yes),
                     no: Edge::direct(no),
                 });

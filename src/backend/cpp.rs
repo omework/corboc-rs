@@ -66,6 +66,9 @@ pub(super) fn emit(info: &BackendInfo) -> String {
     for (fi, f) in info.functions.iter().enumerate() {
         signature(&mut out, fi, f);
         writeln!(out," {{\n  (void)stack; (void)result;\n  Ref v[{}]{{}};\n  Ref resource[{}]{{}};\n  (void)v; (void)resource;",f.slots.max(1),f.resource_slots.max(1)).unwrap();
+        if !f.ownership_inputs.is_empty() {
+            out.push_str("  (void)ownership;\n");
+        }
         for id in &f.prologue {
             let r = f.resources.iter().find(|r| r.id == *id).unwrap();
             writeln!(
@@ -180,8 +183,17 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                         target,
                         site,
                         fields,
+                        discriminant,
                     } => {
                         writeln!(out, "  v[{}]={};", target.0, allocation(f, *site)).unwrap();
+                        if let Some(tag) = discriminant {
+                            writeln!(
+                                out,
+                                "  store(stack,view(stack,v[{}],{}ULL,4,4),K{{32,0}},{}ULL);",
+                                target.0, tag.offset, tag.value
+                            )
+                            .unwrap();
+                        }
                         for (field, source) in fields {
                             writeln!(
                                 out,
@@ -197,29 +209,46 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                         callee,
                         source,
                         attachments,
+                        guards,
+                        disposition: mode,
+                        ownership,
                     } => {
+                        let mut conditions = vec![disposition(mode)];
+                        conditions.extend(guards.iter().map(|(p, t)| {
+                            format!(
+                                "load(stack,view(stack,{},{}ULL,4,4),K{{32,0}})=={}ULL",
+                                place(p),
+                                t.offset,
+                                t.value
+                            )
+                        }));
+                        writeln!(out, "  if({}) {{", conditions.join(" && ")).unwrap();
+                        emit_ownership(&mut out, ownership);
                         if !attachments.is_empty() {
                             let count = info.functions[*callee].requirements.len();
-                            writeln!(out, "  {{ Ref supplied[{count}]{{}};").unwrap();
+                            writeln!(out, "  Ref supplied[{count}]{{}};").unwrap();
                             for (id, value) in attachments {
                                 writeln!(out, "  supplied[{id}]={};", location(value)).unwrap();
                             }
                         }
                         writeln!(
                             out,
-                            "  (void)f{callee}(stack,Ref{{}},{},{}.data{});",
+                            "  (void)f{callee}(stack,Ref{{}},{},{}.data{}{});",
                             place(source),
                             place(source),
                             if attachments.is_empty() {
                                 ""
                             } else {
                                 ",supplied"
+                            },
+                            if ownership.is_empty() {
+                                ""
+                            } else {
+                                ",supplied_ownership"
                             }
                         )
                         .unwrap();
-                        if !attachments.is_empty() {
-                            out.push_str("  }\n");
-                        }
+                        out.push_str("  }\n");
                     }
                     Instruction::Vacant(slot) => {
                         writeln!(out, "  v[{}]=Ref{{}};", slot.0).unwrap();
@@ -335,7 +364,10 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                         output,
                         result_site,
                         attachments,
+                        ownership,
                     } => {
+                        out.push_str("  {\n");
+                        emit_ownership(&mut out, ownership);
                         if !attachments.is_empty() {
                             let count = info.functions[*callee].requirements.len();
                             writeln!(out, "  {{ Ref supplied[{count}]{{}};").unwrap();
@@ -374,10 +406,14 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                         if !attachments.is_empty() {
                             out.push_str(",supplied");
                         }
+                        if !ownership.is_empty() {
+                            out.push_str(",supplied_ownership");
+                        }
                         out.push_str(");\n");
                         if !attachments.is_empty() {
                             out.push_str("  }\n");
                         }
+                        out.push_str("  }\n");
                     }
                 }
             }
@@ -403,6 +439,25 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                             .unwrap_or("constant(0)".into())
                     )
                     .unwrap();
+                }
+                Terminator::Variant {
+                    source,
+                    discriminant,
+                    yes,
+                    no,
+                } => {
+                    writeln!(out, "  if(load(stack,view(stack,{},{}ULL,4,4),K{{32,0}})=={}ULL) goto b{}; else goto b{};",
+                        place(source), discriminant.offset, discriminant.value, yes.0, no.0).unwrap();
+                }
+                Terminator::Equal {
+                    source,
+                    kind: k,
+                    bits,
+                    yes,
+                    no,
+                } => {
+                    writeln!(out, "  if(binary(Op::eq,{},{},load(stack,{},{}),{}ULL)) goto b{}; else goto b{};",
+                        kind(*k), kind(*k), place(source), kind(*k), bits, yes.0, no.0).unwrap();
                 }
                 Terminator::Unreachable => out.push_str("  fail(\"unreachable control flow\");\n"),
             }
@@ -435,6 +490,9 @@ fn signature(out: &mut String, index: usize, f: &Function) {
     if !f.requirements.is_empty() {
         out.push_str(", const Ref* attached");
     }
+    if !f.ownership_inputs.is_empty() {
+        out.push_str(", const bool* ownership");
+    }
     out.push_str(") noexcept");
 }
 
@@ -447,6 +505,7 @@ fn allocation(f: &Function, site: SiteId) -> String {
         )
     };
     match a.storage {
+        Storage::Unit => "constant(0)".into(),
         Storage::Resource(id) => format!("resource[{id}]"),
         Storage::EvidenceOnly => panic!("foreign proof site cannot be executed"),
         Storage::Result { offset } => view("result".into(), offset),
@@ -506,4 +565,21 @@ fn location(p: &Location) -> String {
         "view(stack,{base},{}ULL,{}ULL,{}ULL)",
         p.offset, p.layout.size, p.layout.align
     )
+}
+
+fn disposition(value: &Disposition) -> String {
+    match value {
+        Disposition::Definitive(v) => v.to_string(),
+        Disposition::Input(i) => format!("ownership[{i}]"),
+    }
+}
+fn emit_ownership(out: &mut String, values: &[Disposition]) {
+    if !values.is_empty() {
+        writeln!(
+            out,
+            "  const bool supplied_ownership[]={{ {} }};",
+            values.iter().map(disposition).collect::<Vec<_>>().join(",")
+        )
+        .unwrap();
+    }
 }

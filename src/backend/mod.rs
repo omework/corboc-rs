@@ -61,6 +61,7 @@ pub enum ValueKind {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Storage {
+    Unit,
     Resource(usize),
     EvidenceOnly,
     Result { offset: u64 },
@@ -86,6 +87,22 @@ pub struct ComponentLayout {
 pub struct Place {
     pub slot: SlotId,
     pub fields: Vec<ComponentLayout>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Discriminant {
+    pub offset: u64,
+    pub value: u32,
+}
+/// A saved incoming component's finalization disposition, separate from bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Disposition {
+    Definitive(bool),
+    Input(usize),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnershipInput {
+    pub parameter: usize,
+    pub path: Vec<crate::ownership::Component>,
 }
 impl Place {
     pub fn whole(slot: SlotId) -> Self {
@@ -160,6 +177,9 @@ pub enum Instruction {
         callee: usize,
         source: Place,
         attachments: Vec<(usize, Location)>,
+        guards: Vec<(Place, Discriminant)>,
+        disposition: Disposition,
+        ownership: Vec<Disposition>,
     },
     BindStorage {
         target: SlotId,
@@ -173,6 +193,7 @@ pub enum Instruction {
         target: SlotId,
         site: SiteId,
         fields: Vec<(ComponentLayout, Place)>,
+        discriminant: Option<Discriminant>,
     },
 
     Copy {
@@ -194,6 +215,7 @@ pub enum Instruction {
         output: SlotId,
         result_site: Option<SiteId>,
         attachments: Vec<(usize, Location)>,
+        ownership: Vec<Disposition>,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +223,19 @@ pub enum Terminator {
     Jump(BlockId),
     Branch {
         source: Place,
+        yes: BlockId,
+        no: BlockId,
+    },
+    Variant {
+        source: Place,
+        discriminant: Discriminant,
+        yes: BlockId,
+        no: BlockId,
+    },
+    Equal {
+        source: Place,
+        kind: ValueKind,
+        bits: u64,
         yes: BlockId,
         no: BlockId,
     },
@@ -224,6 +259,7 @@ pub struct Function {
     pub key: BodyKey,
     pub entry: BlockId,
     pub parameters: Vec<SlotId>,
+    pub ownership_inputs: Vec<OwnershipInput>,
     pub slots: usize,
     pub allocations: Vec<Allocation>,
     pub resources: Vec<Resource>,

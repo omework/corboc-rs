@@ -3,10 +3,10 @@ mod backing;
 mod fallback;
 mod owned;
 use crate::{
+    Program,
     ownership::{
         BodyOwnership, FlowInstruction, FlowState, Initialization, OwnershipTree, TraceStep,
     },
-    Program,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -448,13 +448,12 @@ impl<'a> Pass<'a> {
                     // synthetic owner origin is not its construction location.
                     // Keep the origin, but use the saved instruction's source node
                     // when the origin lies outside this callable.
-                    let source = if enclosing_body(self.program, source)
-                        == Some(context.declaration)
-                    {
-                        source
-                    } else {
-                        *node
-                    };
+                    let source =
+                        if enclosing_body(self.program, source) == Some(context.declaration) {
+                            source
+                        } else {
+                            *node
+                        };
                     if matches!(
                         self.program.types().get(action.ty),
                         Some(crate::types::Type::Sequence(_) | crate::types::Type::Future(_))
@@ -724,7 +723,9 @@ impl<'a> Pass<'a> {
                     crate::ownership::Truth::False => vec![no.clone()],
                     _ => vec![yes.clone(), no.clone()],
                 },
-                T::TestBoolean { yes, no, .. } | T::TestAlternative { yes, no, .. } => {
+                T::TestBoolean { yes, no, .. }
+                | T::TestAlternative { yes, no, .. }
+                | T::TestEqual { yes, no, .. } => {
                     vec![yes.clone(), no.clone()]
                 }
                 T::Choice(es) => es.clone(),
@@ -900,7 +901,7 @@ impl<'a> Pass<'a> {
     }
     fn run(mut self) -> Result<BodyMemoryPlan, MemoryErrorKind> {
         self.collect()?;
-        let returned = self.returned();
+        let mut returned = self.returned();
         // An uninitialized binding position replaced by an acquired/produced value
         // never becomes value storage. Do not allocate merely for a new owner label.
         let vacant: BTreeSet<_> = self
@@ -1045,6 +1046,16 @@ impl<'a> Pass<'a> {
             }
         }
         self.proof_aliases = aliases.clone();
+        // A returned outcome may be an alternate witness of a call result whose
+        // representative was observed on a non-returning branch. The shared
+        // physical root must receive the result destination too.
+        returned.extend(
+            returned
+                .clone()
+                .into_iter()
+                .map(|a| canonical_address(a, &aliases)),
+        );
+
         // A common destination must account for every outcome of the value,
         // including aliases of the same invocation's output witness.
         for (&alias, &canonical) in &aliases {
@@ -1131,13 +1142,29 @@ impl<'a> Pass<'a> {
                     let Some(parents) = self.parents.get(&a) else {
                         continue;
                     };
-                    let Some(&(parent, component)) = parents.first() else {
+                    let Some(&(mut parent, mut component)) = parents.first() else {
                         continue;
                     };
                     if parents.iter().any(|&(other, c)| {
                         c != component || addresses.get(&other) != addresses.get(&parent)
                     }) {
-                        continue;
+                        // A component may later be transported into another
+                        // descriptor. Its original caller-provided result buffer
+                        // still supplies a stable destination before construction.
+                        // Select only the saved invocation ancestor, never a later
+                        // holder from a different branch or lexical activation.
+                        let birth = &self.births[&a];
+                        let Some(&(root, field)) = parents.iter().find(|(p, _)| {
+                            self.births.get(p).is_some_and(|b| {
+                                b.key.kind == AllocationKind::CallResult
+                                    && birth.calls.starts_with(&b.calls)
+                                    && birth.calls.get(b.calls.len()) == Some(&b.key.node)
+                            })
+                        }) else {
+                            continue;
+                        };
+                        parent = root;
+                        component = field;
                     }
                     if !included.contains(&parent) || a == parent {
                         continue;
@@ -1715,6 +1742,7 @@ fn successors(t: &crate::ownership::Terminator) -> Vec<crate::ownership::BlockId
         T::Jump(e) => vec![e.target],
         T::Branch { yes, no, .. }
         | T::TestBoolean { yes, no, .. }
+        | T::TestEqual { yes, no, .. }
         | T::TestAlternative { yes, no, .. } => vec![yes.target, no.target],
         T::Choice(es) => es.iter().map(|e| e.target).collect(),
         _ => vec![],

@@ -166,6 +166,14 @@ Every generated type equation is discharged by finalizing a symbolic instance
 through the shared engine, checking its cleanup and all child dependencies.
 No new destruction or restitution rules are introduced.
 
+For a sum with an unknown active alternative, the same transactional boundary
+explorer chooses each possible tag and applies RestrictAlternatives before child
+callbacks. Guarded actions retain their tag conditions. Temporary whole sums
+restore without selecting or cleaning their contents. [Stage 57](57-enum-backend.md)
+executes these finite effects and passes validated incoming cleanup dispositions
+through native calls; opaque recursive callback emission remains explicit further
+backend work.
+
 The common finalizer first handles temporary possession by restoring it; an
 opaque temporary needs no definitive-finalization contract. A known definitive
 node runs clean, rereads the resulting mirror, finalizes its children and releases

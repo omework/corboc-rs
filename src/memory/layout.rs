@@ -1,9 +1,9 @@
 use super::MemoryErrorKind;
 use crate::{
+    Program,
     ast::BuiltinTypeKind as B,
     ownership::{Component, ShapeTable},
     types::{Type, TypeId},
-    Program,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,10 +66,18 @@ pub enum LayoutKind {
     Sequence,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnumLayout {
+    pub tag_offset: u64,
+    pub tag_layout: Layout,
+    /// Declaration order, including variants without payloads.
+    pub variants: BTreeMap<crate::symbol::SymbolId, u32>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeLayout {
     pub ty: TypeId,
     pub layout: Layout,
     pub kind: LayoutKind,
+    pub enumeration: Option<EnumLayout>,
     pub fields: BTreeMap<Component, FieldLayout>,
     pub state_fields: BTreeMap<crate::ast::NodeId, FieldLayout>,
 }
@@ -240,9 +248,43 @@ impl<'a> Builder<'a> {
             ty,
             layout: head.unwrap_or(Layout { size: 0, align: 1 }),
             kind,
+            enumeration: None,
             fields: BTreeMap::new(),
             state_fields: BTreeMap::new(),
         };
+        if let Type::Enum { symbol, .. } = self.program.types().get(ty).unwrap() {
+            let namespace = self
+                .program
+                .symbols()
+                .symbol(*symbol)
+                .and_then(|s| s.member_scope)
+                .ok_or(MemoryErrorKind::MissingLayout(ty))?;
+            let variants = self
+                .program
+                .symbols()
+                .scope(namespace)
+                .unwrap()
+                .symbols()
+                .iter()
+                .copied()
+                .filter(|s| {
+                    self.program.symbols().symbol(*s).unwrap().kind
+                        == crate::symbol::SymbolKind::Variant
+                })
+                .enumerate()
+                .map(|(index, symbol)| {
+                    Ok((
+                        symbol,
+                        u32::try_from(index).map_err(|_| MemoryErrorKind::Overflow)?,
+                    ))
+                })
+                .collect::<Result<_, MemoryErrorKind>>()?;
+            result.enumeration = Some(EnumLayout {
+                tag_offset: 0,
+                tag_layout: Layout { size: 4, align: 4 },
+                variants,
+            });
+        }
         if head.is_none() {
             let shape = self
                 .shapes

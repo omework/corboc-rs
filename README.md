@@ -98,7 +98,9 @@ virtual reservation from sparse on-demand page commitment and safe reclamation. 
 [native runtime execution](docs/stages/52-native-runtime.md) now implements these
 memory primitives plus lazy async execution and configurable scheduling. [Fixed-size struct/tuple execution](docs/stages/56-composite-backend.md),
 constructors, bounded fields, linked replacements and user cleanup are now emitted.
-Pool internals, source-level runtime bindings, enums/sequences/strings and async
+[Enum execution](docs/stages/57-enum-backend.md) adds tagged variants, match/let/question
+control flow and guarded payload finalization with preserved restitution.
+Pool internals, source-level runtime bindings, sequences/strings and async
 C++ state-machine emission remain subsequent work.
 [Linked placement fallback](docs/stages/49-linked-placement.md) supplies separate
 stable reservations when occupied inline destinations cannot hold a new value.

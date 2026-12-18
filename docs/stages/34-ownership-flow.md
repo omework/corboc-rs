@@ -111,6 +111,10 @@ at an invocation instruction; each returned state resumes at the next instructio
 Enum tag tests refine alternative domains before accessing payloads. Boolean
 content facts are indexed by storage address and propagate through copies, writes
 and calls. Both domains participate in canonical equivalence.
+`TestEqual` preserves a source place and immutable typed operand identity for
+scalar patterns. The runner explores both successors; later emission reads saved
+numeric/character payloads rather than reconstructing a runtime predicate from
+syntax. See [Stage 57](57-enum-backend.md).
 
 `FlowState::history` retains one path's ordered actions. History is excluded from
 convergence: repeating equivalent live state does not create a new state merely
@@ -142,3 +146,5 @@ FlowStep.calls retains the lexical invocation path as NodeIds. It distinguishes
 uses of the same helper without representing runtime allocation instances or
 changing ownership transitions. [Stage 49](49-linked-placement.md) consumes these
 saved origins for caller-supplied storage; it never requests another flow run.
+Cleanup observations are also retained when replay crosses an Exit, including
+callbacks invoked during retained-input destruction.

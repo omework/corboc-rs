@@ -113,8 +113,9 @@ about ownership transfers, cleanup and supported runtime constructs.
 calls, arithmetic, constants and boolean control flow. It consumes saved source
 graphs and validated type/ownership/memory/constant resources, with no earlier
 stage reentry. [Stage 56](56-composite-backend.md) adds fixed-size structs/tuples, constructors,
-component and linked storage, retain parameters and user cleanup. Enums,
-sequences/strings, partial descriptors, indirect callables and async callbacks
+component and linked storage, retain parameters and user cleanup. [Stage 57](57-enum-backend.md)
+adds tagged enums, match/let/question control flow and guarded payload finalization.
+Sequences/strings, partial descriptors, indirect callables and async callbacks
 remain further executable backend work.
 
 ## Data contract for every future pass

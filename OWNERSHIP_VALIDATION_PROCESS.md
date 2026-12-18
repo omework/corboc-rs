@@ -991,6 +991,17 @@ proof.
 The ownership engine does not evaluate conditions itself or decide
 which scopes break/continue/return exits. That is control flow's job.
 
+Scalar pattern equality retains an explicit TestEqual edge with its source and
+immutable typed operand identity. Ownership explores both successors through
+the existing access/boundary machinery; the backend consumes the saved numeric
+or character value to execute the predicate. Sum finalization composes the
+existing alternative-restriction primitive with transactional outcome exploration
+before invoking payload cleanup. Temporary whole sums restore without payload
+destruction. Code generation carries incoming definitive/temporary dispositions
+parametrically so a symbolic input shape never authorizes cleaning a caller's
+temporary payload. This adds evidence transport, not another ownership rule.
+See [Stage 57](docs/stages/57-enum-backend.md).
+
 ## 10. Function contracts and local analysis
 
 Validate a function body against its own contract using symbolic

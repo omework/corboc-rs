@@ -78,6 +78,7 @@ inline uint64_t load(CorboStack* s,Ref value,K k) noexcept {
   return load_payload(payload(s,value,k),k);
 }
 inline void store(CorboStack* s,Ref destination,K k,uint64_t bits) noexcept {
+  if(!k.bits) return;
   if(!destination.valid || destination.immediate) fail("write to missing or constant storage");
   if(k.bits) store_payload(payload(s,destination,k),k,bits);
 }

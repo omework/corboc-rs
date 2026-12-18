@@ -3,6 +3,7 @@ mod constants;
 mod construction;
 mod deferred;
 mod finalizers;
+mod enum_finalizers;
 mod read_types;
 mod sequences;
 use super::*;

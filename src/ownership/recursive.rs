@@ -216,6 +216,7 @@ impl FlowRunner<'_> {
                             Ok(actions)
                         })? {
                             self.record_effects(&mut next, &actions);
+                            proof.steps.append(&mut self.cleanup_observations);
                             proof.exits.push(FlowExit {
                                 block: BlockId(index),
                                 state: next,

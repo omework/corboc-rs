@@ -130,7 +130,8 @@ inline/link selection, no commitment during export/import, type/bounds mismatch
 and stale capabilities. Existing optimizer memory-operation checks still apply.
 
 This supports fixed-size structs and tuples recursively containing supported
-primitive/composite values. Enums/payload selection, strings and sequence backing,
+primitive/composite values. [Stage 57](57-enum-backend.md) adds enum construction,
+payload selection and parametric incoming finalization evidence. Strings and sequence backing,
 partial-view descriptors, closures/indirect calls, async frame/state-machine
 emission, and dynamically selected component paths remain further backend work.
 Their unsupported operations fail explicitly. Source grammar ambiguities remain

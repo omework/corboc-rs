@@ -40,6 +40,11 @@ growing String or a backing-container contract.
 
 ## Component cells
 
+Enum layouts additionally save `TypeLayout::enumeration`: tag offset, four-byte
+size/alignment, and declaration-order u32 discriminants for all variant symbols,
+including empty variants. This makes the existing tag header executable without
+using native C++ enum layout. See [Stage 57](57-enum-backend.md).
+
 A composite may contain either a freshly constructed component or an acquisition
 of existing storage. Each `FieldLayout` therefore records:
 

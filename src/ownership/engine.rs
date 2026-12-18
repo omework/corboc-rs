@@ -1562,12 +1562,45 @@ impl<'a> Engine<'a> {
         }
         actions.push(self.action(ActionKind::Clean, position.clone(), None, &tree)?);
         self.run_cleanup(state, position, actions)?;
-        let tree = state
+        let mut tree = state
             .position(position)
             .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?
             .clone();
         if tree.availability() != Availability::Available {
             return Err(ValidationError::InvalidLink(position.clone()));
+        }
+        if matches!(
+            self.types.get(self.type_of(&tree)?),
+            Some(Type::Enum { .. })
+        ) {
+            let alternatives = self.variant_tags(&tree)?;
+            if alternatives.len() > 1 {
+                if let Some(choice) = self.cleanup.as_mut() {
+                    let selected = choice.choose(alternatives.len())?;
+                    let tag = *alternatives.iter().nth(selected).unwrap();
+                    // Compose the existing restriction primitive with boundary
+                    // exploration. Child callbacks acquire only an active payload.
+                    let owner = super::boundary::effective_owners(state)
+                        .into_iter()
+                        .find(|o| o.id() == position.owner)
+                        .ok_or_else(|| ValidationError::DanglingTarget(position.clone()))?;
+                    let source = Region {
+                        label: owner.label(),
+                        path: position.path.clone(),
+                    };
+                    actions.extend(
+                        self.apply(
+                            state,
+                            &Operation::RestrictAlternatives {
+                                source,
+                                allowed: [tag].into(),
+                            },
+                        )?
+                        .actions,
+                    );
+                    tree = state.position(position).unwrap().clone();
+                }
+            }
         }
         for (&component, _) in tree.children().iter().rev() {
             if let Component::Alternative(tag, _) = component {

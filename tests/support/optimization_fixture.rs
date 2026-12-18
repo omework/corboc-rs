@@ -7,12 +7,14 @@ pub fn syntax(source: &str) -> ast::SourceFile {
         let mut input = cst::consumer::Source::new(text);
         cst::consumer::Parser::new(grammar.grammar, &mut input)
             .parse_production(root)
-            .unwrap()
+            .unwrap_or_else(|error| panic!("{root}: {text}: {error:?}"))
     }
     let tree = if source.starts_with("const ") {
         parse("const_definition", source)
     } else if source.starts_with("struct ") || source.contains(")struct ") {
         parse("struct_definition", source)
+    } else if source.starts_with("enum ") || source.contains(")enum ") {
+        parse("enum_definition", source)
     } else {
         let at = source.find('{').unwrap();
         let header_text = &source[..at];

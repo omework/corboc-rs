@@ -13,7 +13,7 @@ mod regions;
 pub use cursor::{CursorModel, InstanceId, MarkId, ModelError};
 mod constants;
 pub use constants::{LayoutConstant, LayoutConstantTable};
-pub use layout::{Abi, FieldLayout, Layout, LayoutKind, LayoutTable, TypeLayout};
+pub use layout::{Abi, EnumLayout, FieldLayout, Layout, LayoutKind, LayoutTable, TypeLayout};
 pub use planner::MemoryPlanner;
 pub use regions::{
     AllocationPolicies, BackingRegion, CapacitySetting, GlobalConfiguration, RegionCapacity,

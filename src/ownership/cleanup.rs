@@ -12,6 +12,26 @@ pub(super) struct CleanupChoice<'a> {
     pub stack: Vec<BodyKey>,
     pub observations: Vec<FlowStep>,
 }
+impl CleanupChoice<'_> {
+    /// Boundary exploration uses one tape for every semantic outcome, whether
+    /// selected by a callback or by a sum value's active alternative.
+    pub(super) fn choose(&mut self, count: usize) -> Result<usize, ValidationError> {
+        let selected = self.choices.get(self.cursor).copied().unwrap_or(0);
+        if selected >= count {
+            return Err(super::lowering::gap("invalid boundary replay choice"));
+        }
+        if self.cursor >= self.choices.len() {
+            for other in 1..count {
+                let mut fork = self.choices.clone();
+                fork.push(other);
+                self.forks.push(fork);
+            }
+            self.choices.push(0);
+        }
+        self.cursor += 1;
+        Ok(selected)
+    }
+}
 impl Engine<'_> {
     pub(super) fn run_cleanup(
         &mut self,
@@ -79,19 +99,7 @@ impl Engine<'_> {
             if result.outcomes.is_empty() {
                 return Err(ValidationError::DivergingCleanup);
             }
-            let selected = choice.choices.get(choice.cursor).copied().unwrap_or(0);
-            if selected >= result.outcomes.len() {
-                return Err(super::lowering::gap("invalid cleanup replay choice"));
-            }
-            if choice.cursor >= choice.choices.len() {
-                for other in 1..result.outcomes.len() {
-                    let mut fork = choice.choices.clone();
-                    fork.push(other);
-                    choice.forks.push(fork);
-                }
-                choice.choices.push(0);
-            }
-            choice.cursor += 1;
+            let selected = choice.choose(result.outcomes.len())?;
             choice.observations.extend(result.steps);
             let (mut output, extra) = result.outcomes.into_iter().nth(selected).unwrap();
             let region = output.region(&Place::whole(SlotId(1)))?;

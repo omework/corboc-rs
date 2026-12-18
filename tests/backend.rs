@@ -330,3 +330,6 @@ mod optimizations;
 
 #[path = "support/backend_composites.rs"]
 mod composites;
+
+#[path = "support/backend_enums.rs"]
+mod enums;
