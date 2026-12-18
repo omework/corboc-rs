@@ -9,19 +9,19 @@ it introduces no source qualifier or second ownership validator.
 `Backend::lower` consumes the successful ownership resource, its parameter
 positions, scalar types, executable CFG and saved memory/constants resources.
 `Function::access` records `Acquisition { slot, kind, contract }` for supported
-initialized scalar parameter positions. These are taken from the validated
+initialized ordinary parameter positions. These are taken from the validated
 ownership effects, not inferred from page state or a second alias analysis.
 Every such parameter receives the same access guarantees on every invocation.
 There is no eligibility flag, checked/exclusive function pair, wrapper dispatch,
 page probe, or transitive suppression based on an `unchecked` syntax marker.
 Supported scalar instructions inside `unchecked` still use validated ownership
-primitives. Unsupported aggregate projections, shared handles, external/indirect
-calls, retained parameters and async bodies remain explicit backend diagnostics;
+primitives. Unsupported shared handles, external/indirect calls and async bodies remain explicit
+backend diagnostics;
 unknown access paths cannot silently bypass a proved contract.
 
 ## C++ calling convention
 
-Each source body has one generated implementation. Its scalar acquisition roots
+Each source body has one generated implementation. Its supported acquisition roots
 are `unsigned char* __restrict__` parameters with one-based
 `[[gnu::nonnull(...)]]` indices on the prototype and definition. At entry, each
 Ref's ordinary data pointer is rebased onto that parameter. Aliases, returned
@@ -123,3 +123,6 @@ calls. The single generated function must expose nonalias/non-null parameters
 without runtime eligibility tests. No physical register or target-specific
 assembly sequence is required; the GCC 14.2 example in the normative document is
 not a claim about the host compiler used by these tests.
+
+[Stage 56](56-composite-backend.md) extends these contracts to fixed-size structs
+and tuples, typed component cells, constructor destinations and saved cleanup.

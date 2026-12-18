@@ -1170,6 +1170,16 @@ them does not replay a callback twice or alter the saved transition order. A
 consumer must not infer missing call boundaries from subsequent syntax or ask
 ownership analysis to run again. See [Stage 49](docs/stages/49-linked-placement.md).
 
+Cleanup invocations retain the same source-context and lexical-call-path witnesses
+as explicit invocations, including nested construction and replacement. The
+shared cleanup transaction publishes its saved invocation observations before
+its enclosing boundary row. Its flattened action list remains a semantic effect
+summary; it must not be emitted as another execution of the cleanup body. Actual
+traversal and contract replay preserve the same metadata. Speculative suspension
+destruction observations remain separate from normal execution witnesses. This
+changes evidence retention, not ownership transitions or the selected outcome.
+See [Stage 56](docs/stages/56-composite-backend.md).
+
 ### 10.5 Recursive finalization effects
 
 **Implemented.** Apply the same reasoning as section

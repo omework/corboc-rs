@@ -159,6 +159,7 @@ impl FlowRunner<'_> {
                                 // Preserve the same explicit invocation boundary
                                 // as FlowRunner::run. Memory consumers must not
                                 // reconstruct it from subsequent trace prefixes.
+                                proof.steps.append(&mut self.cleanup_observations);
                                 proof.steps.push(FlowStep {
                                     block: BlockId(index),
                                     before: before.clone(),
@@ -192,6 +193,7 @@ impl FlowRunner<'_> {
                         };
                         for (mut next, actions) in alternatives {
                             self.record_effects(&mut next, &actions);
+                            proof.steps.append(&mut self.cleanup_observations);
                             proof.steps.push(FlowStep {
                                 block: BlockId(index),
                                 before: before.clone(),

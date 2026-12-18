@@ -1604,6 +1604,7 @@ mod flow {
         let destroyed: Vec<_> = proof
             .steps
             .iter()
+            .filter(|s| s.calls.is_empty())
             .flat_map(|s| &s.actions)
             .filter(|(_, a)| {
                 a.kind == ActionKind::Destroy && !matches!(h.types.get(a.ty), Some(Type::Unit))
@@ -1611,6 +1612,12 @@ mod flow {
             .map(|(_, a)| a.region)
             .collect();
         assert_eq!(destroyed.iter().filter(|&&a| a == original).count(), 1);
+        assert!(
+            proof
+                .steps
+                .iter()
+                .any(|s| !s.calls.is_empty() && s.context.is_some())
+        );
         assert_eq!(destroyed.len(), 4); // old child, replacement, sibling, wrapper
     }
 
@@ -1661,7 +1668,7 @@ mod flow {
             proof
                 .steps
                 .iter()
-                .filter(|s| s.instruction == Some(0))
+                .filter(|s| s.calls.is_empty() && s.instruction == Some(0))
                 .count(),
             2
         );

@@ -55,6 +55,12 @@ corbo_address_access(CorboStack *, CorboAddress, uint64_t offset, uint64_t size,
 CORBO_RETURNS_NONNULL void *
 corbo_address_pointer(CorboStack *, CorboAddress, uint64_t offset,
                       uint64_t size, uint64_t alignment) CORBO_NOEXCEPT;
+/* Address-sized component links keep capability metadata outside value bytes.
+ * Export/import do not touch payload pages. Imports retain the exported bounds.
+ */
+uint64_t corbo_address_export(CorboStack *, CorboAddress) CORBO_NOEXCEPT;
+CorboAddress corbo_address_import(CorboStack *, uint64_t word, uint64_t size,
+                                  uint64_t alignment) CORBO_NOEXCEPT;
 void corbo_address_pin(CorboStack *, CorboAddress) CORBO_NOEXCEPT;
 void corbo_address_unpin(CorboStack *, CorboAddress) CORBO_NOEXCEPT;
 /* Caller has finalized the value before release; no destructor runs implicitly.

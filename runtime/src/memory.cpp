@@ -17,6 +17,7 @@ struct CorboStack {
   /* Sparse, coalesced accessible page ranges. Never a bitmap of virtual
    * capacity. */
   std::map<uint64_t, uint64_t> pages;
+  std::map<std::tuple<uint64_t, uint64_t, uint64_t>, CorboAddress> links;
 };
 namespace {
 using namespace corbo;
@@ -197,6 +198,28 @@ extern "C" void *corbo_address_pointer(CorboStack *s, CorboAddress a,
                                        uint64_t alignment) noexcept try {
   std::lock_guard<std::mutex> guard(s->lock);
   return s->base + check(s, a, offset, size, alignment);
+} catch (...) {
+  corbo::fail("native runtime exception");
+}
+extern "C" uint64_t corbo_address_export(CorboStack *s, CorboAddress a) noexcept
+    try {
+  std::lock_guard<std::mutex> guard(s->lock);
+  auto v = view(s, a);
+  auto word = uint64_t(uintptr_t(s->base + v.start));
+  s->links[{word, v.size, v.alignment}] = a;
+  return word;
+} catch (...) {
+  corbo::fail("native runtime exception");
+}
+extern "C" CorboAddress corbo_address_import(CorboStack *s, uint64_t word,
+                                             uint64_t size,
+                                             uint64_t alignment) noexcept try {
+  std::lock_guard<std::mutex> guard(s->lock);
+  auto it = s->links.find({word, size, alignment});
+  if (it == s->links.end())
+    corbo::fail("unknown bounded component link");
+  check(s, it->second, 0, size, alignment);
+  return it->second;
 } catch (...) {
   corbo::fail("native runtime exception");
 }

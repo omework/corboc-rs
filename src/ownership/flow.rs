@@ -338,6 +338,7 @@ pub struct FlowRunner<'a> {
     pub(super) effects: Option<&'a EffectTable>,
     pub(super) call_stack: Vec<BodyKey>,
     pub(super) suspension_base: Option<usize>,
+    pub(super) cleanup_observations: Vec<FlowStep>,
 }
 impl<'a> FlowRunner<'a> {
     pub fn new(engine: Engine<'a>) -> Self {
@@ -347,6 +348,7 @@ impl<'a> FlowRunner<'a> {
             effects: None,
             call_stack: vec![],
             suspension_base: None,
+            cleanup_observations: vec![],
         }
     }
 
@@ -359,10 +361,12 @@ impl<'a> FlowRunner<'a> {
     /// modulo fresh identities; resource exhaustion is an explicit failed proof.
     pub fn run(&mut self, graph: &FlowGraph, seed: FlowState) -> Result<FlowResult, FlowError> {
         let checkpoint = self.engine.ids.checkpoint();
+        let observed = self.cleanup_observations.len();
         match self.run_inner(graph, seed) {
             Ok(result) => Ok(result),
             Err(error) => {
                 self.engine.ids.rollback(checkpoint);
+                self.cleanup_observations.truncate(observed);
                 Err(error)
             }
         }
@@ -429,6 +433,7 @@ impl<'a> FlowRunner<'a> {
                         result.suspensions.extend(invocation.suspensions);
                         for (mut next, actions) in invocation.outcomes {
                             self.record_effects(&mut next, &actions);
+                            result.steps.append(&mut self.cleanup_observations);
                             result.steps.push(FlowStep {
                                 block: id,
                                 before: before.clone(),
@@ -466,6 +471,7 @@ impl<'a> FlowRunner<'a> {
                         .map_err(|e| fail(Some(located.node), e))?;
                     for (mut state, actions) in outcomes {
                         self.record_effects(&mut state, &actions);
+                        result.steps.append(&mut self.cleanup_observations);
                         result.steps.push(FlowStep {
                             block: id,
                             before: before.clone(),
@@ -529,6 +535,7 @@ impl<'a> FlowRunner<'a> {
                         .map_err(|e| fail(None, e))?;
                     for (mut state, actions) in outcomes {
                         self.record_effects(&mut state, &actions);
+                        result.steps.append(&mut self.cleanup_observations);
                         result.steps.push(FlowStep {
                             block: id,
                             before: before.clone(),
@@ -548,6 +555,7 @@ impl<'a> FlowRunner<'a> {
                 }
                 Terminator::Halt => {
                     result.prefixes.push(state.clone());
+                    result.steps.append(&mut self.cleanup_observations);
                     result.steps.push(FlowStep {
                         block: id,
                         before,
@@ -637,6 +645,7 @@ impl<'a> FlowRunner<'a> {
                     .map_err(|e| fail(None, e))?;
                 for (mut next, actions) in outcomes {
                     self.record_effects(&mut next, &actions);
+                    result.steps.append(&mut self.cleanup_observations);
                     result.steps.push(FlowStep {
                         block: id,
                         before: before.clone(),

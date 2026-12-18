@@ -81,6 +81,22 @@ inline void store(CorboStack* s,Ref destination,K k,uint64_t bits) noexcept {
   if(!destination.valid || destination.immediate) fail("write to missing or constant storage");
   if(k.bits) store_payload(payload(s,destination,k),k,bits);
 }
+struct Cell {uint64_t link,offset,size,align;};
+inline void clear_cell(CorboStack* s,Ref parent,uint64_t link) noexcept {store(s,view(s,parent,link,8,8),K{64,0},0);}
+inline Ref component(CorboStack* s,Ref parent,Cell c) noexcept {
+  auto word=load(s,view(s,parent,c.link,8,8),K{64,0});
+  if(!word) {
+    if(c.offset==UINT64_MAX)fail("unbound component");
+    return view(s,parent,c.offset,c.size,c.align);
+  }
+  return Ref{corbo_address_import(s,word,c.size,c.align),0,false,true,reinterpret_cast<unsigned char*>(uintptr_t(word))};
+}
+inline void bind_cell(CorboStack* s,Ref parent,Cell c,Ref value) noexcept {
+  if(!c.size && c.offset!=UINT64_MAX) {clear_cell(s,parent,c.link);return;}
+  if(!value.valid || value.immediate)fail("component requires saved materialized storage");
+  auto word=c.offset!=UINT64_MAX && value.data==parent.data+c.offset ? 0 : corbo_address_export(s,value.address);
+  store(s,view(s,parent,c.link,8,8),K{64,0},word);
+}
 enum class Op { neg,inv,not_,add,sub,mul,div,rem,shl,shr,and_,or_,xor_,eq,ne,lt,le,gt,ge,logical };
 template<class T> inline T decode(uint64_t bits) noexcept { T v; std::memcpy(&v,&bits,sizeof(T));return v; }
 template<class T> inline uint64_t encode(T v) noexcept { if(!std::isfinite(v))fail("non-finite floating result");uint64_t bits=0;std::memcpy(&bits,&v,sizeof(T));return bits; }

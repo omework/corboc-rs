@@ -1,15 +1,18 @@
 use super::*;
 use crate::ast::{BinaryOperatorKind as B, UnaryOperatorKind as U};
 use std::fmt::Write;
-fn kind(k: Scalar) -> String {
+fn kind(k: ValueKind) -> String {
     match k {
-        Scalar::Unit => "K{0,0}".into(),
-        Scalar::Integer { signed, bits } => format!("K{{{bits},{}}}", if signed { 1 } else { 0 }),
-        Scalar::F32 => "K{32,2}".into(),
-        Scalar::F64 => "K{64,2}".into(),
-        Scalar::Bool => "K{8,3}".into(),
-        Scalar::Char => "K{32,0}".into(),
-        Scalar::DirectCallable => "K{64,0}".into(),
+        ValueKind::Unit => "K{0,0}".into(),
+        ValueKind::Integer { signed, bits } => {
+            format!("K{{{bits},{}}}", if signed { 1 } else { 0 })
+        }
+        ValueKind::F32 => "K{32,2}".into(),
+        ValueKind::F64 => "K{64,2}".into(),
+        ValueKind::Bool => "K{8,3}".into(),
+        ValueKind::Char => "K{32,0}".into(),
+        ValueKind::DirectCallable => "K{64,0}".into(),
+        ValueKind::Aggregate => "K{0,5}".into(),
     }
 }
 fn unary(op: U) -> &'static str {
@@ -42,7 +45,7 @@ fn binary(op: B) -> &'static str {
 }
 pub(super) fn emit(info: &BackendInfo) -> String {
     let mut out = String::from(
-        "// Generated Corbo synchronous scalar module. Compiler ABI; native metadata is separate.\n",
+        "// Generated Corbo synchronous value module. Compiler ABI; native metadata is separate.\n",
     );
     let os = match info.target.os {
         crate::program::OperatingSystem::Macos => "defined(__APPLE__)",
@@ -62,7 +65,16 @@ pub(super) fn emit(info: &BackendInfo) -> String {
     }
     for (fi, f) in info.functions.iter().enumerate() {
         signature(&mut out, fi, f);
-        writeln!(out," {{\n  (void)stack; (void)result;\n  Ref v[{}]{{}};\n  Ref allocation[{}]{{}};\n  (void)v; (void)allocation;",f.slots.max(1),f.allocations.len().max(1)).unwrap();
+        writeln!(out," {{\n  (void)stack; (void)result;\n  Ref v[{}]{{}};\n  Ref resource[{}]{{}};\n  (void)v; (void)resource;",f.slots.max(1),f.resource_slots.max(1)).unwrap();
+        for id in &f.prologue {
+            let r = f.resources.iter().find(|r| r.id == *id).unwrap();
+            writeln!(
+                out,
+                "  reserve(stack,resource[{id}],{}ULL,{}ULL,{}ULL);",
+                r.layout.size, r.layout.align, r.tail
+            )
+            .unwrap();
+        }
         for a in &f.access.acquisitions {
             writeln!(
                 out,
@@ -93,16 +105,6 @@ pub(super) fn emit(info: &BackendInfo) -> String {
         }
         // Result storage is supplied before entering the callee's body. It is
         // never released by the callee; aliases to input bypass it entirely.
-        for a in &f.allocations {
-            if let Storage::Result { offset } = a.storage {
-                writeln!(
-                    out,
-                    "  allocation[{}]=view(stack,result,{}ULL,{}ULL,{}ULL);",
-                    a.site.0, offset, a.layout.size, a.layout.align
-                )
-                .unwrap();
-            }
-        }
         for bi in 0..f.blocks.len() {
             writeln!(out, "  if (false) goto b{bi};").unwrap();
         }
@@ -122,16 +124,16 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                 .unwrap();
                 match &i.instruction {
                     Instruction::Reserve(site) => {
-                        let a = &f.allocations[site.0];
+                        let a = f.resources.iter().find(|r| r.id == *site).unwrap();
                         writeln!(
                             out,
-                            "  reserve(stack,allocation[{}],{}ULL,{}ULL,{}ULL);",
-                            site.0, a.layout.size, a.layout.align, a.forbidden_tail
+                            "  reserve(stack,resource[{}],{}ULL,{}ULL,{}ULL);",
+                            site, a.layout.size, a.layout.align, a.tail
                         )
                         .unwrap();
                     }
                     Instruction::Release(site) => {
-                        writeln!(out, "  release(stack,allocation[{}]);", site.0).unwrap();
+                        writeln!(out, "  release(stack,resource[{}]);", site).unwrap();
                     }
                     Instruction::Snapshot {
                         register,
@@ -142,10 +144,10 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                     } => {
                         writeln!(
                             out,
-                            "  r{}[{}]=load(stack,v[{}],{});",
+                            "  r{}[{}]=load(stack,{},{});",
                             register.index(),
                             index,
-                            source.0,
+                            place(source),
                             kind(*k)
                         )
                         .unwrap();
@@ -158,7 +160,66 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                         writeln!(out, "  v[{}]=constant({}ULL);", target.0, bits).unwrap();
                     }
                     Instruction::Alias { target, source } => {
-                        writeln!(out, "  v[{}]=v[{}];", target.0, source.0).unwrap();
+                        bind(&mut out, target, &place(source));
+                    }
+                    Instruction::BindStorage { target, site } => {
+                        writeln!(out, "  v[{}]={};", target.0, allocation(f, *site)).unwrap();
+                    }
+                    Instruction::Initialize { target, fields } => {
+                        for field in fields {
+                            writeln!(
+                                out,
+                                "  clear_cell(stack,{},{}ULL);",
+                                place(target),
+                                field.link_offset
+                            )
+                            .unwrap();
+                        }
+                    }
+                    Instruction::Compose {
+                        target,
+                        site,
+                        fields,
+                    } => {
+                        writeln!(out, "  v[{}]={};", target.0, allocation(f, *site)).unwrap();
+                        for (field, source) in fields {
+                            writeln!(
+                                out,
+                                "  bind_cell(stack,v[{}],{},{ });",
+                                target.0,
+                                cell_layout(field),
+                                place(source)
+                            )
+                            .unwrap();
+                        }
+                    }
+                    Instruction::Cleanup {
+                        callee,
+                        source,
+                        attachments,
+                    } => {
+                        if !attachments.is_empty() {
+                            let count = info.functions[*callee].requirements.len();
+                            writeln!(out, "  {{ Ref supplied[{count}]{{}};").unwrap();
+                            for (id, value) in attachments {
+                                writeln!(out, "  supplied[{id}]={};", location(value)).unwrap();
+                            }
+                        }
+                        writeln!(
+                            out,
+                            "  (void)f{callee}(stack,Ref{{}},{},{}.data{});",
+                            place(source),
+                            place(source),
+                            if attachments.is_empty() {
+                                ""
+                            } else {
+                                ",supplied"
+                            }
+                        )
+                        .unwrap();
+                        if !attachments.is_empty() {
+                            out.push_str("  }\n");
+                        }
                     }
                     Instruction::Vacant(slot) => {
                         writeln!(out, "  v[{}]=Ref{{}};", slot.0).unwrap();
@@ -197,9 +258,9 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                         };
                         writeln!(
                             out,
-                            "  v[{}]=allocation[{}]; store(stack,v[{}],{},{});",
+                            "  v[{}]={}; store(stack,v[{}],{},{});",
                             target.0,
-                            site.0,
+                            allocation(f, *site),
                             target.0,
                             kind(*k),
                             expression
@@ -214,12 +275,12 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                     } => {
                         writeln!(
                             out,
-                            "  v[{}]=allocation[{}]; store(stack,v[{}],{},load(stack,v[{}],{}));",
+                            "  v[{}]={}; store(stack,v[{}],{},load(stack,{},{}));",
                             target.0,
-                            site.0,
+                            allocation(f, *site),
                             target.0,
                             kind(*k),
-                            source.0,
+                            place(source),
                             kind(*k)
                         )
                         .unwrap();
@@ -234,53 +295,66 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                         let source = if let Some(site) = materialize {
                             writeln!(
                                 out,
-                                "  store(stack,allocation[{}],{},load(stack,v[{}],{}));",
-                                site.0,
+                                "  store(stack,{},{},load(stack,{},{}));",
+                                allocation(f, *site),
                                 kind(*k),
-                                source.0,
+                                place(source),
                                 kind(*k)
                             )
                             .unwrap();
-                            format!("allocation[{}]", site.0)
+                            allocation(f, *site)
                         } else {
-                            format!("v[{}]", source.0)
+                            place(source)
                         };
                         if let Some(site) = site {
                             writeln!(
                                 out,
-                                "  if (!v[{}].valid) v[{}]=allocation[{}];",
-                                target.0, target.0, site.0
+                                "  store(stack,{},{},load(stack,{},{}));",
+                                allocation(f, *site),
+                                kind(*k),
+                                source,
+                                kind(*k)
+                            )
+                            .unwrap();
+                            bind(&mut out, target, &allocation(f, *site));
+                        } else {
+                            writeln!(
+                                out,
+                                "  store(stack,{},{},load(stack,{},{}));",
+                                place(target),
+                                kind(*k),
+                                source,
+                                kind(*k)
                             )
                             .unwrap();
                         }
-                        writeln!(
-                            out,
-                            "  store(stack,v[{}],{},load(stack,{},{}));",
-                            target.0,
-                            kind(*k),
-                            source,
-                            kind(*k)
-                        )
-                        .unwrap();
                     }
                     Instruction::Call {
                         callee,
                         arguments,
                         output,
                         result_site,
+                        attachments,
                     } => {
+                        if !attachments.is_empty() {
+                            let count = info.functions[*callee].requirements.len();
+                            writeln!(out, "  {{ Ref supplied[{count}]{{}};").unwrap();
+                            for (id, value) in attachments {
+                                writeln!(out, "  supplied[{id}]={};", location(value)).unwrap();
+                            }
+                        }
                         write!(
                             out,
                             "  v[{}]=f{}(stack,{}",
                             output.0,
                             callee,
                             result_site
-                                .map(|s| format!("allocation[{}]", s.0))
+                                .map(|s| allocation(f, s))
                                 .unwrap_or("Ref{}".into())
                         )
                         .unwrap();
                         for a in arguments {
-                            write!(out, ",v[{}]", a.0).unwrap();
+                            write!(out, ",{}", place(a)).unwrap();
                         }
                         let function = &info.functions[*callee];
                         for acquisition in &function.access.acquisitions {
@@ -289,21 +363,35 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                                 .iter()
                                 .position(|p| *p == acquisition.slot)
                                 .unwrap();
-                            write!(out, ",argument_payload(v[{}])", arguments[index].0).unwrap();
+                            let arg = &arguments[index];
+                            let pointer = if arg.fields.is_empty() {
+                                format!("argument_payload(v[{}])", arg.slot.0)
+                            } else {
+                                format!("{}.data", place(arg))
+                            };
+                            write!(out, ",{pointer}").unwrap();
+                        }
+                        if !attachments.is_empty() {
+                            out.push_str(",supplied");
                         }
                         out.push_str(");\n");
+                        if !attachments.is_empty() {
+                            out.push_str("  }\n");
+                        }
                     }
                 }
             }
-            match b.terminator {
+            match &b.terminator {
                 Terminator::Jump(to) => {
                     writeln!(out, "  goto b{};", to.0).unwrap();
                 }
                 Terminator::Branch { source, yes, no } => {
                     writeln!(
                         out,
-                        "  if(load(stack,v[{}],K{{8,3}})) goto b{}; else goto b{};",
-                        source.0, yes.0, no.0
+                        "  if(load(stack,{},K{{8,3}})) goto b{}; else goto b{};",
+                        place(&source),
+                        yes.0,
+                        no.0
                     )
                     .unwrap();
                 }
@@ -344,5 +432,78 @@ fn signature(out: &mut String, index: usize, f: &Function) {
     for a in &f.access.acquisitions {
         write!(out, ", unsigned char* __restrict__ p{}", a.slot.0).unwrap();
     }
+    if !f.requirements.is_empty() {
+        out.push_str(", const Ref* attached");
+    }
     out.push_str(") noexcept");
+}
+
+fn allocation(f: &Function, site: SiteId) -> String {
+    let a = &f.allocations[site.0];
+    let view = |base: String, offset: u64| {
+        format!(
+            "view(stack,{base},{offset}ULL,{}ULL,{}ULL)",
+            a.layout.size, a.layout.align
+        )
+    };
+    match a.storage {
+        Storage::Resource(id) => format!("resource[{id}]"),
+        Storage::EvidenceOnly => panic!("foreign proof site cannot be executed"),
+        Storage::Result { offset } => view("result".into(), offset),
+        Storage::Inline { container, offset } => view(allocation(f, container), offset),
+        Storage::Attached {
+            requirement,
+            offset,
+        } => view(format!("attached[{requirement}]"), offset),
+    }
+}
+fn cell_layout(field: &ComponentLayout) -> String {
+    format!(
+        "Cell{{{}ULL,{},{}ULL,{}ULL}}",
+        field.link_offset,
+        field
+            .inline_offset
+            .map(|v| format!("{v}ULL"))
+            .unwrap_or("UINT64_MAX".into()),
+        field.layout.size,
+        field.layout.align
+    )
+}
+fn place(p: &Place) -> String {
+    let mut s = format!("v[{}]", p.slot.0);
+    for field in &p.fields {
+        s = format!("component(stack,{s},{})", cell_layout(field));
+    }
+    s
+}
+fn bind(out: &mut String, target: &Place, source: &str) {
+    if target.fields.is_empty() {
+        writeln!(out, "  v[{}]={source};", target.slot.0).unwrap();
+    } else {
+        let mut parent = target.clone();
+        let field = parent.fields.pop().unwrap();
+        writeln!(
+            out,
+            "  bind_cell(stack,{},{},{source});",
+            place(&parent),
+            cell_layout(&field)
+        )
+        .unwrap();
+    }
+}
+
+fn location(p: &Location) -> String {
+    let base = match &p.base {
+        LocationBase::Resource(i) => format!("resource[{i}]"),
+        LocationBase::Input(s) => format!("a{}", s.0),
+        LocationBase::Result => "result".into(),
+        LocationBase::Attached(i) => format!("attached[{i}]"),
+        LocationBase::Component(parent, c) => {
+            format!("component(stack,{},{})", location(parent), cell_layout(c))
+        }
+    };
+    format!(
+        "view(stack,{base},{}ULL,{}ULL,{}ULL)",
+        p.offset, p.layout.size, p.layout.align
+    )
 }

@@ -96,9 +96,10 @@ storage and region reservations, including saved async activation requirements.
 The [numeric virtual-memory model](docs/stages/48-virtual-memory-model.md) separates
 virtual reservation from sparse on-demand page commitment and safe reclamation. Actual
 [native runtime execution](docs/stages/52-native-runtime.md) now implements these
-memory primitives plus lazy async execution and configurable scheduling. Pool
-internals, source-level runtime bindings, aggregate lowering and async C++
-state-machine emission remain subsequent work.
+memory primitives plus lazy async execution and configurable scheduling. [Fixed-size struct/tuple execution](docs/stages/56-composite-backend.md),
+constructors, bounded fields, linked replacements and user cleanup are now emitted.
+Pool internals, source-level runtime bindings, enums/sequences/strings and async
+C++ state-machine emission remain subsequent work.
 [Linked placement fallback](docs/stages/49-linked-placement.md) supplies separate
 stable reservations when occupied inline destinations cannot hold a new value.
 [Type layout constants](docs/stages/50-type-layout-constants.md) expose compiler

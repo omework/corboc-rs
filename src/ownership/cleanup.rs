@@ -10,6 +10,7 @@ pub(super) struct CleanupChoice<'a> {
     pub cursor: usize,
     pub forks: Vec<Vec<usize>>,
     pub stack: Vec<BodyKey>,
+    pub observations: Vec<FlowStep>,
 }
 impl Engine<'_> {
     pub(super) fn run_cleanup(
@@ -91,6 +92,7 @@ impl Engine<'_> {
                 choice.choices.push(0);
             }
             choice.cursor += 1;
+            choice.observations.extend(result.steps);
             let (mut output, extra) = result.outcomes.into_iter().nth(selected).unwrap();
             let region = output.region(&Place::whole(SlotId(1)))?;
             let finalized = runner
@@ -129,6 +131,7 @@ impl FlowRunner<'_> {
                 cursor: 0,
                 forks: vec![],
                 stack: self.call_stack.clone(),
+                observations: vec![],
             });
             let mut next = seed.clone();
             let result = operation(self, &mut next);
@@ -137,6 +140,9 @@ impl FlowRunner<'_> {
                     next.booleans.clear();
                 }
                 pending.extend(choice.forks);
+                if result.is_ok() {
+                    self.cleanup_observations.extend(choice.observations);
+                }
             }
             match result {
                 Ok(value) => outcomes.push((next, value)),

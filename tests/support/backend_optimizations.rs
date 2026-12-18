@@ -232,6 +232,8 @@ fn virtual_pointers_preserve_bounds_derivation_commitment_and_exception_boundary
         ("bounds", "out of bounds"),
         ("tail", "out of bounds"),
         ("stale", "unknown address view"),
+        ("link-bounds", "unknown bounded component link"),
+        ("link-stale", "unknown address view"),
     ] {
         let output = Command::new(&exe).arg(mode).output().unwrap();
         assert!(!output.status.success());

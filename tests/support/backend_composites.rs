@@ -1,0 +1,207 @@
+use super::*;
+#[test]
+fn constructs_and_reads_fixed_structs_and_tuples() {
+    returns_parts(
+        &[
+            "struct Cell{value:i64;new(){self.value=7;}}",
+            "fn main()i64{let c=Cell::new();let n=c.value;return n;}",
+        ],
+        7,
+    );
+    returns_parts(
+        &[
+            "struct Cell:read{value:i64;new(value:i64){self.value=value;}}",
+            "fn main()i64{let c=Cell::new(9);let n=c.value;return n;}",
+        ],
+        9,
+    );
+    returns_parts(
+        &["fn main()i64{let pair=(2,3);let(a,b)=pair;return a+b;}"],
+        5,
+    );
+}
+#[test]
+fn nested_construction_and_component_mutation() {
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(v:i64){self.n=v;}}",
+            "struct Box{item:Leaf;new(){self.item=Leaf::new(4);}}",
+            "fn main()i64{let b=Box::new();b.item.n+=3;let n=b.item.n;return n;}",
+        ],
+        7,
+    );
+}
+#[test]
+fn cleanup_mutates_borrowed_component_before_restitution() {
+    returns_parts(
+        &[
+            "struct Box{n:i64;new(n:i64){self.n:=n;}fn clean(self){self.n+=4;}}",
+            "fn main()i64{let n=1;{let b=Box::new(n);}return n;}",
+        ],
+        5,
+    );
+}
+#[test]
+fn replacement_uses_saved_linked_reservations() {
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+            "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new(1);self.leaf=Leaf::new(2);}}",
+            "fn main()i64{let b=Box::new();let n=b.leaf.n;return n;}",
+        ],
+        2,
+    );
+}
+#[test]
+fn composite_parameters_methods_returns_and_scalar_component_arguments() {
+    returns_parts(
+        &[
+            "struct Item{n:i64;new(n:i64){self.n=n;}fn get(self:read)i64{let n=self.n;return n;}}",
+            "fn make()Item{return Item::new(6);}",
+            "fn change(value:Item){value.n+=2;}",
+            "fn increment(value:i64){value+=1;}",
+            "fn main()i64{let item=make();change(item);increment(item.n);return item.get();}",
+        ],
+        9,
+    );
+    returns_parts(
+        &[
+            "struct Item{n:i64;new(){self.n=5;}}",
+            "fn identity(value:Item)Item{return value;}",
+            "fn main()i64{let item=Item::new();{let temporary=identity(item);temporary.n=8;}let n=item.n;return n;}",
+        ],
+        8,
+    );
+}
+#[test]
+fn generic_constructors_and_retained_components() {
+    returns_parts(
+        &[
+            "#(type:T)struct Box{value:T;new(value:T){self.value:=value;}}",
+            "fn main()i64{let n=6;{let b=Box<i64>::new(n);b.value+=1;}return n;}",
+        ],
+        7,
+    );
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(){self.n=3;}}",
+            "struct Box{leaf:Leaf;new(leaf:retain Leaf){self.leaf=leaf;}}",
+            "fn main()i64{let leaf=Leaf::new();let b=Box::new(leaf);let n=b.leaf.n;return n;}",
+        ],
+        3,
+    );
+}
+#[test]
+fn tuples_support_nested_components_arguments_and_returns() {
+    returns_parts(
+        &[
+            "fn pair()(i64,i64){let p=(2,7);return p;}",
+            "fn sum(value:(i64,i64))i64{let(a,b):=value;return a+b;}",
+            "fn main()i64{let value=pair();return sum(value);}",
+        ],
+        9,
+    );
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(){self.n=4;}}",
+            "fn main()i64{let pair=(Leaf::new(),3);let(a,b)=pair;let n=a.n;return n+b;}",
+        ],
+        7,
+    );
+}
+#[test]
+fn replacing_a_temporary_restitutes_its_previous_value() {
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+            "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new(1);}}",
+            "fn main()i64{let b=Box::new();{let t:=b.leaf;t=Leaf::new(9);}let n=b.leaf.n;return n;}",
+        ],
+        1,
+    );
+}
+#[test]
+fn linked_requirements_forward_through_input_calls() {
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+            "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new(1);}}",
+            "fn change(value:Box){value.leaf=Leaf::new(8);}",
+            "fn main()i64{let b=Box::new();change(b);let n=b.leaf.n;return n;}",
+        ],
+        8,
+    );
+}
+#[test]
+fn branch_initialization_and_repeated_constructor_instances() {
+    returns_parts(
+        &[
+            "struct Cell{n:i64;new(flag:bool){if flag{self.n=2;}else{self.n=3;}}}",
+            "fn main()i64{let n=0;while n<12{let c=Cell::new(1==1);n+=c.n;}return n;}",
+        ],
+        12,
+    );
+    returns_parts(
+        &[
+            "struct Cell:read{n:i64;new(flag:bool){if flag{self.n=7;return;}self.n=9;}}",
+            "fn main()i64{let c=Cell::new(1==0);let n=c.n;return n;}",
+        ],
+        9,
+    );
+}
+#[test]
+fn parent_clean_runs_before_nested_component_clean() {
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(n:i64){self.n:=n;}fn clean(self){self.n+=2;}}",
+            "struct Box{leaf:Leaf;new(leaf:retain Leaf){self.leaf=leaf;}fn clean(self){self.leaf.n+=3;}}",
+            "fn main()i64{let n=1;{let leaf=Leaf::new(n);let b=Box::new(leaf);}return n;}",
+        ],
+        6,
+    );
+}
+#[test]
+fn acquired_component_targets_use_the_saved_predecessor() {
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+            "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new(1);}fn index(self,position:usize)Leaf{let part:=self.leaf;return part;}}",
+            "fn main()i64{let b=Box::new();b[0]=Leaf::new(9);let n=b.leaf.n;return n;}",
+        ],
+        9,
+    );
+}
+#[test]
+fn cleanup_can_replace_a_component_using_saved_storage() {
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+            "struct Box{leaf:Leaf;count:i64;new(count:i64){self.leaf=Leaf::new(1);self.count:=count;}fn clean(self){self.leaf=Leaf::new(9);self.count+=3;}}",
+            "fn main()i64{let n=1;{let b=Box::new(n);}return n;}",
+        ],
+        4,
+    );
+}
+#[test]
+fn linked_results_forward_across_wrappers_and_distinct_calls() {
+    returns_parts(
+        &[
+            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+            "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new(1);self.leaf=Leaf::new(2);}}",
+            "fn make()Box{return Box::new();}",
+            "fn main()i64{let a=make();let b=make();a.leaf.n+=3;let n=a.leaf.n+b.leaf.n;return n;}",
+        ],
+        7,
+    );
+}
+#[test]
+fn tuple_constants_and_empty_structs_use_existing_operand_contracts(){
+ returns_parts(&[
+ "const N:i64=4;",
+ "fn main()i64{let pair=(N,3);let(a,b)=pair;return a+b;}",
+ ],7);
+ returns_parts(&[
+ "struct Empty{new(){}}",
+ "fn main()i64{let pair=(Empty::new(),8);let(a,b)=pair;return b;}",
+ ],8);
+}

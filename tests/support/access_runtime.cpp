@@ -48,8 +48,32 @@ int main(int argc, char **argv) {
   }
   store(s, child, K{32, 0}, 9);
   assert(load(s, owner, K{64, 0}) == ((uint64_t(9) << 32) | 5));
+  const auto backed = corbo_stack_info(s).committed_bytes;
+  auto word = corbo_address_export(s, owner.address);
+  auto imported = corbo_address_import(s, word, 8, 8);
+  assert(corbo_address_pointer(s, imported, 0, 8, 8) == owner.data);
+  assert(corbo_stack_info(s).committed_bytes == backed);
+  if (argc > 1 && std::string(argv[1]) == "link-bounds") {
+    corbo_address_import(s, word, 16, 8);
+    return 3;
+  }
+  Ref record;
+  reserve(s, record, 16, 8, 0);
+  Cell cell{0, 8, 8, 8};
+  clear_cell(s, record, 0);
+  store(s, component(s, record, cell), K{64, 0}, 11);
+  assert(component(s, record, cell).data == record.data + 8);
+  bind_cell(s, record, cell, owner);
+  assert(component(s, record, cell).data == owner.data);
+  store(s, component(s, record, cell), K{64, 0}, 13);
+  assert(load(s, owner, K{64, 0}) == 13);
+  release(s, record);
   auto stale = root.address;
   release(s, root);
+  if (argc > 1 && std::string(argv[1]) == "link-stale") {
+    corbo_address_import(s, word, 8, 8);
+    return 3;
+  }
   if (argc > 1 && std::string(argv[1]) == "stale") {
     corbo_address_pointer(s, stale, 0, 8, 8);
     return 3;

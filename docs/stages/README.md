@@ -57,6 +57,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Scalar backend | Saved source CFG, scalar types/payloads, constants and memory evidence | Executable IR in Program and bounded C++17 emission for reachable synchronous scalar code | [53 — Scalar backend](53-scalar-backend.md) |
 | Package and command driver | Physical files, strict manifests, pinned dependency graph and existing frontend resources | Module/source origins, explicit entry, check/build/emission, atomic artifacts and debounced check/watch | [54 — Package driver](54-package-driver.md) |
 | Backend guarantees and profiles | Saved ownership acquisitions and executable IR | Systematic restricted/non-null payloads independent of backing, exception boundaries and semantic-preserving toolchain flags | [55 — Backend optimizations](55-backend-optimizations.md) |
+| Composite backend | Saved constructor/component graphs, layouts and lifetime plans | Executable structs/tuples, bounded component links, destination passing and cleanup | [56 — Composite execution](56-composite-backend.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)

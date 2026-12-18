@@ -164,3 +164,8 @@ driver that bundles the current runtime sources and atomically publishes binarie
 See [backend guarantees and build profiles](55-backend-optimizations.md) for
 systematic restricted/non-null scalar acquisitions, virtual pointer binding, exception
 boundaries, release/debug profiles and explicit target/CPU/tuning selection.
+
+[Stage 56](56-composite-backend.md) now extends executable lowering to fixed-size
+structs/tuples, constructors, bounded component paths, linked destinations,
+retained parameters and user clean calls. The scalar-only limitations above
+describe the initial slice; Stage 56 defines the current composite boundary.

@@ -101,13 +101,16 @@ impl FlowRunner<'_> {
         let base = self
             .suspension_base
             .ok_or_else(|| super::lowering::gap("suspension requires an async execution frame"))?;
+        let observations = std::mem::take(&mut self.cleanup_observations);
         let destruction = self.explore(state, |runner, next| {
             let mut actions = vec![];
             while next.path.scopes().len() > base {
                 actions.extend(runner.leave_scope(next, None)?);
             }
             Ok(actions)
-        })?;
+        });
+        self.cleanup_observations = observations;
+        let destruction = destruction?;
         Ok(SuspensionProof {
             node,
             state: state.clone(),

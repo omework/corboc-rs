@@ -327,3 +327,6 @@ fn unit_bindings_keep_their_saved_transfers() {
 
 #[path = "support/backend_optimizations.rs"]
 mod optimizations;
+
+#[path = "support/backend_composites.rs"]
+mod composites;

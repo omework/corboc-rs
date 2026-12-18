@@ -161,3 +161,10 @@ committing payload and request backing only at actual checked accesses. Do not
 introduce checked/exclusive function dispatch or re-prove aliasing/nullness.
 Generated code is exception-free; runtime handlers remain enabled behind
 non-throwing C ABI boundaries. See docs/stages/55-backend-optimizations.md.
+Composite execution uses saved component-cell layouts, bounded places and original
+source CFGs; never copy native C++ structs to implement Corbo aggregates. Keep
+address-sized links separate from native capability metadata. Normalize proof
+witnesses to dense static resource slots while allocating fresh runtime instances.
+Retain cleanup invocation provenance through traversal and replay; execute each
+saved clean body once, preserving child finalization and storage release order.
+See docs/stages/56-composite-backend.md.

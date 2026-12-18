@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 static_assert(sizeof(void *) == 8 && sizeof(size_t) == 8 &&

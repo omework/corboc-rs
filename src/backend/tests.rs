@@ -113,7 +113,7 @@ fn publication_is_transactional_and_requires_saved_resources() {
 }
 #[test]
 fn unsupported_reachable_storage_reports_source_but_unused_bodies_do_not_block() {
-    let mut p = ready("struct Cell{value:i64;new(){self.value=1;}}fn main(){let c=Cell::new();}");
+    let mut p = ready("fn main(){let text=\"unsupported\";}");
     let e = Backend::new().lower(&mut p).unwrap_err();
     assert!(matches!(e[0].kind, BackendErrorKind::Unsupported(_)));
     assert!(p.backend().is_none());
@@ -202,4 +202,79 @@ fn overlapping_inputs_fail_before_the_backend_can_emit_a_promise() {
             .is_err()
     );
     assert!(p.backend().is_none());
+}
+
+#[test]
+fn composite_ir_reuses_layouts_and_keeps_cleanup_invocation_provenance() {
+    let mut p = ready_parts(&[
+        "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+        "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new(1);self.leaf=Leaf::new(2);}}",
+        "fn main()i64{let b=Box::new();let n=b.leaf.n;return n;}",
+    ]);
+    let ownership = p.ownership_resource().unwrap();
+    let memory = p.memory_resource().unwrap();
+    let ast = p.ast().clone();
+    Backend::new().lower(&mut p).unwrap();
+    assert!(std::ptr::eq(p.ownership().unwrap(), ownership.as_ref()));
+    assert!(std::ptr::eq(p.memory().unwrap(), memory.as_ref()));
+    assert_eq!(p.ast(), &ast);
+    let saved = p.backend().unwrap().clone();
+    assert!(saved.functions.iter().any(|f| !f.requirements.is_empty()));
+    assert!(saved.functions.iter().flat_map(|f|&f.blocks).flat_map(|b|&b.instructions).any(|i|matches!(&i.instruction,Instruction::Initialize{fields,..} if !fields.is_empty())));
+    for f in &saved.functions {
+        assert_eq!(f.resource_slots, f.resources.len());
+        for (index, r) in f.resources.iter().enumerate() {
+            assert_eq!(r.id, index);
+        }
+    }
+    let cpp = saved.emit_cpp();
+    crate::memory::MemoryPlanner::new().plan(&mut p).unwrap();
+    assert!(p.backend().is_none());
+    assert_eq!(saved.emit_cpp(), cpp);
+    let p = ready_parts(&[
+        "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+        "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new(1);}fn clean(self){self.leaf=Leaf::new(2);}}",
+        "fn main(){let b=Box::new();}",
+    ]);
+    let clean = p
+        .ownership()
+        .unwrap()
+        .effects()
+        .iter()
+        .find(|f| {
+            p.symbols()
+                .symbol(p.signature_of(f.key.declaration).unwrap().symbol)
+                .unwrap()
+                .name
+                == "clean"
+        })
+        .unwrap();
+    let main = p
+        .ownership()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            b.effects.parameters.is_empty()
+                && p.node(b.effects.key.declaration)
+                    .unwrap()
+                    .as_any()
+                    .is::<ast::FunctionDefinition>()
+        })
+        .unwrap();
+    assert!(
+        main.proof
+            .steps
+            .iter()
+            .any(|step| step.context.as_ref() == Some(&clean.key)
+                && step.calls.first() == Some(&clean.key.declaration))
+    );
+    assert!(
+        p.memory()
+            .unwrap()
+            .body(&main.effects.key)
+            .unwrap()
+            .sites
+            .iter()
+            .any(|s| s.key.body == clean.key)
+    );
 }

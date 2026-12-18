@@ -34,3 +34,8 @@ runtime diagnostics before they can unwind into generated code.
 pointer independently of backing; it never commits pages. Only actual checked
 access requests backing for its span. See
 [backend contracts](../docs/stages/55-backend-optimizations.md).
+
+[Stage 56](../docs/stages/56-composite-backend.md) adds component-link export/import:
+address-sized words remain in value cells while exact bounded capabilities stay
+in native metadata. Link resolution preserves bounds/liveness and commits no
+payload. Generated code still performs actual checked accesses.

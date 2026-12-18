@@ -11,17 +11,49 @@ pub fn syntax(source: &str) -> ast::SourceFile {
     }
     let tree = if source.starts_with("const ") {
         parse("const_definition", source)
+    } else if source.starts_with("struct ") || source.contains(")struct ") {
+        parse("struct_definition", source)
     } else {
         let at = source.find('{').unwrap();
         let header_text = &source[..at];
         let open = header_text.find('(').unwrap();
-        let close = header_text.find(')').unwrap();
+        let mut depth = 0;
+        let close = header_text
+            .char_indices()
+            .skip_while(|(i, _)| *i < open)
+            .find_map(|(i, c)| {
+                if c == '(' {
+                    depth += 1;
+                } else if c == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                None
+            })
+            .unwrap();
         let parameters = &header_text[open + 1..close];
-        let header = if parameters.contains(',') {
+        let header = if !parameters.is_empty() {
             let template = format!("{}{}", &header_text[..open + 1], &header_text[close..]);
             let header = parse("function_header_definition", &template);
             let mut params = vec![];
-            for parameter in parameters.split(',') {
+            let mut pieces = vec![];
+            let mut level = 0;
+            let mut start = 0;
+            for (i, c) in parameters.char_indices() {
+                match c {
+                    '(' | '[' | '<' | '{' => level += 1,
+                    ')' | ']' | '>' | '}' => level -= 1,
+                    ',' if level == 0 => {
+                        pieces.push(&parameters[start..i]);
+                        start = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+            pieces.push(&parameters[start..]);
+            for parameter in pieces {
                 if !params.is_empty() {
                     params.push(parse("COMMA", ","));
                 }

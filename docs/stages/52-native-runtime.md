@@ -225,3 +225,7 @@ runtime diagnostics before they can unwind into generated code.
 pointer independently of backing; it never commits pages. Only actual checked
 access requests backing for its span. See
 [backend contracts](55-backend-optimizations.md).
+
+Component-cell address export/import and native metadata are documented in
+[Stage 56](56-composite-backend.md). Address words remain subject to proved
+lifetimes; exact imported bounds and actual access checks are preserved.

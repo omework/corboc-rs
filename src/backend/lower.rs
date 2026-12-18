@@ -1,3 +1,4 @@
+mod places;
 use super::*;
 use crate::{
     Program,
@@ -17,7 +18,7 @@ impl Backend {
     pub fn new() -> Self {
         Self
     }
-    /// Publish only a complete reachable synchronous scalar module.
+    /// Publish only a complete reachable synchronous module.
     pub fn lower(&self, program: &mut Program) -> Result<(), Vec<BackendError>> {
         let error = |node, body, kind| BackendError {
             node,
@@ -38,7 +39,7 @@ impl Backend {
                 program.root_node(),
                 None,
                 BackendErrorKind::Unsupported(
-                    "native scalar backend currently requires a Unix GCC/Clang target".into(),
+                    "native backend currently requires a Unix GCC/Clang target".into(),
                 ),
             )]);
         }
@@ -74,6 +75,18 @@ impl Backend {
         let mut queue = VecDeque::from([0]);
         while let Some(index) = queue.pop_front() {
             let effects = ownership.effects().get(&keys[index]).unwrap();
+            if let Some(body) = ownership.body(&keys[index]) {
+                for (_, action) in body.proof.steps.iter().flat_map(|s| &s.actions) {
+                    if action.kind == crate::ownership::ActionKind::Clean {
+                        if let Some(key) = ownership.effects().cleanup(action.ty) {
+                            if !keys.contains(key) {
+                                keys.push(key.clone());
+                                queue.push_back(keys.len() - 1);
+                            }
+                        }
+                    }
+                }
+            }
             for block in &effects.graph.blocks {
                 for instruction in &block.instructions {
                     if let F::Invoke { callee, .. } = &instruction.instruction {
@@ -107,7 +120,7 @@ impl Backend {
         }
         if !matches!(
             functions[0].return_kind,
-            Scalar::Unit | Scalar::Integer { .. }
+            ValueKind::Unit | ValueKind::Integer { .. }
         ) {
             return Err(vec![error(
                 declaration,
@@ -150,66 +163,62 @@ impl Lowerer<'_> {
             BackendErrorKind::InconsistentEvidence(message.into()),
         )
     }
-    fn scalar(&self, ty: TypeId) -> Result<Scalar, Error> {
+    fn value_kind(&self, ty: TypeId) -> Result<ValueKind, Error> {
         Ok(match self.program.types().get(ty) {
-            Some(Type::Unit) => Scalar::Unit,
+            Some(Type::Unit) => ValueKind::Unit,
             Some(Type::Builtin(b)) => match b {
-                B::U8 => Scalar::Integer {
+                B::U8 => ValueKind::Integer {
                     signed: false,
                     bits: 8,
                 },
-                B::U16 => Scalar::Integer {
+                B::U16 => ValueKind::Integer {
                     signed: false,
                     bits: 16,
                 },
-                B::U32 => Scalar::Integer {
+                B::U32 => ValueKind::Integer {
                     signed: false,
                     bits: 32,
                 },
-                B::U64 | B::Usize => Scalar::Integer {
+                B::U64 | B::Usize => ValueKind::Integer {
                     signed: false,
                     bits: 64,
                 },
-                B::I8 => Scalar::Integer {
+                B::I8 => ValueKind::Integer {
                     signed: true,
                     bits: 8,
                 },
-                B::I16 => Scalar::Integer {
+                B::I16 => ValueKind::Integer {
                     signed: true,
                     bits: 16,
                 },
-                B::I32 => Scalar::Integer {
+                B::I32 => ValueKind::Integer {
                     signed: true,
                     bits: 32,
                 },
-                B::I64 | B::Isize => Scalar::Integer {
+                B::I64 | B::Isize => ValueKind::Integer {
                     signed: true,
                     bits: 64,
                 },
-                B::F32 => Scalar::F32,
-                B::F64 => Scalar::F64,
-                B::Bool => Scalar::Bool,
-                B::Char => Scalar::Char,
+                B::F32 => ValueKind::F32,
+                B::F64 => ValueKind::F64,
+                B::Bool => ValueKind::Bool,
+                B::Char => ValueKind::Char,
                 _ => {
-                    return Err(
-                        self.unsupported(self.body.effects.key.declaration, "non-scalar storage")
-                    );
+                    return Err(self.unsupported(
+                        self.body.effects.key.declaration,
+                        "unsupported builtin storage",
+                    ));
                 }
             },
-            Some(Type::Callable(_)) => Scalar::DirectCallable,
+            Some(Type::Callable(_)) => ValueKind::DirectCallable,
+            Some(Type::Struct { .. } | Type::Tuple(_)) => ValueKind::Aggregate,
             _ => {
                 return Err(self.unsupported(
                     self.body.effects.key.declaration,
-                    format!("non-scalar type {ty:?}"),
+                    format!("unsupported storage type {ty:?}"),
                 ));
             }
         })
-    }
-    fn whole(&self, p: &crate::ownership::Place) -> Result<SlotId, Error> {
-        if !p.path.is_empty() {
-            return Err(self.gap("projected storage is outside the scalar backend"));
-        }
-        Ok(p.slot)
     }
     fn at(&self, node: NodeId, instruction: Instruction) -> LocatedInstruction {
         LocatedInstruction {
@@ -280,7 +289,7 @@ impl Lowerer<'_> {
             }
         })
     }
-    fn rvalue(&self, node: NodeId, kind: Scalar) -> Result<Rvalue, Error> {
+    fn rvalue(&self, node: NodeId, kind: ValueKind) -> Result<Rvalue, Error> {
         if let Some(value) = self.numeric(node) {
             return Ok(Rvalue::Bits(match value.literal {
                 NumericLiteralValue::Integer(i) => i,
@@ -295,7 +304,7 @@ impl Lowerer<'_> {
         {
             return Ok(Rvalue::Bits(c.value as u64));
         }
-        if matches!(kind, Scalar::Unit | Scalar::DirectCallable) {
+        if matches!(kind, ValueKind::Unit | ValueKind::DirectCallable) {
             return Ok(Rvalue::Bits(0));
         }
         if let Some(operator) = self.operator(node) {
@@ -312,13 +321,13 @@ impl Lowerer<'_> {
                     }
                     Rvalue::Unary {
                         operator: operator_kind,
-                        input: self.scalar(operator.operands[0])?,
+                        input: self.value_kind(operator.operands[0])?,
                     }
                 }
                 OperatorKind::Binary(op) => Rvalue::Binary {
                     operator: op,
-                    left: self.scalar(operator.operands[0])?,
-                    right: self.scalar(operator.operands[1])?,
+                    left: self.value_kind(operator.operands[0])?,
+                    right: self.value_kind(operator.operands[1])?,
                 },
             });
         }
@@ -332,18 +341,14 @@ impl Lowerer<'_> {
                 "async state-machine emission is not implemented",
             ));
         }
-        if effects
-            .parameters
-            .iter()
-            .any(|p| p.descriptor || p.contract.retain)
-        {
+        if effects.parameters.iter().any(|p| p.descriptor) {
             return Err(self.unsupported(
                 effects.key.declaration,
-                "descriptor and retain parameter emission is not implemented",
+                "descriptor parameter emission is not implemented",
             ));
         }
-        let return_kind = self.scalar(effects.return_type)?;
-        if return_kind == Scalar::DirectCallable {
+        let return_kind = self.value_kind(effects.return_type)?;
+        if return_kind == ValueKind::DirectCallable {
             return Err(self.unsupported(
                 effects.key.declaration,
                 "function-value results require descriptor emission",
@@ -359,7 +364,7 @@ impl Lowerer<'_> {
             .layout;
         let mut types = BTreeMap::new();
         for p in &effects.parameters {
-            if self.scalar(p.ty)? == Scalar::DirectCallable {
+            if self.value_kind(p.ty)? == ValueKind::DirectCallable {
                 return Err(self.unsupported(
                     effects.key.declaration,
                     "function-value parameters require descriptor emission",
@@ -390,12 +395,21 @@ impl Lowerer<'_> {
                                 | V::Materialize { shape: s, .. } => Some(s.ty),
                                 V::Constant(c) => Some(c.ty),
                                 V::Copy(p) | V::Move(p) | V::Acquire { source: p, .. } => {
-                                    types.get(&p.slot).copied()
+                                    self.place_type(p, &types).ok()
                                 }
-                                _ => None,
+                                V::Aggregate { ty, .. } => Some(*ty),
+                                V::View { shape, .. } => Some(shape.ty),
                             };
                             if let Some(ty) = ty {
                                 types.insert(*slot, ty);
+                            }
+                        }
+                        F::Unpack { source, components } => {
+                            for (component, slot, _) in components {
+                                let p = source.component(*component);
+                                if let Ok(ty) = self.place_type(&p, &types) {
+                                    types.insert(*slot, ty);
+                                }
                             }
                         }
                         F::Invoke { output, callee, .. } => {
@@ -421,15 +435,41 @@ impl Lowerer<'_> {
         let mut allocations = vec![];
         let mut sites_at: HashMap<(BlockId, usize), Vec<SiteId>> = HashMap::new();
         for site in &self.plan.sites {
-            self.scalar(site.key.ty)?;
-            if site.key.body != effects.key || !site.key.path.is_empty() {
-                return Err(self.gap("foreign/projected allocation site"));
-            }
+            self.value_kind(site.key.ty)?;
             let mut selected = None;
-            for placement in &site.placements {
+            for placement in site
+                .placements
+                .iter()
+                .filter(|_| site.key.body == effects.key)
+            {
                 let storage = match placement {
-                    SitePlacement::Datastack { .. } => Storage::Stack,
+                    SitePlacement::Datastack { .. } => {
+                        let r = self
+                            .plan
+                            .reservations
+                            .iter()
+                            .find(|r| {
+                                r.site == site.id
+                                    && matches!(
+                                        r.place.base,
+                                        crate::memory::StorageBase::Reservation(_)
+                                    )
+                            })
+                            .ok_or_else(|| self.gap("missing datastack root"))?;
+                        let crate::memory::StorageBase::Reservation(id) = r.place.base else {
+                            unreachable!()
+                        };
+                        Storage::Resource(self.resource(id.0))
+                    }
                     SitePlacement::Result { offset } => Storage::Result { offset: *offset },
+                    SitePlacement::Inline { container, offset } => Storage::Inline {
+                        container: *container,
+                        offset: *offset,
+                    },
+                    SitePlacement::Attached { requirement } => Storage::Attached {
+                        requirement: self.requirement_index(requirement.0)?,
+                        offset: 0,
+                    },
                     _ => {
                         return Err(self.unsupported(
                             site.key.node,
@@ -444,7 +484,7 @@ impl Lowerer<'_> {
                 }
                 selected = Some(storage);
             }
-            let storage = selected.ok_or_else(|| self.gap("allocation has no placement"))?;
+            let storage = selected.unwrap_or(Storage::EvidenceOnly);
             let mut tail = None;
             for r in self
                 .plan
@@ -466,22 +506,22 @@ impl Lowerer<'_> {
                 forbidden_tail: tail.unwrap_or(0),
                 storage,
             });
-            if let Some(point) = site.key.point {
+            if let Some(point) = site.key.point.filter(|_| site.key.body == effects.key) {
                 sites_at.entry(point).or_default().push(site.id);
             }
         }
         // Collapse finite proof witnesses onto original CFG coordinates. Foreign
         // replay coordinates are never confused with the caller's source blocks.
-        let mut before: BTreeMap<(BlockId, Option<usize>), BTreeSet<SiteId>> = BTreeMap::new();
-        let mut after: BTreeMap<(BlockId, Option<usize>), BTreeSet<SiteId>> = BTreeMap::new();
+        let mut before: BTreeMap<(BlockId, Option<usize>), Vec<usize>> = BTreeMap::new();
+        let mut after: BTreeMap<(BlockId, Option<usize>), Vec<usize>> = BTreeMap::new();
         let mut schedules = HashMap::new();
         for row in &self.plan.steps {
             let step = &self.body.proof.steps[row.proof_step];
             if !step.calls.is_empty() || step.context.as_ref().is_some_and(|k| k != &effects.key) {
                 continue;
             }
-            let mut local_before = BTreeSet::new();
-            let mut local_after = BTreeSet::new();
+            let mut local_before = vec![];
+            let mut local_after = vec![];
             for event in &row.events {
                 let (reserve, id) = match event {
                     MemoryEvent::Reserve(id) => (true, *id),
@@ -489,40 +529,74 @@ impl Lowerer<'_> {
                     _ => continue,
                 };
                 let r = &self.plan.reservations[id.0];
-                if !r.calls.is_empty() {
+                if !r.calls.is_empty() && r.owner.is_none() {
                     continue;
                 }
-                let a = allocations
-                    .get(r.site.0)
-                    .ok_or_else(|| self.gap("unknown reservation site"))?;
-                if a.storage != Storage::Stack {
+                let crate::memory::StorageBase::Reservation(root) = r.place.base else {
                     continue;
-                }
+                };
                 if reserve {
-                    local_before.insert(r.site);
+                    let id = self.resource(root.0);
+                    if !local_before.contains(&id) {
+                        local_before.push(id);
+                    }
                 } else {
-                    local_after.insert(r.site);
+                    let id = self.resource(root.0);
+                    if !local_after.contains(&id) {
+                        local_after.push(id);
+                    }
                 }
             }
             let point = (step.block, step.instruction);
-            let schedule = (local_before.clone(), local_after.clone());
+            let schedule = (
+                local_before.iter().copied().collect::<BTreeSet<_>>(),
+                local_after.iter().copied().collect::<BTreeSet<_>>(),
+            );
             if schedules.get(&point).is_some_and(|old| old != &schedule) {
                 return Err(self.gap(
                     "path-dependent reservation/release schedule needs explicit CFG refinement",
                 ));
             }
             schedules.insert(point, schedule);
-            before.insert(point, local_before);
-            after.insert(point, local_after);
+            before.entry(point).or_insert(local_before);
+            after.entry(point).or_insert(local_after);
         }
-        if self
+        let mut prologue = vec![];
+        for event in &self.plan.entry {
+            if let MemoryEvent::Reserve(id) = event {
+                if let crate::memory::StorageBase::Reservation(root) =
+                    self.plan.reservations[id.0].place.base
+                {
+                    let id = self.resource(root.0);
+                    if !prologue.contains(&id) {
+                        prologue.push(id);
+                    }
+                }
+            }
+        }
+        let resources = self
             .plan
-            .entry
+            .reservations
             .iter()
-            .any(|e| matches!(e, MemoryEvent::Reserve(_)))
-        {
-            return Err(self.gap("entry reservations need an explicit entry lowering"));
-        }
+            .filter(|r| {
+                r.place.base == crate::memory::StorageBase::Reservation(r.id)
+                    && r.place.offset == 0
+                    && self.canonical_resource(r.id.0) == r.id.0
+            })
+            .map(|r| {
+                let crate::memory::AddressSize::Known(size) = r.size else {
+                    return Err(self.gap("dynamic resource size"));
+                };
+                Ok(Resource {
+                    id: self.resource(r.id.0),
+                    layout: crate::memory::Layout {
+                        size,
+                        align: r.alignment,
+                    },
+                    tail: r.forbidden_tail,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
         let mut blocks = vec![];
         let mut snapshots: HashMap<NodeId, usize> = HashMap::new();
         for (bi, block) in effects.graph.blocks.iter().enumerate() {
@@ -533,6 +607,12 @@ impl Lowerer<'_> {
                 let point = (bid, Some(ii));
                 for &site in before.get(&point).into_iter().flatten() {
                     instructions.push(self.at(n, Instruction::Reserve(site)));
+                }
+                let cleanup = self.cleanups(point, &types)?;
+                if !matches!(located.instruction, F::Invoke { .. }) {
+                    for i in &cleanup {
+                        instructions.push(self.at(n, i.clone()));
+                    }
                 }
                 let mut push = |i| instructions.push(self.at(n, i));
                 let site = |kind| -> Result<Option<SiteId>, Error> {
@@ -556,7 +636,7 @@ impl Lowerer<'_> {
                     })
                 };
                 let kind = |slot| {
-                    self.scalar(
+                    self.value_kind(
                         *types
                             .get(&slot)
                             .ok_or_else(|| self.gap("slot has no saved type"))?,
@@ -567,8 +647,31 @@ impl Lowerer<'_> {
                     | F::LeaveScope { .. }
                     | F::Finish { .. }
                     | F::Finalize(_)
-                    | F::CheckTemporarySource(_) => {}
-                    F::Reserve { slot, .. } => push(Instruction::Vacant(*slot)),
+                    | F::CheckTemporarySource(_)
+                    | F::Expand { .. }
+                    | F::CompleteInitialization(_) => {}
+                    F::Reserve { slot, .. } => {
+                        if let Some(site) = site(AllocationKind::Reserve)? {
+                            push(Instruction::BindStorage {
+                                target: *slot,
+                                site,
+                            });
+                        } else {
+                            push(Instruction::Vacant(*slot));
+                        }
+                    }
+                    F::BeginInitialization(target) => push(Instruction::Initialize {
+                        target: self.place(target, &types)?,
+                        fields: self.fields(self.place_type(target, &types)?)?,
+                    }),
+                    F::Unpack { source, components } => {
+                        for (component, slot, _) in components {
+                            push(Instruction::Alias {
+                                target: Place::whole(*slot),
+                                source: self.place(&source.component(*component), &types)?,
+                            });
+                        }
+                    }
                     F::Access {
                         source,
                         write: false,
@@ -586,8 +689,8 @@ impl Lowerer<'_> {
                                 push(Instruction::Snapshot {
                                     register: n,
                                     index: *index,
-                                    source: self.whole(source)?,
-                                    kind: kind(source.slot)?,
+                                    source: self.place(source, &types)?,
+                                    kind: self.value_kind(self.place_type(source, &types)?)?,
                                     logical,
                                 });
                                 *index += 1;
@@ -639,54 +742,94 @@ impl Lowerer<'_> {
                             });
                         }
                         V::Move(source) | V::Acquire { source, .. } => push(Instruction::Alias {
-                            target: *slot,
-                            source: self.whole(source)?,
+                            target: Place::whole(*slot),
+                            source: self.place(source, &types)?,
                         }),
                         V::Copy(source) => push(Instruction::Copy {
                             target: *slot,
-                            source: self.whole(source)?,
+                            source: self.place(source, &types)?,
                             site: site(AllocationKind::Copy)?
                                 .or(site(AllocationKind::Materialize)?)
                                 .ok_or_else(|| self.gap("missing copy allocation"))?,
                             kind: kind(*slot)?,
                         }),
-                        _ => return Err(self.unsupported(n, "aggregate/view initialization")),
+                        V::Aggregate { ty, components } => {
+                            let layout = self
+                                .program
+                                .memory()
+                                .unwrap()
+                                .layouts
+                                .get(*ty)
+                                .ok_or_else(|| self.gap("aggregate layout missing"))?;
+                            let fields = components
+                                .iter()
+                                .map(|(component, p)| {
+                                    Ok((
+                                        self.cell(
+                                            layout
+                                                .fields
+                                                .get(component)
+                                                .ok_or_else(|| self.gap("missing cell"))?,
+                                        )?,
+                                        self.place(p, &types)?,
+                                    ))
+                                })
+                                .collect::<Result<_, Error>>()?;
+                            push(Instruction::Compose {
+                                target: *slot,
+                                site: required(AllocationKind::Create)?,
+                                fields,
+                            });
+                        }
+                        V::View { .. } => {
+                            return Err(
+                                self.unsupported(n, "partial views require descriptor lowering")
+                            );
+                        }
                     },
                     F::Assign {
                         target,
                         source,
                         effect,
-                        ..
+                        acquired,
                     } => {
-                        if kind(target.slot)? == Scalar::DirectCallable {
+                        let actual = if *acquired {
+                            self.assignment_target(target, point)?
+                        } else {
+                            target.clone()
+                        };
+                        let target = &actual;
+                        let target_kind = self.value_kind(self.place_type(target, &types)?)?;
+                        if target_kind == ValueKind::DirectCallable {
                             return Err(self.unsupported(
                                 n,
                                 "function-value bindings require descriptor emission",
                             ));
                         }
                         if *effect == AssignmentEffect::Temporary
-                            || kind(target.slot)? == Scalar::Unit
+                            || matches!(target_kind, ValueKind::Unit | ValueKind::Aggregate)
+                            || *effect == AssignmentEffect::Produced
                         {
                             push(Instruction::Alias {
-                                target: self.whole(target)?,
-                                source: self.whole(source)?,
+                                target: self.place(target, &types)?,
+                                source: self.place(source, &types)?,
                             });
                         } else {
                             push(Instruction::Write {
-                                target: self.whole(target)?,
-                                source: self.whole(source)?,
+                                target: self.place(target, &types)?,
+                                source: self.place(source, &types)?,
                                 site: site(AllocationKind::Copy)?,
                                 materialize: site(AllocationKind::Materialize)?,
-                                kind: kind(target.slot)?,
+                                kind: target_kind,
                             });
                         }
                     }
                     F::Write { target, source } => push(Instruction::Write {
-                        target: self.whole(target)?,
-                        source: self.whole(source)?,
+                        target: self.place(target, &types)?,
+                        source: self.place(source, &types)?,
                         site: None,
                         materialize: None,
-                        kind: kind(target.slot)?,
+                        kind: self.value_kind(self.place_type(target, &types)?)?,
                     }),
                     F::Invoke {
                         callee,
@@ -706,13 +849,19 @@ impl Lowerer<'_> {
                                 .ok_or_else(|| self.gap("unlinked callee"))?,
                             arguments: arguments
                                 .iter()
-                                .map(|p| self.whole(p))
+                                .map(|p| self.place(p, &types))
                                 .collect::<Result<_, _>>()?,
                             output: *output,
                             result_site: site(AllocationKind::CallResult)?,
+                            attachments: self.attachments(callee, n)?,
                         });
                     }
                     other => return Err(self.unsupported(n, format!("flow instruction {other:?}"))),
+                }
+                if matches!(located.instruction, F::Invoke { .. }) {
+                    for i in cleanup {
+                        instructions.push(self.at(n, i));
+                    }
                 }
                 for &site in after.get(&point).into_iter().flatten() {
                     instructions.push(self.at(n, Instruction::Release(site)));
@@ -725,6 +874,9 @@ impl Lowerer<'_> {
                 .unwrap_or(effects.key.declaration);
             for &site in before.get(&(bid, None)).into_iter().flatten() {
                 instructions.push(self.at(n, Instruction::Reserve(site)));
+            }
+            for i in self.cleanups((bid, None), &types)? {
+                instructions.push(self.at(n, i));
             }
             // Return/branch sources may be aliases to storage released by this
             // terminator only when validated impossible. Save the handle, never
@@ -743,7 +895,7 @@ impl Lowerer<'_> {
                 },
                 crate::ownership::Terminator::TestBoolean { source, yes, no } => {
                     Terminator::Branch {
-                        source: self.whole(source)?,
+                        source: self.place(source, &types)?,
                         yes: yes.target,
                         no: no.target,
                     }
@@ -761,8 +913,8 @@ impl Lowerer<'_> {
             .parameters
             .iter()
             .filter_map(|p| {
-                let kind = self.scalar(p.ty).ok()?;
-                if matches!(kind, Scalar::Unit | Scalar::DirectCallable) {
+                let kind = self.value_kind(p.ty).ok()?;
+                if matches!(kind, ValueKind::Unit | ValueKind::DirectCallable) {
                     return None;
                 }
                 Some(Acquisition {
@@ -779,6 +931,10 @@ impl Lowerer<'_> {
             parameters: effects.parameters.iter().map(|p| p.slot).collect(),
             slots: types.keys().next_back().map(|s| s.0 + 1).unwrap_or(0),
             allocations,
+            prologue,
+            resource_slots: resources.len(),
+            resources,
+            requirements: self.requirements(self.plan),
             blocks,
             return_kind,
             return_layout,

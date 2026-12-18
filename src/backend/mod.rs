@@ -1,4 +1,4 @@
-//! Executable synchronous scalar IR, built from saved control-flow and resources.
+//! Executable synchronous value IR, built from saved control-flow and resources.
 //! Proof witnesses establish placement/release; they are never an instruction stream.
 use crate::{
     ast::{self, NodeId, Span},
@@ -43,9 +43,9 @@ impl std::fmt::Display for BackendError {
 }
 impl std::error::Error for BackendError {}
 
-/// Language scalar encoding; payload widths come from the compiler layout table.
+/// Executable value category. Aggregates use component cells, never scalar bit copies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scalar {
+pub enum ValueKind {
     Unit,
     Integer {
         signed: bool,
@@ -57,11 +57,15 @@ pub enum Scalar {
     Char,
     /// A statically resolved direct callee, never a native function pointer value.
     DirectCallable,
+    Aggregate,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Storage {
-    Stack,
+    Resource(usize),
+    EvidenceOnly,
     Result { offset: u64 },
+    Inline { container: SiteId, offset: u64 },
+    Attached { requirement: usize, offset: u64 },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Allocation {
@@ -70,35 +74,76 @@ pub struct Allocation {
     pub forbidden_tail: u64,
     pub storage: Storage,
 }
+/// A saved bounded component path; no names or type resolution at emission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComponentLayout {
+    pub ty: crate::types::TypeId,
+    pub link_offset: u64,
+    pub inline_offset: Option<u64>,
+    pub layout: Layout,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub slot: SlotId,
+    pub fields: Vec<ComponentLayout>,
+}
+impl Place {
+    pub fn whole(slot: SlotId) -> Self {
+        Self {
+            slot,
+            fields: vec![],
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocationBase {
+    Resource(usize),
+    Input(SlotId),
+    Result,
+    Attached(usize),
+    Component(Box<Location>, ComponentLayout),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Location {
+    pub base: LocationBase,
+    pub offset: u64,
+    pub layout: Layout,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resource {
+    pub id: usize,
+    pub layout: Layout,
+    pub tail: u64,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Bits(u64),
     Unary {
         operator: ast::UnaryOperatorKind,
-        input: Scalar,
+        input: ValueKind,
     },
     Binary {
         operator: ast::BinaryOperatorKind,
-        left: Scalar,
-        right: Scalar,
+        left: ValueKind,
+        right: ValueKind,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instruction {
-    Reserve(SiteId),
-    Release(SiteId),
+    Reserve(usize),
+    Release(usize),
     /// Read before source finalization or a later operand's side effects.
     Snapshot {
         register: NodeId,
         index: usize,
-        source: SlotId,
-        kind: Scalar,
+        source: Place,
+        kind: ValueKind,
         logical: bool,
     },
     Value {
         target: SlotId,
         site: SiteId,
-        kind: Scalar,
+        kind: ValueKind,
         value: Rvalue,
         register: NodeId,
     },
@@ -107,35 +152,55 @@ pub enum Instruction {
         bits: u64,
     },
     Alias {
-        target: SlotId,
-        source: SlotId,
+        target: Place,
+        source: Place,
     },
     Vacant(SlotId),
+    Cleanup {
+        callee: usize,
+        source: Place,
+        attachments: Vec<(usize, Location)>,
+    },
+    BindStorage {
+        target: SlotId,
+        site: SiteId,
+    },
+    Initialize {
+        target: Place,
+        fields: Vec<ComponentLayout>,
+    },
+    Compose {
+        target: SlotId,
+        site: SiteId,
+        fields: Vec<(ComponentLayout, Place)>,
+    },
+
     Copy {
         target: SlotId,
-        source: SlotId,
+        source: Place,
         site: SiteId,
-        kind: Scalar,
+        kind: ValueKind,
     },
     Write {
-        target: SlotId,
-        source: SlotId,
+        target: Place,
+        source: Place,
         site: Option<SiteId>,
         materialize: Option<SiteId>,
-        kind: Scalar,
+        kind: ValueKind,
     },
     Call {
         callee: usize,
-        arguments: Vec<SlotId>,
+        arguments: Vec<Place>,
         output: SlotId,
         result_site: Option<SiteId>,
+        attachments: Vec<(usize, Location)>,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Terminator {
     Jump(BlockId),
     Branch {
-        source: SlotId,
+        source: Place,
         yes: BlockId,
         no: BlockId,
     },
@@ -161,8 +226,12 @@ pub struct Function {
     pub parameters: Vec<SlotId>,
     pub slots: usize,
     pub allocations: Vec<Allocation>,
+    pub resources: Vec<Resource>,
+    pub prologue: Vec<usize>,
+    pub resource_slots: usize,
+    pub requirements: Vec<usize>,
     pub blocks: Vec<Block>,
-    pub return_kind: Scalar,
+    pub return_kind: ValueKind,
     pub return_layout: Layout,
 }
 #[derive(Clone, Debug)]
