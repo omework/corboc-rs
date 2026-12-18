@@ -126,6 +126,44 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                 )
                 .unwrap();
                 match &i.instruction {
+                    Instruction::ByteRange {
+                        source,
+                        interval,
+                        endpoints,
+                        output,
+                        site,
+                    } => {
+                        let bounds = if let Some(r) = interval {
+                            format!("{}ULL,{}ULL", r.start, r.end)
+                        } else {
+                            let v = endpoints.as_ref().unwrap();
+                            format!(
+                                "byte_index(stack,{},{}),byte_index(stack,{},{})",
+                                place(&v[0].0),
+                                kind(v[0].1),
+                                place(&v[1].0),
+                                kind(v[1].1)
+                            )
+                        };
+                        writeln!(
+                            out,
+                            "  v[{}]=byte_range(stack,{}, {}, {});",
+                            output.0,
+                            allocation(f, *site),
+                            place(source),
+                            bounds
+                        )
+                        .unwrap();
+                    }
+                    Instruction::InitializeBytes { target, backing } => {
+                        writeln!(
+                            out,
+                            "  initialize_bytes(stack,{},{});",
+                            place(target),
+                            location(backing)
+                        )
+                        .unwrap();
+                    }
                     Instruction::Reserve(site) => {
                         let a = f.resources.iter().find(|r| r.id == *site).unwrap();
                         writeln!(

@@ -96,7 +96,7 @@ impl MemberResolver {
         loop {
             let mut changed = false;
             for &node in &fields {
-                if output.resolved.contains_key(&node) {
+                if output.resolved.contains_key(&node) || output.byte_ranges.contains_key(&node) {
                     continue;
                 }
                 let field = program
@@ -129,7 +129,9 @@ impl MemberResolver {
                         output.resolved.insert(node, member);
                         changed = true;
                     }
-                    Ok(None) => {}
+                    Ok(None) => {
+                        changed |= output.byte_ranges.contains_key(&node);
+                    }
                     Err(kind) => errors.push(error(id(&field.field), kind)),
                 }
             }
@@ -154,7 +156,7 @@ impl MemberResolver {
                 .collect::<Vec<_>>()
         })?;
         for node in fields {
-            if output.resolved.contains_key(&node) {
+            if output.resolved.contains_key(&node) || output.byte_ranges.contains_key(&node) {
                 continue;
             }
             let field = program

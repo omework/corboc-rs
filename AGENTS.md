@@ -201,3 +201,12 @@ separate. No Bound/Range wrapper or type-name-based storage contract is implied.
 Actual interval storage and bounds semantics belong to the implementation/API;
 use shared resources and primitives when extending interval selection.
 See docs/stages/59-range-access.md.
+
+Byte interval selection uses saved primitive interfaces for actual `[u8]`, not
+String/Vector name recognition. Keep label-to-position mapping in the existing
+scope maps, fixed storage identity, mutable initialized bounds and same-type
+partial transfers. Derived bounds may narrow, never widen; original growing
+bounds advance within fixed capacity. Empty intervals mask no bytes but have
+distinct live restitution links. Reuse shared transitions and physical backing;
+selecting a range creates no backing copy or payload commitment. See
+PARTIAL_RESOURCES.md and docs/stages/60-byte-intervals.md.

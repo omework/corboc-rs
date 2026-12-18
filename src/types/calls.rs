@@ -22,9 +22,14 @@ pub struct CallTable {
     pub(crate) baseline: Option<Box<super::inference::InferencePlan>>,
     pub(crate) inference: Option<Box<super::inference::InferencePlan>>,
     pub(crate) resolved: std::collections::HashMap<NodeId, CallTyping>,
+    pub(crate) byte_ranges: std::collections::HashMap<NodeId, super::ByteRangeMember>,
     pub(crate) deferred: std::collections::HashMap<NodeId, PendingCall>,
 }
 impl CallTable {
+    pub fn byte_range(&self, node: NodeId) -> Option<&super::ByteRangeMember> {
+        self.byte_ranges.get(&node)
+    }
+
     pub fn features(&self) -> &super::FeatureTable {
         &self.features
     }

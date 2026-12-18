@@ -2,11 +2,11 @@
 //! Availability, restitution and read checks intentionally live in Engine.
 use super::*;
 use crate::{
+    Program,
     ast::{self, Identified, NodeId, ScopeId},
     body_typer::{BodyKey, BodyTyping},
     symbol::SymbolId,
     types::{self, ParameterContract, Substitution, Type, TypeId, TypeTable},
-    Program,
 };
 use std::collections::{BTreeMap, HashMap};
 mod asynchronous;
@@ -800,6 +800,14 @@ impl<'a> Lowerer<'a> {
     }
     fn call(&mut self, c: &ast::CallExpression) -> Result<Value, ValidationError> {
         let n = id(c);
+        if self
+            .context
+            .and_then(|ctx| ctx.calls.byte_range(n))
+            .or_else(|| self.program.call_types().byte_range(n))
+            .is_some()
+        {
+            return self.byte_range(c);
+        }
         let saved = self
             .context
             .and_then(|t| t.calls.get(n))

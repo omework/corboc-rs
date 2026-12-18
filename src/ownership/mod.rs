@@ -28,6 +28,9 @@
 //! }
 //! ```
 
+mod bounds;
+pub use bounds::{AddressExtent, BoundsError, ByteRange, PositionBounds};
+
 mod analysis;
 mod assignment;
 pub use assignment::{AssignmentEffect, AssignmentTarget};

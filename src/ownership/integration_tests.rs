@@ -1593,3 +1593,28 @@ fn bracket_range_calls_reuse_acquisition_order_read_and_restitution_contracts() 
         assert!(p.ownership().is_none());
     }
 }
+
+#[test]
+fn byte_range_intrinsic_uses_shared_selection_and_restitution_operations() {
+    let mut p = typed("fn slice(bytes:[u8])[u8]{return bytes[1..3];}");
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let effects = p.ownership().unwrap().bodies().next().unwrap();
+    assert!(
+        effects
+            .effects
+            .graph
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .any(|i| matches!(i.instruction, FlowInstruction::ByteRange { .. }))
+    );
+    for text in [
+        "fn read(bytes:[u8]){let a:=bytes[1..3];let b:=bytes[3..5];}",
+        "fn read(bytes:[u8]){let empty:=bytes[2..2];let a:=bytes[1..3];}",
+    ] {
+        let mut p = typed(text);
+        OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    }
+    let mut p = typed("fn read(bytes:[u8]){let a:=bytes[1..4];let b:=bytes[3..5];}");
+    assert!(OwnershipAnalyzer::new().resolve(&mut p).is_err());
+}

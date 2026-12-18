@@ -62,6 +62,14 @@ pub enum ValueInit {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowInstruction {
+    ByteRange {
+        source: Place,
+        interval: Option<ByteRange>,
+        endpoints: Option<[Place; 2]>,
+        output: SlotId,
+        origin: LabelOrigin,
+        ty: TypeId,
+    },
     /// Compose stored operands using common ownership trees; immutable constants
     /// remain value operands without fictitious ownership addresses.
     Capture {
@@ -1045,6 +1053,71 @@ impl<'a> FlowRunner<'a> {
                 state.bindings.remove(&source.slot);
                 return Ok(actions);
             }
+            FlowInstruction::ByteRange {
+                source,
+                interval,
+                output,
+                origin,
+                ty,
+                ..
+            } => {
+                let source = state.region(source)?;
+                let selection = self.engine.ids.fresh_selection(match origin {
+                    LabelOrigin::Temporary(n) => *n,
+                    LabelOrigin::Binding(s) => self.engine.symbols.symbol(*s).unwrap().declaration,
+                });
+                let selected = if let Some(interval) = interval {
+                    self.engine.apply(
+                        &mut state.path,
+                        &Operation::SelectInterval {
+                            source: source.clone(),
+                            interval: *interval,
+                            selection,
+                        },
+                    )?
+                } else {
+                    self.engine.apply(
+                        &mut state.path,
+                        &Operation::SelectDynamicInterval {
+                            source: source.clone(),
+                            selection,
+                        },
+                    )?
+                };
+                let position = selected.value.as_ref().unwrap();
+                if self
+                    .engine
+                    .ids
+                    .address(state.path.position(position).unwrap().address())
+                    .unwrap()
+                    .ty
+                    != *ty
+                {
+                    return Err(ValidationError::InvalidType(*ty));
+                }
+                let label = self.engine.ids.fresh_label(*origin);
+                let acquired = self.engine.apply(
+                    &mut state.path,
+                    &Operation::Transfer {
+                        source: Region {
+                            label: source.label,
+                            path: position.path.clone(),
+                        },
+                        destination: label,
+                        contract: ParameterContract {
+                            retain: false,
+                            read: false,
+                            send: false,
+                        },
+                    },
+                )?;
+                state.bindings.insert(*output, label);
+                return Ok(selected
+                    .actions
+                    .into_iter()
+                    .chain(acquired.actions)
+                    .collect());
+            }
             FlowInstruction::Select {
                 source,
                 selection,
@@ -1179,7 +1252,7 @@ impl<'a> FlowRunner<'a> {
                 if let Some(i) = region
                     .path
                     .iter()
-                    .position(|c| matches!(c, Component::Selected(_)))
+                    .position(|c| matches!(c, Component::Selected(_) | Component::Interval(..)))
                 {
                     region.path.truncate(i);
                 }

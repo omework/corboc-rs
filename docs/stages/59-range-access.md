@@ -113,11 +113,10 @@ text boundaries appropriate to its API. Bracket syntax alone cannot prove
 length. Existing bounded-address checks still protect accesses actually lowered
 by the backend.
 
-General sequence/text interval construction, interval-based ownership selection
-and their std storage contracts remain separate work. This change does not add
-raw slicing of builtin str/[T], a builtin String, a growth capability, or new
-rules for empty ranges. The shared validator continues to check the callee's
-actual resource operations, rather than inventing a slice from the call syntax.
+[Stage 60](60-byte-intervals.md) implements builtin `[u8]` interval selection,
+label-bound storage positions and native byte-range execution. General sequence
+APIs, std String/Vector, text conventions and growth operations remain separate
+work. Nominal range calls still use the callee's actual resource operations.
 See [PARTIAL_RESOURCES.md](../../PARTIAL_RESOURCES.md).
 
 ## Verification

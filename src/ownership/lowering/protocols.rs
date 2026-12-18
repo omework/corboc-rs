@@ -1,6 +1,110 @@
 use super::*;
 
 impl Lowerer<'_> {
+    pub(super) fn byte_range(&mut self, c: &ast::CallExpression) -> Result<Value, ValidationError> {
+        let n = id(c);
+        let ast::Expression::FieldAccess(field) = &*c.callee else {
+            return Err(gap("byte range requires saved receiver"));
+        };
+        let mut receiver = self.expr(&field.receiver)?;
+        let values: Option<Vec<u64>> = c
+            .arguments
+            .iter()
+            .map(|arg| {
+                if !matches!(
+                    arg.value,
+                    ast::Expression::Literal(ast::Literal::Integer(_))
+                ) {
+                    return None;
+                }
+                let value = self
+                    .context
+                    .and_then(|ctx| ctx.numeric.get(id(&arg.value)))
+                    .or_else(|| self.program.numeric_values().get(id(&arg.value)))?;
+                if value.negative {
+                    return None;
+                }
+                match value.literal {
+                    crate::numeric_validator::NumericLiteralValue::Integer(v) => Some(v),
+                    _ => None,
+                }
+            })
+            .collect();
+        let interval = values.and_then(|v| ByteRange::new(v[0], v[1]).ok());
+        let ty = self.ty(n)?;
+        let output = self.slot();
+        let mut cleanup = vec![];
+        if receiver.owned {
+            cleanup.push(receiver.place.slot);
+        }
+        if let Some(interval) = interval {
+            self.emit(
+                n,
+                FlowInstruction::ByteRange {
+                    source: receiver.place.clone(),
+                    interval: Some(interval),
+                    endpoints: None,
+                    output,
+                    origin: LabelOrigin::Temporary(n),
+                    ty,
+                },
+            );
+        } else {
+            receiver = self.acquire(
+                n,
+                receiver,
+                ParameterContract {
+                    retain: false,
+                    read: false,
+                    send: false,
+                },
+            );
+            cleanup.push(receiver.place.slot);
+        }
+        let mut endpoints = vec![];
+        for argument in &c.arguments {
+            let value = self.expr(&argument.value)?;
+            if value.owned {
+                cleanup.push(value.place.slot);
+            }
+            let value = self.acquire(
+                n,
+                value,
+                ParameterContract {
+                    retain: false,
+                    read: true,
+                    send: false,
+                },
+            );
+            cleanup.push(value.place.slot);
+            endpoints.push(value.place);
+        }
+        if interval.is_none() {
+            self.emit(
+                n,
+                FlowInstruction::ByteRange {
+                    source: receiver.place,
+                    interval: None,
+                    endpoints: Some([endpoints[0].clone(), endpoints[1].clone()]),
+                    output,
+                    origin: LabelOrigin::Temporary(n),
+                    ty,
+                },
+            );
+        }
+        self.emit(
+            n,
+            FlowInstruction::Finish {
+                slots: cleanup,
+                survivors: vec![Place::whole(output)],
+            },
+        );
+        Ok(Value {
+            place: Place::whole(output),
+            ty,
+            owned: true,
+        })
+    }
     pub(super) fn method(
         &mut self,
         n: NodeId,

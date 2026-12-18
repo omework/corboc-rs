@@ -1807,3 +1807,5 @@ fn unpack_a_temporary_wrapper_keeps_exact_component_restitution() {
     h.access(pair).unwrap();
     assert!(h.state.obligations().is_empty());
 }
+
+mod bounds;

@@ -88,3 +88,166 @@ fn chained_range_calls_keep_one_source_owner_and_restitution_destination() {
         8,
     );
 }
+
+#[test]
+fn byte_ranges_execute_over_shared_empty_sequence_backing() {
+    let output = run(
+        "#(datastack:region_size=4K)struct Bytes{data:[u8];new(){}fn part(self)[u8]{return self.data[0..0];}}fn main()i64{let bytes=Bytes::new();{let empty:=bytes.part();}{let first:=bytes.data[0..0];let second:=bytes.data[0..0];}return 7;}",
+    );
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+}
+
+#[test]
+fn generated_byte_ranges_preserve_payload_addresses_and_check_runtime_bounds() {
+    let p = ready_parts(&[
+        "struct Bytes{data:[u8];new(){}}",
+        "fn slice(bytes:[u8],start:i64,end:u8)[u8]{return bytes[start..end];}",
+        "fn main(){#(stack_region:max_size=4K){let b=Bytes::new();let bytes:=b.data;let lo=0;let hi:u8=0;{let part:=slice(bytes,lo,hi);}}}",
+    ]);
+    let declaration = p
+        .symbols()
+        .symbol(p.symbols().lookup(p.root_scope(), "slice").unwrap())
+        .unwrap()
+        .declaration;
+    let slice_plan = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| b.key.declaration == declaration)
+        .unwrap();
+    assert!(
+        slice_plan.regions.is_empty(),
+        "a range result must not allocate backing"
+    );
+    assert!(
+        p.memory()
+            .unwrap()
+            .bodies()
+            .flat_map(|b| &b.regions)
+            .all(|r| r.element_cell == memory::Layout { size: 1, align: 1 })
+    );
+    let module = p.backend().unwrap();
+    let (index, f) = module
+        .functions
+        .iter()
+        .enumerate()
+        .find(|(_, f)| f.key.declaration == declaration)
+        .unwrap();
+    assert!(f.requirements.is_empty());
+    let mut args = String::from("s,destination,source,lo,hi");
+    for acquisition in &f.access.acquisitions {
+        let position = f
+            .parameters
+            .iter()
+            .position(|slot| *slot == acquisition.slot)
+            .unwrap();
+        args += &format!(",argument_payload({})", ["source", "lo", "hi"][position]);
+    }
+    if !f.ownership_inputs.is_empty() {
+        args += ",ownership";
+    }
+    let cpp = module.emit_cpp();
+    let native = format!(
+        r#"
+#define CORBO_NO_MAIN
+{cpp}
+#include <cassert>
+#include <string>
+int main(int argc,char** argv) noexcept {{
+    using namespace corbo_generated;
+    std::string mode=argc>1?argv[1]:"ok";
+    auto* s=corbo_stack_open(1024*1024);
+    auto page=corbo_stack_info(s).page_size;
+    Ref payload,descriptor,destination,nested;
+    reserve(s,payload,page*3,8,page);
+    reserve(s,descriptor,16,8,0);reserve(s,destination,16,8,0);reserve(s,nested,16,8,0);
+    auto data=view(s,payload,page*2,16,1);
+    for(uint64_t i=0;i<16;++i)store(s,view(s,data,i,1,1),K{{8,0}},i);
+    store(s,view(s,descriptor,0,8,8),K{{64,0}},corbo_address_export(s,data.address));
+    store(s,view(s,descriptor,8,8,8),K{{64,0}},16);
+    Ref source=descriptor,lo=constant(2),hi=constant(6);
+    bool ownership[3]={{false,false,false}};(void)ownership;
+    if(mode=="negative")lo=constant(UINT64_MAX);
+    if(mode=="extent")hi=constant(17);
+    if(mode=="reversed")lo=constant(7);
+    if(mode=="empty")lo=hi=constant(16);
+    const auto committed=corbo_stack_info(s).committed_bytes;
+    auto part=f{index}({args});
+    assert(load(s,view(s,part,8,8,8),K{{64,0}})==(mode=="empty"?0:4));
+    assert(corbo_stack_info(s).committed_bytes==committed);
+    auto word=load(s,view(s,part,0,8,8),K{{64,0}});
+    auto bounded=corbo_address_import(s,word,mode=="empty"?0:4,1);
+    assert(corbo_address_pointer(s,bounded,0,0,1)==data.data+(mode=="empty"?16:2));
+    if(mode=="widen")corbo_address_derive(s,bounded,0,5,1);
+    if(mode!="empty"){{
+        source=part;destination=nested;lo=constant(1);hi=constant(3);
+        auto sub=f{index}({args});
+        auto subword=load(s,view(s,sub,0,8,8),K{{64,0}});
+        auto bytes=corbo_address_import(s,subword,2,1);
+        assert(corbo_address_pointer(s,bytes,0,2,1)==data.data+3);
+        static_cast<unsigned char*>(corbo_address_access(s,bytes,0,1,1))[0]=99;
+        assert(load(s,view(s,data,3,1,1),K{{8,0}})==99);
+    }}
+    release(s,nested);release(s,part);release(s,descriptor);release(s,payload);
+    if(mode=="stale")corbo_address_import(s,word,4,1);
+    corbo_stack_reclaim(s);corbo_stack_close(s);
+}}
+"#
+    );
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("corbo-byte-range-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("range.cpp");
+    let exe = dir.join("range");
+    std::fs::write(&source, native).unwrap();
+    let result = compile_with_sdk(|sdk| {
+        let mut c = Command::new(std::env::var_os("CXX").unwrap_or("c++".into()));
+        c.args([
+            "-std=c++17",
+            "-O3",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-pthread",
+            "-I",
+        ])
+        .arg(root.join("runtime/include"))
+        .arg(&source)
+        .arg(root.join("runtime/src/memory.cpp"))
+        .arg(root.join("runtime/src/platform.cpp"))
+        .arg("-o")
+        .arg(&exe);
+        if let Some(sdk) = sdk {
+            c.arg("-isysroot").arg(sdk);
+        }
+        c.output().unwrap()
+    });
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for mode in [
+        "ok", "empty", "negative", "extent", "reversed", "widen", "stale",
+    ] {
+        let output = Command::new(&exe).arg(mode).output().unwrap();
+        assert_eq!(
+            output.status.success(),
+            matches!(mode, "ok" | "empty"),
+            "{mode}: {output:?}"
+        );
+        if !output.status.success() {
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(if mode == "negative" {
+                    "negative"
+                } else if mode == "stale" {
+                    "unknown address view"
+                } else {
+                    "out of bounds"
+                }),
+                "{output:?}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

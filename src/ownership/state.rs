@@ -124,6 +124,11 @@ pub struct ScopeOwnership {
 }
 
 impl ScopeOwnership {
+    /// Label -> active typed storage position, including its current byte bounds.
+    pub fn address_range(&self, label: LabelId) -> Option<super::PositionBounds> {
+        let owner = self.owners.get(self.labels.get(&label)?)?.active()?;
+        (owner.label() == label).then(|| owner.tree().bounds())
+    }
     pub fn labels(&self) -> &HashMap<LabelId, AddressId> {
         &self.labels
     }
@@ -279,6 +284,10 @@ impl PathState {
 
     /// Resolves identity and authoritative stack. It does not assert that this
     /// label is active: suspended labels still resolve to their original address.
+    pub fn address_range(&self, label: LabelId) -> Option<super::PositionBounds> {
+        let owner = self.lookup(label)?.owners?.stack.active()?;
+        (owner.label() == label).then(|| owner.tree().bounds())
+    }
     pub fn lookup(&self, label: LabelId) -> Option<LabelView<'_>> {
         self.scopes.iter().rev().find_map(|frame| {
             let &address = frame.ownership.labels.get(&label)?;

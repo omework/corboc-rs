@@ -137,7 +137,8 @@ was moved out/finalized. RegionOverflow occurs before writing beyond capacity.
 Checking capacity alone never marks a value initialized. It does not execute
 constructors, clean callbacks or std methods.
 
-There is no C++ emitter or physical runtime allocator yet. Source-level array
+[Stage 60](60-byte-intervals.md) adds packed `[u8]` backing, empty descriptor
+initialization and native byte-range emission over the Stage 52 runtime. Source-level array
 literals, append/pop APIs and builtin sequence indexing/iteration contracts are
 separate work; this change adds no speculative std API. New backing reservations stored by an async frame now use ordinary owner-attached
 storage requirements and bounded bindings in Stage 47. Capturing/acquiring

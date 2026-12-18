@@ -1,8 +1,8 @@
 //! Compile-time allocation policy and linked sequence backing reservations.
 use super::*;
 use crate::{
-    ast::{self, Identified, Scoped},
     Program,
+    ast::{self, Identified, Scoped},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +195,36 @@ impl SequenceBounds {
             initialized: 0,
             stride,
             alignment: cell.align,
+        })
+    }
+    pub fn address(&self) -> VirtualAddress {
+        self.address
+    }
+    /// A same-type bounded selection; only the descriptor is produced here.
+    /// Logical acquisition/restitution belongs to the ownership engine.
+    pub fn range(
+        &self,
+        cursor: &CursorModel,
+        start: u64,
+        end: u64,
+    ) -> Result<Self, SequenceBoundsError> {
+        if start > end || end > self.initialized {
+            return Err(SequenceBoundsError::Address(AddressError::OutOfBounds));
+        }
+        let offset = start
+            .checked_mul(self.stride)
+            .ok_or(SequenceBoundsError::Address(AddressError::Overflow))?;
+        let size = (end - start)
+            .checked_mul(self.stride)
+            .ok_or(SequenceBoundsError::Address(AddressError::Overflow))?;
+        let address = cursor
+            .derive_address(self.address, offset, size, self.alignment)
+            .map_err(SequenceBoundsError::Address)?;
+        Ok(Self {
+            address,
+            initialized: end - start,
+            stride: self.stride,
+            alignment: self.alignment,
         })
     }
     pub fn capacity(&self) -> u64 {

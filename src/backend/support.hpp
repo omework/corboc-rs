@@ -98,6 +98,26 @@ inline void bind_cell(CorboStack* s,Ref parent,Cell c,Ref value) noexcept {
   auto word=c.offset!=UINT64_MAX && value.data==parent.data+c.offset ? 0 : corbo_address_export(s,value.address);
   store(s,view(s,parent,c.link,8,8),K{64,0},word);
 }
+// [u8] has packed byte elements; its compiler ABI descriptor is two words:
+// exported bounded initialized-data address and initialized byte count.
+inline void initialize_bytes(CorboStack* s,Ref descriptor,Ref backing) noexcept {
+  auto empty=corbo_address_derive(s,backing.address,0,0,1);
+  store(s,view(s,descriptor,0,8,8),K{64,0},corbo_address_export(s,empty));
+  store(s,view(s,descriptor,8,8,8),K{64,0},0);
+}
+inline uint64_t byte_index(CorboStack* s,Ref value,K k) noexcept {
+  auto n=integer(k,load(s,value,k)); if(n<0)fail("negative byte range bound");return static_cast<uint64_t>(n);
+}
+inline Ref byte_range(CorboStack* s,Ref destination,Ref source,uint64_t start,uint64_t end) noexcept {
+  auto length=load(s,view(s,source,8,8,8),K{64,0});
+  if(start>end || end>length)fail("byte range out of bounds");
+  auto word=load(s,view(s,source,0,8,8),K{64,0});
+  auto backing=corbo_address_import(s,word,length,1);
+  auto selected=corbo_address_derive(s,backing,start,end-start,1);
+  store(s,view(s,destination,0,8,8),K{64,0},corbo_address_export(s,selected));
+  store(s,view(s,destination,8,8,8),K{64,0},end-start);
+  return destination;
+}
 enum class Op { neg,inv,not_,add,sub,mul,div,rem,shl,shr,and_,or_,xor_,eq,ne,lt,le,gt,ge,logical };
 template<class T> inline T decode(uint64_t bits) noexcept { T v; std::memcpy(&v,&bits,sizeof(T));return v; }
 template<class T> inline uint64_t encode(T v) noexcept { if(!std::isfinite(v))fail("non-finite floating result");uint64_t bits=0;std::memcpy(&bits,&v,sizeof(T));return bits; }

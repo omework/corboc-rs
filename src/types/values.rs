@@ -136,10 +136,11 @@ pub(crate) fn range_calls(
         let Some(call) = calls.get(call_node) else {
             continue;
         };
-        if !s
-            .program
-            .signature_of(call.declaration)
-            .is_some_and(|signature| signature.receiver.is_some())
+        if calls.byte_range(call_node).is_none()
+            && !s
+                .program
+                .signature_of(call.declaration)
+                .is_some_and(|signature| signature.receiver.is_some())
         {
             return Err((node, "range requires an instance method".into()));
         }
@@ -152,6 +153,14 @@ pub(crate) fn range_calls(
             }
         }
         output.range_calls.insert(node, call_node);
+    }
+    for (&node, _) in &calls.byte_ranges {
+        let call = calls.get(node).unwrap();
+        for &ty in &call.parameters {
+            if !integer(s.types.get(ty).unwrap()) && !super::inference::dependent(&s.types, ty) {
+                return Err((node, "range endpoints must be integers".into()));
+            }
+        }
     }
     Ok(())
 }

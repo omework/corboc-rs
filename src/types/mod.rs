@@ -326,3 +326,6 @@ pub(crate) mod demands;
 pub(crate) mod static_ops;
 
 pub(crate) mod callables_capture;
+
+pub(crate) mod byte_ops;
+pub use byte_ops::ByteRangeMember;

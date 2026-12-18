@@ -35,6 +35,7 @@ pub enum LabelOrigin {
 pub enum Component {
     Field(SymbolId),
     Index(u64),
+    Interval(super::ByteRange, SelectionId),
     /// One payload region in a mutually exclusive alternative.
     Alternative(SymbolId, u64),
     /// One saved runtime selection event. Not a proof that two selections differ.

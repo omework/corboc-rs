@@ -506,9 +506,14 @@ impl Lowerer<'_> {
                 .plan
                 .reservations
                 .iter()
-                .filter(|r| r.calls == calls && origin(self.plan, r) == origin(callee, required))
+                .filter(|r| {
+                    r.calls == calls
+                        && origin(self.plan, r) == origin(callee, required)
+                        && matches!(r.kind, ReservationKind::Backing { .. })
+                            == matches!(required.kind, ReservationKind::Backing { .. })
+                })
                 .map(|r| {
-                    let crate::memory::AddressSize::Known(size) = r.size else {
+                    let Some(size) = r.size.fixed() else {
                         return Err(self.gap("unknown linked size"));
                     };
                     self.location(

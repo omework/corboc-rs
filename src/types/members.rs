@@ -36,10 +36,15 @@ pub struct MemberTable {
     pub(crate) baseline: Option<Box<super::inference::InferencePlan>>,
     pub(crate) inference: Option<Box<super::inference::InferencePlan>>,
     pub(crate) resolved: HashMap<NodeId, ResolvedMember>,
+    pub(crate) byte_ranges: HashMap<NodeId, super::ByteRangeMember>,
     pub(crate) deferred: HashMap<NodeId, DeferredMember>,
     pub(crate) selections: FieldResolutionTable,
 }
 impl MemberTable {
+    pub fn byte_range(&self, node: NodeId) -> Option<&super::ByteRangeMember> {
+        self.byte_ranges.get(&node)
+    }
+
     pub fn get(&self, node: NodeId) -> Option<&ResolvedMember> {
         self.resolved.get(&node)
     }
@@ -56,6 +61,6 @@ impl MemberTable {
         &self.selections
     }
     pub fn is_empty(&self) -> bool {
-        self.resolved.is_empty() && self.deferred.is_empty()
+        self.resolved.is_empty() && self.deferred.is_empty() && self.byte_ranges.is_empty()
     }
 }

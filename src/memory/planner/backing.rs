@@ -18,6 +18,22 @@ impl Pass<'_> {
             else {
                 continue;
             };
+            if self
+                .info
+                .identities()
+                .address(r.witness)
+                .and_then(|a| a.parent)
+                .is_some_and(|(parent, component)| {
+                    matches!(component, Component::Interval(..) | Component::Selected(_))
+                        && self
+                            .info
+                            .identities()
+                            .address(parent)
+                            .is_some_and(|p| p.ty == sites[r.site.0].key.ty)
+                })
+            {
+                continue;
+            }
             if let Some(region) = regions
                 .iter_mut()
                 .find(|region| region.descriptor == r.place)
@@ -32,7 +48,14 @@ impl Pass<'_> {
                 region.descriptors.push(r.witness);
                 continue;
             }
-            let element_cell = regions::cell_layout(self.layout(*element)?, self.layouts.abi)?;
+            let element_cell = if matches!(
+                self.program.types().get(*element),
+                Some(crate::types::Type::Builtin(crate::ast::BuiltinTypeKind::U8))
+            ) {
+                self.layout(*element)?
+            } else {
+                regions::cell_layout(self.layout(*element)?, self.layouts.abi)?
+            };
             let local = self.region_policies.get(&r.witness).copied();
             let (place, scope, owner, point, policy) = match r.place.base {
                 StorageBase::Result | StorageBase::StateFrame | StorageBase::Attached(_) => {

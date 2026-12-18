@@ -32,6 +32,24 @@ impl Region {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    BindAddressRange {
+        source: Region,
+        address_range: ByteRange,
+        bounds: ByteRange,
+    },
+    UpdateBounds {
+        source: Region,
+        bounds: ByteRange,
+    },
+    SelectInterval {
+        source: Region,
+        interval: ByteRange,
+        selection: SelectionId,
+    },
+    SelectDynamicInterval {
+        source: Region,
+        selection: SelectionId,
+    },
     /// Construct an empty descriptor in eligible uninitialized sequence storage.
     InitializeSequence {
         source: Region,
@@ -166,6 +184,7 @@ pub enum ActionKind {
     Release,
     FinalizeRecursive,
     SaveSelection,
+    CreateInterval,
     Rebase,
     Rebind,
 }
@@ -190,6 +209,7 @@ pub struct Transition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValidationError {
+    Bounds(BoundsError),
     ConstantReadOnly(ConstantValue),
     ConstantAssignment(ConstantValue),
     InvalidConstant(ConstantValue),
@@ -531,6 +551,168 @@ impl<'a> Engine<'a> {
     ) -> Result<Transition, ValidationError> {
         let mut result = Transition::default();
         match operation {
+            Operation::BindAddressRange {
+                source,
+                address_range,
+                bounds,
+            } => {
+                let (position, tree) = self.resolve(state, source, false)?;
+                if !address_range.contains(*bounds) {
+                    return Err(ValidationError::Bounds(BoundsError::OutOfBounds));
+                }
+                let old = tree.bounds();
+                if old.address_range.end.is_some()
+                    && old.address_range.known() != Some(*address_range)
+                {
+                    return Err(ValidationError::Bounds(BoundsError::OutOfBounds));
+                }
+                let value = PositionBounds {
+                    storage: old.storage,
+                    address_range: AddressExtent {
+                        start: address_range.start,
+                        end: Some(address_range.end),
+                    },
+                    bounds: AddressExtent {
+                        start: bounds.start,
+                        end: Some(bounds.end),
+                    },
+                    derived: old.derived,
+                };
+                if old.derived && !old.bounds.known().is_some_and(|r| r.contains(*bounds)) {
+                    return Err(ValidationError::Bounds(BoundsError::OutOfBounds));
+                }
+                self.owner_tree_mut(state, &position)?
+                    .set_bounds(&position.path, value)?;
+                result.value = Some(position);
+            }
+            Operation::UpdateBounds { source, bounds } => {
+                let (position, tree) = self.resolve(state, source, true)?;
+                let updated = tree
+                    .bounds()
+                    .update(*bounds)
+                    .map_err(ValidationError::Bounds)?;
+                for child in tree.children().values() {
+                    if child.availability() != Availability::Available
+                        && !child
+                            .bounds()
+                            .bounds
+                            .known()
+                            .is_some_and(|r| bounds.contains(r))
+                    {
+                        return Err(ValidationError::OverlappingRegions);
+                    }
+                }
+                self.owner_tree_mut(state, &position)?
+                    .set_bounds(&position.path, updated)?;
+                result.actions.push(self.action(
+                    ActionKind::Mutate,
+                    position.clone(),
+                    None,
+                    state.position(&position).unwrap(),
+                )?);
+                result.value = Some(position);
+            }
+            Operation::SelectDynamicInterval { source, selection } => {
+                let (_, tree) = self.resolve(state, source, false)?;
+                let ty = self.type_of(tree)?;
+                if !matches!(self.types.get(ty), Some(Type::Sequence(_))) {
+                    return Err(ValidationError::InvalidType(ty));
+                }
+                let mut bounds = tree.bounds();
+                bounds.derived = true;
+                bounds.bounds.end = None;
+                let mut selected = self.execute(
+                    state,
+                    &Operation::Select {
+                        source: source.clone(),
+                        selection: *selection,
+                        shape: ValueShape::leaf(ty),
+                    },
+                )?;
+                let position = selected.value.clone().unwrap();
+                self.owner_tree_mut(state, &position)?
+                    .set_bounds(&position.path, bounds)?;
+                let tree = state.position(&position).unwrap();
+                selected.actions.push(self.action(
+                    ActionKind::CreateInterval,
+                    position,
+                    None,
+                    tree,
+                )?);
+                return Ok(selected);
+            }
+            Operation::SelectInterval {
+                source,
+                interval,
+                selection,
+            } => {
+                let view = state
+                    .lookup(source.label)
+                    .ok_or_else(|| ValidationError::UnknownLabel(source.label))?;
+                let owner = view
+                    .owners
+                    .and_then(|v| v.stack.active())
+                    .filter(|o| o.label() == source.label)
+                    .ok_or_else(|| ValidationError::Inactive(source.clone()))?;
+                let tree = owner
+                    .tree()
+                    .at(&source.path)
+                    .ok_or_else(|| StateError::UnknownPath(source.path.clone()))?;
+                if owner.tree().effective_availability(&source.path)? == Availability::Transferred {
+                    return Err(ValidationError::Unavailable(source.clone()));
+                }
+                if tree.is_initializing() || tree.initialization() != Initialization::Initialized {
+                    return Err(ValidationError::InitializationInProgress(source.clone()));
+                }
+                let ty = self.type_of(tree)?;
+                if !matches!(self.types.get(ty), Some(Type::Sequence(_))) {
+                    return Err(ValidationError::InvalidType(ty));
+                }
+                for (component, child) in tree.children() {
+                    if child.availability() != Availability::Available
+                        && match component {
+                            Component::Interval(other, _) => interval.overlaps(*other),
+                            _ => !interval.is_empty(),
+                        }
+                    {
+                        return Err(ValidationError::OverlappingRegions);
+                    }
+                }
+                let bounds = tree
+                    .bounds()
+                    .narrow(*interval)
+                    .map_err(ValidationError::Bounds)?;
+                let address = tree.address();
+                let mut position = owner.position();
+                position.path = source.path.clone();
+                let mut selected = self.ids.component_tree(
+                    address,
+                    Component::Interval(*interval, *selection),
+                    &ValueShape::leaf(ty),
+                )?;
+                selected.set_bounds(&[], bounds)?;
+                self.owner_tree_mut(state, &position)?.insert(
+                    &source.path,
+                    Component::Interval(*interval, *selection),
+                    selected.clone(),
+                )?;
+                position
+                    .path
+                    .push(Component::Interval(*interval, *selection));
+                result.actions.push(self.action(
+                    ActionKind::SaveSelection,
+                    position.clone(),
+                    None,
+                    &selected,
+                )?);
+                result.actions.push(self.action(
+                    ActionKind::CreateInterval,
+                    position.clone(),
+                    None,
+                    &selected,
+                )?);
+                result.value = Some(position);
+            }
             Operation::AccessOperand {
                 source: Operand::Owned(source),
                 write,
@@ -604,6 +786,14 @@ impl<'a> Engine<'a> {
                     .set_initialization(&position.path, Initialization::Initialized)?;
                 self.owner_tree_mut(state, &position)?
                     .set_initialized_elements(&position.path, Some(0))?;
+                let mut bounds = self
+                    .owner_tree_mut(state, &position)?
+                    .at(&position.path)
+                    .unwrap()
+                    .bounds();
+                bounds.bounds.end = Some(bounds.bounds.start);
+                self.owner_tree_mut(state, &position)?
+                    .set_bounds(&position.path, bounds)?;
                 result.actions.push(self.action(
                     ActionKind::InitializeSequence,
                     position.clone(),
@@ -1485,7 +1675,10 @@ impl<'a> Engine<'a> {
     ) -> Result<(), ValidationError> {
         let root = self.owner_tree_mut(state, target)?;
         for index in (0..target.path.len()).rev() {
-            if !matches!(target.path[index], Component::Selected(_)) {
+            if !matches!(
+                target.path[index],
+                Component::Selected(_) | Component::Interval(..)
+            ) {
                 continue;
             }
             let path = &target.path[..index];
@@ -1495,7 +1688,7 @@ impl<'a> Engine<'a> {
             let blocked = node.children().iter().any(|(c, n)| {
                 matches!(c, Component::Selected(_)) && n.availability() != Availability::Available
             });
-            if blocked {
+            if blocked && matches!(target.path[index], Component::Selected(_)) {
                 root.mark_unavailable(path, None)?;
             } else {
                 root.clear_unavailable(path)?;
@@ -1506,7 +1699,8 @@ impl<'a> Engine<'a> {
                     .iter()
                     .filter(|(c, n)| {
                         prune_views
-                            && matches!(c, Component::Selected(_))
+                            && matches!(c, Component::Selected(_) | Component::Interval(..))
+                            && n.availability() == Availability::Available
                             && n.nodes()
                                 .all(|n| matches!(n.possession(), Possession::Definitive))
                     })
@@ -1708,7 +1902,7 @@ fn collect_unused_selections(
     out: &mut Vec<(Vec<Component>, Component)>,
 ) {
     for (&component, child) in tree.children() {
-        if matches!(component, Component::Selected(_))
+        if matches!(component, Component::Selected(_) | Component::Interval(..))
             && child.availability() == Availability::Available
             && child
                 .nodes()

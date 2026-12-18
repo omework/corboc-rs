@@ -84,6 +84,7 @@ pub enum PositionState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipTree {
     address: AddressId,
+    bounds: super::PositionBounds,
     state: Availability,
     initialization: Initialization,
     initializing: bool,
@@ -109,6 +110,7 @@ impl OwnershipTree {
         };
         Self {
             address,
+            bounds: super::PositionBounds::unknown(address),
             state,
             initialization: Initialization::Initialized,
             initializing: false,
@@ -125,6 +127,16 @@ impl OwnershipTree {
 
     pub fn address(&self) -> AddressId {
         self.address
+    }
+    pub fn bounds(&self) -> super::PositionBounds {
+        self.bounds
+    }
+    pub(super) fn set_bounds(
+        &mut self,
+        path: &[Component],
+        bounds: super::PositionBounds,
+    ) -> Result<(), StateError> {
+        self.edit(path, |node| node.bounds = bounds)
     }
     pub fn availability(&self) -> Availability {
         self.state
@@ -361,11 +373,10 @@ impl OwnershipTree {
             Availability::Transferred
         } else if self.initialization == Initialization::Uninitialized {
             Availability::Partial
-        } else if self
-            .children
-            .values()
-            .any(|child| child.state != Availability::Available)
-        {
+        } else if self.children.iter().any(|(component, child)| {
+            !matches!(component,Component::Interval(r, _) if r.is_empty())
+                && child.state != Availability::Available
+        }) {
             Availability::Partial
         } else {
             Availability::Available

@@ -202,6 +202,12 @@ impl Canonical<'_> {
         Ok(match component {
             Component::Field(symbol) => format!("field{}", symbol.index()),
             Component::Index(index) => format!("index{index}"),
+            Component::Interval(range, selection) => format!(
+                "interval{}..{}:{}",
+                range.start,
+                range.end,
+                self.selection(selection)?
+            ),
             Component::Alternative(tag, index) => format!("alternative{}:{index}", tag.index()),
             Component::Selected(selection) => format!("selected{}", self.selection(selection)?),
         })
@@ -236,6 +242,12 @@ impl Canonical<'_> {
     }
     fn tree(&mut self, tree: &OwnershipTree) -> Result<String, ValidationError> {
         let address = self.address(tree.address())?;
+        let bounds = tree.bounds();
+        let storage = self.address(bounds.storage)?;
+        self.records.push(format!(
+            "bounds:A{address}:storage{storage}:{:?}:{:?}:derived{}",
+            bounds.address_range, bounds.bounds, bounds.derived
+        ));
         let possession = match tree.possession() {
             Possession::Definitive => "definitive".into(),
             Possession::Temporary(target) => {

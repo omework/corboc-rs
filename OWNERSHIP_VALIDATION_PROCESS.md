@@ -1465,6 +1465,12 @@ unchanged.
 
 Implemented by the shared [transition engine](docs/stages/32-ownership-transitions.md).
 Dynamic selection uses exact per-region links plus conservative container guards.
+[Stage 60](docs/stages/60-byte-intervals.md) adds shared bounds evidence and
+same-type interval components over those resources. BindAddressRange and
+UpdateBounds preserve storage identity and usable capacity; SelectInterval checks
+initialized extent and disjointness before ordinary Transfer. Empty intervals
+mask no bytes but retain distinct restitution/liveness obligations. Runtime
+intervals keep conservative guards. No separate range ownership validator is used.
 
 ### Stage C — Scope contracts and restitution
 

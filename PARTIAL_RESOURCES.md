@@ -1,9 +1,16 @@
-# Partial Resources — Bounded Access and `str`
+# Partial Resources — Fixed Storage and Changing Bounds
 
 ## 1. Objective
 
-Keep `str` in Corbo as a bounded partial resource, without introducing
-references or borrowing into the language.
+String and str, including the str descriptor, are ordinary APIs over [u8]
+storage. A str exposes a bounded portion of that byte storage through its API.
+Its text operations and UTF-8 interpretation belong to that API, not to an
+interval primitive in the core language.
+
+Keep ordinary typed values and their compiler-managed bounded storage positions.
+Storage identity remains fixed while a position's accessible bounds can change
+under the existing ownership rules. Partial transfers preserve the type of the
+transferred region. No separate reference or view type is introduced.
 
 Extend the existing partial ownership model to support intervals of
 components. This is an extension of the set of addressable resource
@@ -31,8 +38,9 @@ let text = String::new("Hello World");
 let part := text[0..5];
 ```
 
-Here, the illustrative String `range` method returns `str`, representing
-the selected portion of `text`.
+Here, the illustrative String `range` method returns an ordinary String with
+narrowed bounds over the same backing storage as text. It does not duplicate
+the bytes. The returned acquisition preserves its restitution relationship.
 
 This syntax also applies to indexed containers such as arrays and
 `Vector<T>` when their types provide the required `range` method.
@@ -54,18 +62,30 @@ method resolution, argument typing, result typing and parameter contracts use
 the existing call machinery and type-constraint annotations. Implementations and
 generic requirements express `index` and `range` as separate method signatures.
 
-The `range` method's declared return type determines the kind of partial resource
-produced. For String, that result type decides whether selection exposes
-a text/UTF-8 resource or a byte resource. The API defines the indexing unit
-and validates the corresponding bounds and text boundaries. UTF-8 encoding
-alone does not select character positions versus byte offsets.
+When range expresses a partial acquisition, the transferred region keeps its
+type. String.range produces an ordinary String with narrowed data bounds.
+The selected storage in source.data and result.data remains [u8] in both
+positions. Narrowing is a property of the value's storage position, not a
+conversion to a reference type or a special partial-view type.
+
+String and str, including the str descriptor, remain ordinary APIs over [u8].
+This does not make str an implicit result of a String partial transfer. Explicit
+API construction and composition continue to obey ordinary type and ownership
+rules, preserving every contained restitution obligation.
+
+The API defines the meaning of its integer arguments and validates any text
+boundaries. It resolves character positions or element indices to byte intervals
+before acquiring the corresponding storage interval. Core interval selection has no text/byte mode,
+UTF-8 flag or character-position unit. The compiler still validates typed accesses,
+byte bounds and alignment using the ordinary shared resources.
 
 Bracket syntax does not impose one global text-indexing convention or infer
 a special contract from the name String. The implementation supplies the
 resolved storage interval and restitution relationship to the shared
 resource machinery. A method call cannot bypass partial ownership rules.
-The concrete result types for non-text containers belong to their APIs and
-are not prescribed here.
+Ordinary range methods that compute independent values retain their declared
+call semantics. The same-type requirement applies to a transferred storage
+region; it does not reinterpret every method named range as a partial transfer.
 
 ## 3. Core invariant
 
@@ -93,46 +113,173 @@ intrinsically read-only. Read-only access is expressed through the existing
 parameter qualifiers; effective read restrictions inherited from the source
 or enclosing acquisition continue to propagate.
 
-A partial has a fixed extent. It does not grant growth or reallocation
-capabilities over the selected storage. No additional growable/non-growable
-qualifier is needed for partial resources.
+Accessible bounds belong to an ownership position and may change through valid
+operations. A partial acquisition is restricted to the region it acquired; it
+cannot widen itself into adjacent storage merely because the same reservation
+contains those bytes. It grants no reallocation or extra growth capacity.
+No additional growable/non-growable qualifier is needed for partial resources.
 
 ## 4. Representation
 
-Conceptually, a bounded resource can be represented by:
+The model is ordinary typed positions over stable storage identities. The
+following is a conceptual arrangement of compiler resources, not new source
+syntax, a programmer-visible address API or a selected descriptor ABI:
 
 ```text
-BoundedResource {
+Storage {
+    identity,
+    reserved_start,
+    reserved_end,       // exclusive usable capacity boundary
+}
+
+TypedPosition {
+    label,
+    type,
     storage_identity,
-    start,
-    end
+    address_start,      // usable storage range, excludes the forbidden tail
+    address_end,
+    bound_start,        // currently accessible, initialized interval
+    bound_end,          // exclusive end of that interval
+    ownership_state,
+    restitution_target,
 }
 ```
 
-This is a conceptual representation, not a required ABI or a new
-user-visible structure. The storage identity used by the validator is
-an abstract compiler identity; it need not exist as such at runtime.
+A label identifies an ownership position; it is not merely the spelling of an
+identifier. The mapping applies to bindings, fields, parameters and returned
+positions. A position's type, ownership state and restitution target reuse the
+existing typed owner/selection resources. Addresses and bounds are managed by
+the compiler; the programmer accesses the value through its normal type and API.
 
-The selected `x..y` form already describes a half-open interval [x, y).
-The method receives x and y as ordinary integer arguments and validates them
-against its accessible extent, using checked arithmetic where conversion to
-storage offsets is needed. The API's indexing unit remains relevant to this
-resolution.
+### Fixed identity and changing bounds
 
-The two integer arguments describe the requested interval. They are distinct
-from the resolved bounded resource returned by the method. Bracket lowering
-does not construct a Bound<I>, Range<I>, or another range argument wrapper.
+Storage identity identifies one live backing storage instance. It stays fixed
+through acquisitions, restitution and authorized bounds updates. A static
+allocation site is not such an instance, and later reuse of the same numerical
+address does not revive an earlier storage identity.
 
-The representation must preserve:
+For a fixed-capacity region, reserved_start and reserved_end remain fixed for
+that reservation. The forbidden tail remains outside usable capacity. These
+shared reservation bounds are stored once in the existing bounded-address
+resources; each ownership position carries its current permitted interval.
+The storage identity itself does not change when that interval changes.
 
-- The identity of the underlying storage.
-- The selected bounds within that storage.
-- The exact restitution destination, including any enclosing partial
-  acquisition and its ownership state.
+The following rule applies to every derived possession, including region-backed
+storage:
 
-Reuse the existing scoped OwnerStack representation and restitution
-links. Do not introduce a separate ownership stack or lifetime system
-specifically for str.
+> A derived possession may narrow its bounds, but may never extend beyond the
+> bounds from which it originates.
+
+Every position satisfies:
+
+```text
+address_start <= bound_start <= bound_end <= address_end
+```
+
+The reservation's usable capacity is fixed. The original growing value's
+accessible upper bound advances as elements are initialized; it is not frozen
+at its initial length. A derived possession receives only the interval acquired
+from its predecessor, and may narrow that interval. Sharing a reservation never
+authorizes widening a partial into its predecessor's other bytes or spare
+capacity. This applies equally to regions and ordinary storage.
+
+Bounds updates must be validated state transitions. A growing value may advance
+its initialized, accessible end within its region's fixed capacity as elements
+are successfully constructed. Narrowing can expose only a smaller permitted
+interval. Neither operation moves the existing data or silently reserves another
+backing region. Bounds changes cannot invalidate an outstanding acquisition or
+its exact restitution destination. An acquired partial position cannot widen
+past the region authorized by that acquisition.
+
+### String ranges and same-type transfers
+
+For an illustrative String containing data: [u8]:
+
+```text
+original: String
+    data: [u8]
+    backing storage A
+    accessible interval [a, b)
+
+result: String
+    data: [u8]
+    same backing storage A
+    narrowed interval [x, y), with a <= x <= y <= b
+```
+
+The result is an ordinary String. Its data position receives the selected part
+of the original data position, with the same [u8] type and exact restitution
+provenance. Ownership transfers between positions; no reference/view status is
+encoded by changing the type. The original position cannot access the acquired
+portion while the result is its active owner. Proven disjoint portions continue
+to follow the existing partial-availability rules.
+
+The same backing storage does not require the two String descriptors to occupy
+the same descriptor address. A distinct value descriptor does not imply a new
+allocation or copy of the backing bytes. Bounds and ownership must preserve that
+backing relationship through ordinary construction, composition and returns.
+
+A partial transfer preserves the actual transferred region's type: [u8] to [u8]
+here, or T to the same T in another typed position. Narrowing does not retag bytes
+as another type, grant an unchecked cast or leave two independently active owners
+of overlapping storage.
+
+### Item layout and checked access
+
+Item stride is the byte distance between consecutive stored items, including
+alignment padding required by their actual storage layout. It comes from the
+saved compiler ABI layout for the concrete item type, not just content width or
+host/native sizeof. No extra item-size/stride member is introduced by this model.
+
+For a positive stride and an interval aligned to whole items:
+
+```text
+byte_extent     = end - start
+item_count      = byte_extent / item_stride(T)
+item_address(i) = start + i * item_stride(T)
+```
+
+The shared checks establish common storage provenance, ordered bounds, item
+alignment, whole-item extent and checked arithmetic. Selection must fit the
+initialized, accessible source extent, not simply unused reserved capacity. The
+exclusive end is a boundary, not a dereferenceable item address. Derivation and
+bounds updates do not themselves commit payload pages; actual checked accesses
+use the existing on-demand commitment path.
+
+### Ownership and bounded-address resources
+
+The selected interval and exact predecessor position remain facts in the shared
+owner/selection resources. The conceptual selection fact is:
+
+```text
+StorageSelection {
+    source: OwnershipPosition,
+    byte_start,         // relative to the source storage
+    byte_end,           // exclusive boundary in the same storage
+}
+```
+
+OwnershipPosition already identifies scope, owner, abstract address and structural
+path. Restitution follows that saved position rather than re-evaluating the
+endpoint expressions. Runtime-dependent interval facts retain their evaluated
+selection identity; their concrete encoding is not selected by this draft.
+
+Memory planning maps those saved facts to narrowed bounded-address resources in
+the same backing reservation. Symbolic ownership AddressIds and physical
+MemoryAddressIds remain distinct; the conceptual storage identity above does not
+introduce a parallel identity allocator or replace their existing relationships.
+Derived regions may have their own bounded-address records while retaining the
+same backing storage instance. They cannot widen their inherited permissions,
+include uninitialized capacity or access a forbidden tail.
+
+String and str provide ordinary operations over their bounded [u8] data. UTF-8
+validation and conversion from character positions belong to those APIs. The
+compiler has no text-specific interval mode or Elements/Bytes discriminator.
+
+This representation is a design proposal awaiting implementation. The existing
+range(x, y) call protocol is implemented; interval selection and these bounds
+updates still require integration with the shared primitives. Empty-range and
+zero-stride item-count rules remain open in section 9.
 
 ### 4.1 Direct integer endpoints
 
@@ -161,10 +308,10 @@ remain general language features; see docs/stages/58-type-alternatives.md.
 
 The two-endpoint bracket protocol is implemented through grammar/CST, AST-built
 ordinary calls, type resolution, shared ownership validation, saved memory plans
-and C++ emission. See docs/stages/59-range-access.md. General sequence/text
-interval construction and interval-based resource selection remain pending;
-the syntax currently follows the selected method's actual operations and result
-provenance.
+and C++ emission. See docs/stages/59-range-access.md. Interval selection and
+same-type byte interval transfers and shared bounds primitives are implemented
+in Stage 60. Nominal range calls still follow the method's actual operations and
+result provenance; String and Vector remain std APIs.
 
 ### 4.2 Combining type and method constraints
 
@@ -218,6 +365,11 @@ let first := text[0..5];
 let last := text[6..11];
 ```
 
+An empty interval owns no bytes and leaves source bytes available. It still
+has a distinct selection identity and a live restitution destination. Several
+empty acquisitions at the same endpoint must not replace one another's links.
+Destruction or bounds changes cannot invalidate those links.
+
 Where the compiler cannot distinguish regions, apply the existing
 conservative container-level availability rule. This specification does
 not independently authorize dynamically selected partial transfers that
@@ -251,12 +403,15 @@ The assignment revision remains unchanged:
 - `:=` is a temporary transfer into an eligible uninitialized target.
 - `=` is a definitive transfer (or an implicit scalar copy where
   already permitted).
-- A non-copy partial resource cannot be permanently extracted using
-  `=` or retained directly from its source.
+- A non-copy partial resource cannot be definitively extracted or retained while
+  still attached to its source. Assignment preserves existing return obligations
+  as required by the authoritative assignment revision; bounds narrowing does
+  not erase those obligations or change the transferred region's type.
 
 ```corbo
 let part := text[0..5]; // Temporary partial transfer.
-let other = text[5..11]; // Rejected as a permanent partial extraction.
+// An assignment receiving an existing return obligation must preserve it;
+// it cannot turn that partial acquisition into independent definitive ownership.
 ```
 
 Passing a bounded resource to a function follows the existing function
@@ -284,9 +439,13 @@ Acquiring a bounded resource must not require copying the underlying
 elements or allocating a new backing region. The compiler may
 materialize a small descriptor when needed.
 
-For a str derived from String, it is the existing text storage that is
-accessed; its allocation and ownership trajectory remain governed by
-the datastack and region allocation specification.
+For a substring, String.range returns an ordinary String whose data retains the
+same backing storage identity with narrower bounds. String and str operations
+both use the shared bounded-storage machinery for their [u8] data. Allocation and
+ownership trajectories remain governed by the datastack and region allocation
+specification; no text-specific allocation or ownership resource is introduced.
+Growth of an owning value within a region updates its initialized extent under
+the existing fixed-capacity and forbidden-tail rules, preserving storage identity.
 
 No new region, reference-counted handle or independent backing storage
 is necessary for an ordinary bounded acquisition.
@@ -305,16 +464,26 @@ retain their existing forms.
 Element access selects `index`; range access selects `range` and passes x and y
 directly as integer arguments. Call/type resources retain the selected method,
 contracts and substitutions. The common invocation, ownership, memory and backend
-paths execute that call. Text/byte interpretation follows the result API; read
-restrictions and restitution follow the saved ordinary contracts. APIs must
+paths execute that call. String/str interpretation belongs to their ordinary
+APIs over byte storage; read restrictions and restitution follow the saved
+ordinary contracts. APIs must
 validate their accessible extent rather than rely on bracket syntax to infer
 storage from their type or method spelling.
 
-The remaining interval-storage work is:
+The implemented interval-selection and bounds primitives are documented in
+[Stage 60](docs/stages/60-byte-intervals.md). Their architecture is:
 
-Integrate interval selection into the existing structural region
-resolution layer. Reuse the ownership engine, scoped state transitions,
-exit validation and restitution processing.
+Represent stable storage identity and per-position bounds through the existing
+ownership and bounded-address resources. Partial transfers keep the region's
+type. String.range creates an ordinary String with narrowed data bounds; no new
+reference/view type or text-specific selection operation is introduced.
+
+Represent selection facts in bytes, independently of String/str API semantics.
+Reuse the ownership engine, scoped state transitions, exit validation and
+restitution processing. The ordinary API resolves its argument semantics before
+requesting a storage interval. Bounds changes for growing region-backed values
+must compose the same resource operations, preserving initialized extent,
+capacity, forbidden tails and outstanding restitution links.
 
 For statically known intervals, disjointness and overlap can be
 determined from normalized bounds. Do not expand an interval into a
@@ -331,11 +500,14 @@ The following are deliberately not decided by this document:
 
 - Any extension beyond the initial two-endpoint `x..y` form, including inclusive
   upper bounds and omitted endpoints, and the method signatures for those forms.
-- The concrete text and byte API contracts, including their indexing units
-  and handling of invalid text boundaries. These belong to those APIs and
-  result types rather than a universal rule attached to brackets.
-- The complete rules for empty ranges and string literals.
-- The particular result types chosen by array and vector range APIs.
+- The concrete String/str and other container API contracts, including the
+  meaning of their integer arguments and handling of invalid text boundaries.
+  These are ordinary APIs over bounded [u8] positions, not core interval modes.
+- String-literal storage and std construction contracts.
+- Logical item-count handling for zero-stride element layouts; address bounds
+  alone do not retain their multiplicity.
+- Concrete array/vector API construction contracts, subject to same-type partial
+  transfers and ordinary result obligations.
 - Any relaxation of existing restrictions on dynamic partial transfers.
 
 Do not infer these decisions from Rust or another language. Preserve
@@ -352,15 +524,33 @@ where implementation requires one.
   endpoints once in source order.
 - Require a resolved `range` method and validate its argument, result and
   acquisition contracts through the existing method-call machinery.
-- Preserve the result API's distinction between text and byte access.
+- Preserve the backing storage identity across narrowed results, growth and
+  restitution; do not identify separate runtime instances by one static site.
+- Store shared reservation bounds once and validate each typed position's changing
+  accessible bounds against its granted region and initialized extent.
+- Enforce address_start <= bound_start <= bound_end <= address_end; a derived
+  possession may narrow, never widen its acquired interval. Growing original
+  values advance initialized bounds within their fixed reservation.
+- Keep partial transfers same-type, including [u8] to [u8] between String data
+  positions; String.range produces an ordinary String with narrowed bounds.
+- Derive item stride from the saved concrete storage layout, including alignment
+  padding, and check whole-item alignment/extent with overflow-safe arithmetic.
+- Keep String and str, including the str descriptor, as APIs over [u8]; do not
+  introduce a separate reference/view type or text-specific interval mode.
+- Preserve source ownership position, selected byte interval and exact restitution
+  links in the shared compiler resources.
 - Propagate explicit and inherited read restrictions without making `str`
   intrinsically read-only.
-- Preserve the fixed extent of partial resources without granting growth
-  or reallocation capabilities.
-- Resolve statically known half-open intervals to storage offsets without overflow.
+- Allow growing values to update initialized bounds within their fixed region
+  capacity; prevent acquired partial positions from widening past their grant.
+- Reject bounds updates that invalidate any live acquisition/restitution target;
+  preserve stable addresses, source storage and forbidden tails.
+- Resolve statically known half-open byte intervals without overflow; consume
+  API/layout-resolved storage intervals rather than infer character positions.
 - Reject out-of-bounds intervals.
 - Acquire a valid nonempty bounded portion temporarily with :=.
-- Reject permanent partial extraction with =.
+- Preserve existing return obligations through =; reject attempted definitive
+  partial extraction or retain that would erase restitution.
 - Reject overlapping acquisitions and whole-container access while a
   nonempty portion is outstanding.
 - Accept distinguishable disjoint acquisitions when authorized by the

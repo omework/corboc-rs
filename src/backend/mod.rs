@@ -147,6 +147,17 @@ pub enum Rvalue {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instruction {
+    ByteRange {
+        source: Place,
+        interval: Option<crate::ownership::ByteRange>,
+        endpoints: Option<[(Place, ValueKind); 2]>,
+        output: SlotId,
+        site: SiteId,
+    },
+    InitializeBytes {
+        target: Place,
+        backing: Location,
+    },
     Reserve(usize),
     Release(usize),
     /// Read before source finalization or a later operand's side effects.

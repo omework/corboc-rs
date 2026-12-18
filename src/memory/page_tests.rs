@@ -342,3 +342,42 @@ fn model_snapshots_do_not_share_page_commitment_mutations() {
         second.bounded_address(region)
     );
 }
+
+#[test]
+fn sequence_ranges_preserve_identity_stride_and_sparse_backing() {
+    let mut cursor = CursorModel::with_page_size(1024, 64).unwrap();
+    let region = cursor.reserve_guarded(256, 8, 64).unwrap();
+    let address = cursor.bounded_address(region).unwrap();
+    // The saved ABI layout includes content padding; use its full eight-byte stride.
+    let mut bytes = SequenceBounds::new(address, Layout { size: 8, align: 4 }).unwrap();
+    for _ in 0..4 {
+        let offset = bytes.next_offset(&cursor).unwrap();
+        cursor.access_address(address, offset, 8, 4).unwrap();
+        bytes.commit_initialization(&cursor, offset).unwrap();
+    }
+    let committed = cursor.committed_ranges().to_vec();
+    let part = bytes.range(&cursor, 1, 3).unwrap();
+    assert_eq!(part.initialized(), 2);
+    assert_eq!(part.address().size(), 16);
+    assert_eq!(
+        cursor.check_address(part.address(), 0, 16, 4).unwrap(),
+        cursor.check_address(address, 8, 16, 4).unwrap()
+    );
+    let nested = part.range(&cursor, 1, 2).unwrap();
+    assert_eq!(
+        cursor.check_address(nested.address(), 0, 8, 4).unwrap(),
+        cursor.check_address(address, 16, 8, 4).unwrap()
+    );
+    assert_eq!(bytes.range(&cursor, 4, 4).unwrap().address().size(), 0);
+    assert!(bytes.range(&cursor, 0, 5).is_err()); // Capacity is not initialized extent.
+    assert!(bytes.range(&cursor, 3, 2).is_err());
+    assert!(part.range(&cursor, 0, 3).is_err()); // Never widen a derived possession.
+    assert_eq!(cursor.committed_ranges(), committed);
+    let next = bytes.next_offset(&cursor).unwrap();
+    cursor.access_address(address, next, 8, 4).unwrap();
+    bytes.commit_initialization(&cursor, next).unwrap();
+    assert_eq!(bytes.address(), address);
+    assert_eq!(part.initialized(), 2);
+    cursor.release(region).unwrap();
+    assert!(part.range(&cursor, 0, 1).is_err());
+}

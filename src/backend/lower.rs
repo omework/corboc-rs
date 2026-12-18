@@ -227,6 +227,14 @@ impl Lowerer<'_> {
             },
             Some(Type::Callable(_)) => ValueKind::DirectCallable,
             Some(Type::Struct { .. } | Type::Tuple(_) | Type::Enum { .. }) => ValueKind::Aggregate,
+            Some(Type::Sequence(element))
+                if matches!(
+                    self.program.types().get(*element),
+                    Some(Type::Builtin(B::U8))
+                ) =>
+            {
+                ValueKind::Aggregate
+            }
             _ => {
                 return Err(self.unsupported(
                     self.body.effects.key.declaration,
@@ -427,6 +435,9 @@ impl Lowerer<'_> {
                                 }
                             }
                         }
+                        F::ByteRange { output, ty, .. } => {
+                            types.insert(*output, *ty);
+                        }
                         F::Invoke { output, callee, .. } => {
                             types.insert(
                                 *output,
@@ -511,7 +522,7 @@ impl Lowerer<'_> {
                 .filter(|r| r.site == site.id && r.calls.is_empty())
             {
                 if r.kind != ReservationKind::Value {
-                    return Err(self.unsupported(site.key.node, "non-value reservation"));
+                    continue;
                 }
                 if tail.is_some_and(|t| t != r.forbidden_tail) {
                     return Err(self.gap("inconsistent forbidden tails"));
@@ -609,9 +620,10 @@ impl Lowerer<'_> {
                     && self.canonical_resource(r.id.0) == r.id.0
             })
             .map(|r| {
-                let crate::memory::AddressSize::Known(size) = r.size else {
-                    return Err(self.gap("dynamic resource size"));
-                };
+                let size = r
+                    .size
+                    .fixed()
+                    .ok_or_else(|| self.gap("dynamic resource size"))?;
                 Ok(Resource {
                     id: self.resource(r.id.0),
                     layout: crate::memory::Layout {
@@ -698,10 +710,81 @@ impl Lowerer<'_> {
                             push(Instruction::Vacant(*slot));
                         }
                     }
-                    F::BeginInitialization(target) => push(Instruction::Initialize {
-                        target: self.place(target, &types)?,
-                        fields: self.fields(self.place_type(target, &types)?)?,
-                    }),
+                    F::BeginInitialization(target) => {
+                        push(Instruction::Initialize {
+                            target: self.place(target, &types)?,
+                            fields: self.fields(self.place_type(target, &types)?)?,
+                        });
+                        let mut initialized = vec![];
+                        for row in &self.body.proof.steps {
+                            if (row.block, row.instruction) != point || !row.calls.is_empty() {
+                                continue;
+                            }
+                            for (_, action) in &row.actions {
+                                if action.kind != crate::ownership::ActionKind::InitializeSequence {
+                                    continue;
+                                }
+                                let region = self
+                                    .plan
+                                    .regions
+                                    .iter()
+                                    .find(|r| r.descriptors.contains(&action.region))
+                                    .ok_or_else(|| self.gap("byte sequence backing missing"))?;
+                                let backing = &self.plan.reservations[region.reservation.0];
+                                let source = crate::ownership::Place {
+                                    slot: target.slot,
+                                    path: action
+                                        .position
+                                        .path
+                                        .iter()
+                                        .copied()
+                                        .map(crate::ownership::Projection::Static)
+                                        .collect(),
+                                };
+                                let initialization = Instruction::InitializeBytes {
+                                    target: self.place(&source, &types)?,
+                                    backing: self.location(
+                                        &backing.place,
+                                        crate::memory::Layout { size: 0, align: 1 },
+                                    )?,
+                                };
+                                if !initialized.contains(&initialization) {
+                                    initialized.push(initialization.clone());
+                                    push(initialization);
+                                }
+                            }
+                        }
+                    }
+                    F::ByteRange {
+                        source,
+                        interval,
+                        endpoints,
+                        output,
+                        ..
+                    } => {
+                        let endpoints = endpoints
+                            .as_ref()
+                            .map(|values| -> Result<_, Error> {
+                                Ok([
+                                    (
+                                        self.place(&values[0], &types)?,
+                                        self.value_kind(self.place_type(&values[0], &types)?)?,
+                                    ),
+                                    (
+                                        self.place(&values[1], &types)?,
+                                        self.value_kind(self.place_type(&values[1], &types)?)?,
+                                    ),
+                                ])
+                            })
+                            .transpose()?;
+                        push(Instruction::ByteRange {
+                            source: self.place(source, &types)?,
+                            interval: *interval,
+                            endpoints,
+                            output: *output,
+                            site: required(AllocationKind::Create)?,
+                        });
+                    }
                     F::Unpack { source, components } => {
                         for (component, slot, _) in components {
                             push(Instruction::Alias {

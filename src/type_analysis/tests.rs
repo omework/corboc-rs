@@ -318,7 +318,8 @@ fn invalid_range_protocols_fail_without_publishing_partial_types() {
     crate::resolver::Resolver::new().resolve(&mut p).unwrap();
     let err = TypeAnalyzer::new().resolve(&mut p).unwrap_err();
     assert!(
-        err.iter().any(|e| e.message.to_lowercase().contains("instance")),
+        err.iter()
+            .any(|e| e.message.to_lowercase().contains("instance")),
         "{err:?}"
     );
 }
@@ -343,4 +344,30 @@ fn range_implicit_method_selection_obeys_module_visibility() {
             assert!(!p.has_type_resolution());
         }
     }
+}
+
+#[test]
+fn builtin_byte_ranges_are_same_type_and_use_saved_primitive_interfaces() {
+    for expression in [
+        "bytes[1..3]",
+        "bytes.range(1,3)",
+        "bytes[0..0]",
+        "bytes[1..4][0..1]",
+    ] {
+        let p = analyze(&format!("fn slice(bytes:[u8])[u8]{{return {expression};}}"));
+        assert!(
+            p.call_types()
+                .resolved()
+                .any(|c| p.call_types().byte_range(c.node_id).is_some())
+        );
+        let signature = p
+            .signature(p.symbols().lookup(p.root_scope(), "slice").unwrap())
+            .unwrap();
+        assert_eq!(signature.parameters[0].ty.type_id(), signature.return_type);
+    }
+    let err = errors("fn slice(bytes:[u8])[u8]{return bytes[1.0..3.0];}");
+    assert!(
+        err.iter().any(|e| e.message.contains("integers")),
+        "{err:?}"
+    );
 }

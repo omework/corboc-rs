@@ -1,10 +1,10 @@
 //! Transactional publication of ownership proofs from completed semantic data.
 use super::*;
 use crate::{
+    Program,
     ast::{NodeId, Span},
     body_typer::BodyKey,
     types::{Type, TypeTable},
-    Program,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -127,12 +127,16 @@ impl OwnershipAnalyzer {
                 });
             }
         }
-        for call in program.call_types().resolved().chain(
-            program
-                .body_types()
-                .contexts()
-                .flat_map(|c| c.calls.resolved()),
-        ) {
+        for call in program
+            .call_types()
+            .resolved()
+            .filter(|c| program.call_types().byte_range(c.node_id).is_none())
+            .chain(program.body_types().contexts().flat_map(|c| {
+                c.calls
+                    .resolved()
+                    .filter(|call| c.calls.byte_range(call.node_id).is_none())
+            }))
+        {
             if !call
                 .parameters
                 .iter()

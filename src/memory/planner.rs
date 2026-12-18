@@ -261,7 +261,9 @@ fn value_address(state: &FlowState, slot: crate::ownership::SlotId) -> Option<Ad
 fn creation(kind: ActionKind) -> Option<AllocationKind> {
     Some(match kind {
         ActionKind::Reserve => AllocationKind::Reserve,
-        ActionKind::Create | ActionKind::InitializeSequence => AllocationKind::Create,
+        ActionKind::Create | ActionKind::InitializeSequence | ActionKind::CreateInterval => {
+            AllocationKind::Create
+        }
         ActionKind::Copy => AllocationKind::Copy,
         ActionKind::Materialize => AllocationKind::Materialize,
         _ => return None,
@@ -1772,7 +1774,9 @@ fn instruction_slot(step: Option<&TraceStep>) -> Option<crate::ownership::SlotId
             FlowInstruction::Bind { slot, .. }
             | FlowInstruction::Rebind { slot, .. }
             | FlowInstruction::Reserve { slot, .. } => Some(*slot),
-            FlowInstruction::Capture { output, .. } => Some(*output),
+            FlowInstruction::Capture { output, .. } | FlowInstruction::ByteRange { output, .. } => {
+                Some(*output)
+            }
             _ => None,
         },
         _ => None,
