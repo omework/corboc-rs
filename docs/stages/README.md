@@ -64,6 +64,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Byte interval selection | Saved byte interfaces, owner positions and bounded reservations | Same-type ranges, label-bound extents, exact restitution and native byte descriptors | [60 — Byte intervals](60-byte-intervals.md) |
 | Backend completion ledger | Saved representations of the same compiler pipeline | Tested callable, partial, literal, finalization and async execution | [61 — Backend completion](61-backend-completion.md) |
 | Backend execution closure | Saved computations, selected predecessors, capture roots and immutable operands | Executable integer ranges, selected writes, input-rooted async reservations and constant captures | [62 — Backend execution gaps](62-backend-execution-gaps.md) |
+| Flat position coverage | Saved ownership witnesses, component layouts and bounded storage bindings | Typed flat permitted regions with holes, deferred sequence bounds and instance-safe narrowing | [63 — Flat coverage](63-flat-coverage.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)

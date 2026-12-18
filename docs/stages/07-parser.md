@@ -58,6 +58,17 @@ Nullable productions can create zero-width named tree edges. Prediction and
 consumption deduplication, plus same-bound recursive-cycle checks, prevent
 unbounded rescheduling of equivalent constructions.
 
+Pending branches receive named tree edges only when their matchers expect that
+production. Completed prefixes are published independently, so unrelated trees
+are not needed as lookahead. Feeding them previously produced a combinatorial
+number of duplicate continuations for partial parameters followed by another
+parameter. Primitive Char/Word inputs retain terminal/predicate matching.
+Expected names include reachable following group elements and the next repeated
+occurrence when the current occurrence can finish through a nullable suffix.
+This preserves token replay and alternatives without dropping valid chained
+component expressions. An ambiguous completed alternative does not prevent
+scheduling the next required element.
+
 ## Lexical boundaries and ambiguity
 
 Primitive character productions and selected character-composed lexical
@@ -98,11 +109,10 @@ Preflight errors occur before source reading.
 
 ## Current limits and tests
 
-Known grammar ambiguities remain, including keyword/name overlaps; for example,
-`return (1,2);` can also resemble a call named `return`. A stalled full-source
-parse was observed for some multi-parameter function headers. Tests for later
-stages sometimes use narrower CST productions to isolate those stages. There is
-currently no public parse budget or timeout.
+Regression tests parse full multi-parameter headers with partial types, repeated
+occurrences with optional suffixes, and chained component operands. Reserved
+words, nullable lookahead, genuine root ambiguity and recursive productions
+remain covered. There is currently no public parse budget or timeout.
 
 Alternative preservation and fixed-sequence membership checks can be expensive;
 the implementation makes no linear-time guarantee for arbitrary EBNF grammars.

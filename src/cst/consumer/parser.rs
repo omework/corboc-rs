@@ -548,6 +548,29 @@ impl<'a> Stages<'a> {
         while let Some((branch, id)) = self.work.pop_front() {
             let edge = &self.edges[id];
             debug_assert_eq!(edge.start, branch.at);
+            // Higher-stage constructions match production names. Publishing a
+            // completed prefix already handles stopping/lookahead; feeding an
+            // unrelated tree only duplicates pending continuations.
+            if matches!(edge.node.as_ref(), cst::Node::Tree(_)) {
+                let expected: HashSet<_> = if branch.consumer.initialized {
+                    branch
+                        .consumer
+                        .candidates
+                        .iter()
+                        .flat_map(|c| c.matcher.expected_productions())
+                        .collect()
+                } else {
+                    get_factor_matcher(self.grammar, &branch.production.children)
+                        .unwrap()
+                        .expected_productions()
+                };
+                if !expected
+                    .iter()
+                    .any(|name| production_matches(name, &edge.node))
+                {
+                    continue;
+                }
+            }
             if branch.at > branch.start
                 && self.contiguous.contains(&branch.production.name)
                 && !self.primitive.contains(&branch.production.name)

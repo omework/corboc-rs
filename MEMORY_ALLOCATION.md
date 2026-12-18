@@ -89,6 +89,19 @@ The compiler's AddressId is an abstract storage identity, not a physical
 address. Memory planning maps these identities and their structural
 relationships onto actual storage.
 
+### Flat coverage of compound positions
+
+A typed position may cover several disjoint regions. Memory planning publishes
+`PositionCoverage` with `{path, MemoryAddressId, ByteRange}` entries, using the
+saved ownership state's available initialized components. Holes retain their
+original storage and lifetime; no payload compaction or allocator reuse follows.
+Each region keeps its actual component binding, including separate reservations
+introduced by replacement. Nested fields, tuples, enum payloads and slices share
+this representation. Enum conditions and zero-sized identities remain typed.
+Runtime extent recipes resolve to the same list once initialized backing is
+bound. Resolved coverage preserves reservation identity across address reuse.
+See [Stage 63](docs/stages/63-flat-coverage.md). No earlier stage is rerun.
+
 ### 2.1 Bounded addresses are a compiler resource
 
 Programmers use names, fields and indices. The compiler resolves these through

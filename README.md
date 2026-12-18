@@ -67,6 +67,7 @@ APIs and external dependency integration remain separate work; see the
 - [x] Emit cleanup, replacement and restitution for supported stored values.
 - [x] Emit integer-argument range calls and same-type bounded `[u8]` ranges.
 - [x] Preserve fixed storage identities, bounded accesses and forbidden tails.
+- [x] Publish flat typed coverage for struct holes, nested components and slice bounds.
 - [x] Use the native runtime for virtual reservations and sparse page commitment.
 - [x] Expose validated restricted/non-null acquisitions and exception-free generated code.
 - [x] Provide optimized/debug profiles and explicit backend target configuration.

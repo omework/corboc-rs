@@ -121,35 +121,41 @@ No additional growable/non-growable qualifier is needed for partial resources.
 
 ## 4. Representation
 
-The model is ordinary typed positions over stable storage identities. The
-following is a conceptual arrangement of compiler resources, not new source
-syntax, a programmer-visible address API or a selected descriptor ABI:
+All types use typed positions with flat physical coverage. The ownership mirror
+continues to describe availability, initialization and restitution. Memory
+planning publishes its resolved available regions using existing physical IDs:
 
-```text
-Storage {
-    identity,
-    reserved_start,
-    reserved_end,       // exclusive usable capacity boundary
+```rust
+pub struct PositionCoverage {
+    pub position: OwnershipPosition,
+    pub ty: TypeId,
+    pub regions: Vec<BoundedRegion>,
+    // Resolved instances additionally retain private bounded reservation tokens.
 }
 
-TypedPosition {
-    label,
-    type,
-    storage_identity,
-    address_start,      // usable storage range, excludes the forbidden tail
-    address_end,
-    bound_start,        // currently accessible, initialized interval
-    bound_end,          // exclusive end of that interval
-    ownership_state,
-    restitution_target,
+pub struct BoundedRegion {
+    pub path: Vec<Component>,
+    pub address: MemoryAddressId,
+    pub bounds: ByteRange,
 }
 ```
 
-A label identifies an ownership position; it is not merely the spelling of an
-identifier. The mapping applies to bindings, fields, parameters and returned
-positions. A position's type, ownership state and restitution target reuse the
-existing typed owner/selection resources. Addresses and bounds are managed by
-the compiler; the programmer accesses the value through its normal type and API.
+A struct acquisition selecting a and c has entries for a and c, with no entry for
+b. Nested paths flatten into corresponding bounded component regions. Tuples,
+active enum payloads, scalars and sequence intervals use the same list. Paths
+preserve zero-sized identities and variant conditions. Numeric enclosing bounds
+alone cannot authorize the holes. Each leaf follows its actual existing storage
+binding; separate allocations are not treated as one larger interval.
+
+The label still resolves to its existing ownership position. Programmer code
+accesses ordinary types and APIs; it does not manipulate these addresses. This
+resource does not change language value layouts or add runtime ownership trees.
+
+Fixed spans materialize directly. Runtime-sized spans use saved coverage recipes
+until actual initialized backing is bound, then produce the same flat coverage.
+Unknown bounds never mean unlimited access or zero length. No elements are
+constructed and no payload pages are committed merely by resolving coverage.
+See [Stage 63](docs/stages/63-flat-coverage.md) for APIs and verification.
 
 ### Fixed identity and changing bounds
 
@@ -170,11 +176,23 @@ storage:
 > A derived possession may narrow its bounds, but may never extend beyond the
 > bounds from which it originates.
 
-Every position satisfies:
+Every individual region satisfies:
 
 ```text
 address_start <= bound_start <= bound_end <= address_end
 ```
+
+For a compound position, the general rule is inclusion of its typed region set:
+
+```text
+derived permitted regions ⊆ originating permitted regions
+```
+
+The derived set cannot bridge a hole, change component identity, or acquire a
+sibling sharing the same reservation. Grant, initialization and availability
+remain separate facts. Restitution restores the exact recorded positions;
+physical storage is not compacted or reclaimed because an acquisition makes a
+hole in its predecessor's coverage.
 
 The reservation's usable capacity is fixed. The original growing value's
 accessible upper bound advances as elements are initialized; it is not frozen
@@ -276,10 +294,10 @@ String and str provide ordinary operations over their bounded [u8] data. UTF-8
 validation and conversion from character positions belong to those APIs. The
 compiler has no text-specific interval mode or Elements/Bytes discriminator.
 
-This representation is a design proposal awaiting implementation. The existing
-range(x, y) call protocol is implemented; interval selection and these bounds
-updates still require integration with the shared primitives. Empty-range and
-zero-stride item-count rules remain open in section 9.
+The flat coverage representation is implemented in the shared address resource.
+The range(x, y) call protocol, byte interval selection and bounds updates use the
+shared ownership and address primitives. Empty results are allowed and mask no
+source bytes. Zero-stride item-count rules remain open in section 9.
 
 ### 4.1 Direct integer endpoints
 

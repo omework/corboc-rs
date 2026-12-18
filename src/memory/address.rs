@@ -29,6 +29,11 @@ pub enum AddressLocation {
         parent: MemoryAddressId,
         offset: u64,
     },
+    /// Initialized sequence payload; binding is separate from descriptor bytes
+    /// and fixed-capacity reservation. No payload reads occur on resolution.
+    SequenceData {
+        descriptor: MemoryAddressId,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundedAddress {
@@ -45,6 +50,7 @@ impl BoundedAddress {
         let start = match &self.location {
             AddressLocation::Storage(p) => p.offset,
             AddressLocation::Derived { offset, .. } => *offset,
+            AddressLocation::SequenceData { .. } => 0,
         };
         Some(start..start.checked_add(self.size.fixed()?)?)
     }
@@ -72,8 +78,40 @@ pub struct AddressTable {
     entries: Vec<BoundedAddress>,
     values: BTreeMap<AddressId, MemoryAddressId>,
     dependencies: Vec<(MemoryAddressId, MemoryAddressId)>,
+    coverage: CoverageTable,
+    sequence_data: BTreeMap<MemoryAddressId, (MemoryAddressId, Layout)>,
 }
 impl AddressTable {
+    pub fn coverage(&self) -> &CoverageTable {
+        &self.coverage
+    }
+    pub(super) fn bind_value(&mut self, value: AddressId, address: MemoryAddressId) {
+        self.values.insert(value, address);
+    }
+    pub fn sequence_data(&self, descriptor: MemoryAddressId) -> Option<(MemoryAddressId, Layout)> {
+        self.sequence_data.get(&descriptor).copied()
+    }
+    pub(super) fn sequence_data_address(
+        &mut self,
+        descriptor: MemoryAddressId,
+        cell: Layout,
+    ) -> MemoryAddressId {
+        if let Some((id, _)) = self.sequence_data.get(&descriptor) {
+            return *id;
+        }
+        let id = MemoryAddressId(self.entries.len());
+        self.entries.push(BoundedAddress {
+            id,
+            location: AddressLocation::SequenceData { descriptor },
+            size: AddressSize::Capacity(RegionCapacity::Inherited { fallback: None }),
+            alignment: cell.align,
+            reservation: None,
+            requires_runtime_check: true,
+            forbidden_tail: 0,
+        });
+        self.sequence_data.insert(descriptor, (id, cell));
+        id
+    }
     pub fn declare(
         &mut self,
         place: StoragePlace,
@@ -191,6 +229,7 @@ impl AddressTable {
         info: &crate::ownership::OwnershipInfo,
         layouts: &LayoutTable,
         plan: &BodyMemoryPlan,
+        types: &crate::types::TypeTable,
     ) -> Result<Self, MemoryErrorKind> {
         let mut table = Self::default();
         for r in &plan.reservations {
@@ -277,6 +316,7 @@ impl AddressTable {
                 }
             }
         }
+        table.coverage = CoverageTable::build(info, layouts, types, plan, &mut table)?;
         Ok(table)
     }
 }
@@ -292,12 +332,14 @@ impl AddressResource {
         info: &crate::ownership::OwnershipInfo,
         layouts: &LayoutTable,
         bodies: &HashMap<BodyKey, BodyMemoryPlan>,
+        types: &crate::types::TypeTable,
     ) -> Result<Self, MemoryErrorKind> {
         let mut result = Self::default();
         for (key, plan) in bodies {
-            result
-                .bodies
-                .insert(key.clone(), AddressTable::build(info, layouts, plan)?);
+            result.bodies.insert(
+                key.clone(),
+                AddressTable::build(info, layouts, plan, types)?,
+            );
         }
         Ok(result)
     }
@@ -328,10 +370,48 @@ impl VirtualAddress {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AddressBindings {
     bases: BTreeMap<StorageBase, VirtualAddress>,
+    sequence_views: BTreeMap<MemoryAddressId, VirtualAddress>,
 }
 impl AddressBindings {
     pub fn bind(&mut self, base: StorageBase, address: VirtualAddress) {
         self.bases.insert(base, address);
+    }
+    pub fn bind_sequence_data(
+        &mut self,
+        table: &AddressTable,
+        descriptor: MemoryAddressId,
+        backing: VirtualAddress,
+        initialized: u64,
+        cursor: &CursorModel,
+    ) -> Result<(), AddressError> {
+        let (_, cell) = table
+            .sequence_data(descriptor)
+            .ok_or(AddressError::UnknownAddress)?;
+        let size = initialized
+            .checked_mul(cell.size)
+            .ok_or(AddressError::Overflow)?;
+        let view = cursor.derive_address(backing, 0, size, cell.align)?;
+        self.sequence_views.insert(descriptor, view);
+        Ok(())
+    }
+    pub fn access_coverage(
+        &self,
+        table: &AddressTable,
+        coverage: &PositionCoverage,
+        region: &BoundedRegion,
+        cursor: &mut CursorModel,
+        alignment: u64,
+    ) -> Result<u64, AddressError> {
+        coverage.check(table, region, alignment)?;
+        coverage.check_instance(region.address, self.resolve(table, region.address, cursor)?)?;
+        self.access(
+            table,
+            region.address,
+            cursor,
+            region.bounds.start,
+            region.bounds.len(),
+            alignment,
+        )
     }
     pub fn resolve(
         &self,
@@ -344,6 +424,13 @@ impl AddressBindings {
             AddressLocation::Derived { parent, offset } => {
                 (self.resolve(table, *parent, cursor)?, *offset)
             }
+            AddressLocation::SequenceData { descriptor } => (
+                *self
+                    .sequence_views
+                    .get(descriptor)
+                    .ok_or(AddressError::Unbound)?,
+                0,
+            ),
             AddressLocation::Storage(place) => (
                 *self.bases.get(&place.base).ok_or(AddressError::Unbound)?,
                 place.offset,

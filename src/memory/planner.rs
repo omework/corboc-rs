@@ -150,7 +150,7 @@ impl MemoryPlanner {
                 plan.suspension_live.push(places);
             }
         }
-        let addresses = AddressResource::build(&ownership, &layouts, &bodies)
+        let addresses = AddressResource::build(&ownership, &layouts, &bodies, program.types())
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         program.install_memory(MemoryInfo {
             ownership,

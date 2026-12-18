@@ -10,7 +10,7 @@ impl Lowerer<'_> {
         types: &BTreeMap<SlotId, TypeId>,
     ) -> Result<Instruction, Error> {
         let mut selected = None;
-        for row in &self.body.proof.steps {
+        for (row_index, row) in self.body.proof.steps.iter().enumerate() {
             if (row.block, row.instruction) != point
                 || !row.calls.is_empty()
                 || row
@@ -31,8 +31,26 @@ impl Lowerer<'_> {
                 .and_then(|v| v.owners)
                 .and_then(|o| o.stack.active())
                 .ok_or_else(|| self.gap("missing partial owner"))?;
+            let coverage = self
+                .program
+                .addresses()
+                .unwrap()
+                .body(&self.body.effects.key)
+                .and_then(|a| {
+                    a.coverage()
+                        .at(row_index, crate::memory::CoverageSide::After, target)
+                })
+                .ok_or_else(|| self.gap("missing saved partial coverage"))?;
             let mut parts = vec![];
-            let root = self.view_part(owner.tree(), shape, source, types, &mut parts)?;
+            let root = self.view_part(
+                owner.tree(),
+                shape,
+                source,
+                types,
+                &mut parts,
+                coverage,
+                &mut vec![],
+            )?;
             let instruction = Instruction::View {
                 target,
                 root,
@@ -52,6 +70,8 @@ impl Lowerer<'_> {
         source: &crate::ownership::Place,
         types: &BTreeMap<SlotId, TypeId>,
         parts: &mut Vec<ViewPart>,
+        coverage: &crate::memory::PositionCoverageTemplate,
+        path: &mut Vec<crate::ownership::Component>,
     ) -> Result<Location, Error> {
         let layout = self
             .program
@@ -67,6 +87,10 @@ impl Lowerer<'_> {
         let destination = self.location(place, layout.layout)?;
         let mut fields = vec![];
         for (component, child) in &shape.children {
+            path.push(*component);
+            if !coverage.regions.iter().any(|r| r.path.starts_with(path)) {
+                return Err(self.gap("partial field lacks saved bounded coverage"));
+            }
             let selected = source.component(*component);
             let value = if matches!(
                 self.program.types().get(child.ty),
@@ -81,12 +105,15 @@ impl Lowerer<'_> {
                         &selected,
                         types,
                         parts,
+                        coverage,
+                        path,
                     )?,
                 )
             } else {
                 ViewSource::Value(self.place(&selected, types)?)
             };
             fields.push((self.cell(&layout.fields[component])?, value));
+            path.pop();
         }
         parts.push(ViewPart {
             destination: destination.clone(),

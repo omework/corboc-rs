@@ -213,3 +213,12 @@ forwarding consumes an explicitly selected binding when proof alternatives have
 different actual places, and checks it against those alternatives. A captured
 input may be a saved subregion of its own frame; independent output slots must
 remain disjoint. See [Stage 62](62-backend-execution-gaps.md) for tests and limits.
+
+
+## Flat typed coverage
+
+[Stage 63](63-flat-coverage.md) extends this resource with saved flat coverage of
+active typed positions. Struct holes, tuple/enum paths and initialized sequence
+intervals share the same bounded-address checks and reservation identities.
+Resolving coverage commits no payload pages; denied accesses cannot reach holes
+or a newly allocated instance that reuses old numerical addresses.

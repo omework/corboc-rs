@@ -1,6 +1,11 @@
 //! Physical storage planning over saved layouts and validated ownership evidence.
 //! No parser, resolver, inference or ownership validator is invoked by this pass.
 mod address;
+mod coverage;
+pub use coverage::{
+    BoundedRegion, CoverageSide, CoverageTable, PositionCoverage, PositionCoverageTemplate,
+    RegionTemplate,
+};
 mod cursor;
 mod pages;
 pub use address::{
@@ -497,3 +502,6 @@ mod tests;
 mod constant_tests;
 
 pub(crate) use regions::sequence_cell_layout;
+
+#[cfg(test)]
+mod coverage_tests;

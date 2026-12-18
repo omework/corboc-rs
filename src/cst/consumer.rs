@@ -1518,8 +1518,13 @@ impl<'a> Matcher for GroupMatcher<'a> {
                 continue;
             };
             expected.extend(current.expected_productions());
-            let mut snapshot = current.clone();
-            if snapshot.node().is_none() {
+            // Several complete alternatives can make node() ambiguous even
+            // though the following group element is reachable. Keep scheduling
+            // that element; only the full CST may resolve the ambiguity.
+            let can_complete = current.fork()
+                .unwrap_or_else(|| vec![current.clone_box()])
+                .into_iter().any(|mut branch| branch.node().is_some());
+            if !can_complete {
                 continue;
             }
             for node in &self.nodes[path.cursor + 1..] {
@@ -1879,7 +1884,22 @@ impl<'a> Matcher for RepeatedMatcher <'a> {
         if let Some(current) = &mut self.current { current.enable_alternatives(); }
     }
     fn expected_productions(&self) -> HashSet<String> {
-        self.current.as_ref().map(|current| current.expected_productions()).unwrap_or_default()
+        if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {
+            return HashSet::new();
+        }
+        let Some(current) = &self.current else { return HashSet::new(); };
+        let mut expected = current.expected_productions();
+        // A nullable suffix may finish the current occurrence without consuming
+        // the next node. That node must also be offered to a new occurrence.
+        let can_complete = current.fork()
+            .unwrap_or_else(|| vec![current.clone_box()])
+            .into_iter().any(|mut branch| branch.node().is_some());
+        if can_complete {
+            if let Some(next) = get_matcher(self.grammar, &self.pattern) {
+                expected.extend(next.expected_productions());
+            }
+        }
+        expected
     }
     fn matches(& mut self, token: &cst::Node) -> MatchResult {
         if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) {

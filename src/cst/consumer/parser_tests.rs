@@ -318,3 +318,45 @@ fn parses_function_parameters_with_the_repository_grammar() {
     assert_eq!(text(&node), input);
     assert!(names(&node).contains(&"METHOD_IDENTIFIER_PARAM"));
 }
+
+#[test]
+fn partial_parameter_followed_by_another_parameter_preserves_the_full_cst() {
+    let input = "fn update(data:Data{a,c},other:i64){data.a+=other;data.c+=other;other+=1;}";
+    let node = parse(include_str!("../../corbo.ebnf"), input).unwrap();
+    assert_eq!(text(&node), input);
+    let productions = names(&node);
+    assert!(productions.contains(&"PARTIAL_TYPE"));
+    assert_eq!(
+        productions
+            .iter()
+            .filter(|name| **name == "METHOD_IDENTIFIER_PARAM")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn named_lookahead_closes_optional_prefix_without_feeding_an_unrelated_tree() {
+    let definition = r#"A="a";B="b";C="c";prefix=A,[B];source_file=prefix,C;"#;
+    for input in ["ac", "abc"] {
+        assert_eq!(text(&parse(definition, input).unwrap()), input);
+    }
+}
+
+#[test]
+fn chained_component_operands_remain_available_after_additive_operators() {
+    let input = "fn main()i64{return data.left.a+data.left.b+data.right.a+data.right.b;}";
+    assert_eq!(
+        text(&parse(include_str!("../../corbo.ebnf"), input).unwrap()),
+        input
+    );
+}
+
+#[test]
+fn repetition_with_nullable_suffix_schedules_the_next_occurrence() {
+    let definition = r#"A = "a"; B = "b"; END = ";";
+        source_file = { A, [B] }, END;"#;
+    for input in ["aa;", "aba;", "aab;", "abab;"] {
+        assert_eq!(text(&parse(definition, input).unwrap()), input);
+    }
+}
