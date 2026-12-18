@@ -298,3 +298,18 @@ fn zero_payload_success_uses_unit_without_materializing_payload_storage() {
         8,
     );
 }
+
+#[test]
+fn annotated_enum_constraints_reuse_concrete_layouts_and_execution() {
+    returns_parts(
+        &[
+            "#(type:I is i64|u8)enum Bound{Unbounded,Included(I),Excluded(I)}",
+            "fn main()i64{let bound=Bound<i64>::Included(42);let n=0;match bound{Bound::Included(value)=>{n=value;},_=>{n=1;}}return n;}",
+        ],
+        42,
+    );
+    returns(
+        "struct Item{value:i64;new(value:i64){self.value=value;}fn get(self: read)i64{return self.value;}}#(type:T is Item with {fn get(self: read)i64;})enum Box{Value(T),Empty}fn main()i64{let item=Item::new(17);let box=Box<Item>::Value(item);let n=0;match box{Box::Value(value)=>{n=value.get();},_=>{n=1;}}return n;}",
+        17,
+    );
+}

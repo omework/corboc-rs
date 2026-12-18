@@ -422,6 +422,10 @@ impl Builder {
 
     pub(super) fn enumeration(&self, node: &cst::Node) -> Result<EnumDefinition> {
         let mut cursor = Cursor::new(node);
+        let mut annotations = vec![];
+        while let Some(node) = cursor.take("enum_annotation") {
+            annotations.push(self.annotation(node)?);
+        }
         let visibility = visibility(&mut cursor);
         cursor.expect("ENUM")?;
         let declaration = self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
@@ -466,6 +470,7 @@ impl Builder {
         cursor.expect("RIGHT_BRACE")?;
         cursor.finish()?;
         Ok(EnumDefinition {
+            annotations,
             not_send,
             read,
             visibility,

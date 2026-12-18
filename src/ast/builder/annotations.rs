@@ -1,21 +1,44 @@
 use super::*;
 
 impl Builder {
+    fn type_restriction(&self, node: &cst::Node) -> Result<TypeRestriction> {
+        let mut cursor = Cursor::new(node);
+        cursor.word("is")?;
+        let mut alternatives = vec![self.ty(cursor.expect("TYPE")?)?];
+        while cursor.take("PIPE").is_some() {
+            alternatives.push(self.ty(cursor.expect("TYPE")?)?);
+        }
+        cursor.finish()?;
+        Ok(TypeRestriction {
+            alternatives,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
+            span: node.span(),
+        })
+    }
+
     pub fn annotation(&self, node: &cst::Node) -> Result<Annotation> {
         let span = node.span();
         Ok(match node.production_name() {
             "function_annotation"
             | "method_annotation"
             | "struct_annotation"
+            | "enum_annotation"
             | "bloc_annotation"
             | "global_annotation" => return self.annotation(single(node)?),
             "TYPE_ANNOTATION" => {
                 let mut cursor = prefix(node, "type", true)?;
                 let declaration =
                     self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
+                let restriction = cursor
+                    .take("type_restriction")
+                    .map(|node| self.type_restriction(node))
+                    .transpose()?;
                 end(cursor)?;
                 Annotation::Type(TypeAnnotation {
                     declaration,
+                    restriction,
                     syntax: node.clone(),
                     node_id: None,
                     scope_id: None,
@@ -26,6 +49,10 @@ impl Builder {
                 let mut cursor = prefix(node, "type", true)?;
                 let declaration =
                     self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
+                let restriction = cursor
+                    .take("type_restriction")
+                    .map(|node| self.type_restriction(node))
+                    .transpose()?;
                 cursor.word("with")?;
                 let mut blocks = vec![];
                 loop {
@@ -65,6 +92,7 @@ impl Builder {
                 end(cursor)?;
                 Annotation::FeatureType(FeatureTypeAnnotation {
                     declaration,
+                    restriction,
                     blocks,
                     syntax: node.clone(),
                     node_id: None,

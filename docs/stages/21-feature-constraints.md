@@ -13,7 +13,7 @@ Implementation: [feature_checker.rs](../../src/feature_checker.rs),
 a separate pass within type resolution, after declaration typing, generic
 validation/substitution and partial field resolution.
 
-The pass reads existing declarations, alternative constraint scopes, canonical
+The pass reads existing declarations, saved allowed-type restrictions, alternative constraint scopes, canonical
 types, callable signatures, module visibility and substitutions. It calls no
 parser, AST builder or earlier resolver. Missing prerequisite resources produce
 an error instead of being reconstructed. Getters perform no analysis.
@@ -200,3 +200,13 @@ concrete generic bodies. Nominal operators are rejected; ownership/control-flow
 proofs remain separate. [Builtin operator typing](23-operator-types.md) now follows basic
 expression typing. This pass checks feature signature promises, not method
 bodies or runtime transfers.
+
+## Allowed types combined with methods
+
+`is A | B` is checked by the same shared constraint operations used by this pass
+and newly inferred calls. Exact type membership is conjoined with `with`, never
+an alternative to it. Method-generic compatibility rejects stronger allowed-type
+bounds, and higher-kinded inputs preserve their promised domains. A finite
+allowed domain can prove a method requirement for every alternative. See
+[explicit type alternatives](58-type-alternatives.md) for the saved representation,
+substitution, deferred obligations and enum annotation support.

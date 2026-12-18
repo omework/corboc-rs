@@ -22,17 +22,30 @@ impl Pass {
     ) -> Vec<SymbolId> {
         let mut parameters = Vec::new();
         for annotation in annotations {
-            let (declaration, blocks) = match annotation {
-                ast::Annotation::Type(annotation) => (&annotation.declaration, &[][..]),
-                ast::Annotation::FeatureType(annotation) => {
-                    (&annotation.declaration, annotation.blocks.as_slice())
-                }
+            let (declaration, restriction, blocks) = match annotation {
+                ast::Annotation::Type(annotation) => (
+                    &annotation.declaration,
+                    annotation.restriction.as_ref(),
+                    &[][..],
+                ),
+                ast::Annotation::FeatureType(annotation) => (
+                    &annotation.declaration,
+                    annotation.restriction.as_ref(),
+                    annotation.blocks.as_slice(),
+                ),
                 _ => {
                     self.visit(annotation.as_component(), scope);
                     continue;
                 }
             };
             self.mark_only(annotation.as_component(), scope);
+            if let Some(restriction) = restriction {
+                let previous = self
+                    .restriction_start
+                    .replace(annotation.as_component().span().start);
+                self.visit(restriction, scope);
+                self.restriction_start = previous;
+            }
             let mut arguments = Vec::new();
             // These are references to preceding declarations, not new binders.
             for argument in &declaration.parameters {
@@ -87,6 +100,10 @@ impl Pass {
                 scope,
             ) {
                 self.symbols.attach_generics(parameter, arguments);
+                if let Some(restriction) = restriction {
+                    self.symbols
+                        .attach_type_restriction(parameter, id(restriction));
+                }
                 let mut constraints = Vec::new();
                 for block in blocks {
                     // A requirement describes this parameter's operations. Self

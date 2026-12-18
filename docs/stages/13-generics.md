@@ -30,7 +30,7 @@ This does not implement substitution or arity checks.
 [Generic resolution](19-generics.md) performs those checks and stores substitutions
 after declaration types/signatures have been built.
 
-Structs use their type context; functions and methods use their own signature
+Structs and enums use their type context; functions and methods use their own signature
 scope. Method generics can refer to an earlier enclosing struct parameter.
 Duplicate parameters use normal duplicate-declaration diagnostics.
 
@@ -74,3 +74,10 @@ cargo test resolver::tests::feature_self
 [Feature checking](21-feature-constraints.md) consumes these saved alternatives
 and typed signatures as a separate pass within type resolution. It does not
 repeat registration or lexical lookup.
+
+Allowed-type clauses `#(type:T is A | B)` register the same parameter and save
+`Symbol::type_restriction` pointing at the indexed restriction AST component.
+They may precede `with` in the same annotation. Enum annotations use the same
+registration path; existing inline enum binders remain supported and follow the
+annotation binders. See [type alternatives](58-type-alternatives.md) for source
+order, saved semantic resources and satisfaction checks.

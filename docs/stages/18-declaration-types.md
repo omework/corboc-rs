@@ -46,6 +46,7 @@ it does not certify expression typing or a fully validated program.
 | `signature_of(node)` | Definition/header or saved usage binding to its function signature |
 | `signatures().parameter(symbol)` | Parameter/receiver record, including deferred partial types |
 | `signatures().variant(symbol)` | Enum constructor payload and containing enum type |
+| `signatures().restriction(symbol)` | Allowed canonical types and the original restriction NodeId |
 | `signatures().partial_type(node)` | Source partial descriptor, retained after later field resolution |
 
 Stored symbol types include struct/enum/generic declarations, fields, constants,
@@ -151,3 +152,8 @@ tuples using these declarations. [Operator typing](23-operator-types.md) now
 adds builtin unary/binary inference. Dependent generic paths/constraints,
 callable value types, remaining body inference, call/assignment/return checks,
 layout and ownership remain [subsequent work](11-planned-stages.md).
+
+Allowed-type constraints are saved alongside signatures after lowering their
+existing Type nodes. Their canonical TypeIds and AST origin survive subsequent
+passes; checking and substitution use these saved values. See
+[type alternatives](58-type-alternatives.md).

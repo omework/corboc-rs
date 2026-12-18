@@ -182,3 +182,12 @@ guards and parametric incoming finalization dispositions: retaining a wrapper
 does not convert its temporary payloads into definitive possessions. Keep
 callback evidence through contract-replay exits and use exact owner identities.
 See docs/stages/57-enum-backend.md.
+
+## Generic constraints
+
+Use `#(type:T is A | B with {...})`: optional `is` precedes optional `with`;
+allowed types and method requirements are conjoined. Functions, methods, structs
+and enums share annotation registration. Keep resolved restrictions in signatures
+and consume them through shared constraint operations for explicit/inferred and
+concrete generic arguments. Do not re-resolve annotation syntax in later stages.
+See docs/stages/58-type-alternatives.md.

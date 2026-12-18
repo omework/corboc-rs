@@ -2,6 +2,14 @@ use super::TypeId;
 use crate::{ast::NodeId, symbol::SymbolId};
 use std::collections::HashMap;
 
+/// Saved allowed types for a generic declaration. IDs refer to the semantic
+/// type table; later checking substitutes them without revisiting syntax.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeRestriction {
+    pub declaration: NodeId,
+    pub alternatives: Vec<TypeId>,
+}
+
 /// A selection whose base is typed; its field paths await partial-field resolution.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PartialTypeSignature {
@@ -70,6 +78,7 @@ pub struct ConstructorSignature {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignatureTable {
+    restrictions: HashMap<SymbolId, TypeRestriction>,
     functions: HashMap<SymbolId, FunctionSignature>,
     constructors: HashMap<NodeId, ConstructorSignature>,
     returns: HashMap<SymbolId, TypeId>,
@@ -79,6 +88,13 @@ pub struct SignatureTable {
     partials: HashMap<NodeId, PartialTypeSignature>,
 }
 impl SignatureTable {
+    pub fn restriction(&self, parameter: SymbolId) -> Option<&TypeRestriction> {
+        self.restrictions.get(&parameter)
+    }
+    pub(crate) fn insert_restriction(&mut self, parameter: SymbolId, value: TypeRestriction) {
+        self.restrictions.insert(parameter, value);
+    }
+
     pub fn constructor_at(&self, node: NodeId) -> Option<&ConstructorSignature> {
         self.constructors.get(&node)
     }
@@ -119,7 +135,8 @@ impl SignatureTable {
         self.partials.values()
     }
     pub fn is_empty(&self) -> bool {
-        self.functions.is_empty()
+        self.restrictions.is_empty()
+            && self.functions.is_empty()
             && self.parameters.is_empty()
             && self.variants.is_empty()
             && self.partials.is_empty()

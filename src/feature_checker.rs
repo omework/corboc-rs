@@ -39,6 +39,10 @@ pub struct FeatureAlternativeFailure {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FeatureErrorKind {
     PartialTypesRequired,
+    TypeRestriction {
+        parameter: SymbolId,
+        restriction: NodeId,
+    },
     Unsatisfied {
         parameter: SymbolId,
         alternatives: Vec<FeatureAlternativeFailure>,
@@ -54,6 +58,15 @@ impl fmt::Display for FeatureError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}:{}: ", self.span.line, self.span.column)?;
         match &self.kind {
+            FeatureErrorKind::TypeRestriction {
+                parameter,
+                restriction,
+            } => write!(
+                out,
+                "type argument for parameter {} is outside the allowed types declared at node {}",
+                parameter.index(),
+                restriction.index()
+            ),
             FeatureErrorKind::PartialTypesRequired => write!(
                 out,
                 "feature checking requires completed partial type resolution"

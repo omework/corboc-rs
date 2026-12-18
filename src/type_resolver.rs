@@ -529,6 +529,30 @@ impl<'a> Pass<'a> {
                 self.partial_type(partial);
             }
         }
+        for symbol in program.symbols().symbols() {
+            if let Some(origin) = symbol.type_restriction {
+                let restriction = program
+                    .node(origin)
+                    .unwrap()
+                    .as_any()
+                    .downcast_ref::<ast::TypeRestriction>()
+                    .unwrap();
+                if let Some(alternatives) = restriction
+                    .alternatives
+                    .iter()
+                    .map(|ty| self.lower(ty.as_component()))
+                    .collect::<Option<Vec<_>>>()
+                {
+                    self.signatures.insert_restriction(
+                        symbol.id,
+                        crate::types::TypeRestriction {
+                            declaration: origin,
+                            alternatives,
+                        },
+                    );
+                }
+            }
+        }
         // Save the queried type independently of the expression's usize result.
         for (_, reference) in program.resolutions().layout_references() {
             let node = program.node(reference.target).unwrap();

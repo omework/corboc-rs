@@ -663,3 +663,160 @@ fn universal_method_binders_remain_rigid_inside_nested_feature_members() {
             .any(|f| f.reason == MemberMismatch::GenericBounds)
     );
 }
+
+#[test]
+fn allowed_type_lists_accept_exact_members_and_reject_other_types_transactionally() {
+    for actual in [
+        "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize",
+    ] {
+        let text = format!(
+            "#(type:I is i8|i16|i32|i64|isize|u8|u16|u32|u64|usize)enum Bound{{Unbounded,Included(I),Excluded(I)}}fn usebound(value:Bound<{actual}>){{}}"
+        );
+        let p = check(&text);
+        let owner = p.symbols().symbol(root(&p, "Bound")).unwrap();
+        let parameter = owner.generic_parameters[0];
+        let restriction = p.signatures().restriction(parameter).unwrap();
+        assert_eq!(restriction.alternatives.len(), 10);
+        let origin = p.node(restriction.declaration).unwrap();
+        assert!(origin.as_any().is::<ast::TypeRestriction>());
+        assert!(p.scope_of(restriction.declaration).is_some());
+        assert!(
+            p.features().checks().any(|c| c.key.parameter == parameter
+                && matches!(c.status, FeatureStatus::Satisfied { .. }))
+        );
+    }
+    for actual in ["bool", "f64", "str", "(u8,u8)"] {
+        let mut p = program(&format!(
+            "#(type:I is u8|u16)enum Bound{{Included(I)}}fn usebound(value:Bound<{actual}>){{}}"
+        ));
+        let before = p.clone();
+        let errors = FeatureChecker::new().check(&mut p).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| matches!(e.kind, FeatureErrorKind::TypeRestriction { .. })),
+            "{errors:?}"
+        );
+        assert_eq!(p.typing(), before.typing());
+    }
+}
+
+#[test]
+fn allowed_types_and_method_blocks_are_both_required() {
+    let prefix = "struct A{fn len(self: read)u8{return 1;}}struct B{}struct C{fn len(self: read)u8{return 1;}}#(type:T is A|B with {fn len(self: read)u8;})struct Box{value:T;}";
+    check(&format!("{prefix}fn f(value:Box<A>){{}}"));
+    let mut p = program(&format!("{prefix}fn f(value:Box<B>){{}}"));
+    assert!(
+        FeatureChecker::new()
+            .check(&mut p)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(e.kind, FeatureErrorKind::Unsatisfied { .. }))
+    );
+    let mut p = program(&format!("{prefix}fn f(value:Box<C>){{}}"));
+    assert!(
+        FeatureChecker::new()
+            .check(&mut p)
+            .unwrap_err()
+            .iter()
+            .any(|e| matches!(e.kind, FeatureErrorKind::TypeRestriction { .. }))
+    );
+}
+
+#[test]
+fn dependent_allowed_lists_are_substituted_and_forwarded() {
+    check("#(type:A)#(type:B is A)struct Same{value:B;}fn f(value:Same<u8,u8>){}");
+    let mut p = program("#(type:A)#(type:B is A)struct Same{value:B;}fn f(value:Same<u8,u16>){}");
+    assert!(FeatureChecker::new().check(&mut p).is_err());
+    let p = check("#(type:I is u8|u16)struct Small{value:I;}#(type:T is u8)fn f(value:Small<T>){}");
+    assert!(
+        p.features()
+            .checks()
+            .any(|c| matches!(c.status, FeatureStatus::Satisfied { .. }))
+    );
+    let p = check("#(type:I is u8|u16)struct Small{value:I;}#(type:T)fn f(value:Small<T>){}");
+    assert!(
+        p.features()
+            .deferred()
+            .any(|c| matches!(c.status, FeatureStatus::Deferred { .. }))
+    );
+}
+
+#[test]
+fn is_bounds_on_generic_methods_allow_broader_but_not_stronger_implementations() {
+    for provided in ["", " is u8|u16", " is u8|u16|u32"] {
+        check(&base(
+            "#(type:U is u8|u16)fn get(self,value:U)U;",
+            &format!("#(type:V{provided})fn get(self,value:V)V{{return value;}}"),
+        ));
+    }
+    for (required, provided) in [
+        ("", " is u8"),
+        (" is u8|u16", " is u8"),
+        (" is u8", " is bool"),
+    ] {
+        assert!(
+            failures(&base(
+                &format!("#(type:U{required})fn get(self,value:U)U;"),
+                &format!("#(type:V{provided})fn get(self,value:V)V{{return value;}}")
+            ))
+            .iter()
+            .any(|f| f.reason == MemberMismatch::GenericBounds)
+        );
+    }
+}
+
+#[test]
+fn higher_kind_constraints_preserve_promised_input_domains_and_allowed_constructors() {
+    check(
+        "#(type:E is u8|u16)struct Vec{value:E;}#(type:T is u8)#(type:C<T>)struct Box{value:C<T>;}fn f(value:Box<u8,Vec>){}",
+    );
+    let mut p = program(
+        "#(type:E is u8)struct Vec{value:E;}#(type:T is u8|u16)#(type:C<T>)struct Box{value:C<T>;}fn f(value:Box<u16,Vec>){}",
+    );
+    assert!(FeatureChecker::new().check(&mut p).is_err());
+    let prefix = "#(type:E)struct Vec{value:E;}#(type:E)struct Other{value:E;}#(type:T)#(type:C<T> is Vec<T>)struct Box{value:C<T>; }";
+    check(&format!("{prefix}fn f(value:Box<u8,Vec>){{}}"));
+    let mut p = program(&format!("{prefix}fn f(value:Box<u8,Other>){{}}"));
+    assert!(FeatureChecker::new().check(&mut p).is_err());
+}
+
+#[test]
+fn a_finite_allowed_domain_can_prove_method_bounds_for_every_alternative() {
+    check(
+        "struct A{fn len(self: read)u8{return 1;}}struct B{fn len(self: read)u8{return 1;}}#(type:T with {fn len(self: read)u8;})struct Box{value:T;}#(type:U is A|B)fn f(value:Box<U>){}",
+    );
+    let prefix = "struct A{fn len(self: read)u8{return 1;}}struct B{}#(type:T with {#(type:U is A|B)fn get(self,v:U)U;})struct Box{value:T;}struct Foo{#(type:V with {fn len(self: read)u8;})fn get(self,v:V)V{return v;}}";
+    assert!(
+        failures(&format!("{prefix}fn f(value:Box<Foo>){{}}"))
+            .iter()
+            .any(|f| f.reason == MemberMismatch::GenericBounds)
+    );
+}
+
+#[test]
+fn related_generic_method_binders_remain_universal_in_allowed_types() {
+    check(&base(
+        "#(type:A)#(type:B is A)fn get(self,a:A,b:B)B;",
+        "#(type:C)#(type:D is C)fn get(self,a:C,b:D)D{return b;}",
+    ));
+    assert!(
+        failures(&base(
+            "#(type:A)#(type:B is A)fn get(self,a:A,b:B)B;",
+            "#(type:C)#(type:D is u8)fn get(self,a:C,b:D)D{return b;}"
+        ))
+        .iter()
+        .any(|f| f.reason == MemberMismatch::GenericBounds)
+    );
+}
+
+#[test]
+fn higher_kind_generic_method_bounds_compare_applied_allowed_types() {
+    let source = base(
+        "#(type:E)#(type:C<E> is Vec<E>)fn get(self,value:C<E>)C<E>;",
+        "#(type:F)#(type:D<F> is Vec<F>)fn get(self,value:D<F>)D<F>{return value;}",
+    );
+    check(&format!(
+        "#(type:Element)struct Vec{{value:Element;}}{source}"
+    ));
+}

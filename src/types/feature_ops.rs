@@ -25,6 +25,10 @@ enum Decision {
     Yes(Vec<FeatureEvidence>),
     Pending(Vec<PendingFeature>),
     No(Vec<FeatureAlternativeFailure>),
+    Excluded {
+        parameter: SymbolId,
+        restriction: NodeId,
+    },
 }
 enum MemberDecision {
     Yes,
@@ -112,7 +116,8 @@ impl Pass<'_> {
             }
             for (&parameter, actual) in parameters.iter().zip(arguments) {
                 let formal = self.program.symbols().symbol(parameter).unwrap();
-                if formal.constraint_scopes.is_empty()
+                if formal.type_restriction.is_none()
+                    && formal.constraint_scopes.is_empty()
                     && !self.constructor_obligation(parameter, actual)
                 {
                     continue;
@@ -132,6 +137,20 @@ impl Pass<'_> {
                 let status = match decision {
                     Decision::Yes(evidence) => FeatureStatus::Satisfied { evidence },
                     Decision::Pending(reasons) => FeatureStatus::Deferred { reasons },
+                    Decision::Excluded {
+                        parameter,
+                        restriction,
+                    } => {
+                        self.errors.push(FeatureError {
+                            node_id: node,
+                            span: self.program.node(node).unwrap().span(),
+                            kind: FeatureErrorKind::TypeRestriction {
+                                parameter,
+                                restriction,
+                            },
+                        });
+                        continue;
+                    }
                     Decision::No(alternatives) => {
                         self.errors.push(FeatureError {
                             node_id: node,
@@ -173,7 +192,7 @@ impl Pass<'_> {
         if formal.generic_parameters.is_empty() {
             return false;
         }
-        if !formal.constraint_scopes.is_empty() {
+        if formal.type_restriction.is_some() || !formal.constraint_scopes.is_empty() {
             return true;
         }
         let mut pending = formal.generic_parameters.clone();
@@ -193,7 +212,7 @@ impl Pass<'_> {
                 continue;
             }
             let parameter = self.program.symbols().symbol(parameter).unwrap();
-            if !parameter.constraint_scopes.is_empty() {
+            if parameter.type_restriction.is_some() || !parameter.constraint_scopes.is_empty() {
                 return true;
             }
             pending.extend(&parameter.generic_parameters);
@@ -201,6 +220,146 @@ impl Pass<'_> {
         false
     }
     fn prove(
+        &mut self,
+        parameter: SymbolId,
+        actual: TypeId,
+        required_env: &Substitution,
+        provided_env: &Substitution,
+        mode: Mode,
+    ) -> Decision {
+        let membership = if self
+            .program
+            .symbols()
+            .symbol(parameter)
+            .unwrap()
+            .generic_parameters
+            .is_empty()
+        {
+            self.membership(parameter, actual, required_env, provided_env, mode)
+        } else {
+            Decision::Yes(vec![])
+        };
+        if matches!(membership, Decision::Excluded { .. }) {
+            return membership;
+        }
+        let methods = self.prove_methods(parameter, actual, required_env, provided_env, mode);
+        match (membership, methods) {
+            (_, failure @ (Decision::No(_) | Decision::Excluded { .. })) => failure,
+            (Decision::Pending(mut reasons), Decision::Pending(mut other)) => {
+                reasons.append(&mut other);
+                Decision::Pending(reasons)
+            }
+            (pending @ Decision::Pending(_), _) | (_, pending @ Decision::Pending(_)) => pending,
+            (_, success) => success,
+        }
+    }
+
+    fn membership(
+        &mut self,
+        parameter: SymbolId,
+        actual: TypeId,
+        required_env: &Substitution,
+        provided_env: &Substitution,
+        mode: Mode,
+    ) -> Decision {
+        let Some(restriction) = self.program.signatures().restriction(parameter) else {
+            return Decision::Yes(vec![]);
+        };
+        let source = restriction.declaration;
+        let allowed: Result<Vec<_>, _> = restriction
+            .alternatives
+            .iter()
+            .map(|&ty| required_env.apply_inner(&mut self.types, ty, &mut HashMap::new()))
+            .collect();
+        let Ok(allowed) = allowed else {
+            return Decision::Pending(vec![PendingFeature::TypeRestriction(parameter)]);
+        };
+        // A direct equality is sufficient even for a dependent argument. Otherwise
+        // a parameter represents all of its declared possibilities, never a union value.
+        if allowed.contains(&actual) {
+            return Decision::Yes(vec![]);
+        }
+        let domain = match self.types.get(actual) {
+            Some(Type::Parameter { symbol, arguments }) => {
+                let declaration = self.program.symbols().symbol(*symbol).unwrap();
+                if arguments.len() != declaration.generic_parameters.len() {
+                    return Decision::Pending(vec![PendingFeature::ConstructorConstraint(*symbol)]);
+                }
+                let mut domain_env = provided_env.clone();
+                for (&formal, &argument) in declaration.generic_parameters.iter().zip(arguments) {
+                    domain_env.insert(formal, argument);
+                }
+                let Some(provided) = self.program.signatures().restriction(*symbol) else {
+                    return if mode == Mode::Universal {
+                        Decision::Excluded {
+                            parameter,
+                            restriction: source,
+                        }
+                    } else {
+                        Decision::Pending(vec![PendingFeature::TypeRestriction(parameter)])
+                    };
+                };
+                let domain: Result<Vec<_>, _> = provided
+                    .alternatives
+                    .iter()
+                    .map(|&ty| domain_env.apply_inner(&mut self.types, ty, &mut HashMap::new()))
+                    .collect();
+                let Ok(domain) = domain else {
+                    return Decision::Pending(vec![PendingFeature::TypeRestriction(parameter)]);
+                };
+                domain
+            }
+            _ => vec![actual],
+        };
+        // Method/constructor input binders quantify over their whole signature.
+        // Sibling binders are rigid too (e.g. B is A cannot be narrowed to u8).
+        // Enclosing generic parameters remain dependent until specialization.
+        let mut rigid = self.universal.clone();
+        if mode == Mode::Universal {
+            if let Some(Type::Parameter { symbol, .. }) = self.types.get(actual) {
+                let scope = self.program.symbols().symbol(*symbol).unwrap().scope_id;
+                rigid.extend(
+                    self.program
+                        .symbols()
+                        .scope(scope)
+                        .unwrap()
+                        .symbols()
+                        .iter()
+                        .copied()
+                        .filter(|&s| {
+                            self.program.symbols().symbol(s).unwrap().kind
+                                == SymbolKind::TypeParameter
+                        }),
+                );
+            }
+        }
+        let mut accepted = 0;
+        let mut unknown = 0;
+        for ty in &domain {
+            let comparisons: Vec<_> = allowed
+                .iter()
+                .map(|&a| self.equal_types(a, *ty, &rigid))
+                .collect();
+            if comparisons.contains(&Some(true)) {
+                accepted += 1;
+            } else if comparisons.contains(&None) {
+                unknown += 1;
+            }
+        }
+        if accepted == domain.len() {
+            return Decision::Yes(vec![]);
+        }
+        if unknown == 0 && (accepted == 0 || mode == Mode::Universal) {
+            Decision::Excluded {
+                parameter,
+                restriction: source,
+            }
+        } else {
+            Decision::Pending(vec![PendingFeature::TypeRestriction(parameter)])
+        }
+    }
+
+    fn prove_methods(
         &mut self,
         parameter: SymbolId,
         actual: TypeId,
@@ -293,10 +452,10 @@ impl Pass<'_> {
             match self.prove(*provided, *input, &env, required_env, Mode::Universal) {
                 Decision::Yes(mut proof) => evidence.append(&mut proof),
                 Decision::Pending(mut why) => reasons.append(&mut why),
-                Decision::No(failures) => return Decision::No(failures),
+                failure @ (Decision::No(_) | Decision::Excluded { .. }) => return failure,
             }
         }
-        if !formal.constraint_scopes.is_empty() {
+        if formal.type_restriction.is_some() || !formal.constraint_scopes.is_empty() {
             let value = self.types.get(actual).unwrap().clone();
             let arguments = inputs.iter().map(|&(_, t)| t).collect();
             let applied = match value {
@@ -306,6 +465,20 @@ impl Pass<'_> {
                 _ => return Decision::No(vec![]),
             };
             let applied = self.types.intern(applied).unwrap();
+            match self.membership(parameter, applied, required_env, &env, mode) {
+                Decision::Yes(_) => (),
+                Decision::Pending(mut why) => reasons.append(&mut why),
+                failure @ (Decision::No(_) | Decision::Excluded { .. }) => return failure,
+            }
+            // No method block is required when the constructor is only restricted
+            // to explicit applications of selected type constructors.
+            if formal.constraint_scopes.is_empty() {
+                return if reasons.is_empty() {
+                    Decision::Yes(evidence)
+                } else {
+                    Decision::Pending(reasons)
+                };
+            }
             match self.prove_inner(
                 parameter,
                 applied,
@@ -316,7 +489,7 @@ impl Pass<'_> {
             ) {
                 Decision::Yes(mut proof) => evidence.append(&mut proof),
                 Decision::Pending(mut why) => reasons.append(&mut why),
-                Decision::No(failures) => return Decision::No(failures),
+                failure @ (Decision::No(_) | Decision::Excluded { .. }) => return failure,
             }
         }
         if reasons.is_empty() {
@@ -357,6 +530,48 @@ impl Pass<'_> {
                     return Decision::Pending(vec![PendingFeature::ConstructorConstraint(symbol)]);
                 }
                 if declaration.constraint_scopes.is_empty() {
+                    // A finite allowed domain may itself prove a method contract.
+                    // Check every possibility; never pick a convenient member.
+                    if let Some(restriction) = self.program.signatures().restriction(symbol) {
+                        let alternatives = restriction.alternatives.clone();
+                        let mut evidence = vec![];
+                        let mut pending = vec![];
+                        for alternative in alternatives {
+                            let Ok(ty) = provided_env.apply_inner(
+                                &mut self.types,
+                                alternative,
+                                &mut HashMap::new(),
+                            ) else {
+                                return Decision::Pending(vec![PendingFeature::TypeRestriction(
+                                    symbol,
+                                )]);
+                            };
+                            match self.prove_methods(
+                                parameter,
+                                ty,
+                                &required_env,
+                                provided_env,
+                                mode,
+                            ) {
+                                Decision::Yes(mut proof) => evidence.append(&mut proof),
+                                Decision::Pending(mut why) => pending.append(&mut why),
+                                failure @ (Decision::No(_) | Decision::Excluded { .. }) => {
+                                    return if mode == Mode::Universal {
+                                        failure
+                                    } else {
+                                        Decision::Pending(vec![PendingFeature::UnprovenParameter(
+                                            symbol,
+                                        )])
+                                    };
+                                }
+                            }
+                        }
+                        return if pending.is_empty() {
+                            Decision::Yes(evidence)
+                        } else {
+                            Decision::Pending(pending)
+                        };
+                    }
                     return if mode == Mode::Dependent {
                         Decision::Pending(vec![PendingFeature::UnprovenParameter(symbol)])
                     } else {
@@ -390,6 +605,7 @@ impl Pass<'_> {
                     }
                     Decision::Pending(mut why) => pending.append(&mut why),
                     Decision::No(mut errors) => failures.append(&mut errors),
+                    failure @ Decision::Excluded { .. } => return failure,
                 }
             }
             if let Some(chosen) = chosen {
@@ -535,7 +751,9 @@ impl Pass<'_> {
             match self.prove(p, required, &provided_env, required_env, Mode::Universal) {
                 Decision::Yes(_) => (),
                 Decision::Pending(mut reasons) => pending.append(&mut reasons),
-                Decision::No(_) => return MemberDecision::No(MemberMismatch::GenericBounds),
+                Decision::No(_) | Decision::Excluded { .. } => {
+                    return MemberDecision::No(MemberMismatch::GenericBounds);
+                }
             }
         }
         for (r, p) in required
@@ -762,13 +980,30 @@ pub(crate) fn arguments(
     bindings.sort_by_key(|&(s, _)| s);
     for (parameter, actual) in bindings {
         let formal = program.symbols().symbol(parameter).unwrap();
-        if formal.constraint_scopes.is_empty() && !pass.constructor_obligation(parameter, actual) {
+        if formal.type_restriction.is_none()
+            && formal.constraint_scopes.is_empty()
+            && !pass.constructor_obligation(parameter, actual)
+        {
             continue;
         }
         let decision = pass.prove(parameter, actual, environment, environment, Mode::Dependent);
         let status = match decision {
             Decision::Yes(evidence) => FeatureStatus::Satisfied { evidence },
             Decision::Pending(reasons) => FeatureStatus::Deferred { reasons },
+            Decision::Excluded {
+                parameter,
+                restriction,
+            } => {
+                pass.errors.push(FeatureError {
+                    node_id: node,
+                    span: program.node(node).unwrap().span(),
+                    kind: FeatureErrorKind::TypeRestriction {
+                        parameter,
+                        restriction,
+                    },
+                });
+                continue;
+            }
             Decision::No(alternatives) => {
                 pass.errors.push(FeatureError {
                     node_id: node,

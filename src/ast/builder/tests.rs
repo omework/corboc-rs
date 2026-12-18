@@ -1405,3 +1405,54 @@ fn unsized_sequence_type_keeps_its_element_cst_and_source_location() {
     assert!(inner.span.start > outer.span.start);
     assert!(inner.span.end < outer.span.end);
 }
+
+#[test]
+fn builds_allowed_type_constraints_and_annotated_enums_from_saved_cst() {
+    let input = "#(type:I is i8 | i16 | i32 | i64 | isize | u8 | u16 | u32 | u64 | usize)enum Bound{Unbounded,Included(I),Excluded(I)}";
+    let syntax = cst("enum_definition", input);
+    let value = Builder::new().enumeration(&syntax).unwrap();
+    let Annotation::Type(annotation) = &value.annotations[0] else {
+        panic!()
+    };
+    let restriction = annotation.restriction.as_ref().unwrap();
+    assert_eq!(restriction.alternatives.len(), 10);
+    assert_eq!(restriction.syntax.production_name(), "type_restriction");
+    assert_eq!(restriction.span, restriction.syntax.span());
+    assert_eq!(value.syntax, syntax);
+    let syntax = cst(
+        "feature_type_annotation",
+        "#(type:T is A | B with {fn len(self: read) usize;} | {fn size(self) u64;})",
+    );
+    let Annotation::FeatureType(annotation) = Builder::new().annotation(&syntax).unwrap() else {
+        panic!()
+    };
+    assert_eq!(annotation.restriction.unwrap().alternatives.len(), 2);
+    assert_eq!(annotation.blocks.len(), 2);
+    let Annotation::Type(plain) = Builder::new()
+        .annotation(&cst("TYPE_ANNOTATION", "#(type:T)"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(plain.restriction.is_none());
+}
+
+#[test]
+fn rejects_empty_or_misordered_type_restrictions() {
+    for input in [
+        "#(type:T is)",
+        "#(type:T is u8 |)",
+        "#(type:T with {fn f();} is u8)",
+        "#(type:T is u8 with)",
+    ] {
+        let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+        grammar.parse().unwrap();
+        let mut source = crate::cst::consumer::Source::new(input);
+        assert!(
+            crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
+                .parse_production("function_annotation")
+                .is_err(),
+            "{input}"
+        );
+    }
+}

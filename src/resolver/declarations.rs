@@ -120,22 +120,6 @@ impl Pass {
         self.mark(declaration, scope);
         self.mark_only(&declaration.name, scope);
         let (context, members) = self.type_scopes(symbol, scope);
-        let mut generics = Vec::new();
-        for parameter in &declaration.parameters {
-            self.mark_only(parameter, context);
-            if let Some(symbol) = self.register(
-                parameter,
-                &parameter.text,
-                SymbolKind::TypeParameter,
-                id(parameter),
-                context,
-            ) {
-                generics.push(symbol);
-            }
-        }
-        if let Some(symbol) = symbol {
-            self.symbols.attach_generics(symbol, generics);
-        }
         for variant in &enumeration.variants {
             if self.reserved_layout_property(&variant.name) {
                 continue;
@@ -170,6 +154,23 @@ impl Pass {
         }
         let previous_type = self.current_type;
         self.current_type = self.type_symbols[&id(enumeration)];
+        let declaration = &enumeration.declaration;
+        let mut generics = self.annotations(&enumeration.annotations, context);
+        for parameter in &declaration.parameters {
+            self.mark_only(parameter, context);
+            if let Some(symbol) = self.register(
+                parameter,
+                &parameter.text,
+                SymbolKind::TypeParameter,
+                id(parameter),
+                context,
+            ) {
+                generics.push(symbol);
+            }
+        }
+        if let Some(symbol) = self.type_symbols[&id(enumeration)] {
+            self.symbols.attach_generics(symbol, generics);
+        }
         for variant in &enumeration.variants {
             self.visit(variant, members);
         }

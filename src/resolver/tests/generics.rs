@@ -165,3 +165,81 @@ fn a_known_value_cannot_be_a_generic_annotation_argument() {
     assert!(matches!(&errors[0].kind, ResolutionErrorKind::NotType {name} if name == "LIMIT"));
     assert!(program.symbols().symbols().is_empty());
 }
+
+#[test]
+fn enum_annotations_register_parameters_and_keep_constraint_nodes_navigable() {
+    // Self's existing type alternatives overlap in the general parser. Use its
+    // dedicated CST production, as in the other feature-Self resolver tests.
+    let mut p = make_program(
+        "struct Item{}#(type:I is Item with {fn get(self: read)u8;})pub enum Bound: read !send{Unbounded,Included(I)}",
+    ).ast().clone();
+    let ast::Item::Enum(enumeration) = &mut p.items[1] else {
+        panic!()
+    };
+    let ast::Annotation::FeatureType(annotation) = &mut enumeration.annotations[0] else {
+        panic!()
+    };
+    let ast::FeatureTypeMember::Method(header) = &mut annotation.blocks[0].members[0] else {
+        panic!()
+    };
+    header.return_type = Some(ast::Builder::new().ty(&cst("TYPE_SELF", "Self")).unwrap());
+    let p = resolve_program(Program::new(p));
+    let owner = p
+        .symbols()
+        .symbol(p.symbols().lookup(p.root_scope(), "Bound").unwrap())
+        .unwrap();
+    let parameter = p.symbols().symbol(owner.generic_parameters[0]).unwrap();
+    let origin = parameter.type_restriction.unwrap();
+    assert!(
+        p.node(origin)
+            .unwrap()
+            .as_any()
+            .is::<ast::TypeRestriction>()
+    );
+    let block = parameter.constraint_scopes[0];
+    let method = p
+        .symbols()
+        .symbol(p.symbols().lookup_local(block, "get").unwrap())
+        .unwrap();
+    let header = p
+        .node(method.declaration)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ast::MethodHeaderDefinition>()
+        .unwrap();
+    assert_eq!(
+        p.symbol_of(id(header.return_type.as_ref().unwrap())),
+        Some(parameter.id)
+    );
+    resolve("#(type:T is u8)enum Pair<U>{First(T),Second(U)}");
+    for text in [
+        "#(type:T is Missing)enum E{Value(T)}",
+        "#(type:T is U)#(type:U)enum E{Value(T)}",
+        "#(type:T)enum E<T>{Value(T)}",
+        "#(type:T is Later)enum E{Value(T)}struct Later{}",
+    ] {
+        let mut p = make_program(text);
+        assert!(Resolver::new().resolve(&mut p).is_err(), "{text}");
+        assert!(!p.is_resolved());
+    }
+}
+
+#[test]
+fn allowed_types_use_local_import_order_and_foreign_declaration_identity() {
+    for (input, valid) in [
+        ("use lib::Item;#(type:T is Item)enum Box{Value(T)}", true),
+        ("#(type:T is Item)enum Box{Value(T)}use lib::Item;", false),
+    ] {
+        let mut p = make_program(input);
+        let mut module = make_program("pub struct Item{}").ast().clone();
+        // Foreign coordinates must never be compared to the annotation's offsets.
+        let ast::Item::Struct(item) = &mut module.items[0] else {
+            panic!()
+        };
+        item.span.start = 10000;
+        item.span.end = 10020;
+        p.add_module("lib", module).unwrap();
+        let result = Resolver::new().resolve(&mut p);
+        assert_eq!(result.is_ok(), valid, "{result:?}");
+    }
+}

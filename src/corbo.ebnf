@@ -602,7 +602,7 @@ TYPE_QUALIFIERS
     | NON_SEND_QUALIFIER;
 
 TYPE_ANNOTATION
-    = SHARP, LEFT_PARENT, "type", COLON, GENERIC_TYPE_DECLARATION, RIGHT_PARENT;
+    = SHARP, LEFT_PARENT, "type", COLON, GENERIC_TYPE_DECLARATION, [ type_restriction ], RIGHT_PARENT;
 
 LOCK_ANNOTATION
     = SHARP, LEFT_PARENT, "lock", RIGHT_PARENT;
@@ -914,8 +914,12 @@ enum_variant
     = [ QUESTION_VARIANT_ANNOTATION ], STRUCT_NAME,
       [ LEFT_PARENT, TYPE, { COMMA, TYPE }, RIGHT_PARENT ];
 
+enum_annotation
+    = TYPE_ANNOTATION
+    | feature_type_annotation;
+
 enum_definition
-    = [ PUB ], ENUM, GENERIC_TYPE_DECLARATION, [ TYPE_QUALIFIERS ], LEFT_BRACE,
+    = { enum_annotation }, [ PUB ], ENUM, GENERIC_TYPE_DECLARATION, [ TYPE_QUALIFIERS ], LEFT_BRACE,
       enum_variant, { COMMA, enum_variant }, [ COMMA ],
       RIGHT_BRACE;
 
@@ -935,8 +939,11 @@ feature_type_block
     = LEFT_BRACE, feature_type_member,
       { feature_type_member }, RIGHT_BRACE;
 
+type_restriction
+    = "is", TYPE, { PIPE, TYPE };
+
 feature_type_annotation
-    = SHARP, LEFT_PARENT, "type", COLON, GENERIC_TYPE_DECLARATION, "with",
+    = SHARP, LEFT_PARENT, "type", COLON, GENERIC_TYPE_DECLARATION, [ type_restriction ], "with",
       feature_type_block, { PIPE, feature_type_block }, RIGHT_PARENT;
 
 override_annotation

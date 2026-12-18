@@ -56,6 +56,22 @@ impl Pass {
                 }
             }
         }
+        // Allowed-type clauses refer to the environment preceding the binder.
+        // An imported type uses its local import origin, not foreign coordinates.
+        if self.restriction_start.is_some_and(|start| {
+            self.node_modules[&origin] == self.current_module
+                && self.node_spans[&origin].start >= start
+        }) {
+            self.errors.push(ResolutionError {
+                node_id: usage,
+                span,
+                kind: ResolutionErrorKind::UseBeforeDeclaration {
+                    name: target.name.clone(),
+                    declaration: origin,
+                },
+            });
+            return false;
+        }
         // Imports have no `pub` form. An alias belongs to its importing module,
         // while the canonical symbol still belongs to the declaring module.
         let private_alias =

@@ -161,3 +161,35 @@ fn unit_and_instantiated_return_types_are_stored_without_backend_normalization()
         Some(&types::Type::Builtin(ast::BuiltinTypeKind::I64))
     );
 }
+
+#[test]
+fn is_constraints_apply_to_inferred_calls_and_enum_payloads() {
+    analyze("#(type:I is i64|u8)fn identity(value:I)I{return value;}fn main(){let v=identity(1);}");
+    let errors = errors(
+        "#(type:I is u8)fn identity(value:I)I{return value;}fn main(value:bool){let v=identity(value);}",
+    );
+    assert!(
+        errors.iter().any(|e| e.message.contains("allowed types")),
+        "{errors:?}"
+    );
+    analyze(
+        "#(type:I is i64|u8)enum Bound{Included(I),Unbounded}fn main(){let b:Bound<i64>=Bound<i64>::Included(1);}",
+    );
+}
+
+#[test]
+fn inferred_variants_and_concrete_generic_bodies_cannot_bypass_is_bounds() {
+    analyze("#(type:I is i64|u8)enum Bound{Included(I)}fn main(){let b=Bound::Included(1);}");
+    let source = "#(type:I is i64|u8)enum Bound{Included(I)}fn main(value:bool){let b=Bound::Included(value);}";
+    assert!(
+        errors(source)
+            .iter()
+            .any(|e| e.message.contains("allowed types"))
+    );
+    let source = "#(type:I is i64|u8)enum Bound{Included(I)}#(type:T)fn wrap(value:T){let b=Bound::Included(value);}fn main(value:bool){wrap(value);}";
+    assert!(
+        errors(source)
+            .iter()
+            .any(|e| e.message.contains("allowed types"))
+    );
+}

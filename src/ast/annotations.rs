@@ -66,6 +66,7 @@ pub struct AsyncPoolConfiguration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeAnnotation {
     pub declaration: GenericTypeDeclaration,
+    pub restriction: Option<TypeRestriction>,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
     pub scope_id: Option<ScopeId>,
@@ -75,7 +76,17 @@ pub struct TypeAnnotation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FeatureTypeAnnotation {
     pub declaration: GenericTypeDeclaration,
+    pub restriction: Option<TypeRestriction>,
     pub blocks: Vec<FeatureTypeBlock>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeRestriction {
+    pub alternatives: Vec<Type>,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
     pub scope_id: Option<ScopeId>,
@@ -242,6 +253,7 @@ component_spans!(
     AsyncPoolAnnotation,
     AsyncPoolConfiguration,
     TypeAnnotation,
+    TypeRestriction,
     FeatureTypeAnnotation,
     FeatureTypeBlock,
     LockAnnotation,

@@ -198,6 +198,7 @@ pub struct StructFieldDefinition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnumDefinition {
+    pub annotations: Vec<Annotation>,
     pub not_send: Option<NonSendQualifier>,
     pub read: Option<ReadQualifier>,
     pub visibility: Visibility,

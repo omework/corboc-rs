@@ -22,6 +22,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Declaration type resolver | Name-resolved `Program` | Declaration types, symbol types and signatures | [18 — Declaration types](18-declaration-types.md) |
 | Generic resolver | Declaration-typed `Program` | Validated applications, substitutions and specialized members/signatures | [19 — Generics](19-generics.md) |
 | Partial field resolver | Generic-resolved `Program` | Canonical partial types, contextual field links and completed signatures | [20 — Partial fields](20-partial-fields.md) |
+| Allowed-type constraints | Existing generic declarations, saved type alternatives and substitutions | Exact membership and conjunction with method requirements, including annotated enums | [58 — Type alternatives](58-type-alternatives.md) |
 | Feature checker (type-resolution pass) | Partial-resolved `Program` | Feature witnesses and explicit dependent obligations | [21 — Features](21-feature-constraints.md) |
 | Basic expression typer (type-resolution pass) | Feature-checked `Program` | Name/literal/tuple types, inferred local bindings and pending expressions | [22 — Expressions](22-expression-types.md) |
 | Operator typer (type-resolution pass) | Basic expression types and saved constraints | Builtin unary/binary types, refined numeric context and pending operators | [23 — Operators](23-operator-types.md) |

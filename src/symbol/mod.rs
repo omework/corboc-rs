@@ -57,6 +57,8 @@ pub struct Symbol {
     pub generic_parameters: Vec<SymbolId>,
     /// Alternative feature requirement blocks; they are not merged namespaces.
     pub constraint_scopes: Vec<ScopeId>,
+    /// Source of an explicit allowed-type list, resolved by the type pass.
+    pub type_restriction: Option<NodeId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,6 +167,7 @@ impl SymbolTable {
             member_scope: None,
             generic_parameters: Vec::new(),
             constraint_scopes: Vec::new(),
+            type_restriction: None,
         });
         let target = &mut self.scopes[scope.index()];
         target.declarations.insert(name, id);
@@ -196,6 +199,9 @@ impl SymbolTable {
     ) {
         self.symbols[symbol.index()].module = module;
         self.symbols[symbol.index()].visibility = visibility;
+    }
+    pub(crate) fn attach_type_restriction(&mut self, symbol: SymbolId, node: NodeId) {
+        self.symbols[symbol.index()].type_restriction = Some(node);
     }
     pub(crate) fn attach_constraints(&mut self, symbol: SymbolId, scopes: Vec<ScopeId>) {
         self.symbols[symbol.index()].constraint_scopes = scopes;

@@ -265,6 +265,7 @@ component_children!(StructDefinition {
 });
 component_children!(StructFieldDefinition { name, ty });
 component_children!(EnumDefinition {
+    annotations,
     not_send,
     read,
     declaration,
@@ -335,9 +336,14 @@ component_children!(DataStackAnnotation { regions });
 component_children!(DataStackRegionSpec { value });
 component_children!(AsyncPoolAnnotation { configurations });
 component_children!(AsyncPoolConfiguration { ty, count });
-component_children!(TypeAnnotation { declaration });
+component_children!(TypeAnnotation {
+    declaration,
+    restriction
+});
+component_children!(TypeRestriction { alternatives });
 component_children!(FeatureTypeAnnotation {
     declaration,
+    restriction,
     blocks
 });
 component_children!(FeatureTypeBlock { members });
