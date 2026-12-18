@@ -61,3 +61,12 @@ TypeIds. Typed and inferred closure interfaces preserve post-colon qualifiers;
 receiver substitutions and feature comparisons retain them too. Final marker
 eligibility and captured-value requirements are checked by
 [Stage 38](38-parameter-qualifiers-send.md), after concrete body typing.
+
+## Calls originating from bracket ranges
+
+The AST builder supplies the ordinary method-call tree inside
+RangeAccessExpression. This pass resolves that existing tree using the same
+member, inference, generic-bound and contract operations as an explicit range
+method call. Its CallTyping belongs to the embedded call NodeId; value typing
+records the source range-to-call link and validates integer endpoints. Concrete
+body contexts retain their own records. See [range access](59-range-access.md).

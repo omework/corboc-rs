@@ -764,6 +764,7 @@ impl<'a> Lowerer<'a> {
             ast::Expression::Call(c) => self.call(c),
             ast::Expression::Question(q) => self.question(q),
             ast::Expression::Index(i) => self.index(i),
+            ast::Expression::RangeAccess(range) => self.call(&range.call),
             ast::Expression::Closure(_) => {
                 let mut components = BTreeMap::new();
                 for s in super::shapes::closure_captures(self.program, n) {

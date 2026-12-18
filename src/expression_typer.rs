@@ -228,7 +228,7 @@ impl<'a> Session<'a> {
                     self.expression(value);
                 }
             } else if let Some(condition) = any.downcast_ref::<ast::LetCondition>() {
-                self.call(&condition.call);
+                self.expression(&condition.call);
             } else if let Some(iterator) = any.downcast_ref::<ast::ForInstruction>() {
                 if let ast::ForIterator::Expression(value) = &iterator.iterator {
                     self.expression(value);
@@ -316,6 +316,12 @@ impl<'a> Session<'a> {
             ast::Expression::FieldAccess(value) => {
                 self.expression(&value.receiver);
                 InputKind::Unsupported(ExpressionForm::FieldAccess)
+            }
+            ast::Expression::RangeAccess(value) => {
+                self.call(&value.call);
+                self.equations
+                    .push((self.inputs[&id(&value.call)].slot, slot, node));
+                InputKind::Linked(vec![id(&value.call)])
             }
             ast::Expression::Index(value) => {
                 self.expression(&value.receiver);

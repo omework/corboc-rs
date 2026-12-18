@@ -79,6 +79,18 @@ impl Builder {
                     return self.statement(component);
                 }
             }
+            "range_instruction" => {
+                let expression = self.expression(cursor.expect("range_call")?)?;
+                cursor.expect("SEMICOLON")?;
+                cursor.finish()?;
+                Statement::Expression(ExpressionStatement {
+                    expression,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                })
+            }
             "yield_instruction" => {
                 cursor.expect("YIELD")?;
                 cursor.expect("SEMICOLON")?;
@@ -481,10 +493,10 @@ impl Builder {
             cursor.expect("LET")?;
             let binding = self.identifier(cursor.expect("NAME")?)?;
             cursor.expect("EQUAL")?;
-            let call = match self.expression(cursor.expect("call")?)? {
-                Expression::Call(call) => call,
-                _ => return Err(error(node, "let condition requires a call")),
-            };
+            let call = self.expression(cursor.next()?)?;
+            if !matches!(call, Expression::Call(_) | Expression::RangeAccess(_)) {
+                return Err(error(node, "let condition requires a call"));
+            }
             cursor.finish()?;
             Ok(Condition::Let(LetCondition {
                 binding,

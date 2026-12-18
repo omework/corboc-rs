@@ -351,3 +351,26 @@ fn send_follows_captures_and_locals_retained_at_suspension() {
         "struct Local:!send{}async fn work(value:Local){yield;}async fn run(value:Local){work(value).await;}",
     );
 }
+
+#[test]
+fn bracket_range_calls_share_lazy_async_acquisition_and_await_restitution() {
+    let mut source = parsed(
+        "struct Data{value:i64;async fn range(self,start:i64,end:i64)i64{yield;return self.value;}}",
+    );
+    source.items.extend(
+        parsed("async fn read(data:Data)i64{let result=data[0..1].await;return result;}").items,
+    );
+    let mut p = typed_ownership_file(source);
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    assert!(
+        p.call_types()
+            .resolved()
+            .any(|c| matches!(p.types().get(c.return_type), Some(Type::Future(_))))
+    );
+    assert!(
+        p.ownership()
+            .unwrap()
+            .bodies()
+            .any(|b| !b.proof.suspensions.is_empty())
+    );
+}

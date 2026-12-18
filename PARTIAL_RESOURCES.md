@@ -16,17 +16,13 @@ restitution, scopes, availability and destruction remain applicable.
 
 Use indexed range access rather than a dedicated `slice()` operation.
 
-| Expression | Selected interval |
-| --- | --- |
-| `data[x..y]` | From x inclusive to y exclusive |
-| `data[x..=y]` | From x inclusive to y inclusive |
-| `data[x..]` | From x inclusive to the end |
-| `data[..y]` | From the beginning to y exclusive |
-| `data[..=y]` | From the beginning to y inclusive |
-| `data[..]` | The entire range of components |
+| Expression | Method call | Selection |
+| --- | --- | --- |
+| `data[i]` | `data.index(i)` | One contained element |
+| `data[x..y]` | `data.range(x, y)` | From x inclusive to y exclusive |
 
-A full range still denotes a bounded partial resource, not a permanent
-transfer of the original container.
+The selected range syntax has two explicit integer endpoints. Inclusive-end and
+omitted-endpoint forms remain outside this initial protocol.
 
 Example (illustrative String construction API):
 
@@ -45,18 +41,18 @@ This syntax also applies to indexed containers such as arrays and
 
 Single-element access and interval access select different instance methods:
 
-| Syntax | Selected method | Argument | Result |
+| Syntax | Selected method | Arguments | Result |
 | --- | --- | --- | --- |
-| `object[i]` | `index` | The element index | One contained element |
-| `object[a..b]` and the other range forms | `range` | `Range<I>` | The bounded portion declared by the API |
+| `object[i]` | `index` | Integer `i` | One contained element |
+| `object[x..y]` | `range` | Integers `x`, `y` | The bounded portion declared by the API |
 
 An object must provide a `range` method to support bracket range access.
-Conceptually, the compiler forms the Range<I> argument described in section 4.3
-and invokes `object.range(argument)`. Single-element indexing keeps its existing
-index protocol. This follows the protocol approach used for `iter`/`next` in for
-loops: method resolution, argument typing, result typing and parameter contracts
-use the existing call machinery and type-constraint annotations. Implementations
-and generic requirements express `index` and `range` as separate method signatures.
+Conceptually, `object[x..y]` invokes `object.range(x, y)`. The compiler passes the
+integer endpoints directly. Single-element indexing keeps its existing index
+protocol. This follows the protocol approach used for `iter`/`next` in for loops:
+method resolution, argument typing, result typing and parameter contracts use
+the existing call machinery and type-constraint annotations. Implementations and
+generic requirements express `index` and `range` as separate method signatures.
 
 The `range` method's declared return type determines the kind of partial resource
 produced. For String, that result type decides whether selection exposes
@@ -117,15 +113,15 @@ This is a conceptual representation, not a required ABI or a new
 user-visible structure. The storage identity used by the validator is
 an abstract compiler identity; it need not exist as such at runtime.
 
-Internally, normalize ranges to half-open intervals [start, end).
-Resolve omitted bounds against the current accessible resource's extent.
-Inclusive bounds must be normalized without integer overflow.
+The selected `x..y` form already describes a half-open interval [x, y).
+The method receives x and y as ordinary integer arguments and validates them
+against its accessible extent, using checked arithmetic where conversion to
+storage offsets is needed. The API's indexing unit remains relevant to this
+resolution.
 
-The argument passed to `range` describes a requested range, before this
-normalization. It is distinct from the resolved bounded resource returned
-by the method. Omitted bounds, inclusiveness and the method's indexing unit
-must be preserved until the API resolves them against its accessible extent.
-The selected bound representation is described below.
+The two integer arguments describe the requested interval. They are distinct
+from the resolved bounded resource returned by the method. Bracket lowering
+does not construct a Bound<I>, Range<I>, or another range argument wrapper.
 
 The representation must preserve:
 
@@ -138,46 +134,37 @@ Reuse the existing scoped OwnerStack representation and restitution
 links. Do not introduce a separate ownership stack or lifetime system
 specifically for str.
 
-### 4.1 Typed range bounds
+### 4.1 Direct integer endpoints
 
-Keep the explicit bound enum. Its index parameter is declared through the
-ordinary type annotation, following the generic declaration convention:
+The `range` method takes start and end as two integer parameters. The start is
+included and the end is excluded. Its declared parameter types supply the
+ordinary type context for the endpoint expressions.
+
+Generic APIs can declare an integer endpoint type I using the implemented
+annotation constraint:
 
 ```corbo
 #(type:I is i8 | i16 | i32 | i64 | isize
         | u8 | u16 | u32 | u64 | usize)
-enum Bound {
-    Unbounded,
-    Included(I),
-    Excluded(I)
-}
 ```
 
-`Bound<I>` accepts every signed and unsigned integer type supported by Corbo,
-including `isize` and `usize`. It is not restricted to `usize`. Floating-point,
-boolean, character and other non-integer types do not satisfy this requirement.
-Payloads preserve their declared integer type until checked normalization;
-choosing this representation does not introduce an implicit conversion to usize.
-The `Unbounded` variant has no index payload; its type comes from the surrounding
-range or method signature.
+A range API can use that I for both endpoint parameters. Concrete APIs can use
+concrete integer parameter types. Normal call typing and generic constraint
+checking apply; bracket syntax introduces no implicit integer conversions and
+no universal conversion to usize. Each supplied endpoint is evaluated once,
+following the existing source evaluation order.
 
-The annotation declares I and constrains its admissible concrete types using
-`is`, followed by explicit alternatives separated by `|`. Each instantiation
-selects one concrete type from that list. The restriction applies throughout
-the owning declaration and is checked when concrete arguments are supplied;
-uses of I do not repeat it. `#(type:I)` remains the unconstrained declaration.
-This is a type-argument constraint, with no runtime union representation or
-implicit numeric conversion.
+The previous Bound<I> and Range<I> argument design is superseded by direct
+integer arguments. These types are not required std dependencies of the bracket
+protocol. The implemented is-constraint syntax and type annotations on enums
+remain general language features; see docs/stages/58-type-alternatives.md.
 
-The `is` constraint syntax and type annotations on enums are implemented through
-AST construction, name/type resolution and shared constraint checking. Existing
-inline enum generics remain supported. See docs/stages/58-type-alternatives.md.
-The example defines a library-level enum; no builtin Bound type or range-dispatch
-protocol is introduced by this grammar extension.
-
-The six bracket forms generate Included or Unbounded for the lower bound and
-Included, Excluded or Unbounded for the upper bound. The selected wrapper is
-Range<I>, described in section 4.3; bracket range access selects `range`.
+The two-endpoint bracket protocol is implemented through grammar/CST, AST-built
+ordinary calls, type resolution, shared ownership validation, saved memory plans
+and C++ emission. See docs/stages/59-range-access.md. General sequence/text
+interval construction and interval-based resource selection remain pending;
+the syntax currently follows the selected method's actual operations and result
+provenance.
 
 ### 4.2 Combining type and method constraints
 
@@ -199,48 +186,6 @@ alternatives. Existing alternative with blocks retain their existing meaning.
 Without is, the method constraint is checked without an explicit allowed-type
 list; without with, only the allowed-type constraint applies. An annotation with
 neither clause remains an unconstrained type-parameter declaration.
-
-### 4.3 Range argument
-
-The selected range argument is an ordinary generic struct with two typed bounds.
-Its field shape is:
-
-```corbo
-#(type:I is i8 | i16 | i32 | i64 | isize
-        | u8 | u16 | u32 | u64 | usize)
-struct Range {
-    start: Bound<I>;
-    end: Bound<I>;
-}
-```
-
-Both fields use the same I. Endpoint expressions retain their integer type;
-ordinary type inference and the selected method signature determine I. The
-wrapper is a description of the requested interval. It does not contain the
-source's storage identity, grant access to that storage, or replace the bounded
-resource returned by `range`.
-
-Bracket syntax supplies the fields as follows:
-
-| Syntax | `start` | `end` |
-| --- | --- | --- |
-| `data[x..y]` | `Bound<I>::Included(x)` | `Bound<I>::Excluded(y)` |
-| `data[x..=y]` | `Bound<I>::Included(x)` | `Bound<I>::Included(y)` |
-| `data[x..]` | `Bound<I>::Included(x)` | `Bound<I>::Unbounded` |
-| `data[..y]` | `Bound<I>::Unbounded` | `Bound<I>::Excluded(y)` |
-| `data[..=y]` | `Bound<I>::Unbounded` | `Bound<I>::Included(y)` |
-| `data[..]` | `Bound<I>::Unbounded` | `Bound<I>::Unbounded` |
-
-These are field/variant mappings, not a new struct-literal construction syntax.
-The ordinary std definitions and their construction entry points must be bound
-explicitly for compiler lowering. The concrete std API is still to be specified.
-Preserve source evaluation order and evaluate each supplied endpoint once.
-Omitted bounds produce Unbounded; they are resolved against the accessible
-extent by the API, rather than replaced with guessed integer limits.
-
-The Range<I> shape and separate index/range dispatch are selected. Their std
-bindings, bracket-range lowering and bounded-resource validation are not yet
-implemented. The existing is-constraint implementation does not supply them.
 
 ## 5. Acquisition, availability and restitution
 
@@ -289,7 +234,7 @@ outstanding portion is restored, the source is fully available again.
 ```corbo
 let text = String::new("Hello World");
 {
-    let part := text[..5];
+    let part := text[0..5];
     // Use part under its ownership contract.
 }
 // text is fully available again.
@@ -311,7 +256,7 @@ The assignment revision remains unchanged:
 
 ```corbo
 let part := text[0..5]; // Temporary partial transfer.
-let other = text[5..]; // Rejected as a permanent partial extraction.
+let other = text[5..11]; // Rejected as a permanent partial extraction.
 ```
 
 Passing a bounded resource to a function follows the existing function
@@ -352,18 +297,20 @@ leave a partially updated ownership state.
 
 ## 8. Implementation direction
 
-Extend the grammar and AST with range selection for indexed access.
-Preserve the distinction between omitted bounds and inclusive/exclusive
-upper bounds until normalization.
+The grammar and AST support `object[x..y]`, preserving both endpoint expressions
+and source locations. RangeAccessExpression owns the ordinary range method call
+built from those source components. Single-element indexing and for-loop ranges
+retain their existing forms.
 
-Resolve element access through `index` and range access through `range`,
-using each method's declared argument/result types and parameter contracts.
-Range access constructs the selected Range<I> with start/end Bound<I> values;
-the element-index protocol remains separate. Consume saved std declaration and
-variant identities when lowering the wrapper, using ordinary construction and
-call resources. Text/byte interpretation follows the range result type and API
-contract; read-only behavior follows the existing qualifiers and effective
-restrictions.
+Element access selects `index`; range access selects `range` and passes x and y
+directly as integer arguments. Call/type resources retain the selected method,
+contracts and substitutions. The common invocation, ownership, memory and backend
+paths execute that call. Text/byte interpretation follows the result API; read
+restrictions and restitution follow the saved ordinary contracts. APIs must
+validate their accessible extent rather than rely on bracket syntax to infer
+storage from their type or method spelling.
+
+The remaining interval-storage work is:
 
 Integrate interval selection into the existing structural region
 resolution layer. Reuse the ownership engine, scoped state transitions,
@@ -382,8 +329,8 @@ validation as distinct responsibilities.
 
 The following are deliberately not decided by this document:
 
-- The concrete std construction API and canonical bindings for the selected
-  Bound<I> and Range<I> declarations.
+- Any extension beyond the initial two-endpoint `x..y` form, including inclusive
+  upper bounds and omitted endpoints, and the method signatures for those forms.
 - The concrete text and byte API contracts, including their indexing units
   and handling of invalid text boundaries. These belong to those APIs and
   result types rather than a universal rule attached to brackets.
@@ -397,12 +344,12 @@ where implementation requires one.
 
 ## 10. Validation checklist
 
-- Parse all six range forms.
-- Reject malformed range expressions.
-- Preserve single-element `index` dispatch and select `range` for all six
-  bracket-range forms.
-- Build the specified start/end Bound<I> variants in Range<I>, preserve one
-  integer type I, and evaluate supplied endpoints once in source order.
+- Parse `object[i]` and `object[x..y]`, preserving both endpoint source locations.
+- Reject malformed range expressions and forms outside the selected protocol.
+- Preserve single-element `index(i)` dispatch and select `range(x, y)` for the
+  two-endpoint bracket-range form.
+- Pass integers directly with ordinary argument typing; evaluate supplied
+  endpoints once in source order.
 - Require a resolved `range` method and validate its argument, result and
   acquisition contracts through the existing method-call machinery.
 - Preserve the result API's distinction between text and byte access.
@@ -410,7 +357,7 @@ where implementation requires one.
   intrinsically read-only.
 - Preserve the fixed extent of partial resources without granting growth
   or reallocation capabilities.
-- Normalize statically known ranges without overflow.
+- Resolve statically known half-open intervals to storage offsets without overflow.
 - Reject out-of-bounds intervals.
 - Acquire a valid nonempty bounded portion temporarily with :=.
 - Reject permanent partial extraction with =.

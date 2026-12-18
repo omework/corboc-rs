@@ -136,7 +136,7 @@ impl Lowerer<'_> {
         let end = self.block(n);
         self.end(Terminator::Jump(Edge::direct(header)));
         self.current = Some(header);
-        let value = self.call(&c.call)?;
+        let value = self.expr(&c.call)?;
         self.end(Terminator::TestAlternative {
             source: value.place.clone(),
             alternative: info.success,

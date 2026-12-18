@@ -747,6 +747,7 @@ question_operand
     | REMOTE_CONST
     | place_expression
     | call
+    | range_call
     | variant_value
     | tuple_expression
     | LEFT_PARENT, expression, RIGHT_PARENT;
@@ -781,11 +782,24 @@ reference_expression
         { DOUBLE_COLON, ( (NAME - NEW) | NEW | SPECIALIZED_STRUCT ) }
       | SELF ),
       { [ call_arguments ], (
-          DOT, (NAME - (NEW | "await"))
+          DOT, (NAME - (NEW | "await")), [ method_type_arguments ]
+        | range_access
         | question_suffix, { question_suffix }, DOT,
-          (NAME - (NEW | "await" | "return" | "break" | "continue"))
-        ),
-        [ method_type_arguments ] };
+          (NAME - (NEW | "await" | "return" | "break" | "continue")),
+          [ method_type_arguments ]
+        ) };
+
+range_access
+    = LEFT_BRACKET, call_argument, RANGE_ACCESS_OPERATOR, call_argument, RIGHT_BRACKET;
+
+RANGE_ACCESS_OPERATOR
+    = DOT, DOT;
+
+range_call
+    = reference_expression, [ call_arguments ], range_access;
+
+range_instruction
+    = range_call, SEMICOLON;
 
 call_target
     = reference_expression;
@@ -963,7 +977,7 @@ unchecked_instruction
     = UNCHECKED, bloc;
 
 let_condition
-    = LET, (NAME - NEW), EQUAL, call;
+    = LET, (NAME - NEW), EQUAL, ( call | range_call );
 
 control_condition
     = boolean_operation
@@ -1045,6 +1059,7 @@ instruction
     | with_instruction
     | unchecked_instruction
     | call, SEMICOLON
+    | range_instruction
     | await_expression, SEMICOLON
     | struct_definition
     | enum_definition;

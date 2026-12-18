@@ -20,6 +20,16 @@ indexed value's type. Builtin values do not gain an implicit method namespace.
 Position expressions acquire usize context before defaults. No bounds check or
 runtime indexing implementation is performed by this pass.
 
+## Bracket range calls
+
+`object[x..y]` uses an AST-built ordinary `range(x, y)` call. The method's two
+parameters must be integer types; inference, generic/feature constraints and
+result typing use shared call operations. `ValueTable::range_call(node)` links
+the source range node to its saved CallTyping. The source endpoints are explicit
+and the API supplies half-open interval semantics and bounds checks. No Range or
+Bound argument type is constructed. See [range access](59-range-access.md) for
+construction, stage boundaries and native execution coverage.
+
 ## Iteration and bindings
 
 Range endpoints share one integer type and the binding has that element type.

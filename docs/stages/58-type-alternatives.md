@@ -113,7 +113,9 @@ cargo test --lib
 cargo test --test backend annotated_enum_constraints
 ```
 
-This implements generic constraints and enum annotations. The Bound example does
-not install a std type or define bracket-range dispatch, a range wrapper, or partial
-resource ownership lowering. Those remain the separate design in
+This implements generic constraints and enum annotations. The Bound example is
+illustrative and installs no std type. Bracket ranges now use direct integer
+arguments to `range(x, y)`, independently of Bound/Range declarations; see
+[range access](59-range-access.md). General interval-storage construction and
+selection remain the separate work in
 [PARTIAL_RESOURCES.md](../../PARTIAL_RESOURCES.md).

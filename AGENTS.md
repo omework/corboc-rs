@@ -191,3 +191,13 @@ and enums share annotation registration. Keep resolved restrictions in signature
 and consume them through shared constraint operations for explicit/inferred and
 concrete generic arguments. Do not re-resolve annotation syntax in later stages.
 See docs/stages/58-type-alternatives.md.
+
+## Bracket range access
+
+`data[x..y]` passes two integer arguments to the instance `range` method.
+RangeAccessExpression contains its AST-built ordinary call; later stages consume
+saved call/type/ownership resources and never reconstruct it. Keep index(i)
+separate. No Bound/Range wrapper or type-name-based storage contract is implied.
+Actual interval storage and bounds semantics belong to the implementation/API;
+use shared resources and primitives when extending interval selection.
+See docs/stages/59-range-access.md.

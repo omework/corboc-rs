@@ -207,6 +207,7 @@ component_children!(FieldAccessExpression {
     type_arguments
 });
 component_children!(IndexExpression { receiver, index });
+component_children!(RangeAccessExpression { call });
 component_children!(TupleExpression { elements });
 component_children!(ClosureExpression { parameters, body });
 component_children!(QuestionExpression { operand, suffix });

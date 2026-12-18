@@ -131,3 +131,14 @@ original CST spans. Struct and enum definitions retain optional `NonSendQualifie
 SEQUENCE_TYPE CST, complete span and independently indexed element nodes/scopes.
 It uses the same component traversal as other types. `[T; N]` is not introduced.
 See [Stage 46](46-sequence-regions.md).
+
+## Range access lowering
+
+`RangeAccessExpression` retains bracket-range syntax and owns the ordinary
+`CallExpression` built by the AST builder for `receiver.range(start, end)`.
+Receiver and endpoint nodes occur once. The implicit method identifier retains
+the two-dot source origin; endpoint arguments retain their CSTs and spans. All
+nested components receive normal Program node/scope identities. Later stages
+consume this call rather than constructing one. LetCondition retains an
+Expression so either a regular call or a range call keeps its source component.
+See [range access](59-range-access.md).

@@ -1559,3 +1559,37 @@ fn unsupported_effect_checks_follow_the_saved_target_selection() {
         }
     }
 }
+
+#[test]
+fn bracket_range_calls_reuse_acquisition_order_read_and_restitution_contracts() {
+    let source = "struct Data{value:i64;fn range(self,start:i64,end:i64)i64{return self.value;}}fn read(data:Data) {let value=data[0..1];let again=data[1..2];}";
+    let mut p = typed(source);
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    for pieces in [
+        vec![
+            "struct Data{value:i64;fn range(self,start:i64,end:i64)i64{return self.value;}}",
+            "fn inspect(data:Data)i64{return 1;}",
+            "fn read(data:Data){let value=data[0..inspect(data)];}",
+        ],
+        vec![
+            "struct Data{value:i64;fn range(self,start:i64,end:i64)i64{self.value+=1;return self.value;}}",
+            "fn read(data:read Data){let value=data[0..1];}",
+        ],
+        vec![
+            "struct Data{value:i64;fn range(self,start:i64,end:i64)i64{return self.value;}}",
+            "fn read(data:Data){let n=1;let value=data[n..n];}",
+        ],
+    ] {
+        let mut source = parsed(pieces[0]);
+        for piece in &pieces[1..] {
+            source.items.extend(parsed(piece).items);
+        }
+        let mut p = typed_ownership_file(source);
+        assert!(p.ownership().is_none());
+        assert!(
+            OwnershipAnalyzer::new().resolve(&mut p).is_err(),
+            "{pieces:?}"
+        );
+        assert!(p.ownership().is_none());
+    }
+}

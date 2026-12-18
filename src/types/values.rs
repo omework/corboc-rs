@@ -25,6 +25,9 @@ pub struct AwaitTyping {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ValueTable {
     pub(crate) indices: HashMap<NodeId, IndexTyping>,
+    /// A range syntax node links to the ordinary call built in the AST. All
+    /// types, contracts and substitutions remain in the shared CallTable.
+    pub(crate) range_calls: HashMap<NodeId, NodeId>,
     pub(crate) awaits: HashMap<NodeId, AwaitTyping>,
     pub(crate) complete: bool,
     pub(crate) assignments: HashMap<NodeId, AssignmentTyping>,
@@ -68,6 +71,10 @@ pub struct AssignmentTyping {
     pub operator: ast::AssignmentOperatorKind,
 }
 impl ValueTable {
+    pub fn range_call(&self, node: NodeId) -> Option<NodeId> {
+        self.range_calls.get(&node).copied()
+    }
+
     pub fn awaiting(&self, node: NodeId) -> Option<&AwaitTyping> {
         self.awaits.get(&node)
     }
@@ -102,6 +109,53 @@ impl ValueTable {
         self.indices.values()
     }
 }
+/// Finalize the syntax protocol using the already resolved invocation. This
+/// checks only range argument categories; ownership and method contracts use
+/// the same resources and machinery as any other call.
+pub(crate) fn range_calls(
+    s: &Session<'_>,
+    calls: &super::CallTable,
+    output: &mut ValueTable,
+) -> Result<(), (NodeId, String)> {
+    let mut nodes: Vec<_> = s.inputs.keys().copied().collect();
+    nodes.sort();
+    for node in nodes {
+        if !s.includes(node) {
+            continue;
+        }
+        let Some(range) = s
+            .program
+            .node(node)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<ast::RangeAccessExpression>()
+        else {
+            continue;
+        };
+        let call_node = id(&range.call);
+        let Some(call) = calls.get(call_node) else {
+            continue;
+        };
+        if !s
+            .program
+            .signature_of(call.declaration)
+            .is_some_and(|signature| signature.receiver.is_some())
+        {
+            return Err((node, "range requires an instance method".into()));
+        }
+        for (argument, &ty) in range.call.arguments.iter().zip(&call.parameters) {
+            if !integer(s.types.get(ty).unwrap()) && !super::inference::dependent(&s.types, ty) {
+                return Err((
+                    id(&argument.value),
+                    "range endpoints must be integers".into(),
+                ));
+            }
+        }
+        output.range_calls.insert(node, call_node);
+    }
+    Ok(())
+}
+
 pub(crate) fn constrain(
     s: &mut Session<'_>,
     members: &mut MemberTable,

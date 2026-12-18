@@ -193,3 +193,154 @@ fn inferred_variants_and_concrete_generic_bodies_cannot_bypass_is_bounds() {
             .any(|e| e.message.contains("allowed types"))
     );
 }
+
+#[test]
+fn range_access_uses_saved_ordinary_calls_and_method_parameter_context() {
+    let p = analyze(
+        "struct Data{fn range(self: read,start:u8,end:u8)u8{return start+end;}}fn read(data:Data)u8{return data[1..3];}",
+    );
+    let range = p
+        .node_ids()
+        .find(|&n| {
+            p.node(n)
+                .unwrap()
+                .as_any()
+                .is::<ast::RangeAccessExpression>()
+        })
+        .unwrap();
+    let call_id = p.value_types().range_call(range).unwrap();
+    let call = p.call_types().get(call_id).unwrap();
+    assert_eq!(call.parameters.len(), 2);
+    assert_eq!(p.type_of(range), Some(call.return_type));
+    assert!(matches!(
+        p.types().get(call.return_type),
+        Some(crate::types::Type::Builtin(ast::BuiltinTypeKind::U8))
+    ));
+    assert_ne!(range, call_id);
+    assert!(
+        p.node(call_id)
+            .unwrap()
+            .as_any()
+            .is::<ast::CallExpression>()
+    );
+    let original = p.ast().clone();
+    let mut again = p.clone();
+    TypeAnalyzer::new().resolve(&mut again).unwrap();
+    assert_eq!(again.ast(), &original);
+    assert_eq!(again.value_types(), p.value_types());
+}
+
+fn range_resolved_parts(pieces: &[&str]) -> Program {
+    let mut source = file(pieces[0]);
+    for piece in &pieces[1..] {
+        source.items.extend(file(piece).items);
+    }
+    let mut p = Program::new(source);
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    p
+}
+
+#[test]
+fn range_access_infers_generic_method_arguments_and_rechecks_constraints() {
+    for pieces in [
+        vec![
+            "struct Data{#(type:I is i64|u8)fn range(self: read,start:I,end:I)I{return start;}}",
+            "fn read(data:Data)i64{return data[1..3];}",
+        ],
+        vec![
+            "#(type:T with {fn range(self: read,start:i64,end:i64)i64;})fn read(data:T)i64{return data[1..3];}",
+            "struct Data{fn range(self: read,start:i64,end:i64)i64{return end;}}",
+            "fn main(data:Data)i64{return read(data);}",
+        ],
+    ] {
+        let mut p = range_resolved_parts(&pieces);
+        TypeAnalyzer::new().resolve(&mut p).unwrap();
+    }
+    let mut p = range_resolved_parts(&[
+        "struct Data{#(type:I is u8)fn range(self: read,start:I,end:I)I{return start;}}",
+        "fn read(data:Data)i64{return data[1..3];}",
+    ]);
+    let err = TypeAnalyzer::new().resolve(&mut p).unwrap_err();
+    assert!(
+        err.iter().any(|e| e.message.contains("allowed types")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn invalid_range_protocols_fail_without_publishing_partial_types() {
+    for (source, message) in [
+        (
+            "struct Data{}fn read(data:Data)i64{return data[1..3];}",
+            "range",
+        ),
+        (
+            "struct Data{fn range(self,start:i64)i64{return start;}}fn read(data:Data)i64{return data[1..3];}",
+            "Arity",
+        ),
+        (
+            "struct Data{fn range(self,start:f64,end:f64)f64{return start;}}fn read(data:Data)f64{return data[1.0..3.0];}",
+            "integers",
+        ),
+        (
+            "struct Data{fn range(self,start:bool,end:bool)bool{return start;}}fn read(data:Data)bool{return data[(1==1)..(1==0)];}",
+            "integers",
+        ),
+        (
+            "struct Data{fn range(self,start:u8,end:u8)u8{return start;}}fn read(data:Data)u8{return data[256..3];}",
+            "IntegerOverflow",
+        ),
+    ] {
+        let at = source.find("fn read").unwrap();
+        let mut p = range_resolved_parts(&[&source[..at], &source[at..]]);
+        let before = p.typing().clone();
+        let err = TypeAnalyzer::new().resolve(&mut p).unwrap_err();
+        assert_eq!(p.typing(), &before);
+        assert!(
+            err.iter().any(|e| e.message.contains(message)),
+            "{source}: {err:?}"
+        );
+    }
+    // Receiver-free two-argument headers have expensive parser alternatives.
+    // Keep this a semantic check using the already built method components.
+    let mut source = file("struct Data{fn range(self,start:i64,end:i64)i64{return start;}}");
+    let ast::Item::Struct(data) = &mut source.items[0] else {
+        panic!()
+    };
+    let ast::StructMember::Method(method) = &mut data.members[0] else {
+        panic!()
+    };
+    method.header.receiver = None;
+    source
+        .items
+        .extend(file("fn read(data:Data)i64{return data[1..3];}").items);
+    let mut p = Program::new(source);
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    let err = TypeAnalyzer::new().resolve(&mut p).unwrap_err();
+    assert!(
+        err.iter().any(|e| e.message.to_lowercase().contains("instance")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn range_implicit_method_selection_obeys_module_visibility() {
+    for (visibility, valid) in [("", false), ("pub ", true)] {
+        let mut p = Program::new(file(
+            "use library::Data;fn read(data:Data)i64{return data[1..3];}",
+        ));
+        p.add_module("library",file(&format!("pub struct Data{{{visibility}fn range(self: read,start:i64,end:i64)i64{{return end-start;}}}}"))).unwrap();
+        crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+        let result = TypeAnalyzer::new().resolve(&mut p);
+        assert_eq!(result.is_ok(), valid, "{result:?}");
+        if let Err(errors) = result {
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.to_lowercase().contains("private")),
+                "{errors:?}"
+            );
+            assert!(!p.has_type_resolution());
+        }
+    }
+}

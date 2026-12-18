@@ -84,6 +84,7 @@ impl Builder {
             | "break_instruction"
             | "continue_instruction"
             | "return_instruction"
+            | "range_instruction"
             | "question_instruction"
             | "with_instruction"
             | "unchecked_instruction"

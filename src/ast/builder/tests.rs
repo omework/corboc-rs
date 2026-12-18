@@ -1456,3 +1456,62 @@ fn rejects_empty_or_misordered_type_restrictions() {
         );
     }
 }
+
+#[test]
+fn bracket_ranges_build_one_located_ordinary_call_and_keep_indexing_distinct() {
+    let syntax = cst("expression", "data[1..5]");
+    let Expression::RangeAccess(range) = Builder::new().expression(&syntax).unwrap() else {
+        panic!()
+    };
+    assert_eq!((range.span.start, range.span.end), (0, 10));
+    assert_eq!(range.call.arguments.len(), 2);
+    assert_eq!(integer(&range.call.arguments[0].value), "1");
+    assert_eq!(integer(&range.call.arguments[1].value), "5");
+    let Expression::FieldAccess(method) = &*range.call.callee else {
+        panic!()
+    };
+    assert_eq!(method.field.text, "range");
+    assert_eq!((method.field.span.start, method.field.span.end), (6, 8));
+    assert_eq!(
+        method.field.syntax.production_name(),
+        "RANGE_ACCESS_OPERATOR"
+    );
+    assert_eq!(name(&method.receiver), "data");
+    assert!(matches!(expression("data[1]"), Expression::Index(_)));
+    assert!(matches!(
+        expression("make()[start()..end()].value"),
+        Expression::FieldAccess(_)
+    ));
+    let statement = Builder::new()
+        .statement(&cst("instruction", "data[1..5];"))
+        .unwrap();
+    assert!(matches!(
+        statement,
+        Statement::Expression(ExpressionStatement {
+            expression: Expression::RangeAccess(_),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn rejects_unselected_bracket_range_forms() {
+    for input in [
+        "data[..5]",
+        "data[1..]",
+        "data[..]",
+        "data[1..=5]",
+        "data[1...5]",
+        "data[1..2..3]",
+    ] {
+        let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+        grammar.parse().unwrap();
+        let mut source = crate::cst::consumer::Source::new(input);
+        assert!(
+            crate::cst::consumer::Parser::new(grammar.grammar, &mut source)
+                .parse_production("expression")
+                .is_err(),
+            "{input}"
+        );
+    }
+}

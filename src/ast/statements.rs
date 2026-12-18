@@ -155,7 +155,7 @@ pub enum Condition {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LetCondition {
     pub binding: Identifier,
-    pub call: CallExpression,
+    pub call: Expression,
     pub syntax: crate::cst::Node,
     pub node_id: Option<NodeId>,
     pub scope_id: Option<ScopeId>,

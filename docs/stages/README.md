@@ -60,6 +60,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Backend guarantees and profiles | Saved ownership acquisitions and executable IR | Systematic restricted/non-null payloads independent of backing, exception boundaries and semantic-preserving toolchain flags | [55 — Backend optimizations](55-backend-optimizations.md) |
 | Composite backend | Saved constructor/component graphs, layouts and lifetime plans | Executable structs/tuples, bounded component links, destination passing and cleanup | [56 — Composite execution](56-composite-backend.md) |
 | Enum backend | Saved sum layouts, selection graphs, ownership dispositions and memory plans | Tagged construction, match/let/question branches, bounded payloads and guarded finalization | [57 — Enum execution](57-enum-backend.md) |
+| Bracket range access | Range CST and saved call/type/ownership resources | Integer-argument range dispatch through shared calls, storage plans and C++ emission | [59 — Range access](59-range-access.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)

@@ -788,6 +788,10 @@ pub(crate) fn analyze_context(
             }
         }
     }
+    if complete {
+        types::values::range_calls(&s, &output, &mut values)
+            .map_err(|(node, message)| vec![error(node, CallErrorKind::Value(message))])?;
+    }
     s.publish();
     let roots: Vec<_> = s.output.resolved.iter().map(|(&n, &t)| (n, t)).collect();
     types::feature_ops::materialized(program, &mut s.types, &mut output.features, &roots).map_err(

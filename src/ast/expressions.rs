@@ -11,6 +11,7 @@ pub enum Expression {
     Call(CallExpression),
     FieldAccess(FieldAccessExpression),
     Index(IndexExpression),
+    RangeAccess(RangeAccessExpression),
     Tuple(TupleExpression),
     Closure(ClosureExpression),
     Question(QuestionExpression),
@@ -247,6 +248,17 @@ pub struct FieldAccessExpression {
     pub span: Span,
 }
 
+/// Bracket ranges carry their already-built ordinary method call. Receiver and
+/// endpoints occur once, under that call, with original CST/source locations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RangeAccessExpression {
+    pub call: CallExpression,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexExpression {
     pub receiver: Box<Expression>,
@@ -325,6 +337,7 @@ component_spans!(
     CallArgument,
     FieldAccessExpression,
     IndexExpression,
+    RangeAccessExpression,
     TupleExpression,
     ClosureExpression,
     AwaitExpression,
@@ -341,6 +354,7 @@ variant_spans!(Expression {
     Call,
     FieldAccess,
     Index,
+    RangeAccess,
     Tuple,
     Closure,
     Await,

@@ -76,6 +76,24 @@ impl Builder {
                 }
                 Ok(value)
             }
+            "range_call" => {
+                let mut cursor = Cursor::new(node);
+                let mut receiver = self.expression(cursor.expect("reference_expression")?)?;
+                if let Some(arguments) = cursor.take("call_arguments") {
+                    receiver = Expression::Call(CallExpression {
+                        span: receiver.span().through(arguments.span()),
+                        callee: Box::new(receiver),
+                        arguments: self.call_arguments(arguments)?,
+                        syntax: node.clone(),
+                        node_id: None,
+                        scope_id: None,
+                    });
+                }
+                let expression =
+                    self.range_access(receiver, cursor.expect("range_access")?, node)?;
+                cursor.finish()?;
+                Ok(expression)
+            }
             "call" => {
                 let mut cursor = Cursor::new(node);
                 let callee = self.expression(cursor.expect("call_target")?)?;
@@ -450,6 +468,65 @@ impl Builder {
         })
     }
 
+    pub(super) fn range_access(
+        &self,
+        receiver: Expression,
+        range: &cst::Node,
+        syntax: &cst::Node,
+    ) -> Result<Expression> {
+        let mut cursor = Cursor::new(range);
+        cursor.expect("LEFT_BRACKET")?;
+        let start = cursor.expect("call_argument")?;
+        let operator = cursor.expect("RANGE_ACCESS_OPERATOR")?;
+        let end = cursor.expect("call_argument")?;
+        cursor.expect("RIGHT_BRACKET")?;
+        cursor.finish()?;
+        let span = receiver.span().through(range.span());
+        // Syntactic method selection is built here once. Subsequent stages use
+        // the ordinary indexed call tree, never recreate or parse a call.
+        let callee = Expression::FieldAccess(FieldAccessExpression {
+            receiver: Box::new(receiver),
+            field: Identifier {
+                text: "range".into(),
+                syntax: operator.clone(),
+                node_id: None,
+                scope_id: None,
+                span: operator.span(),
+            },
+            type_arguments: vec![],
+            syntax: syntax.clone(),
+            node_id: None,
+            scope_id: None,
+            span,
+        });
+        let arguments = [start, end]
+            .into_iter()
+            .map(|argument| {
+                Ok(CallArgument {
+                    value: self.expression(single(argument)?)?,
+                    syntax: argument.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: argument.span(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Expression::RangeAccess(RangeAccessExpression {
+            call: CallExpression {
+                callee: Box::new(callee),
+                arguments,
+                syntax: syntax.clone(),
+                node_id: None,
+                scope_id: None,
+                span,
+            },
+            syntax: syntax.clone(),
+            node_id: None,
+            scope_id: None,
+            span,
+        }))
+    }
+
     fn reference(&self, node: &cst::Node) -> Result<Expression> {
         let mut cursor = Cursor::new(node);
         let base = cursor.next()?;
@@ -492,6 +569,10 @@ impl Builder {
                     callee: Box::new(value),
                     arguments: self.call_arguments(arguments)?,
                 });
+            }
+            if let Some(range) = cursor.take("range_access") {
+                value = self.range_access(value, range, node)?;
+                continue;
             }
             while let Some(suffix) = cursor.take("question_suffix") {
                 value = Expression::Question(QuestionExpression {

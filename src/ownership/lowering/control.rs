@@ -84,7 +84,7 @@ impl Lowerer<'_> {
             .question(n)
             .cloned()
             .ok_or_else(|| gap("missing saved let-condition typing"))?;
-        let value = self.call(&c.call)?;
+        let value = self.expr(&c.call)?;
         let yes = self.block(n);
         let no = self.block(n);
         let join = self.block(n);
