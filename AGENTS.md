@@ -1,5 +1,100 @@
 # Agent instructions
 
+## Project direction and design authority
+
+Corbo is a Zero Ref language with its own ownership and restitution model.
+Preserve that model throughout the compiler. Rust is a comparison point, not
+an implicit specification: do not introduce source-language references,
+borrowing/lifetime machinery or Rust ownership rules to fill a design gap.
+Compiler-managed addresses and backend pointers remain implementation resources
+subject to Corbo's validated contracts; they do not introduce source references.
+
+The ambition is to achieve memory safety comparable to Rust while exceeding its
+performance. Treat that as a goal to establish through explicit invariants,
+correctness tests and reproducible measurements, not an already demonstrated
+property. Never weaken safety, bounds, initialization, restitution or cleanup
+requirements to obtain a benchmark result or make an example compile.
+
+The user owns language and architecture decisions and is learning through this
+project. Make the reasoning understandable: explain the concrete problem, show
+small examples, distinguish established facts from assumptions, and describe
+tradeoffs in plain language. Challenge an unsound proposal with evidence and
+alternatives; do not silently substitute a different design.
+
+- Before changing language syntax/semantics, ownership rules, representations,
+  storage strategies or runtime/API contracts beyond an already validated
+  decision, explain the proposed change and obtain the user's validation.
+- If the agreed model cannot represent or safely execute a construct, surface
+  the gap and discuss it. Do not invent a local exception, implicit indirection,
+  copy, hidden allocation or alternate execution path as a solitary workaround.
+- Apply previously validated decisions consistently. Routine implementation and
+  fixes within those decisions can proceed without asking for approval again.
+  A design change is not a routine implementation detail.
+- Record validated decisions in the authoritative specification and technical
+  documentation, then implement and test them through the shared pipeline and
+  primitives. Keep unresolved decisions explicit.
+- Sibling projects, Rust, C++ and other implementations may inform a discussion;
+  they do not override the user's decisions or this repository's specifications.
+  Do not import their semantics or workarounds without explicit agreement.
+
+## Shared compiler pipeline — mandatory
+
+Every language feature and every part of its implementation must follow the
+same compiler pipeline. Extend the existing stages and representations; do not
+introduce a separate compiler path for a particular feature.
+
+```text
+Grammar -> parser / CST -> AST -> Program
+  -> symbol resolution -> named/declaration type resolution
+  -> remaining type analysis (generics, constraints, expressions, calls, bodies)
+  -> ownership validation -> memory planning -> constant evaluation
+  -> executable backend IR -> C++ emission -> native compilation and linking
+```
+
+The driver orchestrates these stages in order. `check` and `emit-cpp` stop at
+their documented boundaries in this same pipeline; they are not alternate
+implementations. A stage may have no work for a construct, but its prerequisites
+and output contract still apply. A feature using existing syntax must reuse its
+existing grammar/CST/AST representation rather than invent a shortcut.
+
+- Each stage consumes the saved, successful representations and resources of
+  preceding stages. Keep those resources self-contained, including identities,
+  values, source locations and facts needed by later consumers.
+- Getters and later passes must not invoke earlier passes, reparse source,
+  rebuild earlier representations or repeat their semantic work. Reading saved
+  AST components or resources for structure, identity and provenance is allowed.
+- Lower syntax into the shared representation and primitives of the responsible
+  stage. Reuse common validation, ownership, memory and backend machinery; do not
+  duplicate their rules in feature-specific handlers.
+- Backend emission consumes validated saved facts and executable IR. Do not emit
+  a feature directly from source/CST or use raw C++ as a shortcut around missing
+  type, ownership, memory or constant analysis. Native/std boundaries require
+  explicit contracts represented and checked by the existing stages.
+- A failed or unsupported stage must report the affected construct and stop
+  dependent compilation. Never bypass it, publish partial success, silently
+  change semantics or pretend a later stage supports the feature.
+- Track implementation status by stage in the checklist and technical
+  documentation. Frontend validation, backend lowering, C++ emission and native
+  execution are distinct completion claims. A feature is complete through binary
+  generation only when that complete path is implemented and verified.
+- Test shared primitives and stage contracts directly. Add source-driven
+  integration coverage through the normal pipeline, including native build/run
+  coverage when executable support is implemented. Hand-built AST/IR fixtures
+  and native harnesses may supplement tests; they do not prove source-to-binary
+  support by themselves.
+
+Surface any blocker that prevents correct progress. When it needs a language or
+architecture decision, discuss it with the user before implementing dependent
+work. Identify the affected feature and stage, the missing representation/contract or conflicting invariant, and the
+concrete options. Continue independent authorized work where possible. Do not
+resolve a blocker by inventing semantics, adding a parallel pipeline or silently
+copying the sibling compiler's approach. Preserve this process consistently as
+new features and backend support are added.
+
+See [the stage contracts](docs/stages/README.md),
+[the driver pipeline](docs/stages/54-package-driver.md), and
+[the implementation checklist](README.md).
+
 ## Ownership validation
 
 Read `OWNERSHIP_VALIDATION_PROCESS.md`, `RULES_REVISION.md` and
@@ -210,3 +305,9 @@ bounds advance within fixed capacity. Empty intervals mask no bytes but have
 distinct live restitution links. Reuse shared transitions and physical backing;
 selecting a range creates no backing copy or payload commitment. See
 PARTIAL_RESOURCES.md and docs/stages/60-byte-intervals.md.
+
+## Project articles
+
+`articles/` is tracked project content. Include its additions and edits when
+committing all project changes; do not exclude it as unrelated untracked content.
+Preserve user-authored articles unless edits are requested.
