@@ -64,6 +64,14 @@ calls, returns, closures, iteration and control-flow exits.
 
 ## Physical memory planning
 
+Every concrete stored type must have a finite compile-time layout. Never break
+a recursive stored-field or future-state cycle by silently replacing a field
+with a pointer/link or removing its inline representation. Reject such cycles
+with RecursiveLayout. Indirection must follow an explicit source storage form or
+an explicitly defined finite type representation; names such as A, Mow or Handle
+grant no special layout. Ordinary ownership/placement links do not make an
+otherwise infinitely sized type valid.
+
 Read `MEMORY_ALLOCATION.md` before changing allocation strategy. Memory planning
 consumes saved successful type/ownership resources; never rerun earlier stages
 inside the planner. Use shared AddressId trajectories and structural relationships,

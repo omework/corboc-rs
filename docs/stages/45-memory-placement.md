@@ -27,7 +27,9 @@ Placement records retain the original place, selected place and reason.
 Mutually exclusive return constructions may share the result buffer. Two
 potential returns that are simultaneously alive may not. Already existing
 inputs are not reconstructed in a result buffer; their original storage and
-obligations remain intact. Recursive link-only fields do not become inline.
+obligations remain intact. Placement never repairs a recursive type by inserting
+indirection: stored types without finite compile-time layouts are rejected by
+[Stage 42](42-memory-layouts.md).
 
 An aggregate reservation may move before a component's construction in the same
 allocation scope. The component remains logically owned by its original position

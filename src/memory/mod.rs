@@ -38,6 +38,7 @@ pub enum MemoryErrorKind {
     OwnershipRequired,
     TargetRequired,
     MissingLayout(TypeId),
+    RecursiveLayout(TypeId),
     InvalidLayout,
     Overflow,
     MissingEvidence(String),
@@ -58,6 +59,13 @@ pub struct MemoryError {
 }
 impl fmt::Display for MemoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let MemoryErrorKind::RecursiveLayout(ty) = self.kind {
+            return write!(
+                f,
+                "{}:{}: memory planning: recursive stored type {ty:?} has no finite compile-time size; indirection must be explicit",
+                self.span.line, self.span.column
+            );
+        }
         write!(
             f,
             "{}:{}: memory planning: {:?}",

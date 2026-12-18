@@ -142,8 +142,11 @@ scalar/composite execution, optimizer load/store checks and native bounds tests
 remain regressions.
 
 Strings/sequence backing, partial descriptors, indirect callables and async state
-machines remain further backend work. Unexpanded recursive destruction with
-observable callbacks still requires an executable recursive finalizer contract.
+machines remain further backend work. Concrete stored types without finite
+compile-time layouts are rejected before this stage; recursive fields are never
+silently replaced by links. Recursive destruction through explicitly sized storage
+forms still requires an executable recursive finalizer contract when its callbacks
+cannot be expanded into the existing finite graph.
 The cumulative Error representation is separate from ordinary enum propagation.
 Other existing frontend ambiguities and unproved physical escapes are not silently
 accepted. The constant ownership policy remains **provisional, to be challenged**.

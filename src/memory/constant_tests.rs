@@ -144,8 +144,8 @@ fn generic_queries_are_resolved_separately_for_each_concrete_body() {
 }
 
 #[test]
-fn specialized_nominals_self_enums_and_recursive_types_have_fixed_properties() {
-    let mut p = tests::typed("#(type:T)struct Box{value:T;fn stride()usize{return Self::SIZE;}}enum Choice{Small(u8),Large(u64)}struct Link{next:Link;}fn run(){let a=Box<u8>::SIZE;let b=Box<u64>::ALIGN;let c=Choice::SIZE;let d=Link::SIZE;let e=Box<u8>::stride();}");
+fn specialized_nominals_self_enums_and_explicit_descriptors_have_fixed_properties() {
+    let mut p = tests::typed("#(type:T)struct Box{value:T;fn stride()usize{return Self::SIZE;}}enum Choice{Small(u8),Large(u64)}struct Link{children:[Link];}fn run(){let a=Box<u8>::SIZE;let b=Box<u64>::ALIGN;let c=Choice::SIZE;let d=Link::SIZE;let e=Box<u8>::stride();}");
     MemoryPlanner::new().plan(&mut p).unwrap();
     assert_eq!(p.layout_constants().unwrap().iter().count(), 4);
     assert!(p

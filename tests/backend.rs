@@ -317,6 +317,11 @@ fn cli_emits_only_after_successful_stage_publication() {
     let result = invoke();
     assert!(!result.status.success());
     assert_eq!(std::fs::read_to_string(&output).unwrap(), saved);
+    std::fs::write(&input, "struct Node{next:Node;}fn main(){}").unwrap();
+    let result = invoke();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("no finite compile-time size"));
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), saved);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

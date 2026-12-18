@@ -120,27 +120,6 @@ impl<'a> Builder<'a> {
             visiting: BTreeSet::new(),
         })
     }
-    fn recursive_edge(&self, parent: TypeId, child: TypeId) -> bool {
-        let mut pending = vec![child];
-        let mut seen = BTreeSet::new();
-        while let Some(ty) = pending.pop() {
-            if ty == parent {
-                return true;
-            }
-            if !seen.insert(ty) {
-                continue;
-            }
-            if let Some(shape) = self.shapes.get(ty) {
-                pending.extend(shape.children.values().map(|c| c.ty));
-            }
-            if matches!(self.program.types().get(ty), Some(Type::Future(_))) {
-                if let Ok(state) = self.future_state(ty) {
-                    pending.extend(state.into_values());
-                }
-            }
-        }
-        false
-    }
     fn future_state(
         &self,
         ty: TypeId,
@@ -186,8 +165,16 @@ impl<'a> Builder<'a> {
             return Ok(l.clone());
         }
         if !self.visiting.insert(ty) {
-            return Err(MemoryErrorKind::MissingLayout(ty));
+            return Err(MemoryErrorKind::RecursiveLayout(ty));
         }
+        let result = self.build_uncached(ty);
+        self.visiting.remove(&ty);
+        if let Ok(layout) = &result {
+            self.table.entries.insert(ty, layout.clone());
+        }
+        result
+    }
+    fn build_uncached(&mut self, ty: TypeId) -> Result<TypeLayout, MemoryErrorKind> {
         let description = self
             .program
             .types()
@@ -322,7 +309,7 @@ impl<'a> Builder<'a> {
                     .checked_add(self.table.abi.pointer_size)
                     .ok_or(MemoryErrorKind::Overflow)?;
                 alignment = alignment.max(self.table.abi.pointer_align);
-                let inline = if kind == LayoutKind::Partial || self.recursive_edge(ty, child.ty) {
+                let inline = if kind == LayoutKind::Partial {
                     None
                 } else {
                     Some(self.build(child.ty)?.layout)
@@ -368,29 +355,20 @@ impl<'a> Builder<'a> {
                         .checked_add(self.table.abi.pointer_size)
                         .ok_or(MemoryErrorKind::Overflow)?;
                     alignment = alignment.max(self.table.abi.pointer_align);
-                    let layout = if self.recursive_edge(ty, field_ty) {
-                        None
-                    } else {
-                        Some(self.build(field_ty)?.layout)
-                    };
-                    let inline_offset = if let Some(l) = layout {
-                        alignment = alignment.max(l.align);
-                        cursor = Layout::align_up(cursor, l.align)?;
-                        let start = cursor;
-                        cursor = cursor
-                            .checked_add(l.charge())
-                            .ok_or(MemoryErrorKind::Overflow)?;
-                        Some(start)
-                    } else {
-                        None
-                    };
+                    let layout = self.build(field_ty)?.layout;
+                    alignment = alignment.max(layout.align);
+                    cursor = Layout::align_up(cursor, layout.align)?;
+                    let inline_offset = cursor;
+                    cursor = cursor
+                        .checked_add(layout.charge())
+                        .ok_or(MemoryErrorKind::Overflow)?;
                     result.state_fields.insert(
                         node,
                         FieldLayout {
                             ty: field_ty,
                             link_offset,
-                            inline_offset,
-                            inline_layout: layout,
+                            inline_offset: Some(inline_offset),
+                            inline_layout: Some(layout),
                         },
                     );
                 }
@@ -401,8 +379,6 @@ impl<'a> Builder<'a> {
                 align: alignment,
             };
         }
-        self.visiting.remove(&ty);
-        self.table.entries.insert(ty, result.clone());
         Ok(result)
     }
 }

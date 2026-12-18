@@ -65,9 +65,26 @@ impl MemoryPlanner {
         let mut builder = layout::Builder::new(program, ownership.shapes(), self.abi)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         for (ty, _) in ownership.shapes().iter() {
-            builder
-                .build(ty)
-                .map_err(|e| vec![error(None, program.root_node(), e)])?;
+            builder.build(ty).map_err(|e| {
+                let node = match &e {
+                    MemoryErrorKind::RecursiveLayout(ty) => program
+                        .types()
+                        .get(*ty)
+                        .and_then(|t| match t {
+                            crate::types::Type::Struct { symbol, .. }
+                            | crate::types::Type::Enum { symbol, .. } => {
+                                program.symbols().symbol(*symbol).map(|s| s.declaration)
+                            }
+                            crate::types::Type::Callable(c) | crate::types::Type::Future(c) => {
+                                Some(c.declaration)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(program.root_node()),
+                    _ => program.root_node(),
+                };
+                vec![error(None, node, e)]
+            })?;
         }
         let layouts = builder.table;
         let constants = LayoutConstantTable::build(program, &layouts)

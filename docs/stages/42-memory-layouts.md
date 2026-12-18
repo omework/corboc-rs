@@ -67,14 +67,27 @@ must not assume that an externally supplied field occupies the inline buffer.
 Structs and tuples lay out cells in the saved component order. Enums use a
 32-bit discriminant followed by a union of variant cells, with sufficient
 alignment and padding for every variant. Partial descriptors contain links only.
-Every edge in a recursive stored-type cycle is link-only, so layouts remain
-finite and independent of the order in which roots are requested.
+Every concrete stored type must have a finite compile-time size. Revisiting an
+active type during layout expansion produces `RecursiveLayout(TypeId)`, including
+direct recursion, mutual struct/enum cycles, tuples and concrete generic stored
+fields. The compiler never converts such a field into a link-only cell. For
+example, `struct Node{next:Node;}` is rejected even when the field is temporarily
+acquired or only SIZE is queried. Ordinary acquisition/placement links do not
+change this validity requirement.
+
+Explicit descriptor forms can break a storage cycle: `children:[Node]` keeps the
+declared sequence descriptor in Node and its elements in the specified backing
+region. A generic wrapper with an explicitly finite stored representation can
+also remain sized when its type argument is not itself stored. No nominal name
+is recognized as a smart pointer. Partial views keep their explicit link-only
+representation. Invalid layouts publish no memory, addresses or layout constants;
+failed expansion also clears its DFS state for later independent builds.
 
 Callable descriptors contain a code address and captured-value cells. Future
 descriptors contain state and output-destination words, captured-input cells,
 and saved suspension-state cells. Pending async invocation outputs receive
 reserved frame cells even before a logical return value exists. Recursive
-future-state edges are also link-only. A required persistent placement without
+future-state cycles are rejected by the same finite-size check. A required persistent placement without
 a compatible inline cell fails rather than falling back to movable local bytes.
 
 An async body without an instantiated Future TypeId still receives a memory-stage
@@ -106,7 +119,7 @@ policies are never silently ignored. Runtime region execution and pool internals
 remain separate work; ordinary nominal names do not identify either.
 
 [Memory tests](../../src/memory/tests.rs) verify scalar and aggregate sizes,
-field padding, enum union offsets, recursive order independence, closures,
+field padding, enum union offsets, recursive-layout rejection in either build order, closures,
 futures, concrete generic contexts, invalid layouts and transactional publication.
 See [baseline storage](43-memory-storage.md), [reclamation](44-memory-reclamation.md)
 and [final destinations](45-memory-placement.md) for consumers of these layouts.

@@ -109,6 +109,18 @@ See [Stage 47](docs/stages/47-bounded-addresses.md).
 
 ## 3. Baseline allocation invariant
 
+Every concrete stored value must have a finite size and alignment computable at
+compile time. A recursive field cycle with no finite representation is rejected;
+the compiler must never repair it by inserting indirection or omitting the
+declared field's inline storage. This includes recursive future-state storage.
+Indirection must be explicit in the source storage form or in a type's declared
+finite representation. Unsized sequences retain their specified descriptor and
+separate fixed-capacity backing region; unused generic arguments are not stored
+fields. A nominal type's spelling supplies no pointer or allocator contract.
+Ordinary acquisition and placement links preserve existing storage; they do not
+authorize accepting an infinitely sized type. See
+[Stage 42](docs/stages/42-memory-layouts.md).
+
 > Storage acquired for a value must remain valid, correctly sized and
 > correctly aligned for the whole interval in which the value is alive.
 

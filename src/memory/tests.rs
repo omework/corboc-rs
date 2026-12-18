@@ -73,32 +73,136 @@ fn layouts_use_saved_field_types_alignment_padding_tags_and_links() {
         .all(|f| f.link_offset == 8 && f.inline_offset == Some(16)));
 }
 #[test]
-fn recursive_layout_edges_are_indirect_and_order_independent() {
+fn recursive_inline_layouts_are_rejected_in_any_build_order() {
     let p = typed("struct A{next:B;}struct B{next:A;}fn inspect(value:A){}");
-    let mut a = layout::Builder::new(&p, p.ownership().unwrap().shapes(), Abi::default()).unwrap();
-    let mut b = layout::Builder::new(&p, p.ownership().unwrap().shapes(), Abi::default()).unwrap();
     let ts: Vec<_> = p
         .ownership()
         .unwrap()
         .shapes()
         .iter()
-        .map(|(t, _)| t)
+        .filter_map(|(ty, _)| matches!(p.types().get(ty), Some(Type::Struct { .. })).then_some(ty))
         .collect();
-    for &t in &ts {
-        a.build(t).unwrap();
-    }
-    for &t in ts.iter().rev() {
-        b.build(t).unwrap();
-    }
-    assert_eq!(a.table, b.table);
-    for (_, l) in a
-        .table
-        .iter()
-        .filter(|(_, l)| l.kind == LayoutKind::Aggregate)
-    {
-        assert!(l.fields.values().all(|f| f.inline_offset.is_none()));
+    for &ty in &ts {
+        let mut builder =
+            layout::Builder::new(&p, p.ownership().unwrap().shapes(), Abi::default()).unwrap();
+        assert!(matches!(
+            builder.build(ty),
+            Err(MemoryErrorKind::RecursiveLayout(_))
+        ));
+        assert!(ts.iter().all(|t| builder.table.get(*t).is_none()));
+        // A failed DFS must not poison subsequent builds or turn another error
+        // into a false cycle, nor cache a fabricated pointer layout.
+        assert!(matches!(
+            builder.build(ty),
+            Err(MemoryErrorKind::RecursiveLayout(_))
+        ));
     }
 }
+
+#[test]
+fn unbounded_stored_cycles_fail_without_publishing_a_memory_resource() {
+    for source in [
+        "struct Node{next:Node;}fn run(){}",
+        "enum List{End,Next(List)}fn run(){}",
+        "struct Node{next:(u8,Node);}fn run(){}",
+        "#(type:T)struct Wrapper{value:T;}struct Node{next:Wrapper<Node>;}fn run(){}",
+        "struct A{next:B;}enum B{End,Next(A)}fn run(){}",
+        "struct A{value:u8;next:A;}fn run(){let size=A::SIZE;}",
+        "struct Node{next:Node;new(value:Node){self.next:=value;}}fn run(value:Node){let node=Node::new(value);}",
+    ] {
+        let mut p = typed(source);
+        let ast = p.ast().clone();
+        let ownership = p.ownership_resource().unwrap();
+        let errors = MemoryPlanner::new().plan(&mut p).unwrap_err();
+        assert!(
+            matches!(errors[0].kind, MemoryErrorKind::RecursiveLayout(_)),
+            "{source}: {errors:?}"
+        );
+        assert!(
+            errors[0]
+                .to_string()
+                .contains("indirection must be explicit")
+        );
+        assert!(!p.has_memory_plan());
+        assert!(p.layout_constants().is_none());
+        assert!(p.addresses().is_none());
+        assert_eq!(p.ast(), &ast);
+        assert!(std::ptr::eq(p.ownership().unwrap(), ownership.as_ref()));
+        if matches!(source.chars().next(), Some('s' | 'e')) && !source.contains("(u8,Node)") {
+            assert!(
+                p.node(errors[0].node)
+                    .unwrap()
+                    .as_any()
+                    .is::<ast::StructDefinition>()
+                    || p.node(errors[0].node)
+                        .unwrap()
+                        .as_any()
+                        .is::<ast::EnumDefinition>()
+            );
+        }
+    }
+}
+
+#[test]
+fn explicitly_sized_recursive_storage_keeps_its_declared_representation() {
+    let mut p = typed(
+        "#(datastack:region_size=1K)struct Node{children:[Node];new(){}}fn run(){let node=Node::new();let size=Node::SIZE;}",
+    );
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    let memory = p.memory().unwrap();
+    let node = p
+        .types()
+        .iter()
+        .find(|(_, t)| matches!(t, Type::Struct { .. }))
+        .unwrap()
+        .0;
+    assert_eq!(memory.layouts.size_of(node), Some(24));
+    assert!(
+        memory
+            .layouts
+            .get(node)
+            .unwrap()
+            .fields
+            .values()
+            .all(|f| f.inline_offset.is_some())
+    );
+    assert!(memory.bodies().any(|b| !b.regions.is_empty()));
+    // Generic arguments are not stored fields. No spelling receives a special
+    // pointer representation: the explicitly declared scalar handle is sized.
+    let mut p = typed(
+        "#(type:T)struct Handle{index:usize;}struct Node{next:Handle<Node>;}fn run(value:Node){}",
+    );
+    MemoryPlanner::new().plan(&mut p).unwrap();
+    assert!(
+        p.memory()
+            .unwrap()
+            .layouts
+            .iter()
+            .filter(|(_, l)| l.kind == LayoutKind::Aggregate)
+            .flat_map(|(_, l)| l.fields.values())
+            .all(|f| f.inline_offset.is_some())
+    );
+}
+
+#[test]
+fn recursive_future_state_cannot_invent_a_link_only_frame_field() {
+    let mut p = typed(
+        "async fn recur(n:i64){yield;if n>0{n-=1;recur(n).await;}}fn run(){let n=1;let task=recur(n);}",
+    );
+    let errors = MemoryPlanner::new().plan(&mut p).unwrap_err();
+    assert!(
+        matches!(errors[0].kind, MemoryErrorKind::RecursiveLayout(_)),
+        "{errors:?}"
+    );
+    assert!(
+        p.node(errors[0].node)
+            .unwrap()
+            .as_any()
+            .is::<ast::FunctionDefinition>()
+    );
+    assert!(!p.has_memory_plan());
+}
+
 #[test]
 fn cursor_model_never_reuses_live_storage_or_ordinary_interior_holes() {
     let mut m = CursorModel::new(1024);
@@ -345,13 +449,10 @@ fn memory_publication_is_transactional_reusable_and_invalidated_by_upstream_chan
 }
 
 #[test]
-fn closure_capture_descriptors_and_recursive_borrowed_fields_are_planned() {
+fn closure_capture_descriptors_are_planned() {
     let p = planned("fn run(value:i64){let action=|n:i64|{let copy=value;};action(1);}");
     let plan = p.memory().unwrap();
     assert!(plan.bodies().flat_map(|b|&b.sites).any(|s|matches!(p.types().get(s.key.ty),Some(Type::Callable(c)) if p.node(c.declaration).unwrap().as_any().is::<ast::ClosureExpression>())));
-    planned(
-        "struct Node{next:Node;new(value:Node){self.next:=value;}}fn run(value:Node){let node=Node::new(value);}",
-    );
 }
 
 #[test]
