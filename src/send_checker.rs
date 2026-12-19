@@ -428,7 +428,7 @@ impl Pass<'_> {
             .unwrap_or(SendStatus::Send);
         let mut children = vec![];
         match self.types.get(ty).unwrap().clone() {
-            Type::Unit | Type::Builtin(_) => {}
+            Type::Unit | Type::NativeAddress | Type::Builtin(_) => {}
             Type::Parameter { .. } => direct = SendStatus::Dependent,
             Type::Tuple(elements) => children = elements,
             Type::Sequence(element) => children.push(element),

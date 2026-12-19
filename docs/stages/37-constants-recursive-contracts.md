@@ -228,3 +228,20 @@ references and some `self` forms have preexisting grammar ambiguities, and combi
 parser alternatives can become expensive. Symbol/type resolution and ownership
 analysis still run on the resulting indexed AST; the ownership implementation
 does not reconstruct or modify any earlier representation.
+
+## Exact prefix coverage
+
+A complete returning witness already checks each exact execution prefix that it
+contains. EffectContract therefore avoids separately replaying those prefixes,
+including a prefix ending inside a nested Call witness. Matching preserves the
+instruction order, branch constraints, invocation identities and nested trace;
+matching a set of similar operations is insufficient. Prefixes not covered by a
+return remain required, including divergent and recursive computations. Input
+read/write facts are accumulated before witness pruning.
+
+This prevents repeated nested prefix replay from multiplying the same validation
+work through std clock/timer calls. It does not impose a recursion-depth cutoff
+or replace common transition checks with a callee state snapshot. The ownership
+integration test completed_contract_witnesses_cover_exact_nested_prefixes_without_losing_effects
+checks a terminating helper chain and rejection of a read violation on a
+non-returning path. The whole constant model remains provisional.

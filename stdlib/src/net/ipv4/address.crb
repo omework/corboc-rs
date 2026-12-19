@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Packed IPv4 addresses and endpoints. Text parsing awaits sequence access.
+
+/// Four octets, with the first in the most significant byte.
+pub struct Addr {
+    bits:u32;
+
+    pub new(a:read u8,b:read u8,c:read u8,d:read u8) {
+        self.bits=pack(a,b,c,d);
+    }
+}
+
+/// An IPv4 address and its transport port. Port zero is preserved.
+pub struct SocketAddr {
+    bits:u32;
+    port_number:u16;
+
+    pub new(ip:read Addr,port:read u16) {
+        self.bits=ip.bits;
+        self.port_number=port;
+    }
+
+    pub fn ipv4_bits(self:read) u32 { return self.bits; }
+    pub fn port(self:read) u16 { return self.port_number; }
+}
+
+pub enum ParseError { InvalidAddress }
+
+/// Constructs an endpoint from packed bits without interpreting host byte order.
+pub fn from_parts(ip:read u32,port:read u16) SocketAddr {
+    let (a,b,c,d)=octets(ip);
+    let address=Addr::new(a,b,c,d);
+    return SocketAddr::new(address,port);
+}
+
+// Numeric conversions stay in this visible native boundary; no native aggregate
+// is copied into Corbo storage and no host struct layout defines the value ABI.
+fn pack(a:read u8,b:read u8,c:read u8,d:read u8) u32 {
+    let bits:u32=0;
+    unchecked {
+        let output=addrof(bits);
+        @c++(includes={"stdint.h"}) {
+            *static_cast<uint32_t*>(${output})=
+                (static_cast<uint32_t>(${a})<<24) |
+                (static_cast<uint32_t>(${b})<<16) |
+                (static_cast<uint32_t>(${c})<<8) |
+                static_cast<uint32_t>(${d});
+        }
+    }
+    return bits;
+}
+
+fn octets(ip:read u32) (u8,u8,u8,u8) {
+    let a:u8=0;
+    let b:u8=0;
+    let c:u8=0;
+    let d:u8=0;
+    unchecked {
+        let first=addrof(a);
+        let second=addrof(b);
+        let third=addrof(c);
+        let fourth=addrof(d);
+        @c++(includes={"stdint.h"}) {
+            *static_cast<uint8_t*>(${first})=static_cast<uint8_t>(${ip}>>24);
+            *static_cast<uint8_t*>(${second})=static_cast<uint8_t>(${ip}>>16);
+            *static_cast<uint8_t*>(${third})=static_cast<uint8_t>(${ip}>>8);
+            *static_cast<uint8_t*>(${fourth})=static_cast<uint8_t>(${ip});
+        }
+    }
+    return (a,b,c,d);
+}

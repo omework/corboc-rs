@@ -4,6 +4,18 @@ use super::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(super) fn key(state: &FlowState, ids: &OwnershipIdentities) -> Result<String, ValidationError> {
+    Ok(describe(state, ids)?.key)
+}
+
+pub(super) struct Description {
+    pub key: String,
+    pub addresses: Vec<AddressId>,
+}
+
+pub(super) fn describe(
+    state: &FlowState,
+    ids: &OwnershipIdentities,
+) -> Result<Description, ValidationError> {
     let mut c = Canonical {
         state,
         ids,
@@ -130,7 +142,12 @@ pub(super) fn key(state: &FlowState, ids: &OwnershipIdentities) -> Result<String
     constants.sort_by_key(|(rank, _)| *rank);
     c.records.push(format!("constant-fields:{constants:?}"));
 
-    Ok(c.records.join("\n"))
+    let mut addresses: Vec<_> = c.addresses.into_iter().collect();
+    addresses.sort_by_key(|(_, rank)| *rank);
+    Ok(Description {
+        key: c.records.join("\n"),
+        addresses: addresses.into_iter().map(|(address, _)| address).collect(),
+    })
 }
 
 struct Canonical<'a> {

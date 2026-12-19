@@ -537,4 +537,40 @@ mod generics;
 mod conditional;
 mod feature_self;
 mod named_types;
+mod error_interface;
 mod visibility;
+
+#[test]
+fn native_operations_require_unchecked_and_resolve_only_explicit_operands() {
+    let p = resolve(
+        "fn f(value:i64){unchecked {let p=addrof(value);let v=valueof<i64>(p);@c++ { unknown_cpp_symbol(); /* ${ignored} */ ${value}=1; }}}",
+    );
+    assert!(!usages(&p, "value").is_empty());
+    for input in [
+        "fn f(value:i64){let p=addrof(value);}",
+        "fn f(p:usize){let value=valueof<i64>(p);}",
+        "fn f(){@c++ { ; }}",
+        "fn f(){@c { ; }}",
+        "fn f(){@asm { nop }}",
+    ] {
+        let errors = Resolver::new()
+            .resolve(&mut make_program(input))
+            .unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.kind == ResolutionErrorKind::NativeOutsideUnchecked),
+            "{errors:?}"
+        );
+    }
+    let errors = Resolver::new()
+        .resolve(&mut make_program(
+            "fn f(){unchecked{@c++ { ${missing}=1; }}}",
+        ))
+        .unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| matches!(&e.kind, ResolutionErrorKind::UnknownName{name} if name=="missing"))
+    );
+}

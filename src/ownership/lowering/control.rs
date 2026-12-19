@@ -154,7 +154,18 @@ impl Lowerer<'_> {
         });
         self.current = Some(failure);
         match &q.suffix.action {
-            ast::QuestionAction::Propagate => self.return_value(n, Some(value.clone()))?,
+            ast::QuestionAction::Propagate => {
+                let target = self.substitute(
+                    info.propagation
+                        .ok_or_else(|| gap("missing saved propagation target"))?,
+                )?;
+                let returned = if target == value.ty {
+                    value.clone()
+                } else {
+                    self.rewrap_variant(n, &value, info.failure, target)?
+                };
+                self.return_value(n, Some(returned))?;
+            }
             ast::QuestionAction::Return { value: returned } => {
                 let returned = returned.as_ref().map(|e| self.expr(e)).transpose()?;
                 self.return_value(n, returned)?;
@@ -184,6 +195,77 @@ impl Lowerer<'_> {
             FlowInstruction::Finish {
                 slots: vec![value.place.slot],
                 survivors: vec![result.place.clone()],
+            },
+        );
+        Ok(result)
+    }
+    /// Rebuild only the wrapper type; its active payload keeps its original
+    /// bounded storage and restitution links through Unpack/Aggregate/Finish.
+    fn rewrap_variant(
+        &mut self,
+        n: NodeId,
+        source: &Value,
+        tag: SymbolId,
+        target: TypeId,
+    ) -> Result<Value, ValidationError> {
+        let source_shape = self.shape(source.ty)?;
+        let mut unpack = vec![];
+        let mut components = BTreeMap::new();
+        for &component in source_shape.children.keys() {
+            if matches!(component, Component::Alternative(t, _) if t == tag) {
+                let slot = self.slot();
+                unpack.push((component, slot, LabelOrigin::Temporary(n)));
+                components.insert(component, Place::whole(slot));
+            }
+        }
+        if !unpack.is_empty() {
+            self.emit(
+                n,
+                FlowInstruction::Unpack {
+                    source: source.place.clone(),
+                    components: unpack,
+                },
+            );
+        }
+        let result = self.wrap_variant(n, tag, target, components)?;
+        self.emit(
+            n,
+            FlowInstruction::Finish {
+                slots: vec![source.place.slot],
+                survivors: vec![result.place.clone()],
+            },
+        );
+        Ok(result)
+    }
+    fn wrap_variant(
+        &mut self,
+        n: NodeId,
+        tag: SymbolId,
+        target: TypeId,
+        components: BTreeMap<Component, Place>,
+    ) -> Result<Value, ValidationError> {
+        let result = self.bind(
+            n,
+            LabelOrigin::Temporary(n),
+            ValueInit::Aggregate {
+                ty: target,
+                components,
+            },
+            target,
+        );
+        let shape = self.shape(target)?;
+        self.emit(
+            n,
+            FlowInstruction::Expand {
+                source: result.place.clone(),
+                shape,
+            },
+        );
+        self.emit(
+            n,
+            FlowInstruction::RestrictAlternatives {
+                source: result.place.clone(),
+                allowed: std::collections::BTreeSet::from([tag]),
             },
         );
         Ok(result)

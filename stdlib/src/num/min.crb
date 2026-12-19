@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Minimum selection for signed 64-bit integers.
+
+/// Returns the smaller input. Ordinary temporary argument acquisitions are restored.
+pub fn min_i64(left: i64, right: i64) i64 {
+    if left < right {
+        return left;
+    }
+    return right;
+}

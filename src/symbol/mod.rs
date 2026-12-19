@@ -40,6 +40,7 @@ pub enum SymbolKind {
 }
 
 /// A symbol links to the existing AST declaration instead of copying it.
+/// Compiler-generated cases link to their generation origin, not fabricated AST.
 /// All IDs belong to the same compilation as the owning table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Symbol {

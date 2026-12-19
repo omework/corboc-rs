@@ -302,7 +302,8 @@ impl<'a> Engine<'a> {
     }
 
     pub fn is_scalar(&self, ty: TypeId) -> bool {
-        matches!(self.types.get(ty), Some(Type::Builtin(kind)) if *kind != BuiltinTypeKind::Str)
+        matches!(self.types.get(ty), Some(Type::NativeAddress))
+            || matches!(self.types.get(ty), Some(Type::Builtin(kind)) if *kind != BuiltinTypeKind::Str)
     }
 
     fn complete_initialization(
@@ -1860,7 +1861,7 @@ impl<'a> Engine<'a> {
             if finalizer.is_none()
                 && !matches!(
                     self.types.get(*element),
-                    Some(Type::Builtin(_) | Type::Unit)
+                    Some(Type::Builtin(_) | Type::NativeAddress | Type::Unit)
                 )
             {
                 return Err(super::lowering::gap(

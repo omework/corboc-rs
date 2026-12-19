@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Shared file metadata, creation permissions and seek/access modes.
+
+pub struct FileStats {
+    size_bytes:u64;
+    pub new(size_bytes:u64) { self.size_bytes=size_bytes; }
+    pub fn size(self:read) u64 { return self.size_bytes; }
+}
+
+pub enum FilePerm {
+    DefaultMode,
+    Perm(u32)
+}
+
+pub enum SeekFrom {
+    Start(i64),
+    Current(i64),
+    End(i64)
+}
+
+pub struct FileMode {
+    pub const READ:i64=1;
+    pub const WRITE:i64=2;
+    pub const CREATE:i64=16;
+    pub const EXCLUSIVE:i64=32;
+    pub const CREATE_NEW:i64=48;
+    pub const SYNC:i64=64;
+    pub const READ_ONLY:i64=1;
+    pub const WRITE_ONLY:i64=2;
+    pub const READ_WRITE:i64=3;
+    pub const APPEND:i64=4;
+    pub const TRUNCATE:i64=8;
+
+    pub fn read_only() i64 { return FileMode::READ_ONLY; }
+    pub fn write_only() i64 { return FileMode::WRITE_ONLY; }
+    pub fn read_write() i64 { return FileMode::READ_WRITE; }
+    pub fn append() i64 { return FileMode::APPEND; }
+    pub fn truncate() i64 { return FileMode::TRUNCATE; }
+}

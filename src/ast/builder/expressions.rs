@@ -4,8 +4,48 @@ impl Builder {
     pub fn expression(&self, node: &cst::Node) -> Result<Expression> {
         let node = expression_component(node)?;
         match node.production_name() {
+            "unit_expression" => Ok(Expression::Unit(UnitExpression {
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
+                span: node.span(),
+            })),
             "LITERAL_INT" | "LITERAL_FLOAT" | "LITERAL_BOOL" | "LITERAL_CHAR" | "LITERAL_STR"
             | "TRUE" | "FALSE" => Ok(Expression::Literal(self.literal(node)?)),
+            "addrof_expression" => {
+                let mut cursor = Cursor::new(node);
+                cursor.expect("ADDROF")?;
+                cursor.expect("LEFT_PARENT")?;
+                let source = Box::new(self.expression(cursor.expect("place_expression")?)?);
+                cursor.expect("RIGHT_PARENT")?;
+                cursor.finish()?;
+                Ok(Expression::AddressOf(AddressOfExpression {
+                    source,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                }))
+            }
+            "valueof_expression" => {
+                let mut cursor = Cursor::new(node);
+                cursor.expect("VALUEOF")?;
+                cursor.expect("LEFT_CHEVRON")?;
+                let ty = self.ty(cursor.expect("TYPE")?)?;
+                cursor.expect("RIGHT_CHEVRON")?;
+                cursor.expect("LEFT_PARENT")?;
+                let address = Box::new(self.expression(cursor.expect("expression")?)?);
+                cursor.expect("RIGHT_PARENT")?;
+                cursor.finish()?;
+                Ok(Expression::ValueOf(ValueOfExpression {
+                    ty,
+                    address,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                }))
+            }
             "type_layout_expression" => {
                 let mut cursor = Cursor::new(node);
                 let target = cursor.next()?;
@@ -443,7 +483,7 @@ impl Builder {
         })
     }
 
-    fn name_value(&self, name: Identifier) -> Expression {
+    pub(super) fn name_value(&self, name: Identifier) -> Expression {
         let span = name.span;
         let syntax = name.syntax.clone();
         Expression::Name(NameExpression {

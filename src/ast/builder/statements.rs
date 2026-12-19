@@ -384,6 +384,90 @@ impl Builder {
                     span: node.span(),
                 })
             }
+            "native_instruction" => {
+                // The @ marker is an ordinary terminal; the opaque body has
+                // already been split into text and operands by the lexer.
+                let marker = cursor.next()?;
+                if text(marker) != "@" {
+                    return Err(error(marker, "expected native marker"));
+                }
+                let language_node = cursor.expect("NATIVE_LANGUAGE")?;
+                let language = match text(language_node).as_str() {
+                    "c" => NativeLanguage::C,
+                    "c++" => NativeLanguage::Cpp,
+                    "asm" => NativeLanguage::Assembly,
+                    _ => return Err(error(language_node, "unknown native language")),
+                };
+                let mut includes = vec![];
+                if let Some(headers) = cursor.take("NATIVE_INCLUDES") {
+                    for child in headers.children() {
+                        if child.production_name() == "LITERAL_STR" {
+                            let Expression::Literal(Literal::String(header)) =
+                                self.expression(child)?
+                            else {
+                                unreachable!()
+                            };
+                            if header.value.is_empty()
+                                || !header
+                                    .value
+                                    .chars()
+                                    .all(|c| c.is_ascii_alphanumeric() || "_./:-+".contains(c))
+                            {
+                                return Err(error(child, "invalid literal native header path"));
+                            }
+                            includes.push(header);
+                        }
+                    }
+                }
+                let body = cursor.expect("NATIVE_BODY")?;
+                let body = body
+                    .children()
+                    .iter()
+                    .find(|c| c.production_name() == "__native_body")
+                    .ok_or_else(|| error(body, "missing recognized native body"))?;
+                let mut parts = vec![];
+                for child in body.children() {
+                    match child.production_name() {
+                        "__native_text" => parts.push(NativePart::Text(NativeText {
+                            text: text(child),
+                            syntax: child.clone(),
+                            node_id: None,
+                            scope_id: None,
+                            span: child.span(),
+                        })),
+                        "__native_operand" => {
+                            let name = child
+                                .children()
+                                .iter()
+                                .find(|c| c.production_name() == "NAME")
+                                .ok_or_else(|| error(child, "missing recognized native operand"))?;
+                            let value = if text(name) == "self" {
+                                Expression::SelfValue(SelfExpression {
+                                    syntax: name.clone(),
+                                    node_id: None,
+                                    scope_id: None,
+                                    span: name.span(),
+                                })
+                            } else {
+                                self.name_value(self.identifier(name)?)
+                            };
+                            parts.push(NativePart::Operand(value));
+                        }
+                        _ if child.is_trivia() => {}
+                        _ => return Err(error(child, "invalid recognized native body fragment")),
+                    }
+                }
+                cursor.finish()?;
+                Statement::Native(NativeInstruction {
+                    language,
+                    includes,
+                    parts,
+                    syntax: node.clone(),
+                    node_id: None,
+                    scope_id: None,
+                    span: node.span(),
+                })
+            }
             "unchecked_instruction" => {
                 cursor.expect("UNCHECKED")?;
                 let body = self.block(cursor.expect("bloc")?)?;

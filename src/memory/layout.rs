@@ -195,6 +195,13 @@ impl<'a> Builder<'a> {
                 }),
             ),
             Type::Unit => (LayoutKind::Unit, Some(Layout { size: 0, align: 1 })),
+            Type::NativeAddress => (
+                LayoutKind::Scalar,
+                Some(Layout {
+                    size: self.table.abi.pointer_size,
+                    align: self.table.abi.pointer_align,
+                }),
+            ),
             Type::Builtin(b) => {
                 let l = match b {
                     B::Bool | B::U8 | B::I8 => Layout { size: 1, align: 1 },

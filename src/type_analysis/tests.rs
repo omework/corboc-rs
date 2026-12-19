@@ -371,3 +371,114 @@ fn builtin_byte_ranges_are_same_type_and_use_saved_primitive_interfaces() {
         "{err:?}"
     );
 }
+
+#[test]
+fn native_address_and_operand_typing_consume_existing_resolutions() {
+    let p = analyze(
+        "fn f(value:i64){unchecked {let address=addrof(value);let item=valueof<i64>(address);@c++ { ${value} = ${item}; }}}",
+    );
+    for node in p.node_ids() {
+        let any = p.node(node).unwrap().as_any();
+        if any.is::<ast::AddressOfExpression>() {
+            assert_eq!(
+                p.types().get(p.type_of(node).unwrap()),
+                Some(&crate::types::Type::NativeAddress)
+            );
+        }
+        if any.is::<ast::ValueOfExpression>() {
+            assert_eq!(
+                p.types().get(p.type_of(node).unwrap()),
+                Some(&crate::types::Type::Builtin(ast::BuiltinTypeKind::I64))
+            );
+        }
+    }
+    assert!(!errors("fn f(){unchecked{let value=valueof<i64>(true);}}").is_empty());
+}
+
+#[test]
+fn native_addresses_cannot_be_consumed_by_checked_expressions() {
+    assert!(
+        !errors("fn main(){let get=|value:i64|{unchecked{return addrof(value);}};let p=get(1);}")
+            .is_empty()
+    );
+}
+
+#[test]
+fn tuple_call_results_publish_projected_bindings_without_retyping_the_call() {
+    analyze(
+        "fn pair()(i64,u64){return (1,2);}fn main()i64{let (first,second)=pair();if second!=2{return 0;}return first;}",
+    );
+    analyze(
+        "#(type:T)fn pair(value:T)(T,bool){return (value,true);}fn main()i64{let (first,second)=pair(42);if second{return first;}return 0;}",
+    );
+    assert!(!errors("fn pair()(i64,u64){return (1,2);}fn main(){let (a,b,c)=pair();}").is_empty());
+}
+
+#[test]
+fn explicit_unit_uses_existing_unit_identity_and_rejects_value_return_mismatch() {
+    analyze(
+        "enum Outcome<T>{Ok(T),#(?)Failure}fn empty()(){return ();}fn main(){let value:()=empty();let result:Outcome<()>=Outcome::Ok(());}",
+    );
+    assert!(!errors("fn invalid()i64{return ();}").is_empty());
+    assert!(!errors("fn invalid(){return 1;}").is_empty());
+}
+
+#[test]
+fn question_does_not_invoke_from_implicitly() {
+    let source = "enum Outcome<T,E>{Ok(T),#(?)Err(E)}enum Inner{Bad}struct Outer{new(){}pub fn from(inner:read Inner)Outer{return Outer::new();}}fn source()Outcome<i64,Inner>{return Outcome::Err(Inner::Bad);}fn target()Outcome<i64,Outer>{let value=source()?;return Outcome::Ok(value);}";
+    assert!(errors(source).iter().any(|e| {
+        e.message
+            .contains("construct and return the destination error explicitly")
+    }));
+}
+
+#[test]
+fn explicit_error_mapping_is_an_ordinary_call() {
+    let p = analyze(
+        "enum Outcome<T,E>{Ok(T),#(?)Err(E)}enum Inner{Bad}struct Outer{new(){}pub fn from(inner:read Inner)Outer{return Outer::new();}}fn source()Outcome<i64,Inner>{return Outcome::Err(Inner::Bad);}fn target()Outcome<i64,Outer>{let result=source();match result{Outcome::Ok(value)=>{return Outcome::Ok(value);},Outcome::Err(error)=>{return Outcome::Err(Outer::from(error));}}}",
+    );
+    assert!(p.error_sets().is_none());
+    assert!(p.call_types().resolved().any(|c| {
+        p.signature_of(c.declaration)
+            .is_some_and(|s| p.symbols().symbol(s.symbol).unwrap().name == "from")
+    }));
+}
+
+#[test]
+fn explicit_error_mapping_checks_ordinary_call_signatures() {
+    for method in [
+        "pub fn from(self,inner:Inner)Outer{return Outer::new();}",
+        "pub async fn from(inner:Inner)Outer{return Outer::new();}",
+        "pub fn from(inner:bool)Outer{return Outer::new();}",
+        "pub fn from(inner:Inner)i64{return 1;}",
+    ] {
+        let source = format!(
+            "enum Outcome<T,E>{{Ok(T),#(?)Err(E)}}enum Inner{{Bad}}struct Outer{{new(){{}}{method}}}fn source()Outcome<i64,Inner>{{return Outcome::Err(Inner::Bad);}}fn target()Outcome<i64,Outer>{{let result=source();match result{{Outcome::Ok(value)=>{{return Outcome::Ok(value);}},Outcome::Err(error)=>{{return Outcome::Err(Outer::from(error));}}}}}}"
+        );
+        assert!(!errors(&source).is_empty(), "{method}");
+    }
+}
+
+#[test]
+fn explicit_error_mapping_respects_concrete_generic_constraints_and_send_requirements() {
+    let prefix = "enum Outcome<T,E>{Ok(T),#(?)Err(E)}enum Inner{Bad}enum Other{Bad}";
+    for structure in [
+        "struct Outer{new(){}#(type:E is Other)pub fn from(inner:E)Outer{return Outer::new();}}",
+        "struct Local:!send{new(){}}struct Outer{new(){}#(type:E)pub fn from(inner:send E)Outer{return Outer::new();}}",
+    ] {
+        let error_value = if structure.contains("Local") {
+            "Local::new()"
+        } else {
+            "Inner::Bad"
+        };
+        let error_type = if structure.contains("Local") {
+            "Local"
+        } else {
+            "Inner"
+        };
+        let source = format!(
+            "{prefix}{structure}fn source()Outcome<i64,{error_type}>{{return Outcome::Err({error_value});}}fn target()Outcome<i64,Outer>{{let result=source();match result{{Outcome::Ok(value)=>{{return Outcome::Ok(value);}},Outcome::Err(error)=>{{return Outcome::Err(Outer::from<{error_type}>(error));}}}}}}"
+        );
+        assert!(!errors(&source).is_empty(), "{structure}");
+    }
+}

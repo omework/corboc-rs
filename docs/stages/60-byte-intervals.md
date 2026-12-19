@@ -8,7 +8,7 @@ Implementation: [bounds](../../src/ownership/bounds.rs),
 [primitive lowering](../../src/ownership/lowering/protocols.rs),
 [backing plans](../../src/memory/planner/backing.rs),
 [numeric sequence bounds](../../src/memory/regions.rs) and
-[generated access helpers](../../src/backend/support.hpp).
+[generated access helpers](../../stdlib/native/compiler-support.hpp).
 Normative model: [PARTIAL_RESOURCES.md](../../PARTIAL_RESOURCES.md).
 
 ## Representation and invariants

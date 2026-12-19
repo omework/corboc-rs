@@ -3,7 +3,7 @@
 use crate::Program;
 
 pub const ABI_VERSION: u32 = 2;
-pub const HEADER: &str = include_str!("../runtime/include/corbo/runtime.h");
+pub const HEADER: &str = include_str!("../stdlib/native/runtime/include/corbo/runtime.h");
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RuntimeConfig {
     /// Zero requests the native runtime's online CPU count.

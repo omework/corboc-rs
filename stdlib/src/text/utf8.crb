@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Error type for checked byte-to-text conversion APIs.
+
+/// Reports invalid UTF-8 without selecting a copying or replacement policy.
+pub enum Utf8Error {
+    /// Input contains an invalid, overlong, surrogate or incomplete sequence.
+    InvalidEncoding
+}

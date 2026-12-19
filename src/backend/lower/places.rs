@@ -262,7 +262,7 @@ impl Lowerer<'_> {
                     .effects
                     .graph
                     .blocks
-                    .get(point.0.0)?
+                    .get(point.0 .0)?
                     .instructions
                     .get(index)
             })
@@ -568,7 +568,7 @@ impl Lowerer<'_> {
             let selection = point
                 .1
                 .and_then(|i| {
-                    match &self.body.effects.graph.blocks[point.0.0].instructions[i].instruction {
+                    match &self.body.effects.graph.blocks[point.0 .0].instructions[i].instruction {
                         F::Assign {
                             target,
                             acquired: true,
@@ -912,15 +912,40 @@ impl Lowerer<'_> {
             let calls = std::iter::once(invocation)
                 .chain(required.calls.iter().copied())
                 .collect::<Vec<_>>();
+            // The planner has already chosen the exact requirement instances
+            // for this caller-supplied result holder. Do not select a different
+            // allocation merely because it has the same source site/call path.
+            let holders: BTreeSet<_> = self
+                .plan
+                .calls
+                .iter()
+                .filter(|call| call.node == invocation && call.callee == *key)
+                .filter_map(|call| call.destination.as_ref())
+                .collect();
+            let supplied: BTreeSet<_> = self
+                .plan
+                .owned_bindings
+                .iter()
+                .filter(|binding| {
+                    binding.body == *key
+                        && binding.requirement.0 == id
+                        && holders.contains(&binding.holder)
+                })
+                .map(|binding| binding.reservation)
+                .collect();
             let candidates = self
                 .plan
                 .reservations
                 .iter()
                 .filter(|r| {
-                    r.calls == calls
-                        && origin(self.plan, r) == origin(callee, required)
-                        && matches!(r.kind, ReservationKind::Backing { .. })
-                            == matches!(required.kind, ReservationKind::Backing { .. })
+                    if supplied.is_empty() {
+                        r.calls == calls
+                            && origin(self.plan, r) == origin(callee, required)
+                            && matches!(r.kind, ReservationKind::Backing { .. })
+                                == matches!(required.kind, ReservationKind::Backing { .. })
+                    } else {
+                        supplied.contains(&r.id)
+                    }
                 })
                 .map(|r| {
                     let mut location = self.location(

@@ -134,7 +134,8 @@ with the callee until transfer. Placement must cover the selected value's full
 lifetime. Preserve existing acquisitions and leave unused storage uninitialized.
 No executor-provided replacement buffer or relocation at await/take is permitted.
 See MEMORY_ALLOCATION.md section 6.5 and docs/stages/61-backend-completion.md.
-Boolean words `true` and `false` are reserved throughout identifier positions.
+Boolean words `true` and `false` and control words `return`, `break`, `continue`
+are reserved throughout identifier positions.
 Keep NAME as lexical spelling and exclude RESERVED_NAME at identifier uses;
 booleans must have a unique literal CST rather than compete with names.
 Constructors use dedicated `new(...) { ... }` syntax without `fn`, an explicit
@@ -263,7 +264,7 @@ Keep checked arithmetic, dependency/cycle diagnostics, transactional publication
 and memory-generation invalidation. The ownership constant policy remains
 provisional, to be challenged. See docs/stages/51-constant-evaluation.md.
 
-The minimal native runtime is in runtime/ (C++17 with a versioned C ABI).
+The minimal native runtime is in stdlib/native/runtime/ (C++17 with a versioned C ABI).
 Keep native ABI metadata separate from language value layouts. Use shared bounded
 reservations for ordinary values and regions; Pool/A remain std facilities.
 Generated callbacks perform typed construction, result transfer, restitution and
@@ -271,7 +272,7 @@ finalization; the runtime handles storage leases, OS backing and task execution.
 Preserve lazy creation, local non-send execution, stable per-task workspaces,
 poll exclusion, remembered wakes and cleanup before storage release. Scheduler
 replacement is a startup operation; runtime owns registered worker lifetimes.
-Read docs/stages/52-native-runtime.md and runtime/README.md before changing it.
+Read docs/stages/52-native-runtime.md and stdlib/native/runtime/README.md before changing it.
 Do not claim source bindings/emission or untested platform execution exists.
 
 ## Backend guarantees
@@ -298,6 +299,25 @@ guards and parametric incoming finalization dispositions: retaining a wrapper
 does not convert its temporary payloads into definitive possessions. Keep
 callback evidence through contract-replay exits and use exact owner identities.
 See docs/stages/57-enum-backend.md.
+
+## Native and std implementation boundaries
+
+Native @c, @c++ and @asm blocks require an enclosing unchecked block.
+Use addrof, never the legacy addr spelling. addrof and valueof<T> are
+unchecked-only operations on actual storage; valueof does not allocate or
+implicitly duplicate the value. C++ address inputs are constant pointer bindings
+(void* const), while writes through a valid pointer remain possible under the
+applicable contract. Constness of the pointer does not make arbitrary native code
+safe: unchecked explicitly places responsibility for invalid accesses, casts and
+contract violations on its author and can cause undefined behavior.
+
+Keep std and runtime implementations, including native code, visible in std source.
+The compiler retains semantic validation and automatically generated code (ABI
+adaptation, finalization and state machines), not hidden collection algorithms or
+native implementations selected by type names. Native code cannot silently erase
+ownership obligations or manufacture a restitution origin. Reuse shared primitives
+and saved address/layout facts; unsupported native stages must stop compilation.
+See docs/stages/65-native-blocks.md for current boundaries and tests.
 
 ## Generic constraints
 
@@ -332,3 +352,34 @@ PARTIAL_RESOURCES.md and docs/stages/60-byte-intervals.md.
 `articles/` is tracked project content. Include its additions and edits when
 committing all project changes; do not exclude it as unrelated untracked content.
 Preserve user-authored articles unless edits are requested.
+
+Explicit `()` types/values reuse semantic Unit, with no inferred function result.
+Functions with no returned value retain `fn main() {}` syntax. QuestionTyping saves
+the propagation target; when success specializations differ, rebuild only the
+failure wrapper using shared Unpack/Aggregate/Finish primitives, preserving payload
+storage and obligations. See docs/stages/66-unit-and-propagation.md.
+
+## Current error policy and deferred design
+
+Errors are ordinary explicitly declared types. Functions return their declared
+error type. Ordinary `?` requires compatible failure payloads and never chooses
+`from` or absorbs an error automatically. A programmer may call an ordinary
+conversion method explicitly; no from method is mandatory. Do not synthesize
+ErrorValue or special-case a std::Error declaration in symbol resolution.
+
+Automatic cumulative absorption, Error::new/with/of and unpublished-result
+promotion are deferred. Preserve the discussed ideas in
+[the design record](docs/design/error-absorption.md); they are not permission to
+implement relocation or to change stable-address rules. Physical placement,
+callee ownership and caller identifier association are separate. Existing caller
+result reservations remain the implementation baseline. Resume std using ordinary
+declared error types through the complete shared pipeline. See ERROR_HANDLING.md
+and docs/stages/68-error-conversions.md.
+
+## Issue tracking
+
+Record every discovered compiler/std issue and its fix or unresolved status in
+`docs/ISSUES.md`. Include a reproducer, affected stage, cause when known, fix,
+coverage and limits. Keep open issues and deferred design distinct from verified
+fixes. Add source-driven regressions; never delete a failing combination from
+the record merely because another supported example passes.

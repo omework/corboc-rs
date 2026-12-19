@@ -360,3 +360,143 @@ fn repetition_with_nullable_suffix_schedules_the_next_occurrence() {
         assert_eq!(text(&parse(definition, input).unwrap()), input);
     }
 }
+
+#[test]
+fn native_bodies_preserve_opaque_text_operands_comments_and_raw_strings() {
+    let input = r###"fn main(){unchecked {
+        @c(includes={"stdint.h"}) { int x = 1; /* } ${ignored} */ ${value} = x; }
+        @c++ { auto s = R"tag({ " } ${ignored} )tag"; // } ${ignored}
+            if (s[0]) { ${value} += 1'000; } }
+        @asm { mov x0, ${address}
+            nop }
+    }}"###;
+    let node = parse(include_str!("../../corbo.ebnf"), input).unwrap();
+    assert_eq!(text(&node), input);
+    let names = names(&node);
+    assert_eq!(
+        names.iter().filter(|n| **n == "native_instruction").count(),
+        3
+    );
+    assert_eq!(
+        names.iter().filter(|n| **n == "__native_operand").count(),
+        3
+    );
+}
+
+#[test]
+fn invalid_native_bodies_report_the_original_source_and_remain_replayable() {
+    let definition = include_str!("../../corbo.ebnf");
+    for input in [
+        "fn main(){unchecked{@c++ { /* unclosed }}",
+        "fn main(){unchecked{@c { ${} }}}",
+        "fn main(){unchecked{@asm { nop",
+    ] {
+        let mut source = Source::new(input);
+        assert!(matches!(
+            Parser::new(grammar(definition), &mut source).parse(),
+            Err(ParseError::NativeSyntax { .. })
+        ));
+        assert_eq!(source.position(), 0);
+    }
+}
+
+#[test]
+fn native_markers_in_corbo_strings_and_comments_are_not_foreign_bodies() {
+    let input = "fn main(){let text=\"@c++ { ${literal} }\";// @asm { broken\n}";
+    let node = parse(include_str!("../../corbo.ebnf"), input).unwrap();
+    assert_eq!(text(&node), input);
+    assert!(!names(&node).contains(&"native_instruction"));
+}
+
+#[test]
+fn exact_quoted_terminals_survive_without_seeding_words_inside_literals() {
+    let input = "#(if: target.os == \"linux\" || target.os == \"macos\") fn platform()i64{return 42;} #(endif)";
+    assert_eq!(
+        text(&parse(include_str!("../../corbo.ebnf"), input).unwrap()),
+        input
+    );
+    assert_eq!(
+        text(&parse(r#"source_file='"linux"';"#, "\"linux\"").unwrap()),
+        "\"linux\""
+    );
+}
+
+#[test]
+fn constant_paths_with_underscores_share_the_expression_chain_without_overlap() {
+    for input in [
+        "fn value()i64{return TOP_LEVEL;}",
+        "fn value()i64{return Flags::FLAG_A;}",
+        "fn value()i64{return Flags::B;}",
+        "pub const TOP_LEVEL:i64=3;struct Flags{pub const FLAG_A:i64=1;pub const B:i64=2;}fn value()i64{return TOP_LEVEL+(Flags::FLAG_A|Flags::B);}",
+    ] {
+        let node = parse(include_str!("../../corbo.ebnf"), input)
+            .unwrap_or_else(|e| panic!("{input}: {e:?}"));
+        assert!(names(&node).contains(&"reference_expression"));
+        assert_eq!(text(&node), input);
+    }
+}
+
+#[test]
+fn unit_spellings_and_tuple_returns_have_unique_syntax() {
+    for input in [
+        "fn unit()(){return ();}fn main(){let value:()=unit();}",
+        "fn pair()(i64,u64){let status:i64=0;let ticks:u64=42;return (status,ticks);}",
+        "fn main(){let bytes=()::SIZE;let alignment=()::ALIGN;}",
+    ] {
+        assert_eq!(
+            text(&parse(include_str!("../../corbo.ebnf"), input).unwrap()),
+            input
+        );
+    }
+    for input in [
+        "fn return(){}",
+        "fn main(){let break=1;}",
+        "fn main(){let continue=1;}",
+    ] {
+        assert!(
+            parse(include_str!("../../corbo.ebnf"), input).is_err(),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn long_parameter_names_and_generic_calls_do_not_accumulate_unrelated_characters() {
+    let input = "use std::Error;struct Reason{}struct Unused{}#(type:T)fn wrap(reason:retain T,cause:retain Error)Error{return Error::new(reason,cause);}fn f(reason:retain Reason,cause:retain Error)Error{return wrap<Reason>(reason,cause);}";
+    assert_eq!(
+        text(&parse(include_str!("../../corbo.ebnf"), input).unwrap()),
+        input
+    );
+}
+
+#[test]
+fn parses_the_complete_std_ipv4_source_with_native_bodies() {
+    let input = include_str!("../../../stdlib/src/net/ipv4/address.crb");
+    let node = parse(include_str!("../../corbo.ebnf"), input).unwrap();
+    assert_eq!(text(&node), input);
+    assert!(names(&node).contains(&"native_instruction"));
+}
+
+#[test]
+fn primitive_scheduling_preserves_nullable_suffixes_and_rejects_skipped_input() {
+    for (definition, valid, invalid) in [
+        (
+            r#"A="a"; item=A; params=[item]; source_file=params,"x";"#,
+            "ax",
+            "abx",
+        ),
+        (
+            r#"A="a"; item=A; params={item}; source_file=params,"x";"#,
+            "aax",
+            "aabx",
+        ),
+        (r#"A="a"; item=A; source_file=[item],"x";"#, "x", "bx"),
+        (r#"A="a"; item=A; source_file=(item|"b"),"x";"#, "bx", "bcx"),
+    ] {
+        assert_eq!(text(&parse(definition, valid).unwrap()), valid);
+        assert!(
+            parse(definition, invalid).is_err(),
+            "{definition}: {invalid}"
+        );
+    }
+}

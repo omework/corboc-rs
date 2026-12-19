@@ -1,4 +1,4 @@
-# Work after type resolution
+# Integration work after the compiler pipeline
 
 The library now implements [complete type-resolution orchestration](30-type-analysis.md):
 declarations, generic kinds/substitution, partial fields, feature contracts,
@@ -9,8 +9,9 @@ bodies are checked per concrete instantiation, with results stored by BodyKey.
 
 These passes consume indexed ASTs, saved symbols and existing semantic data;
 none invokes a previous parser/builder/resolver to rebuild missing work. The
-caller still supplies prebuilt module ASTs and an explicit compilation target
-when needed. Earlier per-pass deferred tables remain snapshots; final consumers
+library caller may supply prebuilt module ASTs and an explicit compilation target.
+The ordinary CLI instead loads source modules through the package graph, parses
+them and supplies the selected target through the same pipeline. Earlier per-pass deferred tables remain snapshots; final consumers
 use TypeInfo's completion status and the concrete body context.
 
 The following work is separate from type resolution. Successful typing does not
@@ -50,8 +51,8 @@ Assignment operators and composite indexed replacement are implemented in
 recursive finalization are implemented in [Stage 37](37-constants-recursive-contracts.md);
 the constant policy is provisional and to be challenged. Unsupported effects
 fail validation rather than receive a partial certificate. General match
-exhaustiveness, constant execution and cumulative Error composition
-remain separate work. See the analyzer page for its exact supported contract.
+exhaustiveness and cumulative Error composition remain separate work.
+Compile-time constant execution is implemented in Stage 51. See the analyzer page for its exact supported contract.
 
 Dedicated struct construction is implemented in [Stage 40](40-constructors.md).
 Type-level read and initialization qualification are implemented in
@@ -77,6 +78,8 @@ resource and ordinary owner-attached reservations for async frames.
 [Stage 48](48-virtual-memory-model.md) separates virtual slots and page backing.
 [Stage 49](49-linked-placement.md) supplies finite linked-storage fallbacks for
 replacements and surviving components. [Stage 50](50-type-layout-constants.md) computes target SIZE/ALIGN constants.
+[Stage 63](63-flat-coverage.md) publishes flat typed coverage for struct holes,
+nested components, enum selectors and initialized sequence intervals.
 Pool internals and unbounded/unproved physical escapes remain separate.
 Stage 52 supplies native execution of the memory contract. Stage 53 emits
 its bounded memory calls for synchronous scalar programs.
@@ -99,8 +102,9 @@ real virtual reservation and sparse commitment, guarded bounded access,
 release/reset/reclamation, lazy task execution, local non-send driving,
 configurable polling workers, isolated blocking work and startup scheduler
 replacement. It uses caller-supplied frames and ordinary storage primitives.
-Source-level async bindings/state-machine emission, OS I/O providers and std
-Pool/A remain subsequent work.
+Generated async state machines, await callbacks and caller-reserved result
+storage are implemented in Stages 61–62. Public std executor/thread bindings,
+OS I/O providers and std Pool/A remain subsequent integration work.
 
 ## Backend preparation and C++ generation
 
@@ -115,8 +119,25 @@ graphs and validated type/ownership/memory/constant resources, with no earlier
 stage reentry. [Stage 56](56-composite-backend.md) adds fixed-size structs/tuples, constructors,
 component and linked storage, retain parameters and user cleanup. [Stage 57](57-enum-backend.md)
 adds tagged enums, match/let/question control flow and guarded payload finalization.
-Sequences/strings, partial descriptors, indirect callables and async callbacks
-remain further executable backend work.
+[Stages 59–62](61-backend-completion.md) cover range calls, bounded byte selection,
+sequence/str descriptors and literals, partial descriptors, indirect callables,
+async callbacks, integer loops and source-driven native regression tests.
+[Stage 63](63-flat-coverage.md) connects partial selection to published flat
+coverage. These implementations consume saved resources of the same pipeline.
+
+## Standard library and native interfaces
+
+The complete reference std has 107 files. Its rewrite is in progress in
+[stdlib/](../../stdlib/README.md), with all files accounted for in the
+[migration ledger](../../stdlib/MIGRATION.md). The initial min_i64, text error
+enums and Duration APIs pass source-driven native tests; this is not completion
+of collections, crypto, compression, I/O, networking or runtime APIs.
+
+[Stage 64](64-standard-library.md) documents this integration. The old @c++/@asm
+forms are not current syntax. Native source bindings and sequence construction
+APIs require an explicitly validated interface and contracts; the external
+strategy does not yet select that syntax. Do not copy old compiler type-name
+hooks, references, native memcpy or implicit layout assumptions to bypass it.
 
 ## Data contract for every future pass
 

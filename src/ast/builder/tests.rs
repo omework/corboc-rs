@@ -732,11 +732,9 @@ fn rejects_unknown_trailing_children_and_invalid_literal_values() {
         ("LITERAL_CHAR", "'ab'"),
         ("LITERAL_STR", r#""\x""#),
     ] {
-        assert!(
-            Builder::new()
-                .literal(&cst::Node::from_word(production, value, span))
-                .is_err()
-        );
+        assert!(Builder::new()
+            .literal(&cst::Node::from_word(production, value, span))
+            .is_err());
     }
 }
 
@@ -1216,20 +1214,16 @@ fn builds_inline_non_send_qualifiers_with_their_original_syntax_and_spans() {
     let value = Builder::new().structure(&source).unwrap();
     assert!(value.not_send.is_some());
     assert!(matches!(value.annotations[0], Annotation::Type(_)));
-    assert!(
-        Builder::new()
-            .structure(&cst("struct_definition", "struct Plain{}"))
-            .unwrap()
-            .not_send
-            .is_none()
-    );
-    assert!(
-        Builder::new()
-            .enumeration(&cst("enum_definition", "enum Plain{Value}"))
-            .unwrap()
-            .not_send
-            .is_none()
-    );
+    assert!(Builder::new()
+        .structure(&cst("struct_definition", "struct Plain{}"))
+        .unwrap()
+        .not_send
+        .is_none());
+    assert!(Builder::new()
+        .enumeration(&cst("enum_definition", "enum Plain{Value}"))
+        .unwrap()
+        .not_send
+        .is_none());
 }
 
 #[test]
@@ -1543,16 +1537,102 @@ fn lowercase_callable_type_arguments_reuse_located_path_segments() {
 
 #[test]
 fn boolean_literal_words_are_reserved_and_longer_names_keep_their_spelling() {
-    for (spelling,expected) in [("true",true),("false",false)] {
-        let Expression::Literal(Literal::Boolean(value))=expression(spelling) else {panic!("expected a boolean literal");};
-        assert_eq!(value.value,expected);
+    for (spelling, expected) in [("true", true), ("false", false)] {
+        let Expression::Literal(Literal::Boolean(value)) = expression(spelling) else {
+            panic!("expected a boolean literal");
+        };
+        assert_eq!(value.value, expected);
     }
-    for spelling in ["true_value","falseValue"] {assert_eq!(name(&expression(spelling)),spelling);}
-    for source in ["fn true(){}","fn main(){let false=1;}","struct Data{true:i64;}"] {
-        let mut grammar=crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));grammar.parse().unwrap();
-        let mut input=crate::cst::consumer::Source::new(source);
-        assert!(crate::cst::consumer::Parser::new(grammar.grammar,&mut input).parse().is_err(),"{source}");
+    for spelling in ["true_value", "falseValue"] {
+        assert_eq!(name(&expression(spelling)), spelling);
     }
-    let source=cst("source_file","const VALUE:bool=true;fn test(value:bool)bool{return value;}fn main(){let result=test(false);}");
+    for source in [
+        "fn true(){}",
+        "fn main(){let false=1;}",
+        "struct Data{true:i64;}",
+    ] {
+        let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+        grammar.parse().unwrap();
+        let mut input = crate::cst::consumer::Source::new(source);
+        assert!(
+            crate::cst::consumer::Parser::new(grammar.grammar, &mut input)
+                .parse()
+                .is_err(),
+            "{source}"
+        );
+    }
+    let source = cst(
+        "source_file",
+        "const VALUE:bool=true;fn test(value:bool)bool{return value;}fn main(){let result=test(false);}",
+    );
     Builder::new().source_file(&source).unwrap();
+}
+
+#[test]
+fn native_components_reuse_recognized_text_operands_headers_and_locations() {
+    let input = "@c++(includes={\"stdint.h\"}) {\n/* ${ignored} */ ${value} = 42;\n}";
+    let syntax = cst("native_instruction", input);
+    let Statement::Native(native) = Builder::new().statement(&syntax).unwrap() else {
+        panic!()
+    };
+    assert_eq!(native.language, NativeLanguage::Cpp);
+    assert_eq!(native.includes[0].value, "stdint.h");
+    let operands: Vec<_> = native
+        .parts
+        .iter()
+        .filter_map(|p| match p {
+            NativePart::Operand(v) => Some(v),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(operands.len(), 1);
+    assert_eq!(name(operands[0]), "value");
+    assert_eq!(operands[0].span().line, 2);
+    assert_eq!(native.syntax, syntax);
+    assert!(native
+        .parts
+        .iter()
+        .any(|p| matches!(p, NativePart::Text(t) if t.text.contains("${ignored}"))));
+}
+
+#[test]
+fn native_address_expressions_keep_existing_place_and_type_nodes() {
+    let Expression::AddressOf(pointer) = expression("addrof(value.field)") else {
+        panic!()
+    };
+    assert!(matches!(&*pointer.source, Expression::FieldAccess(_)));
+    let Expression::ValueOf(value) = expression("valueof<i64>(address)") else {
+        panic!()
+    };
+    assert!(matches!(
+        value.ty,
+        Type::Builtin(BuiltinType {
+            kind: BuiltinTypeKind::I64,
+            ..
+        })
+    ));
+    assert_eq!(name(&value.address), "address");
+}
+
+#[test]
+fn explicit_unit_components_keep_their_cst_and_source_locations() {
+    let source = "fn unit() () { return (); }";
+    let file = Builder::new()
+        .source_file(&cst("source_file", source))
+        .unwrap();
+    let declaration = match &file.items[0] {
+        Item::Function(f) => f,
+        other => panic!("{other:?}"),
+    };
+    let ty = declaration.header.return_type.as_ref().unwrap();
+    assert!(matches!(ty, Type::Unit(_)));
+    assert_eq!(ty.syntax().production_name(), "UNIT_TYPE");
+    assert_eq!(ty.span().column, 11);
+    let value = match &declaration.body.statements[0] {
+        Statement::Return(r) => r.value.as_ref().unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(value, Expression::Unit(_)));
+    assert_eq!(value.syntax().production_name(), "unit_expression");
+    assert_eq!(value.span().column, 23);
 }

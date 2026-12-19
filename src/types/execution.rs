@@ -804,6 +804,31 @@ pub(crate) fn analyze_context(
             .map_err(|(node, message)| vec![error(node, CallErrorKind::Value(message))])?;
     }
     s.publish();
+    for (&node, &ty) in &s.output.resolved {
+        if !matches!(s.types.get(ty), Some(Type::NativeAddress)) || !s.includes(node) {
+            continue;
+        }
+        let mut current = Some(node);
+        let mut unchecked = false;
+        while let Some(n) = current {
+            if program
+                .node(n)
+                .is_some_and(|n| n.as_any().is::<ast::UncheckedInstruction>())
+            {
+                unchecked = true;
+                break;
+            }
+            current = program.parent(n);
+        }
+        if !unchecked {
+            return Err(vec![error(
+                node,
+                CallErrorKind::Value(
+                    "native address values are only usable inside unchecked".into(),
+                ),
+            )]);
+        }
+    }
     let roots: Vec<_> = s.output.resolved.iter().map(|(&n, &t)| (n, t)).collect();
     types::feature_ops::materialized(program, &mut s.types, &mut output.features, &roots).map_err(
         |errors| {

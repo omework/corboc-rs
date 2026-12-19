@@ -312,6 +312,7 @@ impl<'a> Session<'a> {
             ),
             Type::Builtin(kind) => format!("{kind:?}").to_lowercase(),
             Type::Unit => "unit".into(),
+            Type::NativeAddress => "native address".into(),
             Type::Sequence(element) => format!("[{}]", self.type_name(*element)),
             Type::Tuple(elements) => format!(
                 "({})",
@@ -505,7 +506,11 @@ impl<'a> Session<'a> {
                 projection.is_empty() && self.base_nodes.contains_key(target)
             }
             InputKind::Linked(dependencies) => {
-                projection.is_empty() && dependencies.iter().all(|&n| self.ready(n, &[], seen))
+                // A resolved call/member has one complete output type. Tuple
+                // binding equations already check its shape and arity; every
+                // projected binding can use that saved output once its inputs
+                // are ready. Requiring an empty projection strands call results.
+                dependencies.iter().all(|&n| self.ready(n, &[], seen))
             }
             InputKind::Unsupported(_) | InputKind::DependentName(_) | InputKind::Invalid => false,
         };

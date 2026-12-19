@@ -86,14 +86,14 @@ fn run_program(p: Program, optimized: bool) -> std::process::Output {
             "-pthread",
             "-I",
         ])
-        .arg(root.join("runtime/include"));
+        .arg(root.join("stdlib/native/runtime/include"));
         if optimized {
             c.args(["-O3", "-ffp-contract=off"]);
         }
         c.arg(&cpp)
-            .arg(root.join("runtime/src/memory.cpp"))
-            .arg(root.join("runtime/src/platform.cpp"))
-            .arg(root.join("runtime/src/async.cpp"))
+            .arg(root.join("stdlib/native/runtime/src/memory.cpp"))
+            .arg(root.join("stdlib/native/runtime/src/platform.cpp"))
+            .arg(root.join("stdlib/native/runtime/src/async.cpp"))
             .arg("-o")
             .arg(&exe);
         if let Some(sdk) = sdk {
@@ -375,10 +375,10 @@ fn native_runs(source: &str, modes: &[&str]) -> Vec<std::process::Output> {
                 "-pthread",
                 "-I",
             ])
-            .arg(root.join("runtime/include"))
+            .arg(root.join("stdlib/native/runtime/include"))
             .arg(&cpp);
         for file in ["memory.cpp", "platform.cpp", "async.cpp"] {
-            command.arg(root.join("runtime/src").join(file));
+            command.arg(root.join("stdlib/native/runtime/src").join(file));
         }
         command.arg("-o").arg(&exe);
         if let Some(sdk) = sdk {
@@ -505,3 +505,17 @@ fn known_variant_return_still_supplies_the_unused_default_construction_slot() {
 
 #[path = "support/backend_for.rs"]
 mod integer_for;
+
+#[path = "support/backend_native.rs"]
+mod native;
+
+#[test]
+fn explicit_unit_values_types_payloads_and_layout_queries_use_existing_resources() {
+    let source="enum Outcome<T>{Ok(T),#(?)Failure}fn accept(value:())(){return value;}fn make()Outcome<()>{return Outcome::Ok(());}fn main()i64{let empty:()=accept(());if ()::SIZE!=0{return 1;}if ()::ALIGN!=1{return 2;}if let value=make(){return 42;}return 3;}";
+    for optimized in [false, true] {
+        assert_eq!(
+            run_program(ready(source), optimized).status.code(),
+            Some(42)
+        );
+    }
+}

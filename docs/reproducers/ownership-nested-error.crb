@@ -1,0 +1,28 @@
+// OWN-001: currently rejected before memory planning. Expected future behavior:
+// the returned Code owns Token, whose cleanup restores counter exactly once.
+use std::Result;
+struct Token {
+    counter:i64;
+    new(counter:i64) { self.counter:=counter; }
+    fn clean(self) { self.counter+=1; }
+}
+enum Code { Failed(Token) }
+fn step(counter:i64,left:i64,fail:read bool) Result<Token,Code> {
+    left-=1;
+    let token=Token::new(counter);
+    if left==0 && fail { return Result::Err(Code::Failed(token)); }
+    return Result::Ok(token);
+}
+fn retry(counter:i64,left:i64,fail:read bool) Result<(),Code> {
+    loop {
+        let token=step(counter,left,fail)?;
+        if left==0 { return Result::Ok(()); }
+    }
+}
+fn main() i64 {
+    let counter=0;
+    let left=1;
+    let fail=true;
+    { let result=retry(counter,left,fail); }
+    return counter+41;
+}

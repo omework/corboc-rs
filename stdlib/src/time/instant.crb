@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Monotonic instants. These are not wall-clock or serialized timestamps.
+use std::Result;
+use std::sys::time::clock;
+
+pub enum Error {
+    ClockFailure,
+    WaitFailure,
+    LaunchFailed
+}
+
+pub struct Instant {
+    ticks:u64;
+
+    new(ticks:u64) {
+        self.ticks=ticks;
+    }
+
+    pub fn now() Result<Instant,Error> {
+        let (status,ticks)=clock();
+        if status!=0 { return Result::Err(Error::ClockFailure); }
+        return Result::Ok(Instant::new(ticks));
+    }
+
+    pub fn after(self:read,duration:read Duration) Instant {
+        return Instant::new(self.ticks+duration.as_nanos());
+    }
+
+    pub fn elapsed(self:read) Result<Duration,Error> {
+        let now=Instant::now()?;
+        let current=now.ticks;
+        let start=self.ticks;
+        if current>=start { return Result::Ok(Duration::from_nanos(current-start)); }
+        return Result::Ok(Duration::from_nanos(0));
+    }
+
+    pub fn remaining(self:read) Result<Duration,Error> {
+        let now=Instant::now()?;
+        let current=now.ticks;
+        let deadline=self.ticks;
+        if deadline>current { return Result::Ok(Duration::from_nanos(deadline-current)); }
+        return Result::Ok(Duration::from_nanos(0));
+    }
+}

@@ -2,6 +2,20 @@ use super::*;
 use crate::types::{FunctionSignature, SignatureTable, Type, TypeId, TypeInfo, TypeTable};
 
 impl Program {
+    pub fn error_representation(&self) -> Option<&crate::types::GeneratedErrorEnum> {
+        Some(self.error_sets()?.representation())
+    }
+    /// Saved error domains only; no inference is run by this accessor.
+    pub fn error_sets(&self) -> Option<&crate::types::ErrorSets> {
+        self.typing.error_sets()
+    }
+    pub(crate) fn install_error_sets(&mut self, sets: crate::types::ErrorSets) {
+        self.typing.install_error_sets(sets);
+        self.ownership = None;
+        self.memory = None;
+        self.constants = None;
+        self.backend = None;
+    }
     pub fn send_types(&self) -> &crate::types::SendTable {
         self.typing.send_types()
     }

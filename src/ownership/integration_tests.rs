@@ -1618,3 +1618,18 @@ fn byte_range_intrinsic_uses_shared_selection_and_restitution_operations() {
     let mut p = typed("fn read(bytes:[u8]){let a:=bytes[1..4];let b:=bytes[3..5];}");
     assert!(OwnershipAnalyzer::new().resolve(&mut p).is_err());
 }
+
+#[test]
+fn completed_contract_witnesses_cover_exact_nested_prefixes_without_losing_effects() {
+    let mut p=typed("fn leaf(value:i64){value+=1;}fn middle(value:i64){leaf(value);}fn outer(value:i64){middle(value);}fn main(){let value=0;outer(value);}");
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let info=p.ownership().unwrap();
+    for code in info.effects().iter() {
+        let contract=info.effects().contract(&code.key).unwrap();
+        assert_eq!(contract.returning_outcomes().len(),1);
+        assert_eq!(contract.checked_prefixes().len(),0);
+        if !code.parameters.is_empty(){assert!(!contract.writes.is_empty());}
+    }
+    let mut invalid=typed("fn forever(value:i64){loop{value+=1;}}fn inspect(value:read i64){forever(value);}");
+    assert!(OwnershipAnalyzer::new().resolve(&mut invalid).is_err());
+}

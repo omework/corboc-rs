@@ -179,7 +179,7 @@ is not silently selected or claimed compatible. No STD implementation is ported.
 Native builds use `--cxx`, then the executable named by `CXX`, then `c++`. The value
 is one executable path, not shell text or a flags string. The C++17/pthread runtime
 header and readable source files are embedded at Rust build time with include_str;
-there is one maintained runtime source in `runtime/`. Installed compilers extract
+there is one maintained runtime source in `stdlib/native/runtime/`. Installed compilers extract
 those inputs into a private build workspace and compile emitted C++ with them,
 without depending on this checkout, CMake or a separately installed runtime archive.
 The existing narrow macOS SDK/TAPI fallback honors explicit SDKROOT and only retries

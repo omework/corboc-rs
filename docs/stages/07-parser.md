@@ -126,3 +126,23 @@ precedence and access factoring.
 cargo test cst::consumer::parser_tests
 cargo test cst::consumer::expression_tests
 ```
+
+
+Exact grammar terminals containing quotes (such as '"linux"' in a target
+condition) continue through the existing word consumer from their opening quote.
+No new words are seeded inside literal/native content. This preserves opaque
+strings while allowing full-source conditional sections, rather than relying on
+hand-built condition ASTs. Parser regressions cover both cases.
+
+Constant paths containing underscores use the existing reference expression chain.
+Its root/qualified segments admit a disjoint UNDERSCORED_CONST_NAME lexical
+class; names already recognized as STRUCT_NAME keep that representation. This avoids duplicate CSTs
+for uppercase names while allowing FileMode::READ_ONLY in ordinary expressions,
+not only in constant declarations. AST and semantic name resolution are shared.
+
+Nonlexical branches apply Matcher::accepts_primitive to raw character/word inputs.
+This mirrors expected_productions filtering for named tree inputs: a completed
+nullable prefix does not consume unrelated lookahead. Groups and repetitions also
+predict primitive inputs reachable after nullable elements. Lexical stopping and
+maximal-token rules remain unchanged. The longer generic-header and complete IPv4
+source regressions are described in [Stage 69](69-parser-growth-blocker.md).

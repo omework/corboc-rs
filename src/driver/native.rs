@@ -53,23 +53,23 @@ pub(super) fn build(
     let files = [
         (
             include.join("runtime.h"),
-            include_str!("../../runtime/include/corbo/runtime.h"),
+            include_str!("../../stdlib/native/runtime/include/corbo/runtime.h"),
         ),
         (
             src.join("internal.hpp"),
-            include_str!("../../runtime/src/internal.hpp"),
+            include_str!("../../stdlib/native/runtime/src/internal.hpp"),
         ),
         (
             src.join("platform.cpp"),
-            include_str!("../../runtime/src/platform.cpp"),
+            include_str!("../../stdlib/native/runtime/src/platform.cpp"),
         ),
         (
             src.join("memory.cpp"),
-            include_str!("../../runtime/src/memory.cpp"),
+            include_str!("../../stdlib/native/runtime/src/memory.cpp"),
         ),
         (
             src.join("async.cpp"),
-            include_str!("../../runtime/src/async.cpp"),
+            include_str!("../../stdlib/native/runtime/src/async.cpp"),
         ),
         (work.0.join("program.cpp"), cpp),
     ];

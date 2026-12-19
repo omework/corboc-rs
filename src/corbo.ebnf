@@ -357,8 +357,12 @@ TYPE_SELF
 REMOTE_TYPE
     = (NAME - RESERVED_NAME), DOUBLE_COLON, { (NAME - RESERVED_NAME), DOUBLE_COLON }, SPECIALIZED_STRUCT;
 
+UNIT_TYPE
+    = LEFT_PARENT, RIGHT_PARENT;
+
 TYPE
-    = NUMERIC_TYPE
+    = UNIT_TYPE
+    | NUMERIC_TYPE
     | TYPE_CHAR
     | TYPE_BOOL
     | TYPE_STR
@@ -392,7 +396,7 @@ PARTIAL_TYPE
 (* NAME is the lexical spelling. Every identifier position excludes these
    reserved words; the included NAME node and its source locations are preserved. *)
 RESERVED_NAME
-    = NEW | TRUE | FALSE;
+    = NEW | TRUE | FALSE | ADDROF | VALUEOF | RETURN | BREAK | CONTINUE;
 
 NAME
     = LOWERCASE_LETTER, [ { LOWERCASE_LETTER
@@ -517,6 +521,12 @@ CONST_NAME
     | DIGIT
     | UNDERSCORE }, ( UPPERCASE_LETTER
     | DIGIT ) ];
+
+(* Constant spellings already covered by STRUCT_NAME use that existing path
+   segment. This disjoint lexical class supplies only names containing '_'. *)
+UNDERSCORED_CONST_NAME
+    = UPPERCASE_LETTER, { UPPERCASE_LETTER | DIGIT }, UNDERSCORE,
+      { UPPERCASE_LETTER | DIGIT | UNDERSCORE }, ( UPPERCASE_LETTER | DIGIT );
 
 SELF_CONST
     = TYPE_SELF, DOUBLE_COLON, CONST_NAME;
@@ -782,8 +792,10 @@ method_type_arguments
     = LEFT_CHEVRON, TYPE, { COMMA, TYPE }, RIGHT_CHEVRON;
 
 reference_expression
-    = ( ( (NAME - (RESERVED_NAME | "self")), [ method_type_arguments ] | SPECIALIZED_STRUCT ),
-        { DOUBLE_COLON, ( (NAME - RESERVED_NAME), [ method_type_arguments ] | NEW | SPECIALIZED_STRUCT ) }
+    = ( ( (NAME - (RESERVED_NAME | "self")), [ method_type_arguments ] | SPECIALIZED_STRUCT
+        | UNDERSCORED_CONST_NAME ),
+        { DOUBLE_COLON, ( (NAME - RESERVED_NAME), [ method_type_arguments ] | NEW | SPECIALIZED_STRUCT
+          | UNDERSCORED_CONST_NAME ) }
       | SELF ),
       { [ call_arguments ], (
           DOT, (NAME - (RESERVED_NAME | "await")), [ method_type_arguments ]
@@ -847,15 +859,22 @@ LAYOUT_PROPERTY
     = "SIZE" | "ALIGN";
 
 COMPOUND_LAYOUT_TYPE
-    = SEQUENCE_TYPE
+    = UNIT_TYPE
+    | SEQUENCE_TYPE
     | LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT;
 
 (* Named types use existing qualified paths; compound owners need a type operand. *)
 type_layout_expression
     = ( COMPOUND_LAYOUT_TYPE | PARTIAL_TYPE ), DOUBLE_COLON, LAYOUT_PROPERTY;
 
+unit_expression
+    = LEFT_PARENT, RIGHT_PARENT;
+
 primary_expression
-    = type_layout_expression
+    = unit_expression
+    | addrof_expression
+    | valueof_expression
+    | type_layout_expression
     | await_expression
     | LITERAL
     | reference_expression
@@ -1055,6 +1074,7 @@ instruction
     | question_instruction
     | with_instruction
     | unchecked_instruction
+    | native_instruction
     | call, SEMICOLON
     | range_instruction
     | await_expression, SEMICOLON
@@ -1091,3 +1111,18 @@ package_instruction
 
 source_file
     = { package_instruction };
+
+
+(* Opaque native text and ${name} operands retain original source locations.
+   Enclosure in unchecked is validated by the semantic stages. *)
+NATIVE_LANGUAGE = "c++" | "c" | "asm";
+NATIVE_BODY = ? native block body ?;
+NATIVE_INCLUDES = LEFT_PARENT, "includes", EQUAL, LEFT_BRACE,
+    [ LITERAL_STR, { COMMA, LITERAL_STR }, [ COMMA ] ], RIGHT_BRACE, RIGHT_PARENT;
+native_instruction = "@", NATIVE_LANGUAGE, [ NATIVE_INCLUDES ], NATIVE_BODY;
+
+ADDROF = "addrof";
+VALUEOF = "valueof";
+addrof_expression = ADDROF, LEFT_PARENT, place_expression, RIGHT_PARENT;
+valueof_expression = VALUEOF, LEFT_CHEVRON, TYPE, RIGHT_CHEVRON,
+    LEFT_PARENT, expression, RIGHT_PARENT;

@@ -1,6 +1,7 @@
 use super::*;
 use crate::ast::{BinaryOperatorKind as B, UnaryOperatorKind as U};
 use std::fmt::Write;
+mod native;
 fn kind(k: ValueKind) -> String {
     match k {
         ValueKind::Unit => "K{0,0}".into(),
@@ -11,7 +12,7 @@ fn kind(k: ValueKind) -> String {
         ValueKind::F64 => "K{64,2}".into(),
         ValueKind::Bool => "K{8,3}".into(),
         ValueKind::Char => "K{32,0}".into(),
-        ValueKind::DirectCallable => "K{64,0}".into(),
+        ValueKind::DirectCallable | ValueKind::NativeAddress => "K{64,0}".into(),
         ValueKind::Aggregate => "K{0,5}".into(),
     }
 }
@@ -57,7 +58,20 @@ pub(super) fn emit(info: &BackendInfo) -> String {
         crate::program::Architecture::X86_64 => "defined(__x86_64__)",
     };
     writeln!(out,"#if !({os}) || !({arch})\n#error Generated module target does not match the C++ toolchain\n#endif").unwrap();
-    out.push_str(include_str!("support.hpp"));
+    out.push_str(include_str!("../../stdlib/native/compiler-support.hpp"));
+    let mut native_headers = std::collections::BTreeSet::new();
+    for function in &info.functions {
+        for block in &function.blocks {
+            for i in &block.instructions {
+                if let Instruction::NativeCpp { includes, .. } = &i.instruction {
+                    native_headers.extend(includes);
+                }
+            }
+        }
+    }
+    for header in native_headers {
+        writeln!(out, "\n#include \"{header}\"").unwrap();
+    }
     out.push_str("\nnamespace corbo_generated {\n");
     emit_deferred_declarations(&mut out, info);
     for (i, f) in info.functions.iter().enumerate() {
@@ -671,6 +685,16 @@ fn emit_instruction(
     instruction: &Instruction,
 ) {
     match instruction {
+        Instruction::AddressOf {
+            source,
+            target,
+            site,
+        } => {
+            writeln!(out, "  {{Ref address_source={};if(!address_source.valid || address_source.immediate)fail(\"address requires existing storage\");auto* home=address_source.home?address_source.home:stack;(void)corbo_address_pointer(home,address_source.address,0,corbo_address_info(home,address_source.address).size,1);v[{}]={};store(stack,v[{}],K{{64,0}},reinterpret_cast<uintptr_t>(address_source.data));}}", place(source), target.0, allocation(f, *site), target.0).unwrap();
+        }
+        Instruction::NativeCpp {
+            parts, operands, ..
+        } => native::emit(out, parts, operands),
         Instruction::AssignSelected {
             receipt,
             candidates,

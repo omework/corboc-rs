@@ -93,7 +93,7 @@ fn emitted_access_surface_exposes_load_and_dead_store_elimination() {
             "-emit-llvm",
             "-I",
         ])
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runtime/include"))
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib/native/runtime/include"))
         .arg(&source)
         .arg("-o")
         .arg(&output)
@@ -205,10 +205,10 @@ fn virtual_pointers_preserve_bounds_derivation_commitment_and_exception_boundary
         let mut command = Command::new(std::env::var_os("CXX").unwrap_or("c++".into()));
         command
             .args(["-std=c++17", "-O3", "-fexceptions", "-I"])
-            .arg(root.join("runtime/include"))
+            .arg(root.join("stdlib/native/runtime/include"))
             .arg(root.join("tests/support/access_runtime.cpp"))
-            .arg(root.join("runtime/src/memory.cpp"))
-            .arg(root.join("runtime/src/platform.cpp"))
+            .arg(root.join("stdlib/native/runtime/src/memory.cpp"))
+            .arg(root.join("stdlib/native/runtime/src/platform.cpp"))
             .args(["-pthread", "-o"])
             .arg(&exe);
         if let Some(sdk) = sdk {
@@ -319,10 +319,10 @@ int main() noexcept {{
                 "-pthread",
                 "-I",
             ])
-            .arg(root.join("runtime/include"))
+            .arg(root.join("stdlib/native/runtime/include"))
             .arg(&source)
-            .arg(root.join("runtime/src/memory.cpp"))
-            .arg(root.join("runtime/src/platform.cpp"))
+            .arg(root.join("stdlib/native/runtime/src/memory.cpp"))
+            .arg(root.join("stdlib/native/runtime/src/platform.cpp"))
             .arg("-o")
             .arg(&exe);
         if let Some(sdk) = sdk {

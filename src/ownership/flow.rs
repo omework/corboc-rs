@@ -6,7 +6,7 @@ use crate::{
     ast::{NodeId, ScopeId},
     types::{ParameterContract, TypeId},
 };
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SlotId(pub usize);
@@ -76,6 +76,18 @@ pub struct ScalarComputation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowInstruction {
+    /// Form a raw address without reading or relocating its payload.
+    AddressOf {
+        source: Place,
+        output: SlotId,
+        origin: LabelOrigin,
+        shape: ValueShape,
+    },
+    /// Trusted external content effects. Ownership/initialization relationships
+    /// remain the declared contract; scalar facts cannot cross this barrier.
+    OpaqueEffect {
+        operands: Vec<Place>,
+    },
     Compute {
         output: SlotId,
         origin: LabelOrigin,
@@ -327,6 +339,9 @@ impl FlowState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlowStep {
     pub block: BlockId,
+    /// Exact successor taken by a CFG edge, after its constraints and unwind.
+    /// Instruction/exit rows and contract-only replay have no successor.
+    pub successor: Option<BlockId>,
     pub before: FlowState,
     pub after: FlowState,
     pub actions: Vec<(NodeId, Action)>,
@@ -348,8 +363,19 @@ pub struct SuspensionProof {
     pub state: FlowState,
     pub destruction: Vec<(FlowState, Vec<Action>)>,
 }
+/// An incoming state discharged by an already visited alpha-equivalent state.
+/// Kept for storage proofs: fresh allocation origins are not convergence facts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowConvergence {
+    pub block: BlockId,
+    pub instruction: usize,
+    pub state: FlowState,
+    /// Address correspondence established by the successful canonical equality.
+    pub aliases: Vec<(AddressId, AddressId)>,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FlowResult {
+    pub convergences: Vec<FlowConvergence>,
     pub prefixes: Vec<FlowState>,
     pub exits: Vec<FlowExit>,
     pub steps: Vec<FlowStep>,
@@ -410,7 +436,8 @@ impl<'a> FlowRunner<'a> {
 
     fn run_inner(&mut self, graph: &FlowGraph, seed: FlowState) -> Result<FlowResult, FlowError> {
         let mut pending = VecDeque::from([(graph.entry, 0usize, seed)]);
-        let mut seen = HashSet::new();
+        let mut seen: std::collections::HashMap<(BlockId, usize, String), Vec<AddressId>> =
+            std::collections::HashMap::new();
         let mut result = FlowResult::default();
         while let Some((id, index, state)) = pending.pop_front() {
             let fail = |node, error| FlowError {
@@ -424,10 +451,23 @@ impl<'a> FlowRunner<'a> {
                     ValidationError::ImplementationGap("invalid ownership graph successor".into()),
                 )
             })?;
-            let key = super::canonical::key(&state, self.engine.ids).map_err(|e| fail(None, e))?;
-            if !seen.insert((id, index, key)) {
+            let description =
+                super::canonical::describe(&state, self.engine.ids).map_err(|e| fail(None, e))?;
+            let key = (id, index, description.key);
+            if let Some(previous) = seen.get(&key) {
+                result.convergences.push(FlowConvergence {
+                    block: id,
+                    instruction: index,
+                    state,
+                    aliases: description
+                        .addresses
+                        .into_iter()
+                        .zip(previous.iter().copied())
+                        .collect(),
+                });
                 continue;
             }
+            seen.insert(key, description.addresses);
             if seen.len() > self.max_states {
                 return Err(fail(
                     None,
@@ -471,6 +511,7 @@ impl<'a> FlowRunner<'a> {
                             self.record_effects(&mut next, &actions);
                             result.steps.append(&mut self.cleanup_observations);
                             result.steps.push(FlowStep {
+                                successor: None,
                                 block: id,
                                 before: before.clone(),
                                 after: next.clone(),
@@ -509,6 +550,7 @@ impl<'a> FlowRunner<'a> {
                         self.record_effects(&mut state, &actions);
                         result.steps.append(&mut self.cleanup_observations);
                         result.steps.push(FlowStep {
+                            successor: None,
                             block: id,
                             before: before.clone(),
                             after: state.clone(),
@@ -576,6 +618,7 @@ impl<'a> FlowRunner<'a> {
                         self.record_effects(&mut state, &actions);
                         result.steps.append(&mut self.cleanup_observations);
                         result.steps.push(FlowStep {
+                            successor: None,
                             block: id,
                             before: before.clone(),
                             after: state.clone(),
@@ -596,6 +639,7 @@ impl<'a> FlowRunner<'a> {
                     result.prefixes.push(state.clone());
                     result.steps.append(&mut self.cleanup_observations);
                     result.steps.push(FlowStep {
+                        successor: None,
                         block: id,
                         before,
                         after: state,
@@ -687,6 +731,7 @@ impl<'a> FlowRunner<'a> {
                     self.record_effects(&mut next, &actions);
                     result.steps.append(&mut self.cleanup_observations);
                     result.steps.push(FlowStep {
+                        successor: Some(edge.target),
                         block: id,
                         before: before.clone(),
                         after: next.clone(),
@@ -816,6 +861,71 @@ impl<'a> FlowRunner<'a> {
         instruction: &FlowInstruction,
     ) -> Result<Vec<Action>, ValidationError> {
         let operation = match instruction {
+            FlowInstruction::AddressOf {
+                source,
+                output,
+                origin,
+                shape,
+            } => {
+                let operand = state.operand(source)?;
+                let mut actions = self
+                    .engine
+                    .apply(
+                        &mut state.path,
+                        &Operation::AccessOperand {
+                            source: operand,
+                            write: false,
+                        },
+                    )?
+                    .actions;
+                if !matches!(
+                    self.engine.types.get(shape.ty),
+                    Some(crate::types::Type::NativeAddress)
+                ) {
+                    return Err(ValidationError::ImplementationGap(
+                        "address output needs native address type".into(),
+                    ));
+                }
+                actions.extend(self.bind(
+                    state,
+                    *output,
+                    *origin,
+                    &ValueInit::Fresh(shape.clone()),
+                )?);
+                return Ok(actions);
+            }
+            FlowInstruction::OpaqueEffect { operands } => {
+                let mut actions = vec![];
+                for source in operands {
+                    let operand = state.operand(source)?;
+                    actions.extend(
+                        self.engine
+                            .apply(
+                                &mut state.path,
+                                &Operation::AccessOperand {
+                                    source: operand,
+                                    write: false,
+                                },
+                            )?
+                            .actions,
+                    );
+                }
+                state.booleans.clear();
+                for (parameter, address) in state.inputs.iter().enumerate() {
+                    if state
+                        .path
+                        .stack(*address)
+                        .and_then(|v| v.stack.active())
+                        .is_some_and(|o| !o.tree().is_read())
+                    {
+                        state.writes.insert(InputRegion {
+                            parameter,
+                            path: vec![],
+                        });
+                    }
+                }
+                return Ok(actions);
+            }
             FlowInstruction::Compute {
                 output,
                 origin,

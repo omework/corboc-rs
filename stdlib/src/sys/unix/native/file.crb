@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Darwin descriptor operations. Path/buffer operations await sequence access.
+#(if: target.os == "macos")
+pub fn unsupported_permissions() i64 { return -45; }
+
+/// Returns status, nonnegative byte size and the low nine permission bits.
+pub fn stats(fd:read i64) (i64,u64,u32) {
+    let status:i64=0;
+    let size:u64=0;
+    let permissions:u32=0;
+    unchecked {
+        let status_output=addrof(status);
+        let size_output=addrof(size);
+        let permission_output=addrof(permissions);
+        @c++(includes={"stdint.h","limits.h","errno.h","sys/stat.h"}) {
+            struct stat value{};
+            if(${fd}<0 || ${fd}>INT_MAX) {
+                *static_cast<int64_t*>(${status_output})=-EBADF;
+            } else if(fstat(static_cast<int>(${fd}),&value)!=0) {
+                *static_cast<int64_t*>(${status_output})=-static_cast<int64_t>(errno);
+            } else if(value.st_size<0) {
+                *static_cast<int64_t*>(${status_output})=-EOVERFLOW;
+            } else {
+                *static_cast<uint64_t*>(${size_output})=static_cast<uint64_t>(value.st_size);
+                *static_cast<uint32_t*>(${permission_output})=static_cast<uint32_t>(value.st_mode)&0x1ffU;
+            }
+        }
+    }
+    return (status,size,permissions);
+}
+
+/// Returns status and the resulting absolute byte position.
+pub fn seek(fd:read i64,offset:read i64,origin:read i64) (i64,u64) {
+    let status:i64=0;
+    let position:u64=0;
+    unchecked {
+        let status_output=addrof(status);
+        let position_output=addrof(position);
+        @c++(includes={"stdint.h","limits.h","errno.h","unistd.h"}) {
+            static_assert(sizeof(off_t)>=sizeof(int64_t),"off_t must represent Corbo i64 offsets");
+            if(${fd}<0 || ${fd}>INT_MAX) {
+                *static_cast<int64_t*>(${status_output})=-EBADF;
+            } else if(${origin}<INT_MIN || ${origin}>INT_MAX) {
+                *static_cast<int64_t*>(${status_output})=-EINVAL;
+            } else {
+                const off_t result=lseek(static_cast<int>(${fd}),static_cast<off_t>(${offset}),static_cast<int>(${origin}));
+                if(result<0){*static_cast<int64_t*>(${status_output})=-static_cast<int64_t>(errno);}
+                else{*static_cast<uint64_t*>(${position_output})=static_cast<uint64_t>(result);}
+            }
+        }
+    }
+    return (status,position);
+}
+
+/// Closes once. Closing is not retried after EINTR because the descriptor can
+/// already have been consumed and reused by the operating system.
+pub fn close(fd:read i64) {
+    unchecked {
+        @c++(includes={"limits.h","unistd.h"}) {
+            if(${fd}>=0 && ${fd}<=INT_MAX){(void)::close(static_cast<int>(${fd}));}
+        }
+    }
+}
+
+/// Requests fsync followed by Darwin F_FULLFSYNC, preserving native failures.
+pub fn sync_all(fd:read i64) i64 {
+    let status:i64=0;
+    unchecked {
+        let output=addrof(status);
+        @c++(includes={"stdint.h","limits.h","errno.h","unistd.h","fcntl.h"}) {
+            if(${fd}<0 || ${fd}>INT_MAX){*static_cast<int64_t*>(${output})=-EBADF;}
+            else {
+                int result;
+                do {
+                    result=fsync(static_cast<int>(${fd}));
+                    if(result==0){result=fcntl(static_cast<int>(${fd}),F_FULLFSYNC);}
+                } while(result!=0 && errno==EINTR);
+                if(result!=0){*static_cast<int64_t*>(${output})=-static_cast<int64_t>(errno);}
+            }
+        }
+    }
+    return status;
+}
+#(endif)

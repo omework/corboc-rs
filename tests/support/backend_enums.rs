@@ -313,3 +313,94 @@ fn annotated_enum_constraints_reuse_concrete_layouts_and_execution() {
         17,
     );
 }
+
+#[test]
+fn question_propagation_changes_success_type_without_copying_error_payloads() {
+    returns_parts(
+        &[
+            "enum Outcome<T,E>{Ok(T),#(?)Err(E)}",
+            "struct Problem{counter:i64;new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}",
+            "fn fail(counter:i64)Outcome<i64,Problem>{return Outcome::Err(Problem::new(counter));}",
+            "fn forward(counter:i64)Outcome<(),Problem>{let value=fail(counter)?;return Outcome::Ok(());}",
+            "fn main()i64{let counter=0;{let result=forward(counter);match result{Outcome::Err(error)=>{},_=>{return 1;}}}return counter+41;}",
+        ],
+        42,
+    );
+    returns_parts(
+        &[
+            "enum Maybe<T>{Some(T),#(?)None}",
+            "fn none()Maybe<i64>{return Maybe::None;}",
+            "fn forward()Maybe<()>{let value=none()?;return Maybe::Some(());}",
+            "fn main()i64{if let value=forward(){return 1;}return 42;}",
+        ],
+        42,
+    );
+    returns_parts(
+        &[
+            "enum Outcome<T>{Ok(T),#(?)Err(i64,bool)}",
+            "fn fail()Outcome<i64>{return Outcome::Err(40,true);}",
+            "fn forward()Outcome<()>{let value=fail()?;return Outcome::Ok(());}",
+            "fn main()i64{let result=forward();match result{Outcome::Err(code,flag)=>{if flag{return code+2;}},_=>{return 1;}}return 2;}",
+        ],
+        42,
+    );
+}
+
+#[test]
+fn explicit_error_mapping_calls_an_ordinary_method() {
+    returns_parts(
+        &[
+            "enum Outcome<T,E>{Ok(T),#(?)Err(E)}",
+            "enum InnerError{Missing}",
+            "struct OuterError{code:i64;new(code:i64){self.code=code;}pub fn from(inner:InnerError)OuterError{return OuterError::new(42);}}",
+            "fn read()Outcome<i64,InnerError>{return Outcome::Err(InnerError::Missing);}",
+            "fn load()Outcome<i64,OuterError>{let result=read();match result{Outcome::Ok(value)=>{return Outcome::Ok(value);},Outcome::Err(error)=>{return Outcome::Err(OuterError::from(error));}}}",
+            "fn main()i64{let result=load();match result{Outcome::Err(error)=>{let code=error.code;return code;},_=>{return 1;}}}",
+        ],
+        42,
+    );
+}
+
+#[test]
+fn explicit_error_mapping_preserves_nested_restitution_and_cleanup() {
+    returns_parts(
+        &[
+            "enum Outcome<T,E>{Ok(T),#(?)Err(E)}",
+            "struct InnerError{counter:i64;new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}",
+            "struct OuterError{inner:InnerError;new(inner:InnerError){self.inner:=inner;}pub fn from(inner:InnerError)OuterError{return OuterError::new(inner);}}",
+            "fn load(counter:i64)OuterError{return OuterError::from(InnerError::new(counter));}",
+            "fn main()i64{let counter=0;{let error=load(counter);}return counter+41;}",
+        ],
+        42,
+    );
+}
+
+#[test]
+fn explicit_error_mapping_materializes_concrete_generic_method_bodies() {
+    returns_parts(
+        &[
+            "enum Outcome<T,E>{Ok(T),#(?)Err(E)}",
+            "enum InnerError{Missing}",
+            "struct OuterError{code:i64;new(code:i64){self.code=code;}#(type:E is InnerError)pub fn from(inner:E)OuterError{return OuterError::new(42);}}",
+            "fn read()Outcome<i64,InnerError>{return Outcome::Err(InnerError::Missing);}",
+            "fn load()Outcome<i64,OuterError>{let result=read();match result{Outcome::Ok(value)=>{return Outcome::Ok(value);},Outcome::Err(error)=>{return Outcome::Err(OuterError::from<InnerError>(error));}}}",
+            "fn main()i64{let result=load();match result{Outcome::Err(error)=>{let code=error.code;return code;},_=>{return 1;}}}",
+        ],
+        42,
+    );
+}
+
+#[test]
+fn explicit_error_mapping_is_not_executed_on_the_success_branch() {
+    returns_parts(
+        &[
+            "enum Outcome<T,E>{Ok(T),#(?)Err(E)}",
+            "enum InnerError{Missing}",
+            "struct OuterError{code:i64;new(code:i64){self.code=code;}pub fn from(inner:InnerError)OuterError{let zero=0;let failure=1/zero;return OuterError::new(failure);}}",
+            "fn read()Outcome<i64,InnerError>{return Outcome::Ok(42);}",
+            "fn load()Outcome<i64,OuterError>{let result=read();match result{Outcome::Ok(value)=>{return Outcome::Ok(value);},Outcome::Err(error)=>{return Outcome::Err(OuterError::from(error));}}}",
+            "fn main()i64{if let value=load(){return value;}return 1;}",
+        ],
+        42,
+    );
+}

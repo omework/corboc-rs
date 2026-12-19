@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Nonnegative nanosecond spans, independent of platform clock APIs.
+
+/// A nonnegative duration. Constructors use checked integer arithmetic.
+pub struct Duration {
+    nanos: u64;
+
+    pub new(nanos: u64) {
+        self.nanos = nanos;
+    }
+
+    pub fn from_nanos(nanos: u64) Duration {
+        return Duration::new(nanos);
+    }
+
+    pub fn from_millis(millis: u64) Duration {
+        return Duration::new(millis * 1000000);
+    }
+
+    pub fn from_secs(seconds: u64) Duration {
+        return Duration::new(seconds * 1000000000);
+    }
+
+    pub fn as_nanos(self: read) u64 {
+        return self.nanos;
+    }
+}

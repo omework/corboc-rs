@@ -1,185 +1,78 @@
 # Corbo — Gestion des erreurs
 
-## 1. Principes
+## Contrat actuel
 
-La gestion des erreurs repose sur des valeurs typées et des branchements explicites. Le compilateur prend en charge la composition des types d'erreurs et les transformations syntaxiques nécessaires à leur propagation.
+Les erreurs sont des valeurs ordinaires de types explicitement déclarés par le
+programmeur ou par un module de std. Une fonction indique son résultat, par exemple
+`Result<Data, FileError>`, et construit explicitement les erreurs qu'elle retourne.
+Aucun type d'erreur n'est élargi ou absorbé automatiquement.
 
-Le modèle de propriété reste applicable sans exception supplémentaire : transfert, exclusivité, restitution et destruction suivent les règles définies dans `OWNERSHIP.md`.
+L'absorption dans `std::Error`, la sélection implicite de `from`, la chaîne
+cumulative et la promotion des résultats non publiés sont **différées**. La std ne
+fournit pas encore d'enveloppe cumulative `std::Error`. Un type nommé Error ne
+reçoit aucun traitement spécial. Les idées discutées sont conservées dans
+[le document de conception différée](docs/design/error-absorption.md).
 
-## 2. Annotation `#(?)`
+## Propagation et contrôle
 
-L'opérateur `?` est générique. Il ne dépend pas d'une connaissance particulière de `Option` ou de `Result` dans le compilateur.
-
-- L'annotation `#(?)` est réservée aux enums à exactement deux variants.
-- Un seul variant porte cette annotation.
-- Le variant annoté déclenche le contrôle de flux.
-- Le variant non annoté fournit la valeur à extraire.
-- Les enums plus complexes sont traitées avec un `match` ordinaire.
-
-Exemples (syntaxe illustrative) :
+`#(?)` s'applique à une enum de deux variants, dont un seul est annoté. Le variant
+non annoté fournit le succès ; le variant annoté déclenche l'action de contrôle.
+Le compilateur ne reconnaît pas ces enums par les noms Result ou Option.
 
 ```corbo
-enum Option<T> {
-    Some(T),
-    #(?)
-    None,
-}
-
-enum Result<T, E> {
+#(type:T)
+#(type:E)
+pub enum Result {
     Ok(T),
-    #(?)
-    Err(E),
+    #(?) Err(E)
 }
 ```
 
-## 3. Opérateur `?`
+| Forme | Action sur le variant annoté |
+| --- | --- |
+| `value?` | Retourner l'échec compatible avec le résultat déclaré |
+| `value?.continue` | Continuer la boucle |
+| `value?.break` | Quitter la boucle |
+| `value?.return` | Retourner sans valeur |
+| `value?.return(expression)` | Évaluer l'expression puis la retourner |
 
-| Expression | Action si le variant annoté est rencontré |
-|---|---|
-| `expression?` | Propagation automatique vers l'appelant |
-| `expression?.continue` | Passage à l'itération suivante |
-| `expression?.break` | Sortie de la boucle |
-| `expression?.return` | Retour sans valeur |
-| `expression?.return(value)` | Retour avec la valeur spécifiée |
+Une propagation ordinaire exige la même déclaration d'enum et les mêmes payloads
+d'échec. Le type du succès peut différer : seul l'enveloppe d'échec est alors
+reconstruite, en préservant le stockage et les obligations des payloads. Le succès
+poursuit l'exécution sans effectuer la branche d'échec.
 
-Dans tous les cas, le variant non annoté fournit la valeur extraite et l'exécution se poursuit normalement.
+## Changer de type d'erreur explicitement
+
+Le programmeur peut utiliser un match, construire une erreur déclarée et retourner
+le variant d'échec correspondant. Une méthode nommée `from` reste une méthode
+ordinaire, appelée explicitement ; le compilateur ne la sélectionne jamais pour `?`.
+Elle n'est ni obligatoire ni une condition pour propager le même type d'erreur.
 
 ```corbo
-for item in items {
-    let value = find(item)?.continue;
-    process(value);
+fn load() Result<Data, FileError> {
+    let result = read();
+    match result {
+        Result::Ok(data) => { return Result::Ok(data); },
+        Result::Err(error) => { return Result::Err(FileError::from(error)); }
+    }
 }
 ```
 
-La valeur de `?.return(value)` n'est évaluée que lorsque le variant annoté est rencontré.
+Cet exemple suppose des déclarations et une méthode `FileError::from` compatibles.
+Les contrats ordinaires s'appliquent, y compris les contraintes génériques, la
+visibilité et les qualifications `retain read send`.
 
-Le compilateur vérifie la compatibilité du retour pour `?` et `?.return`, la validité des branchements et le respect des obligations de propriété et de restitution sur chaque chemin.
+## Propriété, stockage et état d'implémentation
 
-L'utilisation de `?` reste facultative. Un `match` permet de traiter explicitement les variants, notamment pour produire une autre erreur.
+Construction, acquisition, restitution, finalisation et placement suivent les
+primitives partagées. Une erreur explicite ne bénéficie d'aucune relocalisation,
+allocation cachée, perte d'obligation ou dérogation au layout fini. Les résultats
+utilisent les réservations appelantes existantes. Un échec de planification arrête
+la compilation.
 
-## 4. Type cumulatif `Error`
-
-`Error` est le seul type cumulatif du langage. Sa composition est gérée par le compilateur, et non déclarée manuellement par le développeur.
-
-```corbo
-fn load_config() -> Result<Config, Error> {
-    let file = open_file()?;
-    let content = read_file(file)?;
-    return Ok(parse_config(content)?);
-}
-```
-
-Si les opérations peuvent respectivement propager `FileError`, `ReadError` et `ParseError`, le compilateur détermine conceptuellement l'union suivante :
-
-```text
-FileError | ReadError | ParseError
-```
-
-Les unions d'erreurs propagées sont composées et normalisées sans doublons. Le développeur n'a pas à créer une enum intermédiaire ni à écrire des conversions artificielles.
-
-Cette accumulation est statique : elle décrit les erreurs possibles, et non une collection d'erreurs simultanément produites à l'exécution.
-
-## 5. Chaîne causale
-
-Une erreur contient une valeur typée et éventuellement une erreur à son origine.
-
-Représentation conceptuelle, indépendante du layout mémoire définitif :
-
-```corbo
-struct Error {
-    type: /* union cumulative gérée par le compilateur */,
-    from: Option<Error>,
-}
-```
-
-`from` désigne le maillon suivant d'une liste chaînée causale. Une indirection mémoire est nécessaire pour représenter cette structure récursive.
-
-```text
-ConfigError
-  from: ReadError
-          from: IOError
-                  from: None
-```
-
-Le compilateur gère les types possibles de `type` ainsi que ceux des causes accessibles via `from`. La normalisation des unions ne doit pas supprimer les informations causales.
-
-Cette chaîne n'est pas une call stack : elle ne contient pas automatiquement toutes les fonctions traversées. Une propagation avec `?` transmet l'erreur existante sans imposer l'ajout d'un maillon.
-
-Pour contextualiser une erreur, le développeur peut utiliser un `match`, construire explicitement une nouvelle erreur et renseigner `from` avec l'erreur d'origine. Aucune syntaxe supplémentaire n'est nécessaire.
-
-## 6. Accès ciblé aux erreurs
-
-Les API recherchent un type dans l'erreur principale puis récursivement dans ses causes. Le développeur n'a pas besoin de connaître tous les types de l'union cumulative.
-
-### `with<T>(callback)` — consultation
-
-```corbo
-error.with<IOError>(|err| {
-    log(err);
-});
-```
-
-Si le type recherché existe, la closure reçoit temporairement la valeur originale, sans clonage. Elle doit la restituer. L'acquisition et la restitution sont encapsulées dans l'API ; `retain` sur cette valeur n'est pas autorisé.
-
-Si le type n'existe pas, la closure n'est pas exécutée.
-
-### `of<T>()` — récupération
-
-```corbo
-let err = error.of<IOError>();
-```
-
-Retourne une `Option<T>` : `Some` contient une valeur clonée et indépendante ; `None` indique l'absence du type recherché. Le résultat appartient définitivement à l'appelant, sans obligation de restitution à la chaîne causale.
-
-Le coût du clonage est donc associé au choix explicite de l'API de récupération. Le clonage doit respecter les garanties ordinaires de Corbo ; cette API ne permet pas de contourner les restrictions sur la duplication de handles.
-
-## 7. Acquisition dynamique et `Mow`
-
-`Mow` (Multi Own) est le smart pointer monothread combinant la coexistence de plusieurs handles et l'acquisition exclusive de la valeur. Il encapsule les mécanismes dynamiques d'accès et de restitution.
-
-La gestion des erreurs réutilise cette abstraction pour accéder à un maillon déterminé dynamiquement. Le compilateur n'a pas besoin de connaître statiquement sa profondeur dans la chaîne.
-
-Les variantes de consultation sans duplication et de récupération par clonage s'appliquent également à l'API de `Mow`.
-
-Les allocations de Corbo utilisent les pools (`A<T>` pour une allocation à propriétaire unique). `Mow` répond ici au besoin d'accès et de restitution, et non à une obligation de partager tous les maillons de la chaîne.
-
-Les détails internes de `Mow`, y compris les opérations nécessitant `unchecked`, doivent préserver l'exclusivité et la restitution obligatoire.
-
-## 8. Inférence des erreurs par le compilateur
-
-Le compilateur considère uniquement les sorties possibles d'une fonction :
-
-- les erreurs explicitement retournées ;
-- les erreurs propagées par `?` ;
-- les causes conservées dans les erreurs retournées.
-
-Une erreur entièrement traitée localement, sans être retournée ni conservée comme cause, ne contribue pas au type cumulatif de sortie.
-
-Les boucles et la récursion ne changent pas cette règle. Le compilateur analyse les sorties possibles et n'accumule pas une nouvelle alternative pour chaque itération ou appel récursif.
-
-Pour les dépendances circulaires, une stratégie d'implémentation consiste à résoudre les ensembles de types jusqu'à stabilisation, lorsque l'ensemble des types concrets est fini.
-
-```text
-Error(a) = IOError | Error(b)
-Error(b) = NetworkError | Error(a)
-
-Résolution :
-Error(a) = IOError | NetworkError
-Error(b) = IOError | NetworkError
-```
-
-La résolution des dépendances statiques ne doit pas être confondue avec la chaîne causale construite à l'exécution.
-
-## 9. État de la spécification
-
-Les principes de gestion des erreurs sont validés. Les exemples utilisent une syntaxe illustrative et ne constituent pas une grammaire définitive.
-
-Les détails suivants restent à préciser pendant la formalisation ou l'implémentation, sans remettre en cause les principes :
-
-- éventuelle annotation distincte `#(error)` (évoquée, non arrêtée) ;
-- représentation mémoire des unions cumulatives et des maillons ;
-- signatures exactes des API et contraintes de clonabilité ;
-- comportement de la recherche lorsque plusieurs maillons portent le même type (première occurrence proposée) ;
-- algorithme d'inférence et traitement des instanciations génériques récursives.
-
-Aucune mécanique supplémentaire de contextualisation ou de propagation n'est requise à ce stade.
+La propagation compatible, les changements de type du succès et les mappings
+explicitement écrits sont couverts jusqu'à l'exécution native. Les anciens
+solveurs d'ensembles restent des ressources expérimentales testées séparément ;
+le driver ne produit ni enum cumulative ni conversion implicite depuis le source.
+Voir [les ressources expérimentales](docs/stages/67-error-inference.md) et
+[le contrat technique actuel](docs/stages/68-error-conversions.md).

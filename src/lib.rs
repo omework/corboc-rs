@@ -3,6 +3,7 @@ pub mod callable_resolver;
 pub mod corbo;
 pub mod cst;
 pub mod expression_typer;
+pub mod error_inference;
 pub mod feature_checker;
 pub mod generic_resolver;
 pub mod grammar;

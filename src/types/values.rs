@@ -49,6 +49,8 @@ pub struct InitializationTyping {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuestionTyping {
+    /// Validated enclosing result type for ordinary propagation.
+    pub propagation: Option<TypeId>,
     pub node_id: NodeId,
     pub source: TypeId,
     pub value: TypeId,
@@ -522,17 +524,21 @@ fn control(
             let value = payload_type(s, &payload);
             expect(s, node, value);
             s.inputs.get_mut(&node).unwrap().kind = InputKind::Linked(vec![operand]);
+            let mut propagation = None;
             match &q.suffix.action {
                 ast::QuestionAction::Propagate => {
                     let Some(target) = result_type(s, node) else {
                         continue;
                     };
                     let (_, _, _, target_payload) = question_parts(s, node, target)?;
+                    propagation = Some(target);
                     if s.types.get(source).unwrap().symbol()
                         != s.types.get(target).unwrap().symbol()
-                        || fail_payload != target_payload
                     {
                         return Err((node,"propagated failure variant is incompatible with the enclosing return type".into()));
+                    }
+                    if fail_payload != target_payload {
+                        return Err((node, "propagated failure payload must match the declared error type; construct and return the destination error explicitly".into()));
                     }
                 }
                 ast::QuestionAction::Return { value } => {
@@ -557,6 +563,7 @@ fn control(
             output.questions.insert(
                 node,
                 QuestionTyping {
+                    propagation,
                     node_id: node,
                     source,
                     value,
@@ -579,6 +586,7 @@ fn control(
             output.questions.insert(
                 node,
                 QuestionTyping {
+                    propagation: None,
                     node_id: node,
                     source,
                     value,

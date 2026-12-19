@@ -26,6 +26,7 @@ pub enum ResolutionErrorKind {
     PackageNotDependency { name: String },
     PrivateSymbol { name: String, declaration: NodeId },
     MissingTarget,
+    NativeOutsideUnchecked,
     ReservedTypeProperty { name: String },
     NotType { name: String },
     UseBeforeDeclaration { name: String, declaration: NodeId },
@@ -49,13 +50,19 @@ impl fmt::Display for ResolutionError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{}:{}: ", self.span.line, self.span.column)?;
         match &self.kind {
-            ResolutionErrorKind::PackageNotDependency { name } => write!(out, "package {name:?} is not a declared direct dependency"),
+            ResolutionErrorKind::PackageNotDependency { name } => {
+                write!(out, "package {name:?} is not a declared direct dependency")
+            }
             ResolutionErrorKind::PrivateSymbol { name, .. } => {
                 write!(out, "{name:?} is private to its defining module")
             }
             ResolutionErrorKind::ReservedTypeProperty { name } => {
                 write!(out, "{name} is a compiler-provided type property")
             }
+            ResolutionErrorKind::NativeOutsideUnchecked => write!(
+                out,
+                "native operations require an enclosing unchecked block"
+            ),
             ResolutionErrorKind::MissingTarget => {
                 write!(out, "conditional compilation requires an explicit target")
             }
@@ -112,6 +119,7 @@ impl Resolver {
 }
 
 struct Pass {
+    unchecked_depth: usize,
     symbols: SymbolTable,
     scopes: HashMap<NodeId, ScopeId>,
     introduced_scopes: HashMap<NodeId, Vec<ScopeId>>,
@@ -139,6 +147,7 @@ struct Pass {
 impl Pass {
     fn new() -> Self {
         Self {
+            unchecked_depth: 0,
             symbols: SymbolTable::new(),
             scopes: HashMap::new(),
             introduced_scopes: HashMap::new(),
@@ -349,7 +358,23 @@ impl Pass {
     fn visit(&mut self, node: &dyn Component, scope: ScopeId) {
         self.mark(node, scope);
         let value = node.as_any();
-        if let Some(function) = value.downcast_ref::<ast::FunctionDefinition>() {
+        if let Some(unchecked) = value.downcast_ref::<ast::UncheckedInstruction>() {
+            self.unchecked_depth += 1;
+            self.children(unchecked, scope);
+            self.unchecked_depth -= 1;
+        } else if value.is::<ast::NativeInstruction>()
+            || value.is::<ast::AddressOfExpression>()
+            || value.is::<ast::ValueOfExpression>()
+        {
+            if self.unchecked_depth == 0 {
+                self.errors.push(ResolutionError {
+                    node_id: id(node),
+                    span: node.span(),
+                    kind: ResolutionErrorKind::NativeOutsideUnchecked,
+                });
+            }
+            self.children(node, scope);
+        } else if let Some(function) = value.downcast_ref::<ast::FunctionDefinition>() {
             self.function(function, scope);
         } else if let Some(block) = value.downcast_ref::<ast::Block>() {
             self.block(block, scope);

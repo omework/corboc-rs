@@ -58,6 +58,7 @@ pub enum ValueKind {
     Char,
     /// A statically resolved direct callee, never a native function pointer value.
     DirectCallable,
+    NativeAddress,
     Aggregate,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,8 +197,30 @@ pub struct AssignmentCandidate {
     pub place: Place,
     pub guards: Vec<(Place, Discriminant)>,
 }
+/// Native inputs consume saved typed places and access facts, not source names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeOperand {
+    pub source: Place,
+    pub kind: ValueKind,
+    pub read_only: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativePart {
+    Text(String),
+    Operand(usize),
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instruction {
+    AddressOf {
+        source: Place,
+        target: SlotId,
+        site: SiteId,
+    },
+    NativeCpp {
+        includes: Vec<String>,
+        parts: Vec<NativePart>,
+        operands: Vec<NativeOperand>,
+    },
     AssignSelected {
         receipt: Place,
         candidates: Vec<AssignmentCandidate>,

@@ -211,10 +211,10 @@ int main(int argc,char** argv) noexcept {{
             "-pthread",
             "-I",
         ])
-        .arg(root.join("runtime/include"))
+        .arg(root.join("stdlib/native/runtime/include"))
         .arg(&source)
-        .arg(root.join("runtime/src/memory.cpp"))
-        .arg(root.join("runtime/src/platform.cpp"))
+        .arg(root.join("stdlib/native/runtime/src/memory.cpp"))
+        .arg(root.join("stdlib/native/runtime/src/platform.cpp"))
         .arg("-o")
         .arg(&exe);
         if let Some(sdk) = sdk {

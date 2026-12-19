@@ -10,6 +10,41 @@ pub struct EffectTrace {
     pub steps: Vec<TraceStep>,
 }
 impl EffectTrace {
+    /// Replaying a complete witness validates every exact prefix it contains,
+    /// including a prefix ending inside a nested invocation. Order and branch
+    /// constraints must agree; a set of similar operations is insufficient.
+    fn covers_prefix(&self, prefix: &Self) -> bool {
+        if prefix.steps.len() > self.steps.len() {
+            return false;
+        }
+        for (index, (full, short)) in self.steps.iter().zip(&prefix.steps).enumerate() {
+            match (full, short) {
+                (
+                    TraceStep::Call {
+                        node: a,
+                        instruction: ai,
+                        body: ab,
+                    },
+                    TraceStep::Call {
+                        node: b,
+                        instruction: bi,
+                        body: bb,
+                    },
+                ) if a == b && ai == bi => {
+                    if index + 1 == prefix.steps.len() {
+                        if !ab.covers_prefix(bb) {
+                            return false;
+                        }
+                    } else if ab != bb {
+                        return false;
+                    }
+                }
+                _ if full == short => {}
+                _ => return false,
+            }
+        }
+        true
+    }
     fn requirements(&self) -> std::collections::BTreeSet<String> {
         let mut set = std::collections::BTreeSet::new();
         let mut pending: Vec<_> = self.steps.iter().collect();
@@ -99,10 +134,25 @@ impl EffectContract {
                 changed = true;
             }
         }
+        let before = self.prefixes.len();
+        self.prefixes.retain(|_, prefix| {
+            !self
+                .returns
+                .values()
+                .any(|trace| trace.covers_prefix(prefix))
+        });
+        changed |= self.prefixes.len() != before;
         // Prefixes establish input access requirements even for computations
         // that never return. Repeated recursive visits with the same requirements
         // add no new constraint and need no deeper witness.
         for prefix in &proof.prefixes {
+            if self
+                .returns
+                .values()
+                .any(|trace| trace.covers_prefix(&prefix.trace))
+            {
+                continue;
+            }
             let key = format!(
                 "{:?}:{:?}:{:?}",
                 prefix.reads,
@@ -174,6 +224,7 @@ impl FlowRunner<'_> {
                                 // reconstruct it from subsequent trace prefixes.
                                 proof.steps.append(&mut self.cleanup_observations);
                                 proof.steps.push(FlowStep {
+                                    successor: None,
                                     block: BlockId(index),
                                     before: before.clone(),
                                     after: next.clone(),
@@ -205,6 +256,7 @@ impl FlowRunner<'_> {
                             self.record_effects(&mut next, &actions);
                             proof.steps.append(&mut self.cleanup_observations);
                             proof.steps.push(FlowStep {
+                                successor: None,
                                 block: *block,
                                 before: before.clone(),
                                 after: next.clone(),
@@ -235,6 +287,7 @@ impl FlowRunner<'_> {
                             self.record_effects(&mut next, &actions);
                             proof.steps.append(&mut self.cleanup_observations);
                             proof.steps.push(FlowStep {
+                                successor: None,
                                 block: BlockId(index),
                                 before: before.clone(),
                                 after: next.clone(),

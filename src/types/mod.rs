@@ -16,6 +16,13 @@ mod members;
 pub use members::{DeferredMember, MemberKind, MemberTable, PendingMember, ResolvedMember};
 mod info;
 pub use info::TypeInfo;
+mod error_representation;
+mod error_sets;
+pub use error_representation::{ErrorCase, ErrorCaseId, GeneratedErrorEnum};
+pub use error_sets::{
+    ErrorEquation, ErrorEquationError, ErrorEquations, ErrorSetId, ErrorSets, ErrorTerm,
+    ErrorVariable, ErrorVariableId,
+};
 
 pub(crate) mod operations;
 mod operators;
@@ -82,6 +89,8 @@ pub enum Type {
     /// saved signatures provide partial storage layouts. return_type is awaited output.
     Future(CallableType),
     Unit,
+    /// Compiler-owned raw address resource; source operations are unchecked-only.
+    NativeAddress,
     Builtin(BuiltinTypeKind),
     Struct {
         symbol: SymbolId,
@@ -264,7 +273,11 @@ impl TypeTable {
             Type::Tuple(elements) => elements.as_slice(),
             Type::Sequence(element) => std::slice::from_ref(element),
             Type::Partial { base, .. } => std::slice::from_ref(base),
-            Type::Unit | Type::Builtin(_) | Type::Callable(_) | Type::Future(_) => &[],
+            Type::Unit
+            | Type::NativeAddress
+            | Type::Builtin(_)
+            | Type::Callable(_)
+            | Type::Future(_) => &[],
         };
         for &child in children {
             if self.get(child).is_none() {

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Ordinary socket errors and metadata. No socket or allocation is hidden here.
+use std::net::ipv4::{SocketAddr,from_parts};
+
+pub enum SocketError {
+    Os(i64),
+    AddressInUse,
+    ConnectionRefused,
+    DatagramTooLarge
+}
+
+/// The byte count and packed sender reported by a datagram receive operation.
+pub struct Datagram {
+    size:u64;
+    peer:u64;
+
+    new(size:read u64,peer:read u64) {
+        self.size=size;
+        self.peer=peer;
+    }
+
+    pub fn count(self:read) usize {
+        let size=self.size;
+        let count:usize=0;
+        unchecked {
+            let output=addrof(count);
+            @c++(includes={"stdint.h","stdlib.h"}) {
+                if(${size}>SIZE_MAX) { abort(); }
+                *static_cast<uintptr_t*>(${output})=static_cast<uintptr_t>(${size});
+            }
+        }
+        return count;
+    }
+
+    pub fn sender(self:read) SocketAddr {
+        let peer=self.peer;
+        let (ip,port)=decode_peer(peer);
+        return from_parts(ip,port);
+    }
+}
+
+pub fn datagram(size:read u64,peer:read u64) Datagram {
+    return Datagram::new(size,peer);
+}
+
+// The saved peer format is (IPv4 bits << 16) | port on every platform.
+fn decode_peer(peer:read u64) (u32,u16) {
+    let ip:u32=0;
+    let port:u16=0;
+    unchecked {
+        let ip_output=addrof(ip);
+        let port_output=addrof(port);
+        @c++(includes={"stdint.h"}) {
+            *static_cast<uint32_t*>(${ip_output})=static_cast<uint32_t>(${peer}>>16);
+            *static_cast<uint16_t*>(${port_output})=static_cast<uint16_t>(${peer});
+        }
+    }
+    return (ip,port);
+}

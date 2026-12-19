@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ast, types::Type, Program};
+use crate::{Program, ast, types::Type};
 
 const LEAF: &str = "struct Leaf{n:u64;new(n:u64){self.n=n;}}";
 const HOLDER: &str = "struct Holder{leaf:Leaf;new(){self.leaf=Leaf::new(1);self.leaf=Leaf::new(2);self.leaf=Leaf::new(3);}}";
@@ -165,9 +165,11 @@ fn successive_replacements_have_distinct_bounded_buffers_and_preserve_saved_acti
                 .iter()
                 .position(|e| matches!(e, MemoryEvent::BindComponent { .. }))
             {
-                assert!(step.events[bind..]
-                    .iter()
-                    .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. })));
+                assert!(
+                    step.events[bind..]
+                        .iter()
+                        .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. }))
+                );
             }
             if b.key == caller.key {
                 if let Some(release) = step
@@ -263,7 +265,9 @@ fn fallback_result_bindings_are_transactional_and_cannot_reuse_one_buffer_for_tw
 
 #[test]
 fn replacement_through_an_input_uses_the_same_requirement_forwarding() {
-    let p = super::tests::planned(&format!("{LEAF}{HOLDER}fn replace(value:Holder){{value.leaf=Leaf::new(4);}}fn run(){{let value=Holder::new();replace(value);}}"));
+    let p = super::tests::planned(&format!(
+        "{LEAF}{HOLDER}fn replace(value:Holder){{value.leaf=Leaf::new(4);}}fn run(){{let value=Holder::new();replace(value);}}"
+    ));
     let caller = named(&p, "run");
     let callee = named(&p, "replace");
     let root = root_type(&p, caller, "Holder");
@@ -381,10 +385,12 @@ fn stored_frames_instantiate_linked_values_and_nested_backing_through_shared_dep
     let caller = named(&p, "run");
     let callee = named(&p, "work");
     assert!(!caller.owned_bindings.is_empty());
-    assert!(caller
-        .reservations
-        .iter()
-        .any(|r| matches!(r.kind, ReservationKind::Linked { .. })));
+    assert!(
+        caller
+            .reservations
+            .iter()
+            .any(|r| matches!(r.kind, ReservationKind::Linked { .. }))
+    );
     let binding = &caller.owned_bindings[0];
     let ca = p.addresses().unwrap().body(&caller.key).unwrap();
     let cb = p.addresses().unwrap().body(&callee.key).unwrap();
@@ -437,7 +443,9 @@ fn stored_frames_instantiate_linked_values_and_nested_backing_through_shared_dep
 
 #[test]
 fn an_unbounded_repeated_site_is_not_collapsed_into_one_owner_buffer() {
-    let mut p = super::tests::typed(&format!("{LEAF}struct Holder{{leaf:Leaf;new(flag:bool){{self.leaf=Leaf::new(1);while flag {{self.leaf=Leaf::new(2);}}}}}}fn run(flag:bool){{let value=Holder::new(flag);}}"));
+    let mut p = super::tests::typed(&format!(
+        "{LEAF}struct Holder{{leaf:Leaf;new(flag:bool){{self.leaf=Leaf::new(1);while flag {{self.leaf=Leaf::new(2);}}}}}}fn run(flag:bool){{let value=Holder::new(flag);}}"
+    ));
     let errors = MemoryPlanner::new().plan(&mut p).unwrap_err();
     assert!(
         errors
@@ -452,7 +460,9 @@ fn an_unbounded_repeated_site_is_not_collapsed_into_one_owner_buffer() {
 
 #[test]
 fn concrete_generic_requirements_survive_an_additional_result_boundary() {
-    let p = super::tests::planned(&format!("#(datastack:region_size=1K){LEAF}#(type:T)struct Holder{{leaf:Leaf;data:[T];new(){{self.leaf=Leaf::new(1);self.leaf=Leaf::new(2);}}}}fn build()Holder<u8>{{return Holder<u8>::new();}}fn run(){{let value=build();}}"));
+    let p = super::tests::planned(&format!(
+        "#(datastack:region_size=1K){LEAF}#(type:T)struct Holder{{leaf:Leaf;data:[T];new(){{self.leaf=Leaf::new(1);self.leaf=Leaf::new(2);}}}}fn build()Holder<u8>{{return Holder<u8>::new();}}fn run(){{let value=build();}}"
+    ));
     let caller = named(&p, "run");
     let root = root_type(&p, caller, "Holder");
     let callee = p
@@ -491,15 +501,19 @@ fn concrete_generic_requirements_survive_an_additional_result_boundary() {
         .forward_result(middle, ma, result, callee, cb, &cursor, &mut target)
         .unwrap();
     assert_eq!(cursor.committed_bytes(), 0);
-    assert!(callee
-        .reservations
-        .iter()
-        .any(|r| r.kind == ReservationKind::Value && r.holder.is_some()));
+    assert!(
+        callee
+            .reservations
+            .iter()
+            .any(|r| r.kind == ReservationKind::Value && r.holder.is_some())
+    );
 }
 
 #[test]
 fn composed_values_use_the_same_source_identity_when_contracts_are_replayed() {
-    let p = super::tests::planned("struct Holder{pair:(u64,u64);new(){self.pair=(1,2);self.pair=(3,4);}}fn run(){let value=Holder::new();}");
+    let p = super::tests::planned(
+        "struct Holder{pair:(u64,u64);new(){self.pair=(1,2);self.pair=(3,4);}}fn run(){let value=Holder::new();}",
+    );
     let caller = named(&p, "run");
     let root = root_type(&p, caller, "Holder");
     let callee = p
@@ -526,7 +540,9 @@ fn composed_values_use_the_same_source_identity_when_contracts_are_replayed() {
 
 #[test]
 fn repeated_helper_calls_select_their_own_buffers_by_saved_invocation_path() {
-    let p=super::tests::planned(&format!("{LEAF}{HOLDER}fn replace(value:Holder){{value.leaf=Leaf::new(4);}}fn run(){{let value=Holder::new();replace(value);replace(value);}}"));
+    let p = super::tests::planned(&format!(
+        "{LEAF}{HOLDER}fn replace(value:Holder){{value.leaf=Leaf::new(4);}}fn run(){{let value=Holder::new();replace(value);replace(value);}}"
+    ));
     let caller = named(&p, "run");
     let callee = named(&p, "replace");
     let root = root_type(&p, caller, "Holder");
@@ -568,4 +584,28 @@ fn repeated_helper_calls_select_their_own_buffers_by_saved_invocation_path() {
     }
     assert_eq!(instances.len(), 2);
     assert_eq!(cursor.committed_bytes(), 0);
+}
+
+#[test]
+fn forwarded_failure_uses_a_represented_call_ancestor_after_inner_wrappers_end() {
+    let mut p = super::tests::typed(concat!(
+        "enum Outcome<T,E>{Ok(T),#(?)Err(E)}enum Code{Failed}",
+        "fn leaf(fail:read bool)Outcome<i64,Code>{if fail{return Outcome::Err(Code::Failed);}return Outcome::Ok(1);}",
+        "fn middle(fail:read bool)Outcome<u64,Code>{let value=leaf(fail)?;return Outcome::Ok(2);}",
+        "fn outer(fail:read bool)Outcome<(),Code>{let value=middle(fail)?;return Outcome::Ok(());}",
+        "fn run(fail:read bool)Outcome<(),Code>{return outer(fail);}"
+    ));
+    let before = p.ownership_resource().unwrap();
+    let result = MemoryPlanner::new().plan(&mut p);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(std::sync::Arc::ptr_eq(
+        &p.ownership_resource().unwrap(),
+        &before
+    ));
+    let body = named(&p, "run");
+    assert!(
+        body.placements
+            .iter()
+            .any(|placement| matches!(placement.reason, PlacementReason::InlineComponent { .. }))
+    );
 }

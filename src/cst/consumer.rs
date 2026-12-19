@@ -51,6 +51,7 @@ mod parser_tests;
 #[cfg(test)]
 mod expression_tests;
 
+mod native;
 mod parser;
 pub use parser::{ParseError, Parser};
 
@@ -138,6 +139,10 @@ pub trait Matcher {
     /// Named nodes that the current paths can accept next. Parser uses this
     /// to schedule lower stages; matching still consumes their completed CSTs.
     fn expected_productions(&self) -> HashSet<String> { HashSet::new() }
+
+    /// Whether a primitive input can advance a live path. Completed prefixes
+    /// are published separately; they do not consume arbitrary lookahead.
+    fn accepts_primitive(&self, _token: &cst::Node) -> bool { false }
 
     /// Keep nullable stopping paths when the parser needs complete alternatives.
     fn enable_alternatives(&mut self) {}
@@ -917,7 +922,7 @@ impl Source {
 fn matcher_definition_is_supported(node: &grammar::Node) -> bool {
     match node {
         grammar::Node::Empty | grammar::Node::Terminal(_) | grammar::Node::ProductionName(_) => true,
-        grammar::Node::SpecialSequence(text) => SpecialSequenceMatcher::new(text).is_some(),
+        grammar::Node::SpecialSequence(text) => text.trim() == native::BODY_PATTERN || SpecialSequenceMatcher::new(text).is_some(),
         grammar::Node::OneOf(nodes) | grammar::Node::Group(nodes) =>
             nodes.iter().all(matcher_definition_is_supported),
         grammar::Node::Optional(nodes) | grammar::Node::Repeated(nodes) =>
@@ -955,6 +960,8 @@ fn get_matcher<'a>(grammar: &'a Grammar, node: &grammar::Node) -> Option<Box<dyn
             Box::new(TerminalMatcher::new(text.to_string())),
         grammar::Node::ProductionName(text) =>
             Box::new(ProductionNameMatcher::new(text.to_string())),
+        grammar::Node::SpecialSequence(text) if text.trim() == native::BODY_PATTERN =>
+            Box::new(ProductionNameMatcher::new(native::BODY_TOKEN.into())),
         grammar::Node::SpecialSequence(text) =>
             Box::new(SpecialSequenceMatcher::new(text)?),
         _ => return None
@@ -1043,6 +1050,9 @@ impl TerminalMatcher {
 }
 
 impl Matcher for TerminalMatcher {
+    fn accepts_primitive(&self, token: &cst::Node) -> bool {
+        !self.is_unique_match() && terminal_matches(&self.word, token)
+    }
     fn matches(& mut self, token: &cst::Node) -> MatchResult {
         if !self.result.is_empty() {
             return MatchResult::MATCH;
@@ -1105,6 +1115,9 @@ impl SpecialSequenceMatcher {
 }
 
 impl Matcher for SpecialSequenceMatcher {
+    fn accepts_primitive(&self, token: &cst::Node) -> bool {
+        !self.is_unique_match() && self.accepts(token)
+    }
     fn matches(&mut self, token: &cst::Node) -> MatchResult {
         if self.is_unique_match() {
             return MatchResult::MATCH;
@@ -1194,6 +1207,11 @@ impl<'a> OneOfMatcher <'a> {
 }
 
 impl<'a> Matcher for OneOfMatcher <'a> {
+    fn accepts_primitive(&self, token: &cst::Node) -> bool {
+        let mut snapshot = self.clone();
+        snapshot.initialize();
+        snapshot.candidates.iter().any(|c| c.accepts_primitive(token))
+    }
     fn enable_alternatives(&mut self) {
         self.exhaustive = true;
         for candidate in &mut self.candidates { candidate.enable_alternatives(); }
@@ -1503,6 +1521,22 @@ impl<'a> GroupMatcher<'a> {
 }
 
 impl<'a> Matcher for GroupMatcher<'a> {
+    fn accepts_primitive(&self, token: &cst::Node) -> bool {
+        for path in &self.paths {
+            let Some(current) = &path.current else { continue };
+            if current.accepts_primitive(token) { return true; }
+            let can_complete = current.fork()
+                .unwrap_or_else(|| vec![current.clone_box()])
+                .into_iter().any(|mut branch| branch.node().is_some());
+            if !can_complete { continue; }
+            for node in &self.nodes[path.cursor + 1..] {
+                let Some(mut matcher) = get_matcher(self.grammar, node) else { break };
+                if matcher.accepts_primitive(token) { return true; }
+                if matcher.node().is_none() { break; }
+            }
+        }
+        false
+    }
     fn enable_alternatives(&mut self) {
         self.exhaustive = true;
         for path in &mut self.paths {
@@ -1647,6 +1681,10 @@ impl<'a> OptionalMatcher <'a> {
 }
 
 impl<'a> Matcher for OptionalMatcher <'a> {
+    fn accepts_primitive(&self, token: &cst::Node) -> bool {
+        !self.state.is(MatchResult::MATCH) && !self.state.is(MatchResult::UNMATCH)
+            && self.inner.as_ref().is_some_and(|inner| inner.accepts_primitive(token))
+    }
     fn enable_alternatives(&mut self) {
         self.exhaustive = true;
         if let Some(inner) = &mut self.inner { inner.enable_alternatives(); }
@@ -1879,6 +1917,16 @@ impl<'a> RepeatedMatcher <'a> {
 }
 
 impl<'a> Matcher for RepeatedMatcher <'a> {
+    fn accepts_primitive(&self, token: &cst::Node) -> bool {
+        if self.state.is(MatchResult::MATCH) || self.state.is(MatchResult::UNMATCH) { return false; }
+        let Some(current) = &self.current else { return false };
+        if current.accepts_primitive(token) { return true; }
+        let can_complete = current.fork()
+            .unwrap_or_else(|| vec![current.clone_box()])
+            .into_iter().any(|mut branch| branch.node().is_some());
+        can_complete && get_matcher(self.grammar, &self.pattern)
+            .is_some_and(|next| next.accepts_primitive(token))
+    }
     fn enable_alternatives(&mut self) {
         self.exhaustive = true;
         if let Some(current) = &mut self.current { current.enable_alternatives(); }
@@ -2227,6 +2275,10 @@ impl<'a> ExceptMatcher<'a> {
 }
 
 impl<'a> Matcher for ExceptMatcher<'a> {
+    fn accepts_primitive(&self, token: &cst::Node) -> bool {
+        !self.state.is(MatchResult::MATCH) && !self.state.is(MatchResult::UNMATCH)
+            && self.included.as_ref().is_some_and(|inner| inner.accepts_primitive(token))
+    }
     fn enable_alternatives(&mut self) {
         if let Some(included) = &mut self.included {
             included.enable_alternatives();

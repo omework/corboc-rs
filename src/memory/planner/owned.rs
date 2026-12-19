@@ -111,7 +111,6 @@ pub(super) fn instantiate(
                     mapped,
                     lifetime_roots,
                     prefix,
-                    true,
                 ));
             }
             changed |= super::calls::prepare(program, plan, &snapshot)?;
@@ -156,10 +155,9 @@ pub(super) fn instantiate(
                     BTreeMap::from([(StorageBase::Result, destination.clone())]),
                     BTreeMap::from([(StorageBase::Result, destination.clone())]),
                     vec![call.node],
-                    false,
                 ));
             }
-            for (holder, target, mut mapped, lifetime_roots, prefix, stored) in jobs {
+            for (holder, target, mut mapped, lifetime_roots, prefix) in jobs {
                 let Some(callee) = snapshot.get(&target) else {
                     return Err(MemoryErrorKind::MissingEvidence(
                         "invocation is missing its saved allocation schema".into(),
@@ -241,6 +239,19 @@ pub(super) fn instantiate(
                                 }
                                 mapped
                                     .insert(requirement.place.base.clone(), existing.place.clone());
+                                if !plan.owned_bindings.iter().any(|b| {
+                                    b.owner == holder.witness
+                                        && b.body == target
+                                        && b.requirement == requirement.id
+                                }) {
+                                    plan.owned_bindings.push(OwnedReservationBinding {
+                                        owner: holder.witness,
+                                        holder: holder.place.clone(),
+                                        body: target.clone(),
+                                        requirement: requirement.id,
+                                        reservation: existing.id,
+                                    });
+                                }
                                 pending.retain(|r| r.id != requirement.id);
                                 continue;
                             }
@@ -281,13 +292,11 @@ pub(super) fn instantiate(
                                 changed = true;
                             }
                             mapped.insert(requirement.place.base.clone(), existing.place.clone());
-                            if stored
-                                && !plan.owned_bindings.iter().any(|b| {
-                                    b.owner == holder.witness
-                                        && b.body == target
-                                        && b.requirement == requirement.id
-                                })
-                            {
+                            if !plan.owned_bindings.iter().any(|b| {
+                                b.owner == holder.witness
+                                    && b.body == target
+                                    && b.requirement == requirement.id
+                            }) {
                                 plan.owned_bindings.push(OwnedReservationBinding {
                                     owner: holder.witness,
                                     holder: holder.place.clone(),
@@ -441,7 +450,7 @@ pub(super) fn instantiate(
                                 element_cell: metadata.element_cell,
                             });
                         }
-                        if stored {
+                        {
                             plan.owned_bindings.push(OwnedReservationBinding {
                                 owner: holder.witness,
                                 holder: holder.place.clone(),

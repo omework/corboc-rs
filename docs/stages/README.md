@@ -65,6 +65,8 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Backend completion ledger | Saved representations of the same compiler pipeline | Tested callable, partial, literal, finalization and async execution | [61 — Backend completion](61-backend-completion.md) |
 | Backend execution closure | Saved computations, selected predecessors, capture roots and immutable operands | Executable integer ranges, selected writes, input-rooted async reservations and constant captures | [62 — Backend execution gaps](62-backend-execution-gaps.md) |
 | Flat position coverage | Saved ownership witnesses, component layouts and bounded storage bindings | Typed flat permitted regions with holes, deferred sequence bounds and instance-safe narrowing | [63 — Flat coverage](63-flat-coverage.md) |
+| Standard library migration | Ordinary Corbo modules loaded through the existing driver | Verified initial source APIs, full reference inventory and explicit native boundary blockers | [64 — Standard library](64-standard-library.md) |
+| Native interoperation | Opaque CST bodies, resolved operands and saved ownership/address facts | Constant C++ pointer bindings with explicit unchecked execution contracts | [65 — Native blocks](65-native-blocks.md) |
 
 [Module resources and imports](12-modules.md) documents the prebuilt module AST
 registry and absolute import lookup. [Generic annotations](13-generics.md)
@@ -215,3 +217,8 @@ describe the code, while [RULES_REVISION.md](../../RULES_REVISION.md),
 [ERROR_HANDLING.md](../../ERROR_HANDLING.md) describe language behavior that later
 checks must enforce. The [ownership process](../../OWNERSHIP_VALIDATION_PROCESS.md)
 defines the validation architecture; state storage alone is not a proof.
+| Explicit unit and propagation integration | Contextual unit CSTs, saved inference and question typing | Existing unit resources and obligation-preserving specialized error wrappers | [66 — Unit and propagation](66-unit-and-propagation.md) |
+| Experimental error equation resources | Explicit equations over saved types | Tested normalized sets and transactional storage; automatic source inference deferred | [67 — Error inference](67-error-inference.md) |
+| Explicit error handling | Ordinary calls/questions and declared error types | Compatible propagation and explicit mapping; implicit from/absorption deferred | [68 — Error conversions](68-error-conversions.md) |
+
+| Repeated call-result placement | Saved CFG edges, convergence address correspondences and validated states | Finite caller reservations, saved reuse witnesses and native Timer integration | [70 — Repeated placement](70-repeated-placement.md) |

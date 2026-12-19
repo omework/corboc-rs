@@ -329,6 +329,8 @@ component_children!(PartialWithBinding {
     fields
 });
 component_children!(UncheckedInstruction { body });
+component_children!(NativeInstruction { includes, parts });
+component_children!(NativeText {});
 component_children!(ConditionalSection {
     condition,
     statements
@@ -360,3 +362,9 @@ component_children!(SystemOrCondition { operands });
 component_children!(OverrideAnnotation { overrides });
 component_children!(OverrideEntry { target, value });
 component_children!(QuestionVariantAnnotation {});
+
+component_children!(AddressOfExpression { source });
+component_children!(ValueOfExpression { ty, address });
+
+component_children!(UnitType {});
+component_children!(UnitExpression {});

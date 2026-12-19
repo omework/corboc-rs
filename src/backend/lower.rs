@@ -1,6 +1,7 @@
 mod asynchronous;
 mod enums;
 mod evidence;
+mod native;
 mod ownership;
 mod places;
 mod views;
@@ -320,6 +321,7 @@ impl Lowerer<'_> {
     fn value_kind(&self, ty: TypeId) -> Result<ValueKind, Error> {
         Ok(match self.program.types().get(ty) {
             Some(Type::Unit) => ValueKind::Unit,
+            Some(Type::NativeAddress) => ValueKind::NativeAddress,
             Some(Type::Builtin(b)) => match b {
                 B::U8 => ValueKind::Integer {
                     signed: false,
@@ -519,6 +521,9 @@ impl Lowerer<'_> {
             for b in &effects.graph.blocks {
                 for i in &b.instructions {
                     match &i.instruction {
+                        F::AddressOf { output, shape, .. } => {
+                            types.insert(*output, shape.ty);
+                        }
                         F::Compute {
                             output,
                             computation,
@@ -984,6 +989,14 @@ impl Lowerer<'_> {
                                 definitive: None,
                             });
                         }
+                    }
+                    F::AddressOf { source, output, .. } => push(Instruction::AddressOf {
+                        source: self.place(source, &types)?,
+                        target: *output,
+                        site: required(AllocationKind::Create)?,
+                    }),
+                    F::OpaqueEffect { operands } => {
+                        push(self.native_instruction(n, operands, point, &types)?)
                     }
                     F::Suspend => push(Instruction::Checkpoint {
                         node: n,

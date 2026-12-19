@@ -352,7 +352,9 @@ impl<'a> Pass<'a> {
     }
     fn lower_inner(&mut self, node: &dyn Component) -> Option<TypeId> {
         let value = node.as_any();
-        if let Some(builtin) = value.downcast_ref::<ast::BuiltinType>() {
+        if value.is::<ast::UnitType>() {
+            self.intern(node, Type::Unit)
+        } else if let Some(builtin) = value.downcast_ref::<ast::BuiltinType>() {
             self.intern(node, Type::Builtin(builtin.kind))
         } else if let Some(sequence) = value.downcast_ref::<ast::SequenceType>() {
             let element = self.lower(sequence.element.as_component())?;
@@ -528,7 +530,8 @@ impl<'a> Pass<'a> {
             }
             let node = program.node(node).unwrap();
             let value = node.as_any();
-            if value.is::<ast::BuiltinType>()
+            if value.is::<ast::UnitType>()
+                || value.is::<ast::BuiltinType>()
                 || value.is::<ast::NamedType>()
                 || value.is::<ast::SelfType>()
                 || value.is::<ast::TupleType>()

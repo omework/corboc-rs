@@ -28,6 +28,7 @@ pub enum Statement {
     Return(ReturnInstruction),
     With(WithInstruction),
     Unchecked(UncheckedInstruction),
+    Native(NativeInstruction),
     Conditional(ConditionalSection),
     Struct(StructDefinition),
     Enum(EnumDefinition),
@@ -317,6 +318,37 @@ pub struct UncheckedInstruction {
     pub span: Span,
 }
 
+/// Opaque native code with already recognized, typed Corbo interpolations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeLanguage {
+    C,
+    Cpp,
+    Assembly,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeInstruction {
+    pub language: NativeLanguage,
+    pub includes: Vec<StringLiteral>,
+    pub parts: Vec<NativePart>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativePart {
+    Text(NativeText),
+    Operand(Expression),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeText {
+    pub text: String,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConditionalSection {
     pub condition: ConditionalAnnotation,
@@ -353,6 +385,8 @@ component_spans!(
     WholeWithBinding,
     PartialWithBinding,
     UncheckedInstruction,
+    NativeInstruction,
+    NativeText,
     ConditionalSection
 );
 variant_spans!(Statement {
@@ -371,6 +405,7 @@ variant_spans!(Statement {
     Return,
     With,
     Unchecked,
+    Native,
     Conditional,
     Struct,
     Enum
@@ -390,3 +425,5 @@ pub struct YieldInstruction {
     pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
+
+variant_spans!(NativePart { Text, Operand });

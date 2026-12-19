@@ -5,7 +5,7 @@ and async contracts. It allocates real virtual memory; `CursorModel` remains its
 numeric reference. Pool and `A<T>` are std types and have no native special case.
 
 ```sh
-cmake -S runtime -B build/runtime -DCMAKE_BUILD_TYPE=Release
+cmake -S stdlib/native/runtime -B build/runtime -DCMAKE_BUILD_TYPE=Release
 cmake --build build/runtime
 ctest --test-dir build/runtime --output-on-failure
 ```
@@ -22,10 +22,10 @@ cannot read a newer default SDK's TAPI format, the Rust harness can select a
 compatible installed SDK without modifying system configuration. For CMake,
 select it explicitly with `-DCMAKE_OSX_SYSROOT=/path/to/MacOSX.sdk` if needed.
 
-See [Stage 52](../docs/stages/52-native-runtime.md) for lifetimes, memory backing,
+See [Stage 52](../../../docs/stages/52-native-runtime.md) for lifetimes, memory backing,
 async configuration, scheduler replacement, platform evidence and integration
-boundaries. [Stage 53](../docs/stages/53-scalar-backend.md) emits synchronous
-scalar programs. [Stage 61](../docs/stages/61-backend-completion.md) emits async
+boundaries. [Stage 53](../../../docs/stages/53-scalar-backend.md) emits synchronous
+scalar programs. [Stage 61](../../../docs/stages/61-backend-completion.md) emits async
 creation, poll/resume, await and typed cleanup callbacks through the same pipeline.
 Native fixtures drive generated callbacks while std executor source APIs remain
 separate work.
@@ -36,9 +36,9 @@ runtime diagnostics before they can unwind into generated code.
 `corbo_address_pointer` resolves a live bounded virtual span to a non-null
 pointer independently of backing; it never commits pages. Only actual checked
 access requests backing for its span. See
-[backend contracts](../docs/stages/55-backend-optimizations.md).
+[backend contracts](../../../docs/stages/55-backend-optimizations.md).
 
-[Stage 56](../docs/stages/56-composite-backend.md) adds component-link export/import:
+[Stage 56](../../../docs/stages/56-composite-backend.md) adds component-link export/import:
 address-sized words remain in value cells while exact bounded capabilities stay
 in native metadata. Link resolution preserves bounds/liveness and commits no
 payload. Generated code still performs actual checked accesses.
@@ -55,7 +55,7 @@ storage in another without making arbitrary foreign capabilities importable.
 Disposition bits transport saved definitive/temporary facts. Clear/release removes
 the corresponding metadata; these operations do not perform language cleanup
 or extend a source stack's lifetime. See the
-[completion ledger](../docs/stages/61-backend-completion.md).
+[completion ledger](../../../docs/stages/61-backend-completion.md).
 
 ABI 2 makes `corbo_task_take`, `join` and `block_on` return a
 `CorboTaskResult` bounded binding. Its output record is native metadata, not a
@@ -83,5 +83,5 @@ the same bounded-or-immediate native record used by task results.
 `CorboTaskResult` is an alias with the unchanged ABI 2 layout. Constants have no
 ownership address, definitive disposition or payload reservation. Ordinary
 bindings retain their exact source capability; replacement/clear/release removes
-old metadata. See [Stage 62](../docs/stages/62-backend-execution-gaps.md).
+old metadata. See [Stage 62](../../../docs/stages/62-backend-execution-gaps.md).
 The whole constant model remains **provisional and to be challenged**.

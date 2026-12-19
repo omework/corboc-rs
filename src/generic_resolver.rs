@@ -239,7 +239,7 @@ impl Pass<'_> {
                 }
                 TypeKind::Type
             }
-            Some(Type::Unit | Type::Builtin(_)) => TypeKind::Type,
+            Some(Type::Unit | Type::NativeAddress | Type::Builtin(_)) => TypeKind::Type,
             None => {
                 self.error(
                     node,

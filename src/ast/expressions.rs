@@ -2,9 +2,12 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expression {
+    Unit(UnitExpression),
     Literal(Literal),
     Name(NameExpression),
     TypeLayout(TypeLayoutExpression),
+    AddressOf(AddressOfExpression),
+    ValueOf(ValueOfExpression),
     SelfValue(SelfExpression),
     Unary(UnaryExpression),
     Binary(BinaryExpression),
@@ -345,9 +348,12 @@ component_spans!(
     QuestionSuffix
 );
 variant_spans!(Expression {
+    Unit,
     Literal,
     Name,
     TypeLayout,
+    AddressOf,
+    ValueOf,
     SelfValue,
     Unary,
     Binary,
@@ -378,3 +384,33 @@ pub struct AwaitExpression {
     pub scope_id: Option<ScopeId>,
     pub span: Span,
 }
+
+/// Native address operations are confined to an unchecked lexical boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddressOfExpression {
+    pub source: Box<Expression>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValueOfExpression {
+    pub ty: Type,
+    pub address: Box<Expression>,
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+component_spans!(AddressOfExpression, ValueOfExpression);
+
+/// A value with no payload, spelled `()`; distinct from multi-element tuples.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitExpression {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+component_spans!(UnitExpression);

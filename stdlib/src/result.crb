@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Explicit success/error values. The marked error arm uses ordinary ? propagation.
+
+#(type:T)
+#(type:E)
+pub enum Result {
+    Ok(T),
+    #(?) Err(E)
+}

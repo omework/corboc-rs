@@ -88,6 +88,7 @@ impl Builder {
             | "question_instruction"
             | "with_instruction"
             | "unchecked_instruction"
+            | "native_instruction"
             | "conditional_section" => Node::Statement(self.statement(node)?),
             "TYPE" | "NUMERIC_TYPE" | "REMOTE_TYPE" | "SPECIALIZED_STRUCT" | "TYPE_SELF"
             | "TYPE_U8" | "TYPE_U16" | "TYPE_U32" | "TYPE_U64" | "TYPE_USIZE" | "TYPE_I8"
@@ -100,7 +101,12 @@ impl Builder {
 
     fn identifier(&self, node: &cst::Node) -> Result<Identifier> {
         match node.production_name() {
-            "NAME" | "NEW" | "STRUCT_NAME" | "CONST_NAME" | "TYPE_SELF" => Ok(Identifier {
+            "NAME"
+            | "NEW"
+            | "STRUCT_NAME"
+            | "CONST_NAME"
+            | "UNDERSCORED_CONST_NAME"
+            | "TYPE_SELF" => Ok(Identifier {
                 text: text(node),
                 syntax: node.clone(),
                 node_id: None,

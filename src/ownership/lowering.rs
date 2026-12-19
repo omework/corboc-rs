@@ -380,7 +380,8 @@ impl<'a> Lowerer<'a> {
         Ok(self.bind(n, LabelOrigin::Temporary(n), ValueInit::Fresh(shape), ty))
     }
     fn scalar(&self, ty: TypeId) -> bool {
-        matches!(self.types.get(ty),Some(Type::Builtin(b)) if *b!=ast::BuiltinTypeKind::Str)
+        matches!(self.types.get(ty), Some(Type::NativeAddress))
+            || matches!(self.types.get(ty),Some(Type::Builtin(b)) if *b!=ast::BuiltinTypeKind::Str)
     }
     fn read(&mut self, n: NodeId, v: &Value) {
         self.emit(
@@ -573,6 +574,28 @@ impl<'a> Lowerer<'a> {
             ));
         }
         match e {
+            ast::Expression::AddressOf(address) => {
+                let source = self.expr(&address.source)?;
+                let shape = self.shape(ty)?;
+                let output = self.slot();
+                self.emit(
+                    n,
+                    FlowInstruction::AddressOf {
+                        source: source.place,
+                        output,
+                        origin: LabelOrigin::Temporary(n),
+                        shape,
+                    },
+                );
+                Ok(Value {
+                    place: Place::whole(output),
+                    ty,
+                    owned: true,
+                })
+            }
+            ast::Expression::ValueOf(_) => {
+                Err(gap("native value access lowering is not yet available"))
+            }
             ast::Expression::TypeLayout(_) => Err(gap("missing saved layout query")),
             ast::Expression::Await(a) => self.await_value(a),
             ast::Expression::Literal(ast::Literal::Boolean(b)) => {
@@ -584,7 +607,7 @@ impl<'a> Lowerer<'a> {
                     ty,
                 ))
             }
-            ast::Expression::Literal(_) => self.fresh(n, ty),
+            ast::Expression::Unit(_) | ast::Expression::Literal(_) => self.fresh(n, ty),
             ast::Expression::Name(_) | ast::Expression::SelfValue(_) => {
                 let symbol = self
                     .context
@@ -901,36 +924,55 @@ impl<'a> Lowerer<'a> {
                 .or_else(|| contracts.get(i).copied())
                 .unwrap_or(TEMP);
             let expected = self.substitute(saved.parameters[i])?;
-            let v = if expected != v.ty
-                && matches!(self.types.get(expected), Some(Type::Partial { .. }))
-            {
-                if contract.retain {
-                    return Err(gap("retain cannot be applied to an acquisition view"));
-                }
-                let shape = self.shape(expected)?;
-                self.bind(
-                    id(arg),
-                    LabelOrigin::Temporary(id(arg)),
-                    ValueInit::View {
-                        source: v.place,
-                        shape,
-                        read: contract.read,
-                    },
-                    expected,
-                )
-            } else {
-                self.acquire(id(arg), v, contract)
-            };
+            let v = self.call_argument(id(arg), v, expected, contract)?;
             cleanup.push(v.place.slot);
             arguments.push(v.place);
         }
+        let ty = self.ty(n)?;
+        self.invoke_typed(n, &saved, arguments, cleanup, descriptor, ty)
+    }
+    fn call_argument(
+        &mut self,
+        n: NodeId,
+        value: Value,
+        expected: TypeId,
+        contract: ParameterContract,
+    ) -> Result<Value, ValidationError> {
+        if expected != value.ty && matches!(self.types.get(expected), Some(Type::Partial { .. })) {
+            if contract.retain {
+                return Err(gap("retain cannot be applied to an acquisition view"));
+            }
+            let shape = self.shape(expected)?;
+            Ok(self.bind(
+                n,
+                LabelOrigin::Temporary(n),
+                ValueInit::View {
+                    source: value.place,
+                    shape,
+                    read: contract.read,
+                },
+                expected,
+            ))
+        } else {
+            Ok(self.acquire(n, value, contract))
+        }
+    }
+    fn invoke_typed(
+        &mut self,
+        n: NodeId,
+        saved: &types::CallTyping,
+        arguments: Vec<Place>,
+        cleanup: Vec<SlotId>,
+        descriptor: Option<Place>,
+        ty: TypeId,
+    ) -> Result<Value, ValidationError> {
+        let sig = self.program.signature_of(saved.declaration);
         let mut bindings = vec![];
         for (s, t) in saved.substitution.iter() {
             bindings.push((s, self.substitute(t)?));
         }
         bindings.sort_by_key(|x| x.0);
         let key = super::effects::callable_key(self.program, saved.declaration, bindings);
-        let ty = self.ty(n)?;
         let output = self.slot();
         if sig.is_some_and(|signature| signature.is_async) {
             if descriptor.is_some() {
@@ -1196,6 +1238,15 @@ impl<'a> Lowerer<'a> {
             }
             ast::Statement::Struct(_) | ast::Statement::Enum(_) => {}
             ast::Statement::Unchecked(u) => self.body(&u.body, false)?,
+            ast::Statement::Native(native) => {
+                let mut operands = vec![];
+                for part in &native.parts {
+                    if let ast::NativePart::Operand(value) = part {
+                        operands.push(self.expr(value)?.place);
+                    }
+                }
+                self.emit(n, FlowInstruction::OpaqueEffect { operands });
+            }
         }
         Ok(())
     }

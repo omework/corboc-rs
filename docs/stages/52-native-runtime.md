@@ -2,8 +2,8 @@
 
 ## Scope and implementation
 
-The standalone [C++17 library](../../runtime/CMakeLists.txt) exposes a versioned
-[C ABI](../../runtime/include/corbo/runtime.h). It implements real virtual memory
+The standalone [C++17 library](../../stdlib/native/runtime/CMakeLists.txt) exposes a versioned
+[C ABI](../../stdlib/native/runtime/include/corbo/runtime.h). It implements real virtual memory
 and task execution, alongside the existing numeric reference model. It does not
 parse Corbo, run compiler passes, validate language ownership again, or infer
 runtime behavior from nominal type names. Pool and `A<T>` remain std facilities.
@@ -29,7 +29,7 @@ The language sequence descriptor remains backing-address plus initialized length
 
 ## Memory primitives and bounds
 
-[Memory implementation](../../runtime/src/memory.cpp) uses an opaque CorboStack.
+[Memory implementation](../../stdlib/native/runtime/src/memory.cpp) uses an opaque CorboStack.
 Stack, slot, view and mark identities are globally unique in the process.
 CorboAddress contains stack/slot/view IDs; size, offset and alignment live in
 immutable runtime view records. Derivation checks the entire requested span
@@ -58,7 +58,7 @@ storage. Closing a stack with live reservations rejects.
 
 ## OS backing and forbidden tails
 
-[Platform implementation](../../runtime/src/platform.cpp) reserves a page-rounded
+[Platform implementation](../../stdlib/native/runtime/src/platform.cpp) reserves a page-rounded
 virtual range plus a final inaccessible guard page:
 
 - POSIX uses anonymous PROT_NONE mappings, mprotect for accessible pages, and
@@ -133,7 +133,7 @@ there is no automatic frame pool or compiler spelling-based pool recognition.
 
 ## Task identity and callbacks
 
-[Task implementation](../../runtime/src/async.cpp) creates control metadata and pins
+[Task implementation](../../stdlib/native/runtime/src/async.cpp) creates control metadata and pins
 caller-supplied stable frame storage. Capture initialization must already have been
 performed by the caller's validated lowering. Creation never polls the body.
 Callbacks receive the task's frame capability and a stable task workspace:
@@ -196,7 +196,7 @@ the native ABI enforces startup thread/order, not Corbo source locations.
 
 ## Build and verification
 
-See the [runtime build guide](../../runtime/README.md). CMake builds a standalone
+See the [runtime build guide](../../stdlib/native/runtime/README.md). CMake builds a standalone
 static library, a native regression executable and a genuine C ABI caller.
 [Cargo integration tests](../../tests/runtime.rs) build and run the native suite,
 exercise fatal failures in subprocesses, and compare actual cursor/backing

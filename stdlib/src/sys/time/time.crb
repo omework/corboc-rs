@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Monotonic clock and bounded blocking waits. Native implementations live here.
+
+#(if: target.os == "linux" || target.os == "macos")
+/// Returns zero plus monotonic nanoseconds, or a negative platform error.
+pub fn clock() (i64,u64) {
+    let status:i64=0;
+    let ticks:u64=0;
+    unchecked {
+        let output_status=addrof(status);
+        let output_ticks=addrof(ticks);
+        @c++(includes={"stdint.h","time.h","errno.h"}) {
+            struct timespec stamp{};
+            const int result=clock_gettime(CLOCK_MONOTONIC,&stamp);
+            auto* const status=static_cast<int64_t*>(${output_status});
+            auto* const ticks=static_cast<uint64_t*>(${output_ticks});
+            if(result!=0) { *status=-static_cast<int64_t>(errno); }
+            else if(stamp.tv_sec<0 || stamp.tv_nsec<0 || stamp.tv_nsec>=1000000000) { *status=-EINVAL; }
+            else {
+                const uint64_t seconds=static_cast<uint64_t>(stamp.tv_sec);
+                const uint64_t fraction=static_cast<uint64_t>(stamp.tv_nsec);
+                if(seconds>(UINT64_MAX-fraction)/1000000000) { *status=-EOVERFLOW; }
+                else { *ticks=seconds*1000000000+fraction; }
+            }
+        }
+    }
+    return (status,ticks);
+}
+
+/// Pauses at most sixty seconds. EINTR returns zero so deadline callers retry.
+pub fn pause(nanos:read u64) i64 {
+    let status:i64=0;
+    unchecked {
+        let output=addrof(status);
+        @c++(includes={"stdint.h","time.h","errno.h"}) {
+            const uint64_t interval=${nanos}>60000000000ULL?60000000000ULL:${nanos};
+            struct timespec requested{};
+            requested.tv_sec=static_cast<time_t>(interval/1000000000);
+            requested.tv_nsec=static_cast<long>(interval%1000000000);
+            if(nanosleep(&requested,nullptr)!=0) {
+                const int error=errno;
+                if(error!=EINTR) { *static_cast<int64_t*>(${output})=-static_cast<int64_t>(error); }
+            }
+        }
+    }
+    return status;
+}
+#(endif)

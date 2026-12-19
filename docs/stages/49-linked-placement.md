@@ -170,3 +170,45 @@ while retaining the exact immutable ownership resource.
 Validation: **947 unit tests and 2 doctests pass**, including 81 memory tests
 and 191 ownership tests. Changed Rust modules pass targeted rustfmt checks;
 changed Markdown links/fences and `git diff --check` pass.
+
+## Transported interior storage
+
+A component can be transported into a different wrapper after its original
+wrapper ends. Its physical bytes may still lie inside the original reservation.
+RetainedReservation records that the new holder retains that whole reservation;
+the holder link is separate from the source value's type and byte offset. There
+is no relocation and no reuse of interior holes. Return-held storage becomes an
+ordinary caller-supplied Attached requirement. Local holders retain dependent
+reservations through the same owner/lifetime records.
+
+Selection consumes saved structural parents and physical trajectories. Missing
+historical parent placements do not hide another represented current holder.
+A result holder must cover every escaping exit; a local reservation must remain
+held whenever its dependent is live after creation. Repeated sites still need a
+finite proof. If those conditions cannot be proved, planning rejects the escape.
+
+The new holder may be an inline descendant of the returned root, not just the
+root at offset zero. Retention follows saved structural containment to the actual
+outgoing root and verifies coverage on every escaping exit. A nonzero result
+offset is not itself a reason to discard the lifetime proof. The nested from
+conversion regression covers this path while preserving ordinary cleanup order.
+
+OwnedReservationBinding now publishes exact requirement instances for ordinary
+caller-supplied result holders as well as stored future owners. Backend call
+attachments consume these saved bindings. Equal source sites/invocation paths
+alone do not select between distinct reservation instances. The native propagation
+regression in tests/support/backend_enums.rs exercises cleanup and restitution
+through a transported non-copy error, plus empty and multiple payload variants.
+
+When several historical wrappers carried one component, the original invocation
+ancestor selected for inline placement must also exist in the current body's
+reservation set. An ended inner wrapper cannot hide an available enclosing call
+result. Selection still checks source invocation provenance, concrete component
+layout, occupation and co-liveness before choosing an existing destination.
+This changes planning before construction; it does not promote or relocate bytes.
+
+Repeated call-result escape is now accepted when the shared construction/entry
+proof preserves allocation origins across canonical convergence. Retained
+replacements remain rejected. Timer/wait/sleep use the normal caller reservation
+ABI; no storage is moved or allocated by an error-specific path. See
+[Stage 70](70-repeated-placement.md) for proof publication and native coverage.

@@ -1020,3 +1020,30 @@ baseline. Use validated ownership trajectories to place surviving values
 at their final storage destinations, leaving only ending reservations
 inside a scope's reclaimable interval. Reclaim that interval by moving
 the cursor back to its start.
+
+### Retaining reservations across wrapper changes
+
+When an interior value outlives its original wrapper, its new holder can retain
+the original whole reservation through the existing linked-reservation model.
+Do not relocate the payload, reuse holes or pretend the old descriptor still owns
+it. Save the retainer separately from typed component links. Prove coverage on
+every relevant path and preserve repeated-site restrictions. Caller-supplied
+requirements publish their exact instance mapping for later backend consumption.
+See docs/stages/49-linked-placement.md and docs/stages/66-unit-and-propagation.md.
+
+### Finite reuse at repeated call-result sites
+
+A repeated allocation site does not by itself require unbounded storage. For an
+ordinary call result, the planner may use its existing finite caller-supplied
+reservation when the saved ownership/CFG evidence proves that no previous value
+or storage-dependent possession remains at the next construction. Propagate
+allocation origins through saved canonical address correspondences before checking
+construction states and cyclic entry edges. A forward join must not hide a
+retained prior generation. An exiting result can retain its original storage
+without authorizing another construction over it.
+
+This extends the finite proof required by section 6.6; it adds no hole allocator,
+relocation or new source operation. Release, cleanup, restitution and initialized
+state remain distinct. Missing evidence retains RepeatedEscape. Witnesses are
+saved in BodyMemoryPlan::repeat_reuse. See
+[Stage 70](docs/stages/70-repeated-placement.md).

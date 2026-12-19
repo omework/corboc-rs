@@ -18,12 +18,12 @@ fn executable() -> &'static PathBuf {
                     "-pthread",
                     "-I",
                 ])
-                .arg(root.join("runtime/include"))
+                .arg(root.join("stdlib/native/runtime/include"))
                 .args([
-                    "runtime/src/platform.cpp",
-                    "runtime/src/memory.cpp",
-                    "runtime/src/async.cpp",
-                    "runtime/tests/runtime.cpp",
+                    "stdlib/native/runtime/src/platform.cpp",
+                    "stdlib/native/runtime/src/memory.cpp",
+                    "stdlib/native/runtime/src/async.cpp",
+                    "stdlib/native/runtime/tests/runtime.cpp",
                 ])
                 .arg("-o")
                 .arg(&exe)

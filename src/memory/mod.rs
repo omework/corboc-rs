@@ -213,7 +213,14 @@ pub struct Reservation {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlacementReason {
+    RepeatedCallSlot {
+        representative: AddressId,
+    },
     ResultDestination,
+    /// Existing storage remains needed by an outgoing component binding.
+    RetainedReservation {
+        holder: AddressId,
+    },
     InlineComponent {
         parent: AddressId,
         component: Component,
@@ -289,10 +296,22 @@ impl Default for AllocationContext {
         }
     }
 }
+/// A finite shared-slot proof over one saved callable CFG. Row indices refer
+/// to ownership().body(site.body).proof, never to a caller's replay ordinals.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepeatReuseProof {
+    pub site: SiteKey,
+    pub storage: BTreeSet<AddressId>,
+    pub constructions: Vec<usize>,
+    pub reentries: Vec<usize>,
+    pub convergences: Vec<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BodyMemoryPlan {
     pub key: BodyKey,
     pub sites: Vec<AllocationSite>,
+    pub repeat_reuse: Vec<RepeatReuseProof>,
     pub reservations: Vec<Reservation>,
     pub addresses: BTreeMap<AddressId, StoragePlace>,
     pub scopes: Vec<ScopeRange>,
@@ -505,3 +524,5 @@ pub(crate) use regions::sequence_cell_layout;
 
 #[cfg(test)]
 mod coverage_tests;
+#[cfg(test)]
+mod error_enum_tests;

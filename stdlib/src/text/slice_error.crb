@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Errors for checked UTF-8 text range APIs.
+
+/// Reports an invalid byte interval or an interval that splits a UTF-8 character.
+pub enum SliceError {
+    /// A bound is negative, reversed, or greater than the initialized byte length.
+    OutOfBounds,
+    /// The bounds are in range, but one cuts through a UTF-8 encoded character.
+    NotCharBoundary
+}

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 /// that Program's existing AST and symbols. Accessors read already-built data.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeInfo {
+    error_sets: Option<super::ErrorSets>,
     send: super::SendTable,
     generation: std::sync::Arc<()>,
     complete: bool,
@@ -40,6 +41,13 @@ pub struct TypeInfo {
     operators_complete: bool,
 }
 impl TypeInfo {
+    pub fn error_sets(&self) -> Option<&super::ErrorSets> {
+        self.error_sets.as_ref()
+    }
+    pub(crate) fn install_error_sets(&mut self, sets: super::ErrorSets) {
+        self.error_sets = Some(sets);
+        self.generation = std::sync::Arc::new(());
+    }
     pub fn send_types(&self) -> &super::SendTable {
         &self.send
     }
@@ -86,6 +94,7 @@ impl TypeInfo {
         types: TypeTable,
         bodies: crate::body_typer::BodyTable,
     ) {
+        self.error_sets = None;
         self.types = types;
         self.bodies = bodies;
         self.send = super::SendTable::default();
@@ -102,6 +111,7 @@ impl TypeInfo {
         &mut self,
         values: crate::numeric_validator::NumericTable,
     ) {
+        self.error_sets = None;
         self.numeric = values;
         self.bodies = crate::body_typer::BodyTable::default();
         self.send = super::SendTable::default();
@@ -312,6 +322,7 @@ impl TypeInfo {
         self.features_complete = true;
     }
     fn clear_expressions(&mut self) {
+        self.error_sets = None;
         let previous = std::mem::take(&mut self.expressions);
         previous.remove_bindings(&mut self.node_types, &mut self.symbol_types);
         self.expressions_complete = false;

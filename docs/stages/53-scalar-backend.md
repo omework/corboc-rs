@@ -120,9 +120,9 @@ let cpp = program.backend().unwrap().emit_cpp();
 
 ```sh
 cargo run -- emit-cpp example.corbo -o example.cpp
-cmake -S runtime -B build/runtime -DCMAKE_BUILD_TYPE=Release
+cmake -S stdlib/native/runtime -B build/runtime -DCMAKE_BUILD_TYPE=Release
 cmake --build build/runtime
-c++ -std=c++17 -I runtime/include example.cpp \
+c++ -std=c++17 -I stdlib/native/runtime/include example.cpp \
   build/runtime/libcorbo_runtime.a -pthread -o example
 ./example
 ```

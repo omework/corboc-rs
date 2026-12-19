@@ -30,6 +30,12 @@ impl Builder {
             }));
         }
         match node.production_name() {
+            "UNIT_TYPE" => Ok(Type::Unit(UnitType {
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
+                span: node.span(),
+            })),
             "SEQUENCE_TYPE" => {
                 let mut cursor = Cursor::new(node);
                 cursor.expect("LEFT_BRACKET")?;

@@ -4,13 +4,16 @@ Corboc is the compiler for Corbo, a systems programming language designed for me
 
 The compiler is implemented in Rust and targets C++.
 
+Known defects, fixes, reproductions and validation boundaries are tracked in
+[the issue ledger](docs/ISSUES.md).
+
 ## Technical documentation
 
 [Compiler stage contracts](docs/stages/README.md) documents the implemented
 grammar, source reader, consumers, matchers, parser, AST builder, program resources
 lexical symbol resolver, type analysis, ownership validation and physical storage
-planning, including their APIs, state, invariants, errors and tests. Backend and
-runtime work is identified separately.
+planning, including their APIs, state, invariants, errors and tests. Backend,
+native runtime and std integration have their own documented contracts.
 
 ## Compiler pipeline checklist
 
@@ -91,12 +94,27 @@ Native executor harnesses drive source-generated callbacks; public std executor
 bindings are deferred. See [Stages 52–62](docs/stages/README.md) for exact contracts
 and tested boundaries.
 
-### 7. Standard library integration — deferred
+### 7. Standard library migration — in progress
 
+The reference std in `../corbo-lang` contains 107 files covering collections,
+allocation, iteration, text, encoding, compression, cryptography, I/O, networking,
+environment, time, synchronization and runtime interfaces. The rewrite lives in
+[stdlib/](stdlib/README.md); the [file ledger](stdlib/MIGRATION.md) tracks its full
+scope and unresolved native interface decisions.
+
+- [x] Inventory all reference modules and preserve provenance/third-party notices.
+- [x] Port min_i64, text error enums and Duration; verify imports through native execution.
+- [x] Add Result/Option, I/O option types and POSIX clock/Instant with source-to-native tests.
+- [x] Port IPv4 numeric construction, socket errors and datagram metadata through check/build/run; text parsing remains pending.
+- [x] Propagate declared errors and support explicitly written error mappings through the shared pipeline.
+- Deferred: cumulative Error absorption, implicit from and unpublished-result promotion; see [the design record](docs/design/error-absorption.md).
+- [x] Fix primitive-input scheduling for the generic-source and full IPv4 CST growth regressions; see [Stage 69](docs/stages/69-parser-growth-blocker.md).
+- [x] Prove finite repeated call-result placement; integrate Timer/wait/sleep through native execution.
 - [ ] Implement and integrate std Vector/String APIs, including initialization and growth.
 - [ ] Implement std Pool/A facilities and their resource contracts.
 - [ ] Expose the std executor/thread APIs over the native runtime.
-- [ ] Parse the entire standard library and validate its complete frontend integration.
+- [ ] Port encoding, compression, crypto, I/O, networking and platform modules.
+- [ ] Parse the entire standard library and validate its complete pipeline integration.
 
 The constant ownership/materialization policy remains **provisional, to be challenged**.
 
@@ -148,7 +166,7 @@ and the four reproduced execution gaps, is covered by source-driven native tests
 Std container/allocation/executor APIs and external dependency contracts remain
 separate integration work. The constant model remains provisional.
 
-Build the standalone native runtime with the [runtime guide](runtime/README.md).
+Build the standalone native runtime with the [runtime guide](stdlib/native/runtime/README.md).
 
 ## Backend optimization configuration
 

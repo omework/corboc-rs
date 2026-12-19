@@ -91,13 +91,67 @@ impl Pass<'_> {
         let Some((parent, component)) =
             common_parent(r.witness, &self.parents, &self.proof_aliases)
         else {
+            // A transported interior value can keep its original reservation
+            // alive after the old descriptor ends. Its outgoing owner retains
+            // the whole physical allocation; no payload is relocated.
+            if let Some(holder) = self.retention_holder(id, addresses, reservations) {
+                if sites[r.site.0].repeated && self.reuse_proof(&birth.key).is_none() {
+                    return Err(MemoryErrorKind::RepeatedEscape(r.witness));
+                }
+                let mut place = addresses[&holder].clone();
+                let anchor = reservation_base(&place, addresses, &mut BTreeSet::new());
+                if let Some(owner) = anchor {
+                    self.fallback(
+                        owner,
+                        sites,
+                        reservations,
+                        addresses,
+                        baseline,
+                        placements,
+                        active,
+                        done,
+                    )?;
+                    place = addresses[&holder].clone();
+                }
+                let anchor = reservation_base(&place, addresses, &mut BTreeSet::new());
+                let scope = anchor.and_then(|owner| reservations[owner.0].scope);
+                let point = anchor
+                    .map(|owner| reservations[owner.0].point.clone())
+                    .unwrap_or(ReservationPoint::CallerResult);
+                let record = &mut reservations[id.0];
+                record.holder = Some(place.clone());
+                record.retainer = Some(place);
+                record.owner = anchor;
+                record.scope = scope;
+                record.point = point;
+                record.place = StoragePlace {
+                    base: if anchor.is_some() {
+                        StorageBase::Reservation(id)
+                    } else {
+                        StorageBase::Attached(id)
+                    },
+                    offset: 0,
+                };
+                let after = record.place.clone();
+                for mapped in addresses.values_mut() {
+                    if mapped.base == StorageBase::Reservation(id) {
+                        mapped.base = after.base.clone();
+                    }
+                }
+                placements.push(Placement {
+                    address: r.witness,
+                    before: baseline[&r.witness].clone(),
+                    after,
+                    reason: PlacementReason::RetainedReservation { holder },
+                });
+            }
             active.remove(&id);
             done.insert(id);
             return Ok(());
         };
-        // A repeated site cannot become one pre-reserved owner slot. Each visit
-        // still needs a distinct runtime allocation; no finite bound is assumed.
-        if sites[r.site.0].repeated {
+        // A repeated site needs an explicit finite reuse proof before it can
+        // use one pre-reserved owner slot. No bound follows from syntax alone.
+        if sites[r.site.0].repeated && self.reuse_proof(&birth.key).is_none() {
             return Err(MemoryErrorKind::RepeatedEscape(r.witness));
         }
         let Some(parent_place) = addresses.get(&parent).cloned() else {
@@ -208,5 +262,99 @@ impl Pass<'_> {
         active.remove(&id);
         done.insert(id);
         Ok(())
+    }
+    /// Find a stored descendant transported into a different owner. Its source
+    /// allocation stays intact and follows that owner's reservation lifetime.
+    fn retention_holder(
+        &self,
+        id: ReservationId,
+        addresses: &BTreeMap<AddressId, StoragePlace>,
+        reservations: &[Reservation],
+    ) -> Option<AddressId> {
+        let uses = |a: &AddressId| {
+            addresses
+                .get(a)
+                .is_some_and(|p| reservation_base(p, addresses, &mut BTreeSet::new()) == Some(id))
+        };
+        let candidates: BTreeSet<_> = self
+            .parents
+            .iter()
+            .filter(|(child, _)| uses(child))
+            .flat_map(|(_, parents)| parents.iter().map(|(parent, _)| *parent))
+            .filter(|parent| !uses(parent))
+            .collect();
+        for parent in candidates {
+            let Some(place) = addresses.get(&parent) else {
+                continue;
+            };
+            if place.base == StorageBase::Result {
+                // The retaining value may itself be inline inside the returned
+                // aggregate. Retain the old allocation through the outgoing
+                // root, not through an arbitrary interior byte offset.
+                let mut holder = None;
+                let all = self.body.proof.exits.iter().all(|exit| {
+                    let live = self.physical_snapshot(&exit.state).live;
+                    if !live.iter().any(uses) {
+                        return true;
+                    }
+                    let Some(slot) = exit.value else {
+                        return false;
+                    };
+                    let Some(label) = exit.state.bindings.get(&slot) else {
+                        return false;
+                    };
+                    let Some(owner) = exit
+                        .state
+                        .path
+                        .lookup(*label)
+                        .and_then(|v| v.owners)
+                        .and_then(|v| v.stack.active())
+                    else {
+                        return false;
+                    };
+                    let root = owner.tree().address();
+                    if !owner.tree().nodes().any(|n| n.address() == parent)
+                        || !owner.tree().nodes().any(|n| uses(&n.address()))
+                    {
+                        return false;
+                    }
+                    if !addresses
+                        .get(&root)
+                        .is_some_and(|p| p.base == StorageBase::Result && p.offset == 0)
+                    {
+                        return false;
+                    }
+                    holder = Some(root);
+                    true
+                });
+                if all && holder.is_some() {
+                    return holder;
+                }
+            }
+            let Some(owner) = reservation_base(place, addresses, &mut BTreeSet::new()) else {
+                continue;
+            };
+            let witness = reservations[owner.0].witness;
+            let Some(birth) = self.births.get(&witness) else {
+                continue;
+            };
+            if self.births[&reservations[id.0].witness].local
+                && self.births[&reservations[id.0].witness].step < birth.step
+            {
+                continue;
+            }
+            if self.snapshots.iter().enumerate().all(|(index, s)| {
+                index < birth.step * 2
+                    || !s.live.iter().any(uses)
+                    || s.live.iter().any(|a| {
+                        addresses.get(a).is_some_and(|p| {
+                            reservation_base(p, addresses, &mut BTreeSet::new()) == Some(owner)
+                        })
+                    })
+            }) {
+                return Some(parent);
+            }
+        }
+        None
     }
 }

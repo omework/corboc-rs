@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Type {
+    Unit(UnitType),
     Builtin(BuiltinType),
     Named(NamedType),
     SelfType(SelfType),
@@ -218,6 +219,7 @@ component_spans!(
     InferredParameter
 );
 variant_spans!(Type {
+    Unit,
     Builtin,
     Named,
     SelfType,
@@ -228,3 +230,13 @@ variant_spans!(PartialTypeBase { Named, SelfType });
 variant_spans!(Parameter { Whole, Partial });
 variant_spans!(SelfParameter { Whole, Partial });
 variant_spans!(ClosureParameter { Typed, Inferred });
+
+/// Explicit `()` spelling of the existing semantic unit type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitType {
+    pub syntax: crate::cst::Node,
+    pub node_id: Option<NodeId>,
+    pub scope_id: Option<ScopeId>,
+    pub span: Span,
+}
+component_spans!(UnitType);

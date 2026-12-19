@@ -13,6 +13,11 @@ pub enum ParseError {
         start: usize,
         end: usize,
     },
+    NativeSyntax {
+        start: usize,
+        end: usize,
+        message: String,
+    },
     Source(SourceError),
 }
 
@@ -32,6 +37,11 @@ impl std::fmt::Display for ParseError {
                 formatter,
                 "ambiguous CST for {production} at {start}..{end}"
             ),
+            Self::NativeSyntax {
+                start,
+                end,
+                message,
+            } => write!(formatter, "native syntax at {start}..{end}: {message}"),
             Self::Source(error) => write!(formatter, "source buffer error: {error:?}"),
         }
     }
@@ -65,7 +75,21 @@ impl<'a> Parser<'a> {
         let original: Vec<_> = std::iter::from_fn(|| self.source.get_next_char()).collect();
         self.source.skip_comments = skip_comments;
         let end = self.source.position();
-        let input = Input::new(original, (start, self.source.line, self.source.column + 1));
+        let native_enabled = reachable
+            .iter()
+            .filter_map(|name| self.grammar.get(name))
+            .any(|production| production.children.iter().any(native::uses_body));
+        let input = match Input::new(
+            original,
+            (start, self.source.line, self.source.column + 1),
+            native_enabled,
+        ) {
+            Ok(input) => input,
+            Err(error) => {
+                self.source.rewind(start).map_err(ParseError::Source)?;
+                return Err(error);
+            }
+        };
         let mut stages = Stages::new(&self.grammar, &input, reachable);
         stages.seed();
         stages.predict(root, 0);
@@ -134,18 +158,46 @@ struct Input {
     chars: Vec<cst::Char>,
     words_enabled: Vec<bool>,
     trivia: Vec<cst::Char>,
+    native: Vec<(usize, usize, cst::Node)>,
     base: (usize, usize, usize),
 }
 
 impl Input {
-    fn new(original: Vec<cst::Char>, base: (usize, usize, usize)) -> Self {
+    fn new(
+        original: Vec<cst::Char>,
+        base: (usize, usize, usize),
+        native_enabled: bool,
+    ) -> Result<Self, ParseError> {
         let mut chars = vec![];
         let mut words_enabled = vec![];
         let mut trivia = vec![];
         let mut quote = None;
         let mut escaped = false;
         let mut comment = false;
+        let mut native = vec![];
+        let mut pending_native = None;
         for (index, node) in original.iter().enumerate() {
+            if native_enabled
+                && !comment
+                && quote.is_none()
+                && pending_native.is_none()
+                && node.value == '@'
+            {
+                pending_native = native::body_at(&original, index)?;
+            }
+            if let Some((begin, end, body)) = &pending_native {
+                if index == *begin {
+                    native.push((chars.len(), chars.len() + end - begin, body.clone()));
+                }
+                if index >= *begin && index < *end {
+                    chars.push(node.clone());
+                    words_enabled.push(false);
+                    if index + 1 == *end {
+                        pending_native = None;
+                    }
+                    continue;
+                }
+            }
             if comment {
                 trivia.push(node.clone());
                 if matches!(node.value, '\n' | '\r') {
@@ -180,13 +232,14 @@ impl Input {
                 }
             }
         }
-        Self {
+        Ok(Self {
             original,
             chars,
             words_enabled,
             trivia,
+            native,
             base,
-        }
+        })
     }
 
     fn location(&self, position: usize) -> (usize, usize, usize) {
@@ -240,7 +293,7 @@ struct Stages<'a> {
 fn primitive(node: &Node, known: &HashSet<String>) -> bool {
     match node {
         Node::Terminal(text) => text.chars().count() == 1,
-        Node::SpecialSequence(_) => true,
+        Node::SpecialSequence(text) => text.trim() != native::BODY_PATTERN,
         Node::ProductionName(name) => known.contains(name),
         Node::OneOf(nodes) => !nodes.is_empty() && nodes.iter().all(|node| primitive(node, known)),
         Node::Group(nodes) => matches!(nodes.as_slice(), [node] if primitive(node, known)),
@@ -373,6 +426,9 @@ impl<'a> Stages<'a> {
     }
 
     fn seed(&mut self) {
+        for (start, end, body) in &self.input.native {
+            self.insert(*start, *end, body.clone(), false);
+        }
         let mut chars = CharConsumer::new(self.grammar);
         let words = WordConsumer::new(self.grammar);
         let mut active: Vec<(usize, WordConsumer<'a>)> = vec![];
@@ -390,13 +446,21 @@ impl<'a> Stages<'a> {
                 );
             }
             if !self.input.words_enabled[position] {
-                active.clear();
-                continue;
+                // A grammar terminal may include its surrounding quotes, as
+                // in the system-condition terminal '"linux"'. Continue only
+                // a word begun at that opening quote; never seed keywords
+                // inside literal/native content.
+                active.retain(|(start, _)| {
+                    self.input.words_enabled[*start]
+                        && matches!(self.input.chars[*start].value, '\'' | '"')
+                });
             }
             if position > 0 && self.input.chars[position - 1].end != node.start {
                 active.clear();
             }
-            active.push((position, words.clone()));
+            if self.input.words_enabled[position] {
+                active.push((position, words.clone()));
+            }
             let mut pending = vec![];
             for (start, mut consumer) in active {
                 let state = consumer.consume(&raw);
@@ -568,6 +632,24 @@ impl<'a> Stages<'a> {
                     .iter()
                     .any(|name| production_matches(name, &edge.node))
                 {
+                    continue;
+                }
+            }
+            if !matches!(edge.node.as_ref(), cst::Node::Tree(_))
+                && !self.contiguous.contains(&branch.production.name)
+            {
+                let accepts = if branch.consumer.initialized {
+                    branch
+                        .consumer
+                        .candidates
+                        .iter()
+                        .any(|c| c.matcher.accepts_primitive(&edge.node))
+                } else {
+                    get_factor_matcher(self.grammar, &branch.production.children)
+                        .unwrap()
+                        .accepts_primitive(&edge.node)
+                };
+                if !accepts {
                     continue;
                 }
             }

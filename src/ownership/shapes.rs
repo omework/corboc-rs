@@ -2,10 +2,10 @@
 //! a pure type-data operation; no earlier analysis/builder/resolver is invoked.
 use super::*;
 use crate::{
+    Program,
     ast::NodeId,
     symbol::{SymbolId, SymbolKind},
     types::{Substitution, Type, TypeId, TypeTable},
-    Program,
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -80,7 +80,7 @@ impl<'a> ShapeBuilder<'a> {
             .ok_or(ValidationError::InvalidType(ty))?;
         let mut shape = ValueShape::leaf(ty);
         match description {
-            Type::Unit | Type::Builtin(_) => {}
+            Type::Unit | Type::NativeAddress | Type::Builtin(_) => {}
             Type::Sequence(element) => {
                 self.table.sequences.insert(ty, element);
                 self.shape(element)?;

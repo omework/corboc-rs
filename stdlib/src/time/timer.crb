@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Reusable monotonic deadlines and blocking waits. Async offload is a runtime choice.
+use std::Result;
+use std::sys::time::pause;
+
+pub struct Timer {
+    deadline:Instant;
+
+    new(deadline:retain Instant) {
+        self.deadline=deadline;
+    }
+
+    pub fn after(duration:read Duration) Result<Timer,Error> {
+        let now=Instant::now()?;
+        let deadline=now.after(duration);
+        return Result::Ok(Timer::new(deadline));
+    }
+
+    pub fn at(deadline:retain Instant) Timer {
+        return Timer::new(deadline);
+    }
+
+    /// Blocks until the deadline, retrying interruptions and early wakes.
+    pub fn wait(self:read) Result<(),Error> {
+        loop {
+            let span=self.deadline.remaining()?;
+            let remaining=span.as_nanos();
+            if remaining==0 { return Result::Ok(()); }
+            // pause bounds each OS wait; the deadline controls the complete duration.
+            if pause(remaining)!=0 { return Result::Err(Error::WaitFailure); }
+        }
+    }
+}
+
+/// Blocks the current thread for at least the supplied monotonic duration.
+pub fn sleep(duration:read Duration) Result<(),Error> {
+    let timer=Timer::after(duration)?;
+    return timer.wait();
+}

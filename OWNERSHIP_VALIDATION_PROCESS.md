@@ -723,6 +723,26 @@ Scope-unwind witnesses retain their original CFG block in TraceStep::Unwind.
 Contract replay preserves that coordinate; memory planning must not reinterpret a
 witness ordinal or manufacture an AST instruction for an implicit scope exit.
 
+### 6.10 Unchecked native access boundaries
+
+Native blocks and addrof/valueof operations occur only under unchecked. Address
+formation validates the original position and creates an address resource without
+acquiring, copying or relocating the pointed-to value. Address values retain their
+native class through ordinary internal transport. C++ exposes them as constant
+pointer inputs; pointer constness does not imply immutable pointees.
+
+Opaque content effects use the shared access operations, invalidate stale scalar
+facts and conservatively publish mutable input effects. They do not reconstruct
+initialization, transfers or restitution by interpreting native text. The author
+of unchecked code is responsible for preserving those contracts; native code can
+cause undefined behavior. valueof uses the actual address at execution and must
+not assume that a native-modified address still has its former target.
+
+Std/runtime implementations remain in visible std sources. Automatically generated
+state machines, finalization and ABI glue remain compiler work. See
+[Stage 65](docs/stages/65-native-blocks.md) for APIs, implementation boundaries and
+primitive/source-driven tests. The constant policy remains provisional.
+
 ## 7. Restitution contracts
 
 ### 7.1 Build the contract at the point of acquisition
@@ -1643,3 +1663,23 @@ existing code.
 each scope, use one transition engine to enforce exclusivity, and use
 one scope-exit resolver to check restitution and account for cleanup
 and destruction for every reachable exit state.
+
+### Exact prefix witness coverage
+
+A complete returning effect witness covers its exact ordered execution prefixes,
+including prefixes ending inside a nested invocation. Such prefixes need not be
+replayed independently. Preserve instruction/constraint order and invocation
+identity; equal effect sets alone do not prove coverage. Accumulate read/write
+requirements before pruning. Uncovered divergent/recursive prefixes remain
+validation obligations. See docs/stages/37-constants-recursive-contracts.md.
+
+### Saved convergence provenance for storage consumers
+
+FlowStep records the actual successor for each traversed CFG edge, after its
+constraints and unwind. FlowResult also retains canonical convergence inputs and
+the address correspondence established by that same equality computation. This
+is saved evidence, not an additional transition or ownership rule. Allocation
+origin is deliberately not an ownership convergence fact; memory planning uses
+these correspondences to preserve possible origins through renamed states and
+forward joins. Contract-only replay does not fabricate CFG successors. See
+[Stage 70](docs/stages/70-repeated-placement.md).

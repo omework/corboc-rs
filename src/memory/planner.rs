@@ -5,6 +5,7 @@ mod deferred;
 mod fallback;
 mod lifetime;
 mod owned;
+mod reuse;
 use crate::{
     Program,
     ownership::{
@@ -199,6 +200,7 @@ struct Pass<'a> {
     region_policies: BTreeMap<AddressId, CapacitySetting>,
     proof_aliases: BTreeMap<AddressId, AddressId>,
     creation_origins: BTreeMap<AddressId, StorageOrigin>,
+    reuse_proofs: std::cell::RefCell<HashMap<SiteKey, Option<RepeatReuseProof>>>,
 }
 fn frames(state: &FlowState) -> Vec<ScopeInstance> {
     state
@@ -355,6 +357,7 @@ impl<'a> Pass<'a> {
             region_policies: BTreeMap::new(),
             proof_aliases: BTreeMap::new(),
             creation_origins: BTreeMap::new(),
+            reuse_proofs: std::cell::RefCell::new(HashMap::new()),
         }
     }
     fn layout(&self, ty: TypeId) -> Result<Layout, MemoryErrorKind> {
@@ -1302,11 +1305,15 @@ impl<'a> Pass<'a> {
                         // holder from a different branch or lexical activation.
                         let birth = &self.births[&a];
                         let Some(&(root, field)) = parents.iter().find(|(p, _)| {
-                            self.births.get(p).is_some_and(|b| {
-                                b.key.kind == AllocationKind::CallResult
-                                    && birth.calls.starts_with(&b.calls)
-                                    && birth.calls.get(b.calls.len()) == Some(&b.key.node)
-                            })
+                            // An inner wrapper may have ended before this body's
+                            // result is formed. Choose a represented ancestor;
+                            // historical parents have no destination here.
+                            included.contains(p)
+                                && self.births.get(p).is_some_and(|b| {
+                                    b.key.kind == AllocationKind::CallResult
+                                        && birth.calls.starts_with(&b.calls)
+                                        && birth.calls.get(b.calls.len()) == Some(&b.key.node)
+                                })
                         }) else {
                             continue;
                         };
@@ -1473,6 +1480,13 @@ impl<'a> Pass<'a> {
             &baseline,
             &mut placements,
         )?;
+        self.reuse_external_slots(
+            &sites,
+            &reservations,
+            &mut addresses,
+            &baseline,
+            &mut placements,
+        );
         // Re-evaluate each independent reservation's lifetime using every saved path.
         for r in &mut reservations {
             r.place = addresses[&r.witness].clone();
@@ -2067,7 +2081,22 @@ impl<'a> Pass<'a> {
                 calls.push(record);
             }
         }
+        let mut repeat_reuse: Vec<_> = self
+            .reuse_proofs
+            .borrow()
+            .values()
+            .filter_map(Clone::clone)
+            .collect();
+        repeat_reuse.sort_by_key(|proof| {
+            (
+                proof.site.body.declaration,
+                proof.site.body.arguments.clone(),
+                proof.site.point,
+                proof.site.slot,
+            )
+        });
         Ok(BodyMemoryPlan {
+            repeat_reuse,
             key: self.body.effects.key.clone(),
             sites,
             reservations,

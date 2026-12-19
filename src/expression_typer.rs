@@ -16,6 +16,7 @@ use std::fmt;
 pub enum ExpressionTypeErrorKind {
     FeatureChecksRequired,
     MissingNameBinding,
+    MissingNativeType,
     MissingSymbolType(SymbolId),
     MissingSpecialization(SymbolId),
     NotValue(SymbolId),
@@ -49,6 +50,9 @@ impl fmt::Display for ExpressionTypeError {
         match &self.kind {
             ExpressionTypeErrorKind::FeatureChecksRequired => {
                 write!(out, "expression typing requires completed feature checking")
+            }
+            ExpressionTypeErrorKind::MissingNativeType => {
+                write!(out, "missing saved type for valueof")
             }
             ExpressionTypeErrorKind::MissingNameBinding => {
                 write!(out, "missing saved name binding")
@@ -217,6 +221,12 @@ impl<'a> Session<'a> {
                     });
                     self.contextual(tail, if body { self.return_type(node) } else { None });
                 }
+            } else if let Some(native) = any.downcast_ref::<ast::NativeInstruction>() {
+                for part in &native.parts {
+                    if let ast::NativePart::Operand(operand) = part {
+                        self.expression(operand);
+                    }
+                }
             } else if let Some(assignment) = any.downcast_ref::<ast::Assignment>() {
                 self.expression(&assignment.value);
             } else if let Some(condition) = any.downcast_ref::<ast::IfInstruction>() {
@@ -252,6 +262,11 @@ impl<'a> Session<'a> {
         }
         let slot = self.graph.unknown();
         let kind = match expression {
+            ast::Expression::Unit(_) => {
+                let ty = self.types.intern(crate::types::Type::Unit).unwrap();
+                self.equations.push((self.graph.known(ty), slot, node));
+                InputKind::Linked(vec![])
+            }
             ast::Expression::Literal(literal) => {
                 let numeric = match literal {
                     ast::Literal::Integer(_) => Some(NumericLiteralKind::Integer),
@@ -273,6 +288,30 @@ impl<'a> Session<'a> {
                     }
                 };
                 InputKind::Literal(numeric)
+            }
+            ast::Expression::AddressOf(address) => {
+                // The place's base/projections keep their ordinary resolutions.
+                self.expression(&address.source);
+                let ty = self
+                    .types
+                    .intern(crate::types::Type::NativeAddress)
+                    .unwrap();
+                self.equations.push((self.graph.known(ty), slot, node));
+                InputKind::Linked(vec![id(&*address.source)])
+            }
+            ast::Expression::ValueOf(value) => {
+                self.expression(&value.address);
+                let pointer = self
+                    .types
+                    .intern(crate::types::Type::NativeAddress)
+                    .unwrap();
+                self.expect(id(&*value.address), pointer);
+                if let Some(&ty) = self.base_nodes.get(&id(&value.ty)) {
+                    self.equations.push((self.graph.known(ty), slot, node));
+                } else {
+                    self.error(node, ExpressionTypeErrorKind::MissingNativeType);
+                }
+                InputKind::Linked(vec![id(&*value.address)])
             }
             ast::Expression::TypeLayout(layout) => {
                 self.layout_query(id(&layout.ty), layout.property, slot)
