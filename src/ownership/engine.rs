@@ -54,6 +54,13 @@ pub enum Operation {
     InitializeSequence {
         source: Region,
     },
+    /// Retain an item and attach its existing mirror to sequence contents.
+    /// Selection identity names this insertion instance when length is dynamic.
+    AppendSequence {
+        sequence: Region,
+        item: Region,
+        selection: SelectionId,
+    },
     BeginInitialization {
         source: Region,
     },
@@ -505,7 +512,7 @@ impl<'a> Engine<'a> {
     pub(super) fn guard_path(path: &[Component]) -> &[Component] {
         if let Some(index) = path
             .iter()
-            .position(|c| matches!(c, Component::Selected(_)))
+            .position(|c| matches!(c, Component::Selected(_) | Component::Element(_)))
         {
             &path[..index]
         } else {
@@ -802,6 +809,13 @@ impl<'a> Engine<'a> {
                     state.position(&position).unwrap(),
                 )?);
                 result.value = Some(position);
+            }
+            Operation::AppendSequence {
+                sequence,
+                item,
+                selection,
+            } => {
+                return self.append_sequence(state, sequence, item, *selection);
             }
             Operation::BeginInitialization { source } => {
                 if !source.path.is_empty() {
@@ -1721,7 +1735,7 @@ impl<'a> Engine<'a> {
         for index in (0..target.path.len()).rev() {
             if !matches!(
                 target.path[index],
-                Component::Selected(_) | Component::Interval(..)
+                Component::Selected(_) | Component::Element(_) | Component::Interval(..)
             ) {
                 continue;
             }
@@ -1730,9 +1744,15 @@ impl<'a> Engine<'a> {
                 .at(path)
                 .ok_or_else(|| ValidationError::DanglingTarget(target.clone()))?;
             let blocked = node.children().iter().any(|(c, n)| {
-                matches!(c, Component::Selected(_)) && n.availability() != Availability::Available
+                matches!(c, Component::Selected(_) | Component::Element(_))
+                    && n.availability() != Availability::Available
             });
-            if blocked && matches!(target.path[index], Component::Selected(_)) {
+            if blocked
+                && matches!(
+                    target.path[index],
+                    Component::Selected(_) | Component::Element(_)
+                )
+            {
                 root.mark_unavailable(path, None)?;
             } else {
                 root.clear_unavailable(path)?;
@@ -1795,6 +1815,17 @@ impl<'a> Engine<'a> {
         if matches!(tree.possession(), Possession::Temporary(_)) {
             return self.restore(state, position, actions);
         }
+        // Tracked appends are concrete ordinary children. An unrepresented
+        // incoming prefix needs a separately bounded finalization range; never
+        // apply a whole-sequence callback after finalizing those children.
+        if tree
+            .sequence_contents()
+            .is_some_and(|c| c.incoming_elements() != Some(0))
+        {
+            return Err(ValidationError::ImplementationGap(
+                "inserted sequence items require a saved incoming-prefix finalization range".into(),
+            ));
+        }
         if tree.is_opaque() {
             return self.finalize_recursive(state, position, &tree, actions);
         }
@@ -1840,7 +1871,23 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        for (&component, _) in tree.children().iter().rev() {
+        let children: Vec<_> = if let Some(contents) = tree.sequence_contents() {
+            let mut children: Vec<_> = contents
+                .inserted()
+                .iter()
+                .map(|entry| entry.component)
+                .collect();
+            children.extend(tree.children().keys().filter(|c| {
+                !contents
+                    .inserted()
+                    .iter()
+                    .any(|entry| entry.component == **c)
+            }));
+            children
+        } else {
+            tree.children().keys().copied().collect()
+        };
+        for component in children.into_iter().rev() {
             if let Component::Alternative(tag, _) = component {
                 if tree
                     .alternatives()
@@ -1853,7 +1900,9 @@ impl<'a> Engine<'a> {
             child.path.push(component);
             self.finalize(state, &child, actions)?;
         }
-        if let Some(Type::Sequence(element)) = self.types.get(self.type_of(&tree)?) {
+        if let Some(Type::Sequence(element)) = self.types.get(self.type_of(&tree)?)
+            && tree.sequence_contents().is_none()
+        {
             let finalizer = self
                 .cleanup
                 .as_ref()

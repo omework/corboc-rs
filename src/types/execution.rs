@@ -73,6 +73,7 @@ pub(crate) fn analyze_context(
     // Primitive interfaces own inference slots in this session. Rebuild them
     // from saved member identities rather than reusing another graph's slots.
     members.byte_ranges.retain(|&n, _| !s.includes(n));
+    members.sequence_pushes.retain(|&n, _| !s.includes(n));
     if s.context_root.is_some() {
         members.resolved.retain(|&n, _| !s.includes(n));
         members.deferred.retain(|&n, _| !s.includes(n));
@@ -327,7 +328,7 @@ pub(crate) fn analyze_context(
                 .as_any()
                 .downcast_ref::<ast::FieldAccessExpression>()
             {
-                if members.byte_range(node).is_some() {
+                if members.byte_range(node).is_some() || members.sequence_push(node).is_some() {
                     continue;
                 }
                 if members.get(node).is_some()
@@ -418,7 +419,9 @@ pub(crate) fn analyze_context(
                     members.deferred.remove(&node);
                     members.resolved.insert(node, member);
                     changed = true;
-                } else if members.byte_range(node).is_some() {
+                } else if members.byte_range(node).is_some()
+                    || members.sequence_push(node).is_some()
+                {
                     changed = true;
                 }
             }
@@ -754,6 +757,9 @@ pub(crate) fn analyze_context(
             if let Some(primitive) = members.byte_range(id(&*call.callee)) {
                 output.byte_ranges.insert(node, primitive.clone());
             }
+            if let Some(primitive) = members.sequence_push(id(&*call.callee)) {
+                output.sequence_pushes.insert(node, primitive.clone());
+            }
             output.resolved.insert(
                 node,
                 CallTyping {
@@ -842,6 +848,7 @@ pub(crate) fn analyze_context(
     if s.context_root.is_some() {
         members.resolved.retain(|&n, _| s.includes(n));
         members.byte_ranges.retain(|&n, _| s.includes(n));
+        members.sequence_pushes.retain(|&n, _| s.includes(n));
         members.deferred.retain(|&n, _| s.includes(n));
         callables.resolved.retain(|&n, _| s.includes(n));
         callables.deferred.retain(|&n, _| s.includes(n));

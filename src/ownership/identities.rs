@@ -40,6 +40,9 @@ pub enum Component {
     Alternative(SymbolId, u64),
     /// One saved runtime selection event. Not a proof that two selections differ.
     Selected(SelectionId),
+    /// One inserted element at a saved runtime index. Unlike Selected, this
+    /// is stored containment, not a temporary projection to prune on restore.
+    Element(SelectionId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +75,22 @@ pub(super) struct IdentityCheckpoint {
 }
 
 impl OwnershipIdentities {
+    /// Attach an existing value identity to another structural position. This
+    /// changes containment only; no new payload identity or storage is created.
+    pub(super) fn attach_component(
+        &mut self,
+        parent: AddressId,
+        component: Component,
+        child: &OwnershipTree,
+    ) -> Result<(), StateError> {
+        if self.address(parent).is_none() {
+            return Err(StateError::InvalidAddress(parent));
+        }
+        self.check_tree(child)?;
+        self.components.insert((parent, component), child.address());
+        Ok(())
+    }
+
     pub(super) fn checkpoint(&self) -> IdentityCheckpoint {
         IdentityCheckpoint {
             labels: self.labels.len(),

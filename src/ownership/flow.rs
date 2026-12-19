@@ -101,6 +101,11 @@ pub enum FlowInstruction {
         origin: LabelOrigin,
         ty: TypeId,
     },
+    AppendSequence {
+        sequence: Place,
+        item: Place,
+        selection: NodeId,
+    },
     /// Compose stored operands using common ownership trees; immutable constants
     /// remain value operands without fictitious ownership addresses.
     Capture {
@@ -394,6 +399,87 @@ enum Constraint {
     Boolean(Place, bool),
 }
 
+fn stored_sequence_lengths(
+    state: &PathState,
+    ids: &OwnershipIdentities,
+    types: &crate::types::TypeTable,
+) -> BTreeMap<AddressId, usize> {
+    fn visit(
+        tree: &OwnershipTree,
+        ids: &OwnershipIdentities,
+        types: &crate::types::TypeTable,
+        out: &mut BTreeMap<AddressId, usize>,
+    ) {
+        if tree.initialization() == Initialization::Ended
+            || tree.availability() == Availability::Transferred
+        {
+            return;
+        }
+        if ids
+            .address(tree.address())
+            .is_some_and(|a| matches!(types.get(a.ty), Some(crate::types::Type::Sequence(_))))
+        {
+            let count = tree
+                .sequence_contents()
+                .map(|c| c.inserted().len())
+                .unwrap_or(0);
+            out.entry(tree.address())
+                .and_modify(|previous| *previous = (*previous).max(count))
+                .or_insert(count);
+        }
+        for (&component, child) in tree.children() {
+            if let Component::Alternative(tag, _) = component {
+                if tree.alternatives().is_some_and(|tags| !tags.contains(&tag)) {
+                    continue;
+                }
+            }
+            visit(child, ids, types, out);
+        }
+    }
+    let mut result = BTreeMap::new();
+    for owner in super::boundary::effective_owners(state) {
+        visit(owner.tree(), ids, types, &mut result);
+    }
+    result
+}
+
+fn cyclic_block(graph: &FlowGraph, target: BlockId) -> bool {
+    fn next(terminator: &Terminator) -> Vec<BlockId> {
+        match terminator {
+            Terminator::Jump(edge) => vec![edge.target],
+            Terminator::Branch {
+                truth: Truth::True,
+                yes,
+                ..
+            } => vec![yes.target],
+            Terminator::Branch {
+                truth: Truth::False,
+                no,
+                ..
+            } => vec![no.target],
+            Terminator::Branch { yes, no, .. }
+            | Terminator::TestAlternative { yes, no, .. }
+            | Terminator::TestBoolean { yes, no, .. }
+            | Terminator::TestEqual { yes, no, .. } => vec![yes.target, no.target],
+            Terminator::Choice(edges) => edges.iter().map(|e| e.target).collect(),
+            Terminator::Exit { .. } | Terminator::Halt => vec![],
+        }
+    }
+    let mut pending = next(&graph.blocks[target.0].terminator);
+    let mut seen = BTreeSet::new();
+    while let Some(block) = pending.pop() {
+        if block == target {
+            return true;
+        }
+        if seen.insert(block) {
+            if let Some(block) = graph.blocks.get(block.0) {
+                pending.extend(next(&block.terminator));
+            }
+        }
+    }
+    false
+}
+
 pub struct FlowRunner<'a> {
     pub engine: Engine<'a>,
     pub max_states: usize,
@@ -439,6 +525,11 @@ impl<'a> FlowRunner<'a> {
         let mut seen: std::collections::HashMap<(BlockId, usize, String), Vec<AddressId>> =
             std::collections::HashMap::new();
         let mut result = FlowResult::default();
+        // Exact stored-item mirrors are a finite-prefix representation. Detect
+        // persistent growth at a cyclic construction/call point before it can
+        // expand to the generic state budget. This is an unsupported proof
+        // representation, not a new ownership rule or iteration-count bound.
+        let mut sequence_prefixes = std::collections::HashMap::new();
         while let Some((id, index, state)) = pending.pop_front() {
             let fail = |node, error| FlowError {
                 block: id,
@@ -451,6 +542,25 @@ impl<'a> FlowRunner<'a> {
                     ValidationError::ImplementationGap("invalid ownership graph successor".into()),
                 )
             })?;
+            if block.instructions.get(index).is_some_and(|located| {
+                matches!(
+                    located.instruction,
+                    FlowInstruction::AppendSequence { .. } | FlowInstruction::Invoke { .. }
+                )
+            }) {
+                for (address, count) in
+                    stored_sequence_lengths(&state.path, self.engine.ids, self.engine.types)
+                {
+                    let previous = sequence_prefixes
+                        .entry((id, index, address))
+                        .or_insert(count);
+                    if count > *previous && cyclic_block(graph, id) {
+                        return Err(fail(block.instructions.get(index).map(|i| i.node),
+                            ValidationError::ImplementationGap("repeated sequence insertion requires a finite contents summary; no proof published".into())));
+                    }
+                    *previous = (*previous).min(count);
+                }
+            }
             let description =
                 super::canonical::describe(&state, self.engine.ids).map_err(|e| fail(None, e))?;
             let key = (id, index, description.key);
@@ -1239,6 +1349,26 @@ impl<'a> FlowRunner<'a> {
                 state.bindings.remove(&source.slot);
                 return Ok(actions);
             }
+            FlowInstruction::AppendSequence {
+                sequence,
+                item,
+                selection,
+            } => {
+                let sequence = state.region(sequence)?;
+                let item = state.region(item)?;
+                let selection = self.engine.ids.fresh_selection(*selection);
+                return Ok(self
+                    .engine
+                    .apply(
+                        &mut state.path,
+                        &Operation::AppendSequence {
+                            sequence,
+                            item,
+                            selection,
+                        },
+                    )?
+                    .actions);
+            }
             FlowInstruction::ByteRange {
                 source,
                 interval,
@@ -1435,11 +1565,12 @@ impl<'a> FlowRunner<'a> {
                 }
             }
             if let Some(mut region) = input {
-                if let Some(i) = region
-                    .path
-                    .iter()
-                    .position(|c| matches!(c, Component::Selected(_) | Component::Interval(..)))
-                {
+                if let Some(i) = region.path.iter().position(|c| {
+                    matches!(
+                        c,
+                        Component::Selected(_) | Component::Element(_) | Component::Interval(..)
+                    )
+                }) {
                     region.path.truncate(i);
                 }
                 state.reads.insert(region.clone());

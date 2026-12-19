@@ -79,6 +79,35 @@ pub enum PositionState {
     Inaccessible,
 }
 
+/// Saved ownership of inserted elements lives in the ordinary child mirrors.
+/// This record distinguishes those exact positions from an incoming prefix
+/// whose runtime contents are represented by its instantiated input contract.
+/// It is compiler evidence, not the physical sequence descriptor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceContents {
+    incoming_elements: Option<u64>,
+    inserted: Vec<StoredElement>,
+}
+
+/// A saved insertion instance and its position in the ordinary child map.
+/// The child's tree is the sole source of possession/restitution information.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredElement {
+    pub selection: super::SelectionId,
+    pub component: Component,
+}
+
+impl SequenceContents {
+    pub fn incoming_elements(&self) -> Option<u64> {
+        self.incoming_elements
+    }
+
+    /// Positions in insertion order, each naming one existing child tree.
+    pub fn inserted(&self) -> &[StoredElement] {
+        &self.inserted
+    }
+}
+
 /// Complete mirror of one owner region. Availability is cached at each ancestor.
 /// State edits below record facts, not permission to perform language operations.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +118,7 @@ pub struct OwnershipTree {
     initialization: Initialization,
     initializing: bool,
     initialized_elements: Option<u64>,
+    sequence_contents: Option<SequenceContents>,
     unavailable: bool,
     transfer: Option<OwnershipPosition>,
     possession: Possession,
@@ -115,6 +145,7 @@ impl OwnershipTree {
             initialization: Initialization::Initialized,
             initializing: false,
             initialized_elements: None,
+            sequence_contents: None,
             unavailable: false,
             transfer: None,
             possession: Possession::Definitive,
@@ -155,6 +186,34 @@ impl OwnershipTree {
     /// Known initialized length; None represents a runtime sequence extent.
     pub fn initialized_elements(&self) -> Option<u64> {
         self.initialized_elements
+    }
+    pub fn sequence_contents(&self) -> Option<&SequenceContents> {
+        self.sequence_contents.as_ref()
+    }
+
+    pub(super) fn record_insertion(
+        &mut self,
+        path: &[Component],
+        component: Component,
+        selection: super::SelectionId,
+        initialized_elements: Option<u64>,
+    ) -> Result<(), StateError> {
+        self.edit(path, |node| {
+            let contents = node
+                .sequence_contents
+                .get_or_insert_with(|| SequenceContents {
+                    incoming_elements: node.initialized_elements,
+                    inserted: vec![],
+                });
+            contents.inserted.push(StoredElement {
+                selection,
+                component,
+            });
+            node.initialized_elements = initialized_elements;
+            // Element count is not a byte extent or an authorization to access
+            // capacity. The planner/backend must supply checked physical bounds.
+            node.bounds.bounds.end = None;
+        })
     }
     pub(super) fn set_initialized_elements(
         &mut self,

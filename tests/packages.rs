@@ -886,6 +886,32 @@ fn known_nested_error_payload_gap_stops_at_ownership_without_publishing_a_binary
     assert!(!t.0.join("nested_error").exists());
 }
 
+#[test]
+fn sequence_push_stops_at_unimplemented_physical_support_without_a_binary() {
+    let t = Temp::new();
+    t.write(
+        "push.crb",
+        include_str!("../docs/reproducers/sequence-push.crb"),
+    );
+    success(t.run(&["check", "push.crb"]));
+    let output = t.run(&["build", "push.crb", "-o", "push"]);
+    assert!(!output.status.success());
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("backend")
+            && diagnostic.contains("sequence append physical lowering is not yet available"),
+        "{diagnostic}"
+    );
+    assert!(!t.0.join("push").exists());
+    let output = t.run(&["emit-cpp", "push.crb", "-o", "push.cpp"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("sequence append physical lowering is not yet available")
+    );
+    assert!(!t.0.join("push.cpp").exists());
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn migrated_std_darwin_descriptor_metadata_seek_close_and_errors_run_natively() {

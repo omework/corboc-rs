@@ -1,6 +1,63 @@
 use super::*;
 
 impl Lowerer<'_> {
+    pub(super) fn sequence_push(
+        &mut self,
+        call: &ast::CallExpression,
+    ) -> Result<Value, ValidationError> {
+        let node = id(call);
+        let ast::Expression::FieldAccess(field) = &*call.callee else {
+            return Err(gap("push requires saved sequence receiver"));
+        };
+        let mut cleanup = vec![];
+        let source = self.expr(&field.receiver)?;
+        if source.owned {
+            cleanup.push(source.place.slot);
+        }
+        let receiver = self.acquire(
+            node,
+            source,
+            ParameterContract {
+                retain: false,
+                read: false,
+                send: false,
+            },
+        );
+        cleanup.push(receiver.place.slot);
+        let item = self.expr(&call.arguments[0].value)?;
+        if item.owned {
+            cleanup.push(item.place.slot);
+        }
+        let item = self.acquire(
+            node,
+            item,
+            ParameterContract {
+                retain: true,
+                read: false,
+                send: false,
+            },
+        );
+        cleanup.push(item.place.slot);
+        self.emit(
+            node,
+            FlowInstruction::AppendSequence {
+                sequence: receiver.place,
+                item: item.place,
+                selection: node,
+            },
+        );
+        let ty = self.ty(node)?;
+        let result = self.fresh(node, ty)?;
+        self.emit(
+            node,
+            FlowInstruction::Finish {
+                slots: cleanup,
+                survivors: vec![result.place.clone()],
+            },
+        );
+        Ok(result)
+    }
+
     fn compute(
         &mut self,
         node: NodeId,

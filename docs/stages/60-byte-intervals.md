@@ -142,6 +142,11 @@ payload. Nested selections derive from the already narrowed source capability;
 they cannot widen it. Native export/import preserves bounds and liveness even
 for empty spans and same-pointer spans with different extents.
 
+ABI 3 preserves original growth authority separately from the initialized view.
+Range-derived descriptors receive only their narrowed view, including empty
+same-start selections. Whole-value transport keeps the existing original binding.
+See [Stage 72](72-native-growing-bounds.md) for native bounds and source-backed tests.
+
 Virtual derivation and export/import do not commit payload pages. Descriptor
 reads/writes commit only their own spans; actual payload access requests sparse
 backing through the existing checked-address operation. Restrict/non-null access

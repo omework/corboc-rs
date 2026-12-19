@@ -1,6 +1,74 @@
 use super::*;
 
 #[test]
+fn source_initialization_preserves_growth_authority_and_ranges_drop_it() {
+    let p = ready(
+        "#(datastack:region_size=4K)struct Bytes{data:[u8];new(){}}fn relay(data:[u8])[u8]{return data;}fn main()i64{let bytes=Bytes::new();{let owner:=relay(bytes.data);{let first:=owner[0..0];let second:=owner[0..0];}}return 42;}",
+    );
+    let sequence = p
+        .types()
+        .iter()
+        .find(|(_, ty)| matches!(ty, types::Type::Sequence(_)))
+        .unwrap()
+        .0;
+    assert_eq!(
+        p.memory()
+            .unwrap()
+            .layouts
+            .get(sequence)
+            .unwrap()
+            .layout
+            .size,
+        16
+    );
+    let source = format!(
+        r#"
+#include <corbo/runtime.h>
+#include <cassert>
+static CorboBinding original{{}};
+static CorboBinding original_holder{{}};
+static uint64_t original_link=0;
+static unsigned originals=0,derived=0;
+static void observe_original(CorboStack* s,CorboAddress holder,uint64_t link,CorboPositionBinding p) noexcept {{
+  auto before=corbo_stack_info(p.current.stack).committed_bytes;
+  corbo_position_binding_set(s,holder,link,p);
+  auto saved=corbo_position_binding(s,holder,link);
+  assert(saved.growth_limit.stack && corbo_address_info(saved.current.stack,saved.current.address).size==0);
+  assert(corbo_address_info(saved.growth_limit.stack,saved.growth_limit.address).size==4096);
+  assert(corbo_stack_info(p.current.stack).committed_bytes==before);
+  original=saved.growth_limit;original_holder=CorboBinding{{s,holder}};original_link=link;++originals;
+}}
+static void observe_binding(CorboStack* s,CorboAddress holder,uint64_t link,CorboBinding binding) noexcept {{
+  corbo_component_binding_set(s,holder,link,binding);
+  if(original.stack && binding.stack==original.stack && binding.address.slot==original.address.slot){{
+    auto incoming=corbo_address_info(binding.stack,binding.address);
+    auto storage=corbo_address_info(original.stack,original.address);
+    if(incoming.offset==storage.offset && incoming.size==0){{
+      assert(!corbo_position_binding(s,holder,link).growth_limit.stack);++derived;
+      assert(corbo_position_binding(original_holder.stack,original_holder.address,original_link).growth_limit.address.view==original.address.view);
+    }}
+  }}
+}}
+#define corbo_position_binding_set observe_original
+#define corbo_component_binding_set observe_binding
+#define CORBO_NO_MAIN
+{cpp}
+#undef corbo_position_binding_set
+#undef corbo_component_binding_set
+int main() noexcept {{
+  auto* s=corbo_stack_open(1024*1024);
+  assert(corbo_entry(s)==42);assert(originals==1 && derived==2);
+  assert(corbo_stack_info(s).live_slots==0);corbo_stack_reclaim(s);corbo_stack_close(s);
+}}
+"#,
+        cpp = p.backend().unwrap().emit_cpp()
+    );
+    for output in native_runs(&source, &["normal"]) {
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[test]
 fn range_calls_pass_integer_arguments_and_preserve_index_dispatch() {
     returns_parts(
         &[

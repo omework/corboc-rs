@@ -110,6 +110,10 @@ scope and unresolved native interface decisions.
 - Deferred: cumulative Error absorption, implicit from and unpublished-result promotion; see [the design record](docs/design/error-absorption.md).
 - [x] Fix primitive-input scheduling for the generic-source and full IPv4 CST growth regressions; see [Stage 69](docs/stages/69-parser-growth-blocker.md).
 - [x] Prove finite repeated call-result placement; integrate Timer/wait/sleep through native execution.
+- [x] Represent exact inserted sequence items and their obligations with shared ownership primitives; see [Stage 71](docs/stages/71-stored-sequence-items.md).
+- [x] Select/type source sequence push and lower it through common ownership effects; exact prefixes pass check through memory and constants.
+- [x] Preserve original capacity and initialized bounds separately in native ABI 3; verify narrowing, commitment and source initialization/ranges.
+- [ ] Integrate source-level sequence push through finite repetition, prefix finalization, memory planning and native execution.
 - [ ] Implement and integrate std Vector/String APIs, including initialization and growth.
 - [ ] Implement std Pool/A facilities and their resource contracts.
 - [ ] Expose the std executor/thread APIs over the native runtime.

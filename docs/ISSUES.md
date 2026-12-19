@@ -137,14 +137,147 @@ See [Stage 66](stages/66-unit-and-propagation.md) and
 
 ## STD-001 — Sequence source interface for collections
 
-**Status: awaiting API validation, then implementation.**
+**Status: append contract approved; other proposed API contracts pending.**
 
 [T] has its descriptor/region plans and finalization; source length/capacity,
 element initialization/growth and ordinary indexing are needed for Vector/String,
 text parsing, encodings and I/O buffers. The proposed len/capacity/push/pop/index
-interface has not been approved. Collection algorithms must remain visible in std
+interface has not been approved as a whole. `push(self, item: retain T)` is now
+approved, including preservation of obligations carried inside the retained item.
+The len/capacity queries and pop extraction are separate pending decisions.
+Collection algorithms must remain visible in std
 and use the shared ownership/bounded storage primitives. No container stub or
 compiler type-name implementation is installed to bypass this dependency.
+
+## STD-002 — Append needs saved inserted possessions
+
+**Status: ownership representation and source frontend implemented; executable append pending.**
+
+The approved push contract cannot be implemented by incrementing length and
+writing bytes alone. For example, an item may own a component that temporarily
+acquires a caller's value. Retaining the item does not cancel that component's
+restitution obligation. Previously the sequence mirror recorded initialized
+extent and an element finalization schema without inserted-item ownership.
+A symbolic element type alone cannot supply actual origins and obligations.
+
+AppendSequence now uses ordinary retain validation and attaches the existing item
+tree to the sequence. SequenceContents/StoredElement record insertion order,
+instance identity and child selectors; possessions are stored only in the common
+tree. Transfers, boundary settlement, liveness and canonical equality preserve
+them. A runtime-indexed stored child uses Component::Element, so temporary-view
+pruning cannot erase it; dynamic acquisition conservatively masks the sequence.
+
+Primitive tests cover retained scalars without identity copying, nested debts,
+distinct targets, sequence transfers, scope lifetime rejection, exactly-once
+finalization, dynamic masking, read/partial/derived rejection, identity reuse and
+length overflow. Failures preserve state and the identity allocator.
+The supplementary source-built cleanup test confirms that ordinary cleanup
+effects run once and restore the captured value after stored-item finalization;
+it does not claim that a source push call is implemented.
+See [Stage 71](stages/71-stored-sequence-items.md).
+
+Source selection, generic call typing and ownership lowering now use saved
+SequencePushMember/CallTable records and FlowInstruction::AppendSequence. The
+normal source tests cover argument contracts, constraints, consumed-name reuse,
+read receivers, nested obligations, returned sequences and user-defined cleanup.
+CallTable::is_primitive keeps primitive interfaces out of user-body discovery;
+otherwise a FieldAccess declaration was incorrectly requested as an executable
+function. The interface does not synthesize a user function or SymbolId.
+
+Exact prefixes pass the normal driver check through memory and constants.
+Build/emit-cpp report unsupported executable lowering and publish no output.
+Finite repeated-insertion summaries and physical/native integration remain
+pending. Existing stable placement still needs proof; no payload relocation or
+source-to-binary append support is claimed.
+
+## STD-003 — Finalizing exact insertions and an unknown incoming prefix
+
+**Status: exact tracked contents handled; incoming-prefix range remains pending.**
+
+Naively running the generic whole-sequence finalizer after finalizing inserted
+child trees would finalize those items twice. A known-empty sequence containing
+only tracked insertions now runs the common child finalizer once per item in
+reverse insertion order, without the second whole-sequence callback.
+
+An incoming sequence may already contain an unknown number of items. Its saved
+prefix remains distinct from exact new insertions. Ending that whole value needs
+an instantiated prefix finalization range; this is not supplied by an element
+type or current total length alone. The shared primitive currently reports an
+explicit implementation gap transactionally for that ending state. Temporary
+sequence acquisition/restoration preserves the prefix and new insertions.
+
+The prefix regression checks preservation, identity, view pruning and explicit
+rejection without partial publication. The frontend push interface is available;
+whole-value ending with an unrepresented prefix stops ownership validation, and
+the executable backend rejects append until physical integration is complete.
+
+## STD-004 — Exact inserted-item mirrors grow at persistent loop sites
+
+**Status: finite repeated-contents representation pending; explicit unsupported diagnostic.**
+
+Reproducer: fn run(values:[i64]) { loop { values.push(1); } }, including an
+equivalent loop calling a helper that performs push. Expanding one exact child
+tree per dynamic insertion cannot converge for a growing persistent sequence.
+A source/creation site cannot stand in for all its co-live runtime instances.
+
+The shared flow worklist detects increasing inserted prefixes for the same live
+sequence identity at cyclic construction/call points and reports that a finite
+contents summary is missing. This declines a proof; it does not declare the
+program an ownership violation, accept a fixed number of iterations or erase
+obligations to force convergence. This admission check is conservative while the
+summary is unfinished. The existing generic analysis resource bound still applies
+to other unproved growth patterns.
+
+Source regressions cover direct/helper-mediated repeated growth, distinct finite
+helper calls, a statically terminating one-shot loop, and a fresh sequence created
+and finalized per iteration. Fresh per-iteration storage is a different identity;
+it must not be confused with persistent growth. A parametric contents effect
+remains necessary for general repeated push.
+
+## STD-005 — Native empty backing binding cannot authorize growth
+
+**Status: fixed in validated native runtime ABI 3; executable source append remains separate.**
+
+Native initialize_bytes previously saved only an empty view for an empty descriptor.
+That view has zero length. Deriving it cannot produce a positive-sized next cell:
+doing so would widen its bounds. The original full usable reservation still
+existed in the memory plan but was not carried as explicit native growth authority.
+
+The numeric model already distinguishes capacity from initialized bounds. The
+[validated native extension](design/native-growing-bounds.md) now preserves those
+two facts in shared compiler-managed address metadata, with growth authority only
+for the original owner. It changes no language descriptor words and grants no
+growth to derived ranges. CorboPositionBinding uses the existing current-binding
+table and separate optional limit metadata; ordinary rebind/clear/release removes
+the latter. Prepare/commit reuse bounded views and leave commitment independent.
+
+Native kernel, C ABI, helper and source-generated constructor/relay/range tests
+verify transport, no derived authority, exact bounds, invalid/stale operations,
+stable addresses and sparse commitment. See [Stage 72](stages/72-native-growing-bounds.md).
+
+The [source reproducer](reproducers/sequence-push.crb) passes check. A driver
+regression verifies that build/emit-cpp stop explicitly at backend lowering and
+leave no binary/C++ output. No widening, runtime stub or raw byte-writing shortcut
+is installed to make this example execute.
+
+## STD-006 — Initialization lowering discarded the saved backing capacity
+
+**Status: fixed.**
+
+The source-backed bounds test initially observed a zero-sized growth limit even
+after the new native representation was installed. InitializeBytes received a
+Location explicitly narrowed to size zero by backend lowering. Preserving that
+binding could not recover the planner's full usable reservation.
+
+Lowering now consumes the saved AddressSize: a fixed usable span is preserved
+exactly, and caller-sized backing uses the already-bounded supplied reservation.
+Only the separate initialized view is empty. No tail bytes, surrounding parent
+storage or raw pointer are used to reconstruct capacity.
+
+The source-generated constructor/temporary relay/two empty ranges regression
+checks a 4 KiB original limit and absent derived limits. Existing caller-region
+cleanup regressions cover configured/inherited backing. This fixes capacity
+transport; it does not authorize relocation of inserted values.
 
 ## NATIVE-001 — Unfinished native execution forms
 
@@ -167,6 +300,21 @@ contracts and compatible question propagation under [ERROR_HANDLING.md](../ERROR
 The provisional constant policy remains explicitly to be challenged.
 
 ## Validation notes
+
+The native growing-bounds batch passed the complete cargo suite: 1,148 library
+tests, 107 backend tests, 21 package tests, 3 runtime tests and 2 documentation
+tests (1,281 total). Final focused reruns passed the source-driven bounds regression
+and expanded isolated runtime failures. The standalone native CMake/CTest build
+passed its C++ runtime and C ABI tests (2/2). See
+[Stage 72](stages/72-native-growing-bounds.md) for the verified representation and
+the remaining executable source-append boundary.
+
+The stored-item/source-push batch passed the complete cargo test suite:
+1,148 library tests, 106 backend tests, 21 package tests, 3 runtime tests and
+2 documentation tests (1,280 total). The sequence-push driver regression was
+rerun successfully with its extracted source reproducer. Stage 71 records which
+parts are implemented and which still stop at explicit unsupported boundaries;
+this test count is not a native append execution claim.
 
 The Timer/repeated-placement batch passed the complete `cargo test` suite:
 1,128 library tests, 106 backend tests, 20 package tests, 3 runtime tests and

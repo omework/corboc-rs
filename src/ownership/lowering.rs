@@ -825,6 +825,14 @@ impl<'a> Lowerer<'a> {
         let n = id(c);
         if self
             .context
+            .and_then(|ctx| ctx.calls.sequence_push(n))
+            .or_else(|| self.program.call_types().sequence_push(n))
+            .is_some()
+        {
+            return self.sequence_push(c);
+        }
+        if self
+            .context
             .and_then(|ctx| ctx.calls.byte_range(n))
             .or_else(|| self.program.call_types().byte_range(n))
             .is_some()

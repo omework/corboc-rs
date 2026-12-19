@@ -9,6 +9,16 @@ int main(void) {
   *number = 42;
   if (*number != 42 || corbo_runtime_abi_version() != CORBO_RUNTIME_ABI_VERSION)
     return 1;
+  CorboAddress holder = corbo_stack_reserve(stack, 16, 8, 0);
+  CorboAddress empty = corbo_address_derive(stack, value, 0, 0, 8);
+  CorboPositionBinding position = {{stack, empty}, {stack, value}};
+  corbo_position_binding_set(stack, holder, 0, position);
+  CorboBinding prepared = corbo_position_prepare(stack, holder, 0, 8, 8);
+  position = corbo_position_commit(stack, holder, 0, prepared);
+  if (corbo_address_info(stack, position.current.address).size != 8 ||
+      position.growth_limit.address.slot != value.slot)
+    return 2;
+  corbo_stack_release(stack, holder);
   corbo_stack_release(stack, value);
   corbo_stack_close(stack);
   corbo_runtime_close(runtime);

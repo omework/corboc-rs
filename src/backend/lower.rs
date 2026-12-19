@@ -888,15 +888,24 @@ impl Lowerer<'_> {
                                         .map(crate::ownership::Projection::Static)
                                         .collect(),
                                 };
+                                // Preserve the saved usable capacity, separately
+                                // from the initially empty initialized view. A
+                                // zero-sized view cannot authorize later growth.
+                                let mut backing_location = self.location(
+                                    &backing.place,
+                                    crate::memory::Layout {
+                                        size: 0,
+                                        align: region.element_cell.align,
+                                    },
+                                )?;
+                                backing_location.extent = backing
+                                    .size
+                                    .fixed()
+                                    .map(Extent::Fixed)
+                                    .unwrap_or(Extent::Bound);
                                 let initialization = Instruction::InitializeBytes {
                                     target: self.place(&source, &types)?,
-                                    backing: self.location(
-                                        &backing.place,
-                                        crate::memory::Layout {
-                                            size: 0,
-                                            align: region.element_cell.align,
-                                        },
-                                    )?,
+                                    backing: backing_location,
                                 };
                                 if !initialized.contains(&initialization) {
                                     initialized.push(initialization.clone());
@@ -1005,6 +1014,12 @@ impl Lowerer<'_> {
                             .node(n)
                             .is_some_and(|node| node.as_any().is::<ast::YieldInstruction>()),
                     }),
+                    F::AppendSequence { .. } => {
+                        return Err(self.unsupported(
+                            n,
+                            "sequence append physical lowering is not yet available",
+                        ));
+                    }
                     F::ByteRange {
                         source,
                         interval,

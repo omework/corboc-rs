@@ -101,6 +101,76 @@ static void component_operands() {
 struct Counts {
   std::atomic<int> polls{0}, takes{0}, drops{0}, reason{-1};
 };
+
+static void positions() {
+  auto* data=corbo_stack_open(1u<<20);
+  auto* host=corbo_stack_open(1u<<20);
+  auto page=corbo_stack_info(data).page_size;
+  auto capacity=corbo_stack_reserve(data,4*page,page,page);
+  auto holder=corbo_stack_reserve(host,16,8,0);
+  auto empty=corbo_address_derive(data,capacity,0,0,8);
+  auto before=corbo_stack_info(data);
+  auto* pointer=corbo_address_pointer(data,capacity,0,0,1);
+  corbo_position_binding_set(host,holder,0,{{data,empty},{data,capacity}});
+  auto p=corbo_position_binding(host,holder,0);
+  CHECK(p.current.stack==data && p.growth_limit.stack==data);
+  CHECK(corbo_address_info(data,p.current.address).size==0);
+  CHECK(corbo_address_info(data,p.growth_limit.address).size==4*page);
+  auto cell=corbo_position_prepare(host,holder,0,8,8);
+  CHECK(corbo_stack_info(data).cursor==before.cursor);
+  CHECK(corbo_stack_info(data).committed_bytes==0);
+  CHECK(corbo_stack_info(host).committed_bytes==0);
+  CHECK(corbo_address_info(data,corbo_position_binding(host,holder,0).current.address).size==0);
+  *static_cast<uint64_t*>(corbo_address_access(cell.stack,cell.address,0,8,8))=42;
+  p=corbo_position_commit(host,holder,0,cell);
+  CHECK(corbo_stack_info(data).committed_bytes==page);
+  CHECK(corbo_address_info(data,p.current.address).size==8);
+  CHECK(corbo_address_info(data,empty).size==0); // Views themselves never widen.
+  CHECK(corbo_address_pointer(data,p.current.address,0,0,1)==pointer);
+  CHECK(*static_cast<const uint64_t*>(corbo_address_read(data,p.current.address,0,8,8))==42);
+  auto derived=corbo_stack_reserve(host,16,8,0);
+  auto narrowed=corbo_address_derive(data,p.current.address,2,3,1);
+  corbo_position_binding_set(host,derived,0,{{data,narrowed},{}});
+  CHECK(!corbo_position_binding(host,derived,0).growth_limit.stack);
+  auto ordinary=corbo_component_binding(host,holder,0,8,8);
+  CHECK(ordinary.stack==data && ordinary.address.view==p.current.address.view);
+  auto next=corbo_position_prepare(host,holder,0,16,8);
+  std::memset(corbo_address_access(data,next.address,0,16,8),7,16);
+  p=corbo_position_commit(host,holder,0,next);
+  CHECK(corbo_address_info(data,p.current.address).size==24);
+  CHECK(corbo_address_info(data,p.growth_limit.address).size==4*page);
+  CHECK(corbo_address_info(data,corbo_position_binding(host,derived,0).current.address).size==3);
+  // Ordinary replacement and clear cannot retain stale growth authority.
+  corbo_component_binding_set(host,holder,0,p.current);
+  CHECK(!corbo_position_binding(host,holder,0).growth_limit.stack);
+  corbo_position_binding_set(host,holder,0,p);
+  corbo_component_operand_set(host,holder,0,{nullptr,{},17,1,0});
+  CHECK(!corbo_position_binding(host,holder,0).current.stack);
+  corbo_position_binding_set(host,holder,0,p);
+  corbo_component_clear(host,holder,0);
+  CHECK(!corbo_position_binding(host,holder,0).growth_limit.stack);
+  corbo_position_binding_set(host,holder,0,p);
+  corbo_stack_release(host,derived);corbo_stack_release(host,holder);
+  auto replacement=corbo_stack_reserve(host,16,8,0);
+  CHECK(corbo_address_info(host,replacement).offset==0);
+  CHECK(!corbo_position_binding(host,replacement,0).current.stack);
+  corbo_stack_release(data,capacity);corbo_stack_reclaim(data);
+  CHECK(corbo_stack_info(data).committed_bytes==0);
+  // Bounds bookkeeping alone does not materialize an initialized prefix. This
+  // kernel test supplies extent evidence, not source construction semantics.
+  auto sparse=corbo_stack_reserve(data,4*page,page,page);
+  auto prefix=corbo_address_derive(data,sparse,0,3*page,8);
+  corbo_position_binding_set(host,replacement,0,{{data,prefix},{data,sparse}});
+  cell=corbo_position_prepare(host,replacement,0,8,8);
+  CHECK(corbo_stack_info(data).committed_bytes==0);
+  corbo_address_access(data,cell.address,0,8,8);
+  p=corbo_position_commit(host,replacement,0,cell);
+  CHECK(corbo_stack_info(data).committed_bytes==page);
+  CHECK(corbo_address_info(data,p.current.address).size==3*page+8);
+  CHECK(corbo_stack_info(data).cursor==before.cursor);
+  corbo_stack_release(host,replacement);corbo_stack_release(data,sparse);
+  corbo_stack_reclaim(data);corbo_stack_close(data);corbo_stack_close(host);
+}
 struct Frame {
   Counts *counts;
   uint64_t value;
@@ -588,7 +658,90 @@ static void fatal(const char *which) {
         static_cast<volatile uint8_t *>(corbo_address_access(s, a, 0, 1, 1));
     p[page] = 1;
   }
+  if (!std::strncmp(which,"position-",9)) {
+    auto* host=corbo_stack_open(4096);
+    auto holder=corbo_stack_reserve(host,16,8,0);
+    auto empty=corbo_address_derive(s,a,0,0,8);
+    corbo_position_binding_set(host,holder,0,{{s,empty},{s,a}});
+    if(!std::strcmp(which,"position-no-growth")) {
+      corbo_position_binding_set(host,holder,0,{{s,empty},{}});
+      corbo_position_prepare(host,holder,0,1,1);
+    }
+    if(!std::strcmp(which,"position-import-no-growth")) {
+      auto word=corbo_address_export(s,empty);
+      auto imported=corbo_address_import(s,word,0,8);
+      corbo_component_binding_set(host,holder,0,{s,imported});
+      corbo_position_prepare(host,holder,0,1,1);
+    }
+    if(!std::strcmp(which,"position-capacity")) {
+      corbo_position_binding_set(host,holder,0,{{s,a},{s,a}});
+      corbo_position_prepare(host,holder,0,1,1);
+    }
+    if(!std::strcmp(which,"position-overflow")) {
+      auto prefix=corbo_address_derive(s,a,0,8,8);
+      corbo_position_binding_set(host,holder,0,{{s,prefix},{s,a}});
+      corbo_position_prepare(host,holder,0,UINT64_MAX,1);
+    }
+    if(!std::strcmp(which,"position-alignment")) {
+      auto prefix=corbo_address_derive(s,a,0,1,1);
+      corbo_position_binding_set(host,holder,0,{{s,prefix},{s,a}});
+      corbo_position_prepare(host,holder,0,8,8);
+    }
+    if(!std::strcmp(which,"position-offset")) {
+      auto shifted=corbo_address_derive(s,a,1,1,1);
+      corbo_position_binding_set(host,holder,0,{{s,shifted},{s,a}});
+    }
+    if(!std::strcmp(which,"position-limit")) {
+      auto limit=corbo_address_derive(s,a,0,8,8);
+      auto too_large=corbo_address_derive(s,a,0,16,8);
+      corbo_position_binding_set(host,holder,0,{{s,empty},{s,limit}});
+      corbo_position_commit(host,holder,0,{s,too_large});
+    }
+    if(!std::strcmp(which,"position-shrink-limit")) {
+      auto limit=corbo_address_derive(s,a,0,8,8);
+      auto larger=corbo_address_derive(s,a,0,16,8);
+      corbo_position_binding_set(host,holder,0,{{s,larger},{s,limit}});
+    }
+    if(!std::strcmp(which,"position-revoked")) {
+      auto prepared=corbo_position_prepare(host,holder,0,8,8);
+      corbo_component_binding_set(host,holder,0,{s,empty});
+      corbo_position_commit(host,holder,0,prepared);
+    }
+    if(!std::strcmp(which,"position-descriptor-stale")) {
+      corbo_stack_release(host,holder);
+      corbo_stack_reserve(host,16,8,0);
+      corbo_position_prepare(host,holder,0,1,1);
+    }
+    if(!std::strcmp(which,"position-foreign")) {
+      auto other=corbo_stack_reserve(host,8,8,0);
+      corbo_position_binding_set(host,holder,0,{{host,other},{s,a}});
+    }
+    if(!std::strcmp(which,"position-nonadjacent"))
+      corbo_position_commit(host,holder,0,{s,corbo_address_derive(s,a,8,8,8)});
+    if(!std::strcmp(which,"position-foreign-prepared"))
+      corbo_position_commit(host,holder,0,{host,corbo_stack_reserve(host,8,8,0)});
+    if(!std::strcmp(which,"position-duplicate")) {
+      auto cell=corbo_position_prepare(host,holder,0,8,8);
+      corbo_position_commit(host,holder,0,cell);
+      corbo_position_commit(host,holder,0,cell);
+    }
+    if(!std::strcmp(which,"position-empty"))corbo_position_prepare(host,holder,0,0,1);
+    if(!std::strcmp(which,"position-stale")) {
+      corbo_stack_release(s,a);
+      auto replacement=corbo_stack_reserve(s,page,page,page);
+      CHECK(corbo_address_info(s,replacement).offset==0);
+      corbo_position_prepare(host,holder,0,1,1);
+    }
+    if(!std::strcmp(which,"position-static")) {
+      static const unsigned char literal[]={1,2,3};
+      auto read=corbo_address_static(literal,3,1);
+      corbo_position_binding_set(host,holder,0,{{nullptr,read},{nullptr,read}});
+    }
+  }
   auto r = corbo_runtime_open(config());
+  if (!std::strcmp(which,"abi")) {
+    auto old=config();--old.abi_version;corbo_runtime_open(old);
+  }
   Counts counts;
   auto t = task(r, s, &counts, yielding, false);
   if (!std::strcmp(which, "send"))
@@ -631,6 +784,7 @@ int main(int argc, char **argv) {
   };
   run("memory", memory);
   run("component-operands",component_operands);
+  run("positions",positions);
   run("execution", execution);
   run("stable-result",stable_result_binding);
   run("blocking", blocking_isolation);

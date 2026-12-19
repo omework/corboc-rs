@@ -217,8 +217,14 @@ describe the code, while [RULES_REVISION.md](../../RULES_REVISION.md),
 [ERROR_HANDLING.md](../../ERROR_HANDLING.md) describe language behavior that later
 checks must enforce. The [ownership process](../../OWNERSHIP_VALIDATION_PROCESS.md)
 defines the validation architecture; state storage alone is not a proof.
+
+## Additional stage contracts
+
+| Component | Input | Output | Documentation |
+| --- | --- | --- | --- |
 | Explicit unit and propagation integration | Contextual unit CSTs, saved inference and question typing | Existing unit resources and obligation-preserving specialized error wrappers | [66 — Unit and propagation](66-unit-and-propagation.md) |
 | Experimental error equation resources | Explicit equations over saved types | Tested normalized sets and transactional storage; automatic source inference deferred | [67 — Error inference](67-error-inference.md) |
 | Explicit error handling | Ordinary calls/questions and declared error types | Compatible propagation and explicit mapping; implicit from/absorption deferred | [68 — Error conversions](68-error-conversions.md) |
-
 | Repeated call-result placement | Saved CFG edges, convergence address correspondences and validated states | Finite caller reservations, saved reuse witnesses and native Timer integration | [70 — Repeated placement](70-repeated-placement.md) |
+| Stored sequence item ownership | Typed source calls, existing item trees, sequence state and insertion identities | Retained child mirrors and exact-prefix source check; repeated contents and native integration pending | [71 — Stored items](71-stored-sequence-items.md) |
+| Native growing bounds | Saved usable reservations and bounded initialization/range locations | ABI 3 current/optional growth bindings, checked prepare/commit and source-backed transport | [72 — Native growing bounds](72-native-growing-bounds.md) |

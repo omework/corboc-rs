@@ -11,7 +11,7 @@ ctest --test-dir build/runtime --output-on-failure
 ```
 
 Include `corbo/runtime.h` and link `corbo_runtime` plus the platform thread/C++
-libraries. CMake propagates the required linkage. ABI version is currently **2**;
+libraries. CMake propagates the required linkage. ABI version is currently **3**;
 this is independent of the sibling project's runtime ABI. Public runtime records
 are opaque capabilities and callback metadata, not language object layouts.
 
@@ -56,6 +56,17 @@ Disposition bits transport saved definitive/temporary facts. Clear/release remov
 the corresponding metadata; these operations do not perform language cleanup
 or extend a source stack's lifetime. See the
 [completion ledger](../../../docs/stages/61-backend-completion.md).
+
+ABI 3 adds CorboPositionBinding: initialized current bounds and optional original
+growth authority in compiler-managed native metadata. Empty initialization keeps
+the full usable reservation separately from its zero-length current view. Range
+bindings have no growth limit. Prepare checks the adjacent span without touching
+payload; commit publishes after caller-proved construction and rejects stale,
+foreign, nonadjacent or excessive spans. Ordinary rebind/clear/release removes
+growth authority. The source sequence descriptor remains two words. These
+resources do not infer ownership or extend lifetimes. See
+[Stage 72](../../../docs/stages/72-native-growing-bounds.md) for native/source tests
+and the separate unfinished executable append boundary.
 
 ABI 2 makes `corbo_task_take`, `join` and `block_on` return a
 `CorboTaskResult` bounded binding. Its output record is native metadata, not a

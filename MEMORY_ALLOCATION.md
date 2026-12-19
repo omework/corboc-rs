@@ -120,6 +120,16 @@ identity system or allocator. The sequence descriptor contains its backing
 address and initialized length; its limit is authoritative in the address bounds.
 See [Stage 47](docs/stages/47-bounded-addresses.md).
 
+Native runtime ABI 3 carries the same distinction using CorboPositionBinding:
+an initialized current binding and optional original growth-limit binding.
+Only validated original initialization installs growth authority; deriving a
+range does not carry it. Prepare validates a next span within the explicit usable
+limit without commitment, and commit publishes initialized bounds only after
+caller-proved construction. Both bindings preserve reservation identity and
+liveness; they do not allocate, relocate values or extend storage lifetime.
+The native record is compiler metadata, not language descriptor payload.
+See [Stage 72](docs/stages/72-native-growing-bounds.md).
+
 ## 3. Baseline allocation invariant
 
 Every concrete stored value must have a finite size and alignment computable at

@@ -15,7 +15,9 @@ pub(crate) fn select(
     field: &ast::FieldAccessExpression,
     owner: TypeId,
 ) -> Result<Option<ResolvedMember>, MemberErrorKind> {
-    if super::byte_ops::select(session, output, field, owner)? {
+    if super::byte_ops::select(session, output, field, owner)?
+        || super::sequence_ops::select(session, output, field, owner)?
+    {
         return Ok(None);
     }
     select_named(

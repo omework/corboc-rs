@@ -13,7 +13,7 @@ extern "C" {
 #else
 #define CORBO_RETURNS_NONNULL
 #endif
-#define CORBO_RUNTIME_ABI_VERSION 2u
+#define CORBO_RUNTIME_ABI_VERSION 3u
 
 typedef struct CorboStack CorboStack;
 typedef struct CorboRuntime CorboRuntime;
@@ -51,6 +51,29 @@ const void *corbo_address_read(CorboStack *, CorboAddress, uint64_t offset,
 /* Hidden cross-workspace component binding. The source stack must outlive
  * its validated use; this metadata neither transfers nor validates ownership. */
 typedef struct { CorboStack *stack; CorboAddress address; } CorboBinding;
+/* Compiler-managed position metadata, not language payload layout. current is
+ * initialized storage; a zero growth_limit denotes no growth authority. */
+typedef struct {
+  CorboBinding current, growth_limit;
+} CorboPositionBinding;
+/* Trusted initialization/replacement of a previously validated position. A
+ * growth limit is explicit original-owner authority; never infer it from current.
+ * Both bindings must designate a prefix of the same live usable reservation. */
+void corbo_position_binding_set(CorboStack *, CorboAddress holder, uint64_t link,
+                                 CorboPositionBinding) CORBO_NOEXCEPT;
+CorboPositionBinding corbo_position_binding(CorboStack *, CorboAddress holder,
+                                            uint64_t link) CORBO_NOEXCEPT;
+/* Check/derive the next span without writing data, changing initialized bounds,
+ * committing pages, or advancing the datastack cursor. */
+CorboBinding corbo_position_prepare(CorboStack *, CorboAddress holder,
+                                     uint64_t link, uint64_t size,
+                                     uint64_t alignment) CORBO_NOEXCEPT;
+/* Publish only after caller-proved successful construction in the prepared span.
+ * Reject nonadjacent, stale, foreign or over-capacity spans. This operation does
+ * not construct/finalize values or publish a language descriptor's item count. */
+CorboPositionBinding corbo_position_commit(CorboStack *, CorboAddress holder,
+                                           uint64_t link,
+                                           CorboBinding prepared) CORBO_NOEXCEPT;
 /* Native transport for an already validated operand, used by component cells
  * and task results. Constants have no ownership address or payload reservation. */
 typedef struct {

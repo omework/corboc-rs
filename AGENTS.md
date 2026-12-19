@@ -275,6 +275,12 @@ replacement is a startup operation; runtime owns registered worker lifetimes.
 Read docs/stages/52-native-runtime.md and stdlib/native/runtime/README.md before changing it.
 Do not claim source bindings/emission or untested platform execution exists.
 
+Native runtime ABI 3 preserves initialized bounds and optional original growth
+authority in shared position-binding metadata. Range-derived bindings have no
+growth authority; never recover it from a containing reservation or raw address.
+Keep the language sequence descriptor unchanged. Read
+docs/stages/72-native-growing-bounds.md before changing native growing bounds.
+
 ## Backend guarantees
 
 Read BACKEND_OPTIMIZATIONS.md before changing backend access promises or native

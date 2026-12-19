@@ -79,6 +79,30 @@ int main(int argc, char **argv) {
   assert(component(s, record, cell).data == owner.data);
   store(s, component(s, record, cell), K{64, 0}, 13);
   assert(load(s, owner, K{64, 0}) == 13);
+  Ref sequence_storage,sequence_descriptor,slice;
+  reserve(s,sequence_storage,page*2,page,page);
+  reserve(s,sequence_descriptor,16,8,0);reserve(s,slice,16,8,0);
+  initialize_bytes(s,sequence_descriptor,sequence_storage);
+  auto position=corbo_position_binding(s,sequence_descriptor.address,0);
+  assert(corbo_address_info(s,position.current.address).size==0);
+  assert(corbo_address_info(s,position.growth_limit.address).size==page*2);
+  auto committed_before=corbo_stack_info(s).committed_bytes;
+  auto prepared=corbo_position_prepare(s,sequence_descriptor.address,0,8,1);
+  assert(corbo_stack_info(s).committed_bytes==committed_before);
+  if(argc>1 && std::string(argv[1])=="position-count")
+    commit_backing(s,sequence_descriptor,prepared,9,1);
+  std::memset(corbo_address_access(prepared.stack,prepared.address,0,8,1),42,8);
+  commit_backing(s,sequence_descriptor,prepared,8,1);
+  assert(load(s,view(s,sequence_descriptor,8,8,8),K{64,0})==8);
+  assert(corbo_address_info(s,corbo_position_binding(s,sequence_descriptor.address,0).current.address).size==8);
+  auto payload_view=backing(s,sequence_descriptor,8,1);
+  assert(payload_view.data==sequence_storage.data);
+  byte_range(s,slice,sequence_descriptor,2,6);
+  auto derived=corbo_position_binding(s,slice.address,0);
+  assert(!derived.growth_limit.stack && corbo_address_info(s,derived.current.address).size==4);
+  if(argc>1 && std::string(argv[1])=="position-derived")
+    corbo_position_prepare(s,slice.address,0,1,1);
+  release(s,slice);release(s,sequence_descriptor);release(s,sequence_storage);
   release(s, record);
   auto stale = root.address;
   release(s, root);

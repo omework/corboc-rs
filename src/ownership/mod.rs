@@ -47,6 +47,7 @@ pub use finalizers::FinalizationContract;
 pub use recursive::{EffectContract, EffectTrace, TraceStep};
 mod lowering;
 pub use analysis::{OwnershipAnalyzer, OwnershipError};
+mod sequences;
 mod shapes;
 pub use effects::{BodyOwnership, CallableEffects, EffectParameter, EffectTable, OwnershipInfo};
 pub use shapes::{ShapeBuilder, ShapeTable};
@@ -73,7 +74,7 @@ pub use state::{
 };
 pub use tree::{
     Availability, Initialization, OwnershipPosition, OwnershipTree, PositionState, Possession,
-    RestitutionTarget, ValueShape,
+    RestitutionTarget, SequenceContents, StoredElement, ValueShape,
 };
 
 use crate::{ast::ScopeId, types::TypeId};

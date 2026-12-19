@@ -51,6 +51,256 @@ fn named_type(program: &Program, name: &str) -> TypeId {
 }
 
 #[test]
+fn source_push_uses_saved_typed_calls_and_common_ownership_effects() {
+    let mut p = typed(concat!(
+        "struct Store{items:[i64];new(){}}",
+        "fn append(values:[i64],item:retain i64){values.push(item);}",
+        "fn main(){let store=Store::new();let value=42;append(store.items,value);}"
+    ));
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    assert!(p.ownership().unwrap().bodies().any(|body| {
+        body.effects
+            .graph
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .any(|i| matches!(i.instruction, FlowInstruction::AppendSequence { .. }))
+    }));
+    assert!(
+        p.ownership()
+            .unwrap()
+            .bodies()
+            .flat_map(|b| &b.proof.steps)
+            .flat_map(|row| row.after.path.scopes())
+            .flat_map(|scope| scope.ownership().owners().values())
+            .filter_map(|owners| owners.active())
+            .flat_map(|owner| owner.tree().nodes())
+            .any(|tree| tree
+                .sequence_contents()
+                .is_some_and(|contents| !contents.inserted().is_empty()))
+    );
+}
+
+#[test]
+fn source_push_rejects_reuse_read_receiver_and_existing_item_obligations() {
+    for source in [
+        "struct Store{items:[i64];new(){}}fn main(){let store=Store::new();let item=1;store.items.push(item);let again=item;}",
+        "fn append(values:read [i64],item:retain i64){values.push(item);}",
+        "fn append(values:[i64],item:i64){values.push(item);}",
+    ] {
+        let mut p = typed(source);
+        assert!(
+            OwnershipAnalyzer::new().resolve(&mut p).is_err(),
+            "{source}"
+        );
+        assert!(p.ownership().is_none());
+    }
+}
+
+#[test]
+fn source_push_preserves_nested_obligations_through_return_and_cleanup() {
+    let mut p = typed(concat!(
+        "struct Item{counter:i64;new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}",
+        "struct Store{items:[Item];new(){}}",
+        "fn pack(counter:i64)Store{let store=Store::new();store.items.push(Item::new(counter));return store;}",
+        "fn main(){let counter=0;{let store=pack(counter);}let restored=counter;}"
+    ));
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let main = p.signature(symbol(&p, "main")).unwrap().declaration;
+    let body = p
+        .ownership()
+        .unwrap()
+        .bodies()
+        .find(|b| b.effects.key.declaration == main)
+        .unwrap();
+    let item_type = named_type(&p, "Item");
+    assert_eq!(
+        body.proof
+            .steps
+            .iter()
+            .filter(|row| row.calls.is_empty())
+            .flat_map(|row| &row.actions)
+            .filter(|(_, action)| action.kind == ActionKind::Clean && action.ty == item_type)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn source_push_reports_repeated_contents_without_expanding_dynamic_instances() {
+    for body in ["loop{values.push(1);}", "loop{append(values,1);}"] {
+        let mut p = typed(&format!(
+            "fn append(values:[i64],item:retain i64){{values.push(item);}}fn run(values:[i64]){{{body}}}"
+        ));
+        let errors = OwnershipAnalyzer::new().resolve(&mut p).unwrap_err();
+        assert!(errors.iter().any(|e| matches!(&e.error, ValidationError::ImplementationGap(message) if message.contains("finite contents summary"))), "{errors:?}");
+        assert!(p.ownership().is_none());
+    }
+}
+
+#[test]
+fn source_push_allows_distinct_finite_calls_and_fresh_per_iteration_storage() {
+    for source in [
+        "struct Store{items:[i64];new(){}}fn append(values:[i64],item:retain i64){values.push(item);}fn main(){let store=Store::new();append(store.items,1);append(store.items,2);}",
+        "struct Store{items:[i64];new(){}}fn main(){loop{let store=Store::new();store.items.push(1);}}",
+        "struct Store{items:[i64];new(){}}fn main(){let store=Store::new();let again=true;while again{store.items.push(1);again=false;}}",
+    ] {
+        let mut p = typed(source);
+        OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    }
+}
+
+#[test]
+fn stored_item_finalization_reuses_source_built_cleanup_effects_and_restitution() {
+    // Source builds the ordinary type/constructor/cleanup contracts. The new
+    // storage primitive is exercised directly until source push is wired.
+    let mut p = typed(concat!(
+        "struct Item{counter:i64;new(counter:i64){self.counter:=counter;}",
+        "fn clean(self){self.counter+=1;}}",
+        "struct Store{items:[Item];new(){}}",
+        "fn prepare(counter:i64){let store=Store::new();let item=Item::new(counter);}"
+    ));
+    OwnershipAnalyzer::new().resolve(&mut p).unwrap();
+    let ownership = p.ownership().unwrap();
+    let item_ty = named_type(&p, "Item");
+    let counter_field = member(&p, "Item", "counter");
+    let scalar = p.type_of_symbol(counter_field).unwrap();
+    let sequence_ty = p.type_of_symbol(member(&p, "Store", "items")).unwrap();
+    let mut ids = OwnershipIdentities::new();
+    let origin = LabelOrigin::Temporary(p.root_node());
+    let sequence = ids.fresh_label(origin);
+    let counter = ids.fresh_label(origin);
+    let acquired = ids.fresh_label(origin);
+    let item = ids.fresh_label(origin);
+    let selection = ids.fresh_selection(p.root_node());
+    let mut path = PathState::new(p.symbols());
+    let mut engine = Engine::new(&mut ids, p.symbols(), p.types());
+    engine
+        .apply(
+            &mut path,
+            &Operation::Reserve {
+                destination: sequence,
+                shape: ValueShape::leaf(sequence_ty),
+            },
+        )
+        .unwrap();
+    engine
+        .apply(
+            &mut path,
+            &Operation::InitializeSequence {
+                source: Region::whole(sequence),
+            },
+        )
+        .unwrap();
+    let counter_address = engine
+        .apply(
+            &mut path,
+            &Operation::Create {
+                destination: counter,
+                shape: ValueShape::leaf(scalar),
+            },
+        )
+        .unwrap()
+        .value
+        .unwrap()
+        .address;
+    engine
+        .apply(
+            &mut path,
+            &Operation::Transfer {
+                source: Region::whole(counter),
+                destination: acquired,
+                contract: crate::types::ParameterContract {
+                    retain: false,
+                    read: false,
+                    send: false,
+                },
+            },
+        )
+        .unwrap();
+    engine
+        .apply(
+            &mut path,
+            &Operation::Compose {
+                destination: item,
+                ty: item_ty,
+                components: [(Component::Field(counter_field), Region::whole(acquired))].into(),
+            },
+        )
+        .unwrap();
+    engine
+        .apply(
+            &mut path,
+            &Operation::AppendSequence {
+                sequence: Region::whole(sequence),
+                item: Region::whole(item),
+                selection,
+            },
+        )
+        .unwrap();
+    let mut seed = FlowState::new(path);
+    seed.bindings.insert(SlotId(0), sequence);
+    let graph = FlowGraph {
+        entry: BlockId(0),
+        blocks: vec![FlowBlock {
+            instructions: vec![LocatedInstruction {
+                node: p.root_node(),
+                instruction: FlowInstruction::Finalize(Place::whole(SlotId(0))),
+            }],
+            terminator: Terminator::Exit {
+                unwind: 0,
+                value: None,
+            },
+        }],
+    };
+    let proof = FlowRunner::new(engine)
+        .with_effects(ownership.effects())
+        .run(&graph, seed)
+        .unwrap();
+    let output = &proof.exits[0].state;
+    assert!(output.path.obligations().is_empty());
+    assert_eq!(
+        output
+            .path
+            .lookup(counter)
+            .unwrap()
+            .owners
+            .unwrap()
+            .stack
+            .active()
+            .unwrap()
+            .label(),
+        counter
+    );
+    let cleanup = ownership.effects().cleanup(item_ty).unwrap();
+    assert!(
+        proof
+            .steps
+            .iter()
+            .any(|row| row.context.as_ref() == Some(cleanup))
+    );
+    assert_eq!(
+        proof
+            .steps
+            .iter()
+            .filter(|row| row.calls.is_empty())
+            .flat_map(|row| &row.actions)
+            .filter(|(_, action)| action.kind == ActionKind::Clean && action.ty == item_ty)
+            .count(),
+        1
+    );
+    assert!(
+        proof
+            .steps
+            .iter()
+            .flat_map(|row| &row.actions)
+            .any(
+                |(_, action)| action.kind == ActionKind::Mutate && action.region == counter_address
+            )
+    );
+}
+
+#[test]
 fn shape_builder_reuses_resolved_fields_and_complete_nested_type_structure() {
     let p = typed("struct Inner{data:str;}struct Outer{inner:Inner;count:i64;}");
     let mut types = p.types().clone();
@@ -1621,15 +1871,20 @@ fn byte_range_intrinsic_uses_shared_selection_and_restitution_operations() {
 
 #[test]
 fn completed_contract_witnesses_cover_exact_nested_prefixes_without_losing_effects() {
-    let mut p=typed("fn leaf(value:i64){value+=1;}fn middle(value:i64){leaf(value);}fn outer(value:i64){middle(value);}fn main(){let value=0;outer(value);}");
+    let mut p = typed(
+        "fn leaf(value:i64){value+=1;}fn middle(value:i64){leaf(value);}fn outer(value:i64){middle(value);}fn main(){let value=0;outer(value);}",
+    );
     OwnershipAnalyzer::new().resolve(&mut p).unwrap();
-    let info=p.ownership().unwrap();
+    let info = p.ownership().unwrap();
     for code in info.effects().iter() {
-        let contract=info.effects().contract(&code.key).unwrap();
-        assert_eq!(contract.returning_outcomes().len(),1);
-        assert_eq!(contract.checked_prefixes().len(),0);
-        if !code.parameters.is_empty(){assert!(!contract.writes.is_empty());}
+        let contract = info.effects().contract(&code.key).unwrap();
+        assert_eq!(contract.returning_outcomes().len(), 1);
+        assert_eq!(contract.checked_prefixes().len(), 0);
+        if !code.parameters.is_empty() {
+            assert!(!contract.writes.is_empty());
+        }
     }
-    let mut invalid=typed("fn forever(value:i64){loop{value+=1;}}fn inspect(value:read i64){forever(value);}");
+    let mut invalid =
+        typed("fn forever(value:i64){loop{value+=1;}}fn inspect(value:read i64){forever(value);}");
     assert!(OwnershipAnalyzer::new().resolve(&mut invalid).is_err());
 }

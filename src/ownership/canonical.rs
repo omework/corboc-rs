@@ -227,6 +227,7 @@ impl Canonical<'_> {
             ),
             Component::Alternative(tag, index) => format!("alternative{}:{index}", tag.index()),
             Component::Selected(selection) => format!("selected{}", self.selection(selection)?),
+            Component::Element(selection) => format!("element{}", self.selection(selection)?),
         })
     }
     fn position(&mut self, position: &OwnershipPosition) -> Result<String, ValidationError> {
@@ -275,6 +276,22 @@ impl Canonical<'_> {
         let mut children = vec![];
         for (&component, child) in tree.children() {
             children.push((self.component(component)?, self.tree(child)?));
+        }
+        if let Some(contents) = tree.sequence_contents() {
+            let inserted = contents
+                .inserted()
+                .iter()
+                .map(|entry| {
+                    Ok((
+                        self.selection(entry.selection)?,
+                        self.component(entry.component)?,
+                    ))
+                })
+                .collect::<Result<Vec<_>, ValidationError>>()?;
+            self.records.push(format!(
+                "contents:A{address}:prefix{:?}:{inserted:?}",
+                contents.incoming_elements()
+            ));
         }
         Ok(format!(
             "A{address}:{:?}:initialization{:?}:initializing{:?}:read{}:alternatives{:?}:opaque{}:{possession}:to{transfer:?}:children{children:?}",

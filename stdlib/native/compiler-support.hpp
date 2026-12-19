@@ -171,7 +171,27 @@ inline void bind_backing(CorboStack* s,Ref descriptor,Ref data,uint64_t length) 
 // exported bounded initialized-data address and initialized byte count.
 inline void initialize_bytes(CorboStack* s,Ref descriptor,Ref backing) noexcept {
   auto* home=backing.home?backing.home:s;auto alignment=corbo_address_info(home,backing.address).alignment;
-  bind_backing(s,descriptor,view(s,backing,0,0,alignment),0);
+  auto current=view(s,backing,0,0,alignment);
+  bind_backing(s,descriptor,current,0);
+  corbo_position_binding_set(descriptor.home?descriptor.home:s,descriptor.address,0,
+      CorboPositionBinding{{current.home,current.address},{home,backing.address}});
+}
+// ABI publication after caller-proved construction. This updates initialized
+// bounds and count together without clearing the original growth authority.
+inline void commit_backing(CorboStack* s,Ref descriptor,CorboBinding prepared,
+    uint64_t count,uint64_t stride) noexcept {
+  if(!stride || count>UINT64_MAX/stride)fail("sequence extent overflow");
+  auto* home=descriptor.home?descriptor.home:s;
+  auto position=corbo_position_binding(home,descriptor.address,0);
+  auto current=corbo_address_info(position.current.stack,position.current.address);
+  auto cell=corbo_address_info(prepared.stack,prepared.address);
+  auto previous=load(s,view(s,descriptor,8,8,8),K{64,0});
+  if(previous>UINT64_MAX/stride || previous*stride!=current.size ||
+      cell.size>UINT64_MAX-current.size || count*stride!=current.size+cell.size)
+    fail("sequence initialized bounds mismatch");
+  position=corbo_position_commit(home,descriptor.address,0,prepared);
+  store(s,view(s,descriptor,0,8,8),K{64,0},corbo_address_export(position.current.stack,position.current.address));
+  store(s,view(s,descriptor,8,8,8),K{64,0},count);
 }
 inline uint64_t byte_index(CorboStack* s,Ref value,K k) noexcept {
   auto n=integer(k,load(s,value,k)); if(n<0)fail("negative byte range bound");return static_cast<uint64_t>(n);

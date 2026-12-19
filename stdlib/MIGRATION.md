@@ -81,8 +81,14 @@ for each ordinary call. Native conversions operate on scalars through addrof;
 there is no aggregate memcpy or compiler-recognized address type. Source tests
 check/build/run the installed complete module. SocketAddr::parse is not exported
 yet: byte length/index access awaits the common sequence interface, alongside
-Vector/String initialization and growth. The proposed len/capacity/push/pop/index
-API requires user validation before implementation.
+Vector/String initialization and growth. `push(self, item: retain T)` is approved;
+its shared inserted-possession representation and ownership primitive are
+implemented, together with source call selection, typing and ownership lowering.
+Exact prefixes pass check through memory and constants. Source-to-binary append,
+finite repeated insertion and saved incoming-prefix finalization remain pending;
+native growth authority now uses the validated ABI 3 bounded-position extension.
+The len/capacity queries and pop extraction require separate validation. See
+STD-001 through STD-006 in [the issue ledger](../docs/ISSUES.md).
 
 SocketError and Datagram are also installed: the Os variant preserves its i64
 code, and datagram/count/sender retain the existing packed peer format. Native

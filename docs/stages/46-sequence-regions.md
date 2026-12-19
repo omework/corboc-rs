@@ -145,6 +145,31 @@ storage requirements and bounded bindings in Stage 47. Capturing/acquiring
 existing sequences likewise preserves their existing regions. Unsupported physical escape/placement cases
 retain explicit diagnostics. No fallback relocates stable live storage.
 
+## Approved append contract and remaining implementation
+
+`push(self, item: retain T)` is the approved source contract. It acquires the item
+without restitution, while preserving any obligations contained within it.
+The sequence receiver keeps its ordinary temporary acquisition. Existing backing
+capacity bounds apply; this adds no resizing or payload-relocation permission.
+
+Inserted-possession tracking and the shared ownership AppendSequence primitive
+are implemented. Exact inserted values remain ordinary child trees; their
+identities and contained restitution relationships survive temporary sequence
+acquisition, definitive transfer and scope-boundary processing. See
+[Stage 71](71-stored-sequence-items.md).
+
+Source method selection, saved call typing and ownership lowering are implemented.
+Exact append prefixes pass check through ownership, memory and constants; build
+and emit-cpp explicitly stop at unsupported executable lowering. Native growing
+bounds are integrated in [Stage 72](72-native-growing-bounds.md). Finite repeated
+contents, incoming-prefix finalization and executable append remain pending.
+This does not claim source-to-binary push. See STD-002 through STD-006 in
+[the issue ledger](../ISSUES.md).
+
+The proposed len/capacity query contracts and pop extraction contract remain
+separate decisions. In particular, approving append does not authorize removal
+and reuse of storage holding a still-live returned element.
+
 ## Tests
 
 - [AST tests](../../src/ast/builder/tests.rs): nested sequence syntax, element CST

@@ -369,7 +369,7 @@ impl Builder<'_> {
                     }
                     // A runtime selection conservatively masks its container in
                     // the saved state. Do not invent an unrecorded complement.
-                    Component::Selected(_) => return Ok(()),
+                    Component::Selected(_) | Component::Element(_) => return Ok(()),
                     _ => {}
                 }
             }

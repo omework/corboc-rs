@@ -342,3 +342,5 @@ pub(crate) mod callables_capture;
 
 pub(crate) mod byte_ops;
 pub use byte_ops::ByteRangeMember;
+pub(crate) mod sequence_ops;
+pub use sequence_ops::SequencePushMember;

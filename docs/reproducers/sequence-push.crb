@@ -1,0 +1,10 @@
+#(datastack:region_size=1K)
+struct Store {
+    items:[i64];
+    new(){}
+}
+fn main() i64 {
+    let store=Store::new();
+    store.items.push(42);
+    return 0;
+}

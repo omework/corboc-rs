@@ -700,6 +700,34 @@ ownership validator or per-element allocator is introduced. Capacity selection
 and whole-region reservation/release belong to memory planning. See
 [Stage 46](docs/stages/46-sequence-regions.md) for supported operations and limits.
 
+The source contract for append is validated as `push(self, item: retain T)`.
+The receiver is temporarily acquired; the item is definitively acquired without
+restitution to its former owner. This does not erase restitution obligations
+stored inside the item. Append must preserve those relationships until the
+stored item is finalized or transferred under an independently supported
+operation. The existing fixed-capacity, checked-initialization and stable-address
+requirements still apply. This approves the append contract, not element
+extraction or an implicit relocation.
+
+The shared AppendSequence primitive now retains the existing item tree and
+attaches it as an ordinary sequence child. SequenceContents records insertion
+order and the preceding incoming extent; StoredElement records an insertion
+instance and its child selector, without duplicating the child's possessions.
+Known element indices use Component::Index; unknown indices use a distinct
+Component::Element selection that cannot be pruned as a temporary view. Ordinary
+transfers, scope overlays, boundary rebasing and obligation walks preserve these
+children. Canonical state comparison includes the insertion records.
+
+Source append selection and typed lowering now use saved primitive call records
+and FlowInstruction::AppendSequence through the normal pipeline. Parametric
+incoming-prefix finalization, finite repeated-insertion summaries and executable
+physical/backend append integration remain pending. A known-empty sequence whose
+contents are all tracked finalizes its children with the common finalizer and
+does not run a second whole-sequence callback. An unrepresented incoming prefix
+must fail explicitly rather than double-finalize or discard its contents.
+See [Stage 71](docs/stages/71-stored-sequence-items.md) and STD-002 through STD-005 in
+[the issue ledger](docs/ISSUES.md).
+
 ### 6.9 Saved scalar computation
 
 `FlowInstruction::Compute` retains a typed scalar operator, prepared operands,

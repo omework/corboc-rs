@@ -34,6 +34,69 @@ fn errors(text: &str) -> Vec<TypeAnalysisError> {
     assert_eq!(p.resolutions(), old.resolutions());
     err
 }
+
+#[test]
+fn sequence_push_saves_ordinary_argument_types_and_retain_contracts() {
+    let p = analyze("fn append(values:[u8],item:retain u8){values.push(item);}");
+    let call = p
+        .call_types()
+        .resolved()
+        .find(|call| p.call_types().sequence_push(call.node_id).is_some())
+        .unwrap();
+    let primitive = p.call_types().sequence_push(call.node_id).unwrap();
+    assert_eq!(call.parameters, [primitive.element]);
+    assert!(
+        matches!(p.types().get(primitive.owner), Some(types::Type::Sequence(element)) if *element == primitive.element)
+    );
+    assert_eq!(
+        call.contracts,
+        [types::ParameterContract {
+            retain: true,
+            read: false,
+            send: false
+        }]
+    );
+    assert!(matches!(
+        p.types().get(call.return_type),
+        Some(types::Type::Unit)
+    ));
+}
+
+#[test]
+fn sequence_push_checks_item_arity_type_and_direct_invocation() {
+    for source in [
+        "fn append(values:[u8]){values.push();}",
+        "fn append(values:[u8]){values.push(1,2);}",
+        "fn append(values:[u8]){values.push(true);}",
+        "fn append(values:[u8]){let method=values.push;}",
+        "fn append(values:[u8]){values.push<u8>(1);}",
+    ] {
+        assert!(!errors(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn generic_sequence_push_uses_the_concrete_saved_body_context() {
+    let p = analyze(concat!(
+        "#(type:T)struct Vector{data:[T];new(){}",
+        "pub fn push(self,item:retain T){self.data.push(item);}}",
+        "fn main(){let vector:Vector<i64>=Vector::new();vector.push(1);}"
+    ));
+    assert!(
+        p.body_types()
+            .contexts()
+            .any(|body| body.calls.resolved().any(|call| {
+                body.calls
+                    .sequence_push(call.node_id)
+                    .is_some_and(|primitive| {
+                        matches!(
+                            p.types().get(primitive.element),
+                            Some(types::Type::Builtin(ast::BuiltinTypeKind::I64))
+                        )
+                    })
+            }))
+    );
+}
 #[test]
 fn full_type_stage_covers_calls_members_closures_patterns_and_body_contexts() {
     // Build source components individually to keep this a semantic regression,

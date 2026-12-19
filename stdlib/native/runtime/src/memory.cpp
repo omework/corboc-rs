@@ -16,6 +16,9 @@ struct CorboStack {
   std::vector<uint64_t> order;
   std::map<std::pair<uint64_t,uint64_t>,bool> dispositions;
   std::map<std::pair<uint64_t,uint64_t>,CorboOperand> bindings;
+  // Current bounds use the ordinary binding table; only original growth
+  // authority is additional metadata, never another mutable copy of current.
+  std::map<std::pair<uint64_t,uint64_t>,CorboBinding> growth_limits;
   std::vector<std::pair<uint64_t, uint64_t>> marks;
   /* Sparse, coalesced accessible page ranges. Never a bitmap of virtual
    * capacity. */
@@ -277,6 +280,7 @@ extern "C" void corbo_component_operand_set(CorboStack* s,CorboAddress a,uint64_
   s=storage(s,a);std::lock_guard<std::mutex> guard(s->lock);auto at=check(s,a,link,8,8);
   if(s->slots.at(a.slot).external)corbo::fail("static binding mutation");
   s->bindings[{a.slot,at}]=source;
+  s->growth_limits.erase({a.slot,at});
 } catch (...) {corbo::fail("native runtime exception");}
 extern "C" CorboOperand corbo_component_operand(CorboStack* s,CorboAddress a,uint64_t link,uint64_t size,uint64_t alignment) noexcept try {
   s=storage(s,a);CorboOperand result{};
@@ -293,7 +297,7 @@ extern "C" CorboBinding corbo_component_binding(CorboStack* s,CorboAddress a,uin
 extern "C" void corbo_component_clear(CorboStack* s,CorboAddress a,uint64_t link) noexcept try {
   s=storage(s,a);std::lock_guard<std::mutex> guard(s->lock);auto at=check(s,a,link,8,8);
   if(s->slots.at(a.slot).external)corbo::fail("static component mutation");
-  s->dispositions.erase({a.slot,at});s->bindings.erase({a.slot,at});
+  s->dispositions.erase({a.slot,at});s->bindings.erase({a.slot,at});s->growth_limits.erase({a.slot,at});
 } catch (...) {corbo::fail("native runtime exception");}
 extern "C" void corbo_component_disposition_set(CorboStack* s,CorboAddress a,uint64_t link,uint32_t definitive) noexcept try {
   s=storage(s,a);std::lock_guard<std::mutex> guard(s->lock);
@@ -347,6 +351,8 @@ extern "C" void corbo_stack_release(CorboStack *s, CorboAddress a) noexcept
   while(disposition!=s->dispositions.end() && disposition->first.first==a.slot)disposition=s->dispositions.erase(disposition);
   auto binding=s->bindings.lower_bound({a.slot,0});
   while(binding!=s->bindings.end() && binding->first.first==a.slot)binding=s->bindings.erase(binding);
+  auto growth=s->growth_limits.lower_bound({a.slot,0});
+  while(growth!=s->growth_limits.end() && growth->first.first==a.slot)growth=s->growth_limits.erase(growth);
   while (!s->order.empty() && !s->slots.at(s->order.back()).live) {
     auto id = s->order.back();
     auto rewind = s->slots.at(id).rewind;
@@ -420,4 +426,92 @@ extern "C" CorboStackInfo corbo_stack_info(CorboStack *s) noexcept try {
 
 extern "C" CorboBinding corbo_address_binding(CorboStack* s,CorboAddress a) noexcept try {
   s=storage(s,a);std::lock_guard<std::mutex> guard(s->lock);view(s,a);return {s,a};
+} catch (...) {corbo::fail("native runtime exception");}
+
+namespace {
+bool absent(CorboBinding value) {
+  return !value.stack && !value.address.stack && !value.address.slot && !value.address.view;
+}
+bool same(CorboBinding a, CorboBinding b) {
+  return a.stack==b.stack && a.address.stack==b.address.stack &&
+      a.address.slot==b.address.slot && a.address.view==b.address.view;
+}
+CorboPositionBinding checked_position(CorboPositionBinding value) {
+  value.current=corbo_address_binding(value.current.stack,value.current.address);
+  if(absent(value.growth_limit))return value;
+  value.growth_limit=corbo_address_binding(value.growth_limit.stack,value.growth_limit.address);
+  auto c=corbo_address_info(value.current.stack,value.current.address);
+  auto g=corbo_address_info(value.growth_limit.stack,value.growth_limit.address);
+  if(value.current.stack!=value.growth_limit.stack ||
+      value.current.address.slot!=value.growth_limit.address.slot ||
+      c.offset!=g.offset || c.size>g.size)fail("position bounds do not match growth limit");
+  {
+    std::lock_guard<std::mutex> guard(value.growth_limit.stack->lock);
+    if(value.growth_limit.stack->slots.at(value.growth_limit.address.slot).external)
+      fail("immutable position growth limit");
+  }
+  return value;
+}
+}
+
+extern "C" void corbo_position_binding_set(CorboStack* s,CorboAddress holder,
+    uint64_t link,CorboPositionBinding value) noexcept try {
+  value=checked_position(value);
+  s=storage(s,holder);std::lock_guard<std::mutex> guard(s->lock);
+  auto at=check(s,holder,link,8,8);
+  if(s->slots.at(holder.slot).external)fail("static position mutation");
+  s->bindings[{holder.slot,at}]=CorboOperand{value.current.stack,value.current.address,0,0,0};
+  if(absent(value.growth_limit))s->growth_limits.erase({holder.slot,at});
+  else s->growth_limits[{holder.slot,at}]=value.growth_limit;
+} catch (...) {corbo::fail("native runtime exception");}
+
+extern "C" CorboPositionBinding corbo_position_binding(CorboStack* s,
+    CorboAddress holder,uint64_t link) noexcept try {
+  s=storage(s,holder);CorboPositionBinding result{};
+  {
+    std::lock_guard<std::mutex> guard(s->lock);auto at=check(s,holder,link,8,8);
+    auto current=s->bindings.find({holder.slot,at});
+    if(current==s->bindings.end() || current->second.is_constant)return {};
+    result.current=CorboBinding{current->second.stack,current->second.address};
+    auto growth=s->growth_limits.find({holder.slot,at});
+    if(growth!=s->growth_limits.end())result.growth_limit=growth->second;
+  }
+  return checked_position(result);
+} catch (...) {corbo::fail("native runtime exception");}
+
+extern "C" CorboBinding corbo_position_prepare(CorboStack* s,CorboAddress holder,
+    uint64_t link,uint64_t size,uint64_t alignment) noexcept try {
+  auto position=corbo_position_binding(s,holder,link);
+  if(absent(position.growth_limit))fail("position has no growth authority");
+  if(!size)fail("empty position extension");
+  auto current=corbo_address_info(position.current.stack,position.current.address);
+  auto limit=corbo_address_info(position.growth_limit.stack,position.growth_limit.address);
+  if(add(current.size,size)>limit.size)fail("region capacity exceeded");
+  return {position.growth_limit.stack,corbo_address_derive(position.growth_limit.stack,
+      position.growth_limit.address,current.size,size,alignment)};
+} catch (...) {corbo::fail("native runtime exception");}
+
+extern "C" CorboPositionBinding corbo_position_commit(CorboStack* s,
+    CorboAddress holder,uint64_t link,CorboBinding prepared) noexcept try {
+  auto position=corbo_position_binding(s,holder,link);
+  if(absent(position.growth_limit))fail("position has no growth authority");
+  prepared=corbo_address_binding(prepared.stack,prepared.address);
+  auto c=corbo_address_info(position.current.stack,position.current.address);
+  auto n=corbo_address_info(prepared.stack,prepared.address);
+  auto g=corbo_address_info(position.growth_limit.stack,position.growth_limit.address);
+  if(prepared.stack!=position.current.stack || prepared.address.slot!=position.current.address.slot ||
+      n.offset!=add(c.offset,c.size) || !n.size || add(c.size,n.size)>g.size)
+    fail("invalid prepared position extension");
+  auto next=CorboBinding{position.growth_limit.stack,corbo_address_derive(position.growth_limit.stack,
+      position.growth_limit.address,0,add(c.size,n.size),c.alignment)};
+  s=storage(s,holder);
+  {
+    std::lock_guard<std::mutex> guard(s->lock);auto at=check(s,holder,link,8,8);
+    auto current=s->bindings.find({holder.slot,at});auto growth=s->growth_limits.find({holder.slot,at});
+    if(current==s->bindings.end() || current->second.is_constant || growth==s->growth_limits.end() ||
+        !same(CorboBinding{current->second.stack,current->second.address},position.current) ||
+        !same(growth->second,position.growth_limit))fail("position changed before commit");
+    current->second=CorboOperand{next.stack,next.address,0,0,0};
+  }
+  return {next,position.growth_limit};
 } catch (...) {corbo::fail("native runtime exception");}

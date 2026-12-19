@@ -236,6 +236,8 @@ fn virtual_pointers_preserve_bounds_derivation_commitment_and_exception_boundary
         ("stale", "unknown address view"),
         ("link-bounds", "unknown bounded component link"),
         ("link-stale", "unknown address view"),
+        ("position-count", "sequence initialized bounds mismatch"),
+        ("position-derived", "no growth authority"),
     ] {
         let output = Command::new(&exe).arg(mode).output().unwrap();
         assert!(!output.status.success());
