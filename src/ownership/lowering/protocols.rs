@@ -292,6 +292,10 @@ impl Lowerer<'_> {
             .cloned()
             .ok_or_else(|| gap("missing saved indexing typing"))?;
         let receiver = self.expr(&i.receiver)?;
+        if info.method.is_none() && matches!(self.types.get(info.receiver), Some(Type::Sequence(_)))
+        {
+            return self.sequence_index(n, receiver, &i.index, info.result);
+        }
         // Acquire the receiver before evaluating the index, like any call's
         // first argument. Indexing uses the already resolved method contract.
         let symbol = info
@@ -308,6 +312,59 @@ impl Lowerer<'_> {
         // method acquires an additional temporary receiver and then collapses
         // both intermediates through the common invocation boundary.
         self.method(n, symbol, receiver, vec![index])
+    }
+
+    pub(super) fn sequence_index(
+        &mut self,
+        node: NodeId,
+        receiver: Value,
+        index: &ast::Expression,
+        ty: TypeId,
+    ) -> Result<Value, ValidationError> {
+        self.emit(
+            node,
+            FlowInstruction::CaptureRegion {
+                source: receiver.place.clone(),
+                selection: node,
+            },
+        );
+        let known_index = if matches!(index, ast::Expression::Literal(ast::Literal::Integer(_))) {
+            self.context
+                .and_then(|c| c.numeric.get(id(index)))
+                .or_else(|| self.program.numeric_values().get(id(index)))
+                .and_then(|value| match value.literal {
+                    crate::numeric_validator::NumericLiteralValue::Integer(v)
+                        if !value.negative =>
+                    {
+                        Some(v)
+                    }
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        let value = self.expr(index)?;
+        let shape = self.shape(ty)?;
+        self.emit(
+            node,
+            FlowInstruction::SequenceIndex {
+                source: receiver.place.clone(),
+                index: value.place.clone(),
+                known_index,
+                selection: node,
+                shape,
+            },
+        );
+        if value.owned {
+            self.emit(node, FlowInstruction::Finalize(value.place));
+        }
+        let mut place = receiver.place;
+        place.path.push(Projection::Saved(node));
+        Ok(Value {
+            place,
+            ty,
+            owned: false,
+        })
     }
     pub(super) fn while_let(
         &mut self,

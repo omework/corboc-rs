@@ -19,6 +19,12 @@ impl Lowerer<'_> {
             .ok_or_else(|| self.gap("missing place type"))?;
         let mut fields = vec![];
         for projection in &p.path {
+            if matches!(self.program.types().get(ty), Some(Type::Sequence(_))) {
+                return Err(self.unsupported(
+                    self.body.effects.key.declaration,
+                    "sequence item access physical lowering is not yet available",
+                ));
+            }
             let crate::ownership::Projection::Static(component) = projection else {
                 return Err(self.gap("dynamic selection requires sequence/enum lowering"));
             };
@@ -262,7 +268,7 @@ impl Lowerer<'_> {
                     .effects
                     .graph
                     .blocks
-                    .get(point.0 .0)?
+                    .get(point.0.0)?
                     .instructions
                     .get(index)
             })
@@ -568,7 +574,7 @@ impl Lowerer<'_> {
             let selection = point
                 .1
                 .and_then(|i| {
-                    match &self.body.effects.graph.blocks[point.0 .0].instructions[i].instruction {
+                    match &self.body.effects.graph.blocks[point.0.0].instructions[i].instruction {
                         F::Assign {
                             target,
                             acquired: true,

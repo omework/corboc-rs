@@ -616,6 +616,12 @@ impl Lowerer<'_> {
                     && !matches!(self.program.types().get(site.key.ty), Some(Type::Unit))
             }) {
                 let storage = match placement {
+                    SitePlacement::Component { .. } => {
+                        return Err(self.unsupported(
+                            site.key.node,
+                            "sequence append physical lowering is not yet available",
+                        ));
+                    }
                     SitePlacement::Datastack { .. } => {
                         let r = self
                             .plan
@@ -839,6 +845,13 @@ impl Lowerer<'_> {
                     )
                 };
                 match &located.instruction {
+                    F::CaptureRegion { .. } => {}
+                    F::SequenceIndex { .. } => {
+                        return Err(self.unsupported(
+                            n,
+                            "sequence element selection physical lowering is not yet available",
+                        ));
+                    }
                     F::EnterScope(_)
                     | F::LeaveScope { .. }
                     | F::Finish { .. }

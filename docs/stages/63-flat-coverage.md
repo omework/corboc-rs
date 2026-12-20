@@ -73,11 +73,23 @@ by its bounded initialized cell extent rather than enumerating runtime elements.
 Typed element operations and linked payload accesses continue to use their saved
 component bindings and contracts.
 
+Exact inserted items also publish coverage from their saved child trees. Their
+linked payloads may occupy independent retained reservations, so cell-backing
+coverage alone is insufficient. Typed insertion paths and actual payload
+addresses remain separate from descriptor/backing bounds. This adds no runtime
+ownership tree or element enumeration for an unrepresented incoming prefix.
+See [Stage 73](73-sequence-item-placement.md).
+
 Known acquired intervals are subtracted from source coverage. Multiple holes
 remain separate spans. Empty selections mask no source bytes but retain distinct
 ownership positions and restitution links. A returned interval resolves against
 its own narrowed backing binding; it never recovers the source's spare capacity.
-Unresolved selections retain the ownership proof's conservative masking.
+Known element selections use their saved coordinates and the compiler cell stride
+including padding. Partial stored cells are excluded as whole cells while exact
+available child payloads keep their own typed coverage. Interval endpoints are
+relative to their own derived binding; do not subtract an absolute bound start a
+second time. Unresolved selections publish no invented numeric complement.
+See [Stage 74](74-array-partial-availability.md).
 
 ## Access, narrowing and instance safety
 

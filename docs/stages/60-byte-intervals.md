@@ -62,7 +62,7 @@ storage. A partial storage transfer keeps its type: `[u8]` to `[u8]`.
 | `BindAddressRange` | Bind checked capacity/initialized-extent evidence to an existing position; preserve identity and any already fixed capacity. |
 | `UpdateBounds` | Checked permission/extent update; reject read writes, widening of a derived possession and invalidation of live restitution targets; record a mutation effect. |
 | `SelectInterval` | Check a normalized byte interval against initialized bounds and unavailable siblings; create a same-type child identified by interval plus selection instance. |
-| `SelectDynamicInterval` | Use the existing saved-selection primitive and conservative whole-container guard; preserve storage identity and runtime extent evidence. |
+| `SelectDynamicInterval` | Use the existing saved-selection primitive and reject unproved competing regions; preserve storage identity and runtime extent evidence. |
 | ordinary `Transfer` / `Restore` / boundary settlement | Acquire, propagate read restrictions, preserve exact predecessor links and restitute through the existing engine. |
 
 Bindings and bounds updates are bookkeeping primitives, not element

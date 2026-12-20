@@ -409,3 +409,94 @@ fn empty_slice_coverage_retains_distinct_positions_and_masks_no_source_bytes() {
         assert_eq!((source.regions[0].start, source.regions[0].end), (0, None));
     }
 }
+
+#[test]
+fn sequence_region_holes_preserve_disjoint_backing_and_restore_without_widening() {
+    let p = super::tests::planned(
+        "fn inspect(data:[u8]){{let first:=data[0];let middle:=data[2..4];let last=data[4];}let whole:=data;}",
+    );
+    let plan = p.memory().unwrap().bodies().next().unwrap();
+    let body = p.ownership().unwrap().body(&plan.key).unwrap();
+    let table = p.addresses().unwrap().body(&plan.key).unwrap();
+    let mut holes = false;
+    let mut restored = false;
+    for (_, _, coverage) in named(&p, table, body, "data") {
+        let spans: Vec<_> = coverage
+            .regions
+            .iter()
+            .filter(|r| r.path.is_empty())
+            .map(|r| (r.start, r.end))
+            .collect();
+        if spans == [(1, Some(2)), (4, None)] {
+            holes = true;
+        }
+        if holes && spans == [(0, None)] {
+            restored = true;
+        }
+    }
+    assert!(holes && restored);
+    // Projection recipes require checked element bounds; they reserve no fresh
+    // payload buffer and do not claim a static numeric address.
+    let ids = p.ownership().unwrap().identities();
+    let projections: Vec<_> = plan
+        .addresses
+        .iter()
+        .filter(|(id, place)| {
+            matches!(place.base, StorageBase::Projection(..)) && ids.address(**id).is_some()
+        })
+        .collect();
+    assert!(!projections.is_empty());
+    for (id, _) in projections {
+        assert!(table.value(*id).unwrap().requires_runtime_check);
+        assert!(
+            !plan
+                .reservations
+                .iter()
+                .any(|r| r.witness == *id && r.kind == ReservationKind::Value)
+        );
+    }
+}
+
+#[test]
+fn element_holes_use_the_saved_padded_cell_stride() {
+    let p = super::tests::planned("fn inspect(data:[i64]){let first:=data[1];let other=data[3];}");
+    let plan = p.memory().unwrap().bodies().next().unwrap();
+    let body = p.ownership().unwrap().body(&plan.key).unwrap();
+    let table = p.addresses().unwrap().body(&plan.key).unwrap();
+    assert!(
+        named(&p, table, body, "data")
+            .iter()
+            .any(|(_, _, coverage)| {
+                let spans: Vec<_> = coverage
+                    .regions
+                    .iter()
+                    .filter(|r| r.path.is_empty())
+                    .map(|r| (r.start, r.end))
+                    .collect();
+                spans == [(0, Some(16)), (32, None)]
+            })
+    );
+}
+
+#[test]
+fn nested_interval_holes_are_relative_to_the_derived_binding() {
+    let p = super::tests::planned(
+        "fn inspect(data:[u8]){let outer:=data[2..8];let inner:=outer[1..3];let other=outer[0];}",
+    );
+    let plan = p.memory().unwrap().bodies().next().unwrap();
+    let body = p.ownership().unwrap().body(&plan.key).unwrap();
+    let table = p.addresses().unwrap().body(&plan.key).unwrap();
+    assert!(
+        named(&p, table, body, "outer")
+            .iter()
+            .any(|(_, _, coverage)| {
+                let spans: Vec<_> = coverage
+                    .regions
+                    .iter()
+                    .filter(|r| r.path.is_empty())
+                    .map(|r| (r.start, r.end))
+                    .collect();
+                spans == [(0, Some(1)), (3, Some(6))]
+            })
+    );
+}

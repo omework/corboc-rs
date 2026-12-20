@@ -51,6 +51,63 @@ fn named_type(program: &Program, name: &str) -> TypeId {
 }
 
 #[test]
+fn sequence_scalar_reads_and_disjoint_element_ranges_keep_partial_availability() {
+    for source in [
+        "fn inspect(data:[u8],i:usize){let a=data[i];let b=data[0];let sum=data[0]+data[0];let whole:=data;}",
+        "fn inspect(data:[u8]){let first:=data[0];let middle:=data[1..3];let last=data[3];}",
+        "fn inspect(data:[u8]){let middle:=data[1..3];let first:=data[0];let last:=data[3];}",
+        "fn inspect(data:[i64]){let first:=data[0];let second:=data[1];let last=data[2];}",
+        "fn inspect(data:[u8]){data[0]=1;data[1]+=2;let first:=data[0];data[2]=3;}",
+        "fn inspect(data:read [u8]){let copy=data[0];copy=1;}",
+        "fn inspect(data:[u8]){let empty:=data[2..2];let item:=data[2];}",
+        "fn inspect(data:[u8],i:usize){while i<3 {let copy=data[i];i+=1;}let whole:=data;}",
+        "struct Pair{a:i64;b:i64;new(){self.a=0;self.b=0;}}fn inspect(data:[Pair]){let a:=data[0].a;let b:=data[0].b;let other:=data[1];}",
+        "fn inspect(data:[u8],i:usize){{let item:=data[i];i=1;}let whole:=data;}",
+        "struct Item{counter:i64;new(counter:i64){self.counter:=counter;}}struct Store{items:[Item];new(){}}fn run(){let a=0;let b=0;{let store=Store::new();store.items.push(Item::new(a));store.items.push(Item::new(b));{let first:=store.items[0];let second:=store.items[1];first.counter+=1;second.counter+=1;}}let restored=(a,b);}",
+    ] {
+        let mut p = typed_array(source);
+        let result = OwnershipAnalyzer::new().resolve(&mut p);
+        assert!(result.is_ok(), "{source}: {result:?}");
+    }
+}
+
+#[test]
+fn sequence_element_range_overlap_is_rejected_without_publishing_ownership() {
+    for source in [
+        "fn inspect(data:[u8]){let first:=data[0];let again=data[0];}",
+        "fn inspect(data:[u8]){let first:=data[1];let overlap:=data[0..2];}",
+        "fn inspect(data:[u8]){let range:=data[0..2];let overlap=data[1];}",
+        "fn inspect(data:[u8]){let first:=data[0];let whole:=data;}",
+        "fn inspect(data:[u8],i:usize,j:usize){let first:=data[i];let second:=data[j];}",
+        "fn inspect(data:[u8],i:usize){let first:=data[i];let second=data[0];}",
+        "fn inspect(data:read [u8]){data[0]=1;}",
+        "fn inspect(data:[u8]){let part:=data[2..4];let bad=part[2];}",
+        "struct Store{items:[u8];new(){}}fn run(){let store=Store::new();let bad=store.items[0];}",
+        "struct Item{counter:i64;new(counter:i64){self.counter:=counter;}}struct Store{items:[Item];new(){}}fn inspect(i:usize){let n=0;let store=Store::new();store.items.push(Item::new(n));let item:=store.items[i];}",
+    ] {
+        let mut p = typed_array(source);
+        assert!(
+            OwnershipAnalyzer::new().resolve(&mut p).is_err(),
+            "{source}"
+        );
+        assert!(p.ownership().is_none());
+    }
+}
+
+fn typed_array(source: &str) -> Program {
+    let mut p = Program::new(parsed(source));
+    p.set_target(crate::program::Target {
+        os: crate::program::OperatingSystem::Linux,
+        arch: crate::program::Architecture::X86_64,
+    });
+    crate::resolver::Resolver::new().resolve(&mut p).unwrap();
+    crate::type_analysis::TypeAnalyzer::new()
+        .resolve(&mut p)
+        .unwrap();
+    p
+}
+
+#[test]
 fn source_push_uses_saved_typed_calls_and_common_ownership_effects() {
     let mut p = typed(concat!(
         "struct Store{items:[i64];new(){}}",

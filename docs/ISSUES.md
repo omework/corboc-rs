@@ -160,14 +160,15 @@ restitution obligation. Previously the sequence mirror recorded initialized
 extent and an element finalization schema without inserted-item ownership.
 A symbolic element type alone cannot supply actual origins and obligations.
 
-AppendSequence now uses ordinary retain validation and attaches the existing item
-tree to the sequence. SequenceContents/StoredElement record insertion order,
+AppendSequence now uses ordinary retain validation and attaches the initialized item
+tree to the sequence. Scalar initialization uses the existing Copy primitive;
+composite items keep their original tree. SequenceContents/StoredElement record insertion order,
 instance identity and child selectors; possessions are stored only in the common
 tree. Transfers, boundary settlement, liveness and canonical equality preserve
 them. A runtime-indexed stored child uses Component::Element, so temporary-view
 pruning cannot erase it; dynamic acquisition conservatively masks the sequence.
 
-Primitive tests cover retained scalars without identity copying, nested debts,
+Primitive tests cover independent scalar initialization copies, nested debts,
 distinct targets, sequence transfers, scope lifetime rejection, exactly-once
 finalization, dynamic masking, read/partial/derived rejection, identity reuse and
 length overflow. Failures preserve state and the identity allocator.
@@ -184,10 +185,11 @@ CallTable::is_primitive keeps primitive interfaces out of user-body discovery;
 otherwise a FieldAccess declaration was incorrectly requested as an executable
 function. The interface does not synthesize a user function or SymbolId.
 
-Exact prefixes pass the normal driver check through memory and constants.
+Finite link-cell prefixes pass the normal driver check through memory and constants.
 Build/emit-cpp report unsupported executable lowering and publish no output.
-Finite repeated-insertion summaries and physical/native integration remain
-pending. Existing stable placement still needs proof; no payload relocation or
+Finite repeated-insertion summaries and executable/native integration remain
+pending. Stage 73 now proves finite link-cell item placement, including returned
+containers. Raw-byte placement is STD-008 below. No payload relocation or
 source-to-binary append support is claimed.
 
 ## STD-003 — Finalizing exact insertions and an unknown incoming prefix
@@ -279,6 +281,171 @@ checks a 4 KiB original limit and absent derived limits. Existing caller-region
 cleanup regressions cover configured/inherited backing. This fixes capacity
 transport; it does not authorize relocation of inserted values.
 
+## STD-007 — Inserted item escapes through a returned sequence
+
+**Status: fixed for finite link-cell insertions at memory planning; native append pending.**
+
+Reproducer: [sequence-push-retained.crb](reproducers/sequence-push-retained.crb).
+An Item temporarily acquires a caller's counter, is retained by a Store's sequence,
+and survives the pack function by returning that Store. Ownership validation
+succeeded, but memory planning rejected the item with UnresolvedEscape.
+
+The linked fallback assumed a structural parent must have a static descriptor
+field. A sequence's Index/Element cell instead belongs to separate backing.
+Planning now reuses the ordinary reservation-retention proof and caller Attached
+requirements. It preserves the original item allocation, contained debts and
+exact invocation identity; it does not place bytes in the descriptor or relocate
+an item on push. Saved SequenceInsertion witnesses publish the cell and identity
+correspondence for subsequent executable lowering.
+
+Source-driven memory tests cover returned/nested scopes, caller/result forwarding,
+distinct co-live items and restitution origins, runtime selectors and preserved
+growing-field capacities/guards. Input-rooted helpers and stored async frames
+also retain their items through the same proof, with saved-holder liveness over
+all dependent uses; input forwarding is exercised numerically and frame
+requirements are instantiated before lazy creation. A numeric test checks stable bounded address and
+reservation token across child reset with no commitment during forwarding. The
+driver check succeeds; build/emit-cpp still reject unsupported append and publish
+no binary/C++ output. Arbitrary repeated insertion and prefix finalization remain
+STD-004/STD-003, not fixed by this placement proof.
+See [Stage 73](stages/73-sequence-item-placement.md).
+
+## STD-008 — Scalar cell initialization was incorrectly treated as storage retention
+
+**Status: fixed through ownership and memory; source append emission remains pending.**
+
+Reproducer:
+
+```corbo
+fn append(bytes:[u8], item:retain u8) { bytes.push(item); }
+```
+
+The earlier implementation retained a scalar item's identity as if it were a
+composite. The following placement change therefore incorrectly rejected raw
+bytes: their cells have no link capable of selecting the incoming scalar's old
+address. That was a misapplication of the existing automatic scalar-initialization
+copy rule, not a missing language decision.
+
+AppendSequence now composes ordinary retain acquisition, Copy and Finalize. The
+stored scalar has an independent identity; the retained input ends after the copy.
+The argument contract remains retain, so a consumed named argument is not
+reactivated. User composites retain their storage and contained obligations.
+The raw `[u8]` ABI stays contiguous and unchanged.
+
+Memory planning saves the copied value's checked component-initialization
+destination and source identity. The runtime binding at that CFG point supplies
+the prepared bounded payload span, without a second scalar reservation, widening
+or payload relocation. Primitive tests check fresh identity, argument consumption
+and exactly-once finalization. Source memory tests cover every builtin scalar
+kind and numeric byte-cell bounds/commitment; driver check passes and build/
+emit-cpp now stop at the pending backend integration, without output.
+
+## STD-009 — Sequence coverage omitted independently stored inserted payloads
+
+**Status: fixed for represented inserted items.**
+
+Reproducer: construct a Store with items:[i64], then call items.push(11) and
+items.push(22). Inspect its saved post-insertion coverage. It previously described
+only initialized cell backing, omitting actual payloads residing in separate
+stable reservations.
+
+Coverage now walks the saved inserted child trees through the ordinary flattening
+primitive. It retains each actual bounded address and Index/Element path rather
+than granting an enclosing byte span. A source-driven regression verifies both
+independent payload records and the 32-byte initialized cell extent. Existing
+hole/selection handling remains in force. Unknown incoming runtime contents are
+not enumerated, and this fix does not implement their missing prefix finalizer.
+
+## STD-010 — Stored-item cleanup reported a missing static component layout
+
+**Status: unsupported boundary diagnosed explicitly; executable access remains pending.**
+
+Reproducer: build/emit-cpp on
+[sequence-push-retained.crb](reproducers/sequence-push-retained.crb).
+After memory planning succeeded, backend traversal could first encounter cleanup
+through a sequence's stored Index component in main, before lowering pack's
+AppendSequence. It reported InconsistentEvidence("missing component layout")
+because it attempted a static descriptor-field lookup for an element in backing.
+
+Typed place lowering now reports unsupported sequence-item physical access
+explicitly. It emits no code and does not fabricate a descriptor field. The
+driver regression separately checks that diagnostic for the retained-item case
+and unsupported AppendSequence for a simple scalar append, with no output in
+either case. Supporting dynamic cell access and stored-item finalization belongs
+to the subsequent executable integration, not this placement-proof change.
+
+## OWN-002 — Element selection masked the whole array
+
+**Status: fixed for distinguishable regions; dynamic checks remain open.**
+
+Reproducer:
+
+```corbo
+fn inspect(data: [u8]) {
+    let first := data[0];
+    let middle := data[1..3];
+    let copied = data[3];
+}
+```
+
+Affected stages: saved index typing, ownership lowering/transitions and physical
+coverage. Generic index protocol resolution previously had no builtin `[T]`
+projection. The dynamic selector guard also marked its parent directly
+unavailable, blocking every sibling. Separate selector IDs did not encode whether
+indices actually differed.
+
+Fix: save Element/Bytes coordinates, capture receiver identity before operand
+evaluation, reuse stored child mirrors for known indices, and run overlap checks
+from the shared path resolver and selection primitives. Scalar copies leave no
+continuing acquisition; disjoint held regions make the parent Partial, and exact
+Restore/pruning recovers only the returned region. Whole-value operations remain
+blocked. Bounds and all failure transitions are transactional.
+
+Coverage: eight primitive tests in validation_tests/regions.rs; source integration
+includes assignments, loops, mutable indices, read contracts, composite fields and
+inserted debts. Driver check covers the same pipeline through memory/constants.
+Known overlaps and uncertain competing indices reject without a published
+ownership result. Executable element selection remains unsupported.
+
+## OWN-003 — Ambiguous composite selection could lose stored obligations
+
+**Status: unsafe placeholder substitution prevented; conditional identity open.**
+
+Reproducer: insert two Items carrying different temporary counter fields, then
+acquire `store.items[i]` with runtime i. The selected item must be the existing
+stored subtree with its actual debt target. A fresh default-shaped projection is
+not an adequate substitute. This also applies when an unresolved insertion index
+could equal a subsequent known selector.
+
+The shared element primitive now rejects those ambiguous stored-composite
+selections explicitly. Known indices reuse the exact child and preserve addresses,
+contained debts and cleanup. Primitive and source regressions cover both paths.
+Supporting dynamic selection requires saved conditional item identity together
+with executable coordinate checks; neither is claimed implemented here. Generic
+sequence range construction and prefix-finalization partitions remain open rather
+than inventing an alternate ownership or storage path.
+
+## MEM-005 — Known selected elements disappeared from coverage as whole-array masks
+
+**Status: fixed for saved known coordinates.**
+
+Reproducer: hold `data[0]` and `data[2..4]` while reading `data[4]`. The physical
+coverage must retain `[1,2)` and `[4,len)`. Selected IDs previously had no known
+coordinate, so coverage discarded the whole complement. Nested interval holes
+also subtracted the absolute view start from already-relative endpoints.
+
+Fix: consume immutable selection facts and saved padded cell layouts. Subtract
+known element/interval spans, retain separate holes and use relative endpoints
+inside each derived binding. Partial cells are excluded conservatively while
+actual stored child payload paths remain structural coverage. Projection address
+recipes retain their checked-bounds requirement and create no payload reservation.
+
+Coverage: three source-driven memory regressions check byte holes/restoration,
+non-byte cell strides, narrowed nested intervals and projection checks. Unknown
+coordinates still publish no invented numeric complement. No native selection
+execution or page commitment is established by these numeric tests. See
+[Stage 74](stages/74-array-partial-availability.md).
+
 ## NATIVE-001 — Unfinished native execution forms
 
 **Status: open.**
@@ -300,6 +467,31 @@ contracts and compatible question propagation under [ERROR_HANDLING.md](../ERROR
 The provisional constant policy remains explicitly to be challenged.
 
 ## Validation notes
+
+The array-partial batch passed the complete cargo suite: 1,171 library,
+107 backend, 23 package/driver, 3 runtime and 2 documentation tests (1,306 total).
+Eight primitive regressions, source ownership scenarios and three physical
+coverage tests cover the supported static regions. The driver accepts the valid
+source through memory/constants, rejects overlap and preserves unsupported
+reachable backend diagnostics without artifacts. Dynamic conditional item
+identity remains open in OWN-003. See [Stage 74](stages/74-array-partial-availability.md).
+
+The scalar cell-initialization correction passed the complete cargo suite:
+1,158 library tests, 107 backend tests, 22 package tests, 3 runtime tests and
+2 documentation tests (1,292 total). All 14 sequence primitives and 10 placement
+regressions passed. The scalar-kind test was strengthened with branch-dependent
+indices and passed a focused final rerun. Raw-byte source check succeeds through
+memory/constants and retains the explicit unsupported backend boundary. No
+executable source-push support is claimed. Stage 73 records the corrected contract.
+
+The retained-item placement batch passed the complete cargo suite: 1,157 library
+tests, 107 backend tests, 22 package tests, 3 runtime tests and 2 documentation
+tests (1,291 total). Nine source-driven placement regressions cover saved facts,
+caller/input forwarding, frame-held storage, nested obligations and bounds.
+Driver regressions verify successful check for the linked-item reproducer and
+explicit unsupported memory/backend boundaries without output. This is placement
+and diagnostic coverage, not native source-push execution. See
+[Stage 73](stages/73-sequence-item-placement.md).
 
 The native growing-bounds batch passed the complete cargo suite: 1,148 library
 tests, 107 backend tests, 21 package tests, 3 runtime tests and 2 documentation

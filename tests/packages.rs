@@ -888,28 +888,59 @@ fn known_nested_error_payload_gap_stops_at_ownership_without_publishing_a_binary
 
 #[test]
 fn sequence_push_stops_at_unimplemented_physical_support_without_a_binary() {
+    for (source, expected) in [
+        (
+            include_str!("../docs/reproducers/sequence-push.crb"),
+            "sequence append physical lowering is not yet available",
+        ),
+        (
+            include_str!("../docs/reproducers/sequence-push-retained.crb"),
+            "sequence item access physical lowering is not yet available",
+        ),
+    ] {
+        let t = Temp::new();
+        t.write("push.crb", source);
+        success(t.run(&["check", "push.crb"]));
+        let output = t.run(&["build", "push.crb", "-o", "push"]);
+        assert!(!output.status.success());
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostic.contains("backend") && diagnostic.contains(expected),
+            "{diagnostic}"
+        );
+        assert!(!t.0.join("push").exists());
+        let output = t.run(&["emit-cpp", "push.crb", "-o", "push.cpp"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
+        assert!(!t.0.join("push.cpp").exists());
+    }
+}
+
+#[test]
+fn raw_byte_push_passes_memory_and_stops_at_pending_executable_lowering() {
     let t = Temp::new();
     t.write(
-        "push.crb",
-        include_str!("../docs/reproducers/sequence-push.crb"),
+        "raw.crb",
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn append(values:[u8],item:retain u8){values.push(item);}fn main(){let bytes=Bytes::new();append(bytes.data,7);}",
     );
-    success(t.run(&["check", "push.crb"]));
-    let output = t.run(&["build", "push.crb", "-o", "push"]);
-    assert!(!output.status.success());
-    let diagnostic = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        diagnostic.contains("backend")
-            && diagnostic.contains("sequence append physical lowering is not yet available"),
-        "{diagnostic}"
-    );
-    assert!(!t.0.join("push").exists());
-    let output = t.run(&["emit-cpp", "push.crb", "-o", "push.cpp"]);
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("sequence append physical lowering is not yet available")
-    );
-    assert!(!t.0.join("push.cpp").exists());
+    success(t.run(&["check", "raw.crb"]));
+    for args in [
+        vec!["build", "raw.crb", "-o", "raw"],
+        vec!["emit-cpp", "raw.crb", "-o", "raw.cpp"],
+    ] {
+        let output = t.run(&args);
+        assert!(!output.status.success());
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostic.contains("backend")
+                && (diagnostic.contains("sequence append physical lowering is not yet available")
+                    || diagnostic
+                        .contains("sequence item access physical lowering is not yet available")),
+            "{diagnostic}"
+        );
+    }
+    assert!(!t.0.join("raw").exists());
+    assert!(!t.0.join("raw.cpp").exists());
 }
 
 #[cfg(target_os = "macos")]
@@ -975,4 +1006,29 @@ fn main() i64 {
             .code(),
         Some(42)
     );
+}
+
+#[test]
+fn sequence_partial_regions_use_the_driver_and_stop_at_explicit_backend_boundary() {
+    let t = Temp::new();
+    t.write("partial.crb", "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn inspect(data:[u8]){let first:=data[0];let middle:=data[1..3];let last=data[3];}fn main(){let bytes=Bytes::new();bytes.data.push(1);bytes.data.push(2);bytes.data.push(3);bytes.data.push(4);inspect(bytes.data);}");
+    success(t.run(&["check", "partial.crb"]));
+    for (command, output) in [("build", "partial"), ("emit-cpp", "partial.cpp")] {
+        let result = t.run(&[command, "partial.crb", "-o", output]);
+        assert!(!result.status.success());
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            message.contains("backend")
+                && message.contains("physical lowering is not yet available"),
+            "{message}"
+        );
+        assert!(!t.0.join(output).exists());
+    }
+    t.write(
+        "overlap.crb",
+        "fn inspect(data:[u8]){let held:=data[0..3];let overlapping:=data[2];}fn main(){}",
+    );
+    let result = t.run(&["check", "overlap.crb"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("ownership"));
 }

@@ -45,6 +45,24 @@ pub(super) fn describe(
         c.records
             .push(format!("saved:{}:{selection}", node.index()));
     }
+    for (node, component) in &state.projections {
+        let component = c.component(*component)?;
+        c.records
+            .push(format!("projection:{}:{component}", node.index()));
+    }
+    for (node, (region, position)) in &state.captured_regions {
+        let label = c.label(region.label)?;
+        let path = region
+            .path
+            .iter()
+            .map(|component| c.component(*component))
+            .collect::<Result<Vec<_>, _>>()?;
+        let position = c.position(position)?;
+        c.records.push(format!(
+            "captured:{}:L{label}:{path:?}:{position}",
+            node.index()
+        ));
+    }
     for (slot, &label) in &state.bindings {
         let label_id = c.label(label)?;
         if let Some(view) = state.path.lookup(label) {
@@ -202,8 +220,11 @@ impl Canonical<'_> {
             .ok_or_else(|| ValidationError::ImplementationGap("missing selection origin".into()))?;
         let rank = self.selections.len();
         self.selections.insert(selection, rank);
-        self.records
-            .push(format!("selection:{rank}:node{}", origin.index()));
+        self.records.push(format!(
+            "selection:{rank}:node{}:{:?}",
+            origin.index(),
+            self.ids.selection_region(selection)
+        ));
         Ok(rank)
     }
     fn owner(&mut self, owner: OwnerId) -> usize {

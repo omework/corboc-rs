@@ -23,6 +23,14 @@ identity!(AddressId);
 identity!(OwnerId);
 identity!(SelectionId);
 
+/// Saved evaluated selection coordinates. None is a runtime value captured at
+/// selection, not permission to assume two selection events are disjoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SelectionRegion {
+    Element(Option<u64>),
+    Bytes(Option<super::ByteRange>),
+}
+
 /// Diagnostic/source origin, not the identity of an individual binding instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LabelOrigin {
@@ -62,6 +70,7 @@ pub struct OwnershipIdentities {
     addresses: Vec<Address>,
     components: HashMap<(AddressId, Component), AddressId>,
     selections: Vec<NodeId>,
+    selection_regions: HashMap<SelectionId, SelectionRegion>,
     next_owner: usize,
     owner_labels: Vec<LabelId>,
 }
@@ -72,6 +81,7 @@ pub(super) struct IdentityCheckpoint {
     selections: usize,
     owners: usize,
     components: HashMap<(AddressId, Component), AddressId>,
+    selection_regions: HashMap<SelectionId, SelectionRegion>,
 }
 
 impl OwnershipIdentities {
@@ -98,6 +108,7 @@ impl OwnershipIdentities {
             selections: self.selections.len(),
             owners: self.next_owner,
             components: self.components.clone(),
+            selection_regions: self.selection_regions.clone(),
         }
     }
 
@@ -108,6 +119,7 @@ impl OwnershipIdentities {
         self.next_owner = checkpoint.owners;
         self.owner_labels.truncate(checkpoint.owners);
         self.components = checkpoint.components;
+        self.selection_regions = checkpoint.selection_regions;
     }
 
     pub(super) fn component_tree(
@@ -148,6 +160,33 @@ impl OwnershipIdentities {
 
     pub fn selection_origin(&self, selection: SelectionId) -> Option<NodeId> {
         self.selections.get(selection.0).copied()
+    }
+
+    pub fn selection_region(&self, selection: SelectionId) -> Option<SelectionRegion> {
+        self.selection_regions.get(&selection).copied()
+    }
+
+    pub(super) fn record_selection_region(
+        &mut self,
+        selection: SelectionId,
+        region: SelectionRegion,
+    ) -> Result<(), super::ValidationError> {
+        if self.selection_origin(selection).is_none() {
+            return Err(super::ValidationError::ImplementationGap(
+                "unknown saved selection".into(),
+            ));
+        }
+        if self
+            .selection_regions
+            .get(&selection)
+            .is_some_and(|old| *old != region)
+        {
+            return Err(super::ValidationError::ImplementationGap(
+                "a captured selection cannot be reevaluated".into(),
+            ));
+        }
+        self.selection_regions.insert(selection, region);
+        Ok(())
     }
 
     /// Fresh abstract storage, even for an identical type/allocation site.

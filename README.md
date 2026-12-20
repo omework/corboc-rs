@@ -111,8 +111,12 @@ scope and unresolved native interface decisions.
 - [x] Fix primitive-input scheduling for the generic-source and full IPv4 CST growth regressions; see [Stage 69](docs/stages/69-parser-growth-blocker.md).
 - [x] Prove finite repeated call-result placement; integrate Timer/wait/sleep through native execution.
 - [x] Represent exact inserted sequence items and their obligations with shared ownership primitives; see [Stage 71](docs/stages/71-stored-sequence-items.md).
-- [x] Select/type source sequence push and lower it through common ownership effects; exact prefixes pass check through memory and constants.
+- [x] Select/type source sequence push and lower it through common ownership effects; finite prefixes pass check through memory and constants.
 - [x] Preserve original capacity and initialized bounds separately in native ABI 3; verify narrowing, commitment and source initialization/ranges.
+- [x] Prove stable retained-item placement for finite link-cell sequence insertions, including returned containers and nested restitution; see [Stage 73](docs/stages/73-sequence-item-placement.md).
+- [x] Apply automatic scalar cell-initialization copies, including raw-byte push, using fresh identities and checked component destinations.
+- [x] Validate array scalar reads, distinguishable element/byte-range partial acquisitions, overlap rejection and exact restitution with shared region primitives; preserve physical holes. See [Stage 74](docs/stages/74-array-partial-availability.md).
+- [ ] Execute sequence element selection and checked dynamic disjointness; preserve conditional stored-item identities for dynamic composite indexing.
 - [ ] Integrate source-level sequence push through finite repetition, prefix finalization, memory planning and native execution.
 - [ ] Implement and integrate std Vector/String APIs, including initialization and growth.
 - [ ] Implement std Pool/A facilities and their resource contracts.

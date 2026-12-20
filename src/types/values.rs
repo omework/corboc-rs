@@ -281,7 +281,9 @@ pub(crate) fn constrain(
             continue;
         };
         let usize = s.builtin(ast::BuiltinTypeKind::Usize);
-        let (result, method) = {
+        let (result, method) = if let Some(Type::Sequence(element)) = s.types.get(owner) {
+            (*element, None)
+        } else {
             let Some(member) = super::member_ops::select_named(
                 s,
                 members,
@@ -759,7 +761,20 @@ fn control(
                         let usize = s.builtin(ast::BuiltinTypeKind::Usize);
                         expect(s, id(&index.index), usize);
                         let receiver = target;
-                        target = {
+                        target = if let Some(Type::Sequence(element)) = s.types.get(target) {
+                            let result = *element;
+                            output.indices.insert(
+                                id(index),
+                                IndexTyping {
+                                    node_id: id(index),
+                                    receiver,
+                                    index: usize,
+                                    result,
+                                    method: None,
+                                },
+                            );
+                            result
+                        } else {
                             let member = super::member_ops::select_named(
                                 s,
                                 members,

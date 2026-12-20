@@ -88,9 +88,20 @@ impl Pass<'_> {
             done.insert(id);
             return Ok(());
         }
-        let Some((parent, component)) =
-            common_parent(r.witness, &self.parents, &self.proof_aliases)
-        else {
+        let parent = common_parent(r.witness, &self.parents, &self.proof_aliases);
+        // A stored sequence item has a cell in separate backing, not a static
+        // field of the descriptor. Keep its existing reservation through the
+        // common retention proof instead of inventing a descriptor byte offset.
+        let sequence_item = parent.is_some_and(|(parent, component)| {
+            matches!(component, Component::Index(_) | Component::Element(_))
+                && self.info.identities().address(parent).is_some_and(|a| {
+                    matches!(
+                        self.program.types().get(a.ty),
+                        Some(crate::types::Type::Sequence(_))
+                    )
+                })
+        });
+        if parent.is_none() || sequence_item {
             // A transported interior value can keep its original reservation
             // alive after the old descriptor ends. Its outgoing owner retains
             // the whole physical allocation; no payload is relocated.
@@ -148,7 +159,8 @@ impl Pass<'_> {
             active.remove(&id);
             done.insert(id);
             return Ok(());
-        };
+        }
+        let (parent, component) = parent.unwrap();
         // A repeated site needs an explicit finite reuse proof before it can
         // use one pre-reserved owner slot. No bound follows from syntax alone.
         if sites[r.site.0].repeated && self.reuse_proof(&birth.key).is_none() {
@@ -330,6 +342,17 @@ impl Pass<'_> {
                 if all && holder.is_some() {
                     return holder;
                 }
+            }
+            // Supplied inputs and persistent frames already have external
+            // storage. Retain the same finite dependency when the saved holder
+            // remains present throughout every live use of the dependent.
+            if matches!(place.base, StorageBase::Input(_) | StorageBase::StateFrame)
+                && self
+                    .snapshots
+                    .iter()
+                    .all(|s| !s.live.iter().any(uses) || s.live.contains(&parent))
+            {
+                return Some(parent);
             }
             let Some(owner) = reservation_base(place, addresses, &mut BTreeSet::new()) else {
                 continue;

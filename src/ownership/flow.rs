@@ -76,6 +76,17 @@ pub struct ScalarComputation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowInstruction {
+    CaptureRegion {
+        source: Place,
+        selection: NodeId,
+    },
+    SequenceIndex {
+        source: Place,
+        index: Place,
+        known_index: Option<u64>,
+        selection: NodeId,
+        shape: ValueShape,
+    },
     /// Form a raw address without reading or relocating its payload.
     AddressOf {
         source: Place,
@@ -281,6 +292,8 @@ pub struct FlowState {
     pub path: PathState,
     pub bindings: BTreeMap<SlotId, LabelId>,
     pub selections: BTreeMap<NodeId, SelectionId>,
+    pub projections: BTreeMap<NodeId, Component>,
+    pub captured_regions: BTreeMap<NodeId, (Region, OwnershipPosition)>,
     pub inputs: Vec<AddressId>,
     pub writes: BTreeSet<InputRegion>,
     pub reads: BTreeSet<InputRegion>,
@@ -299,6 +312,8 @@ impl FlowState {
             path,
             bindings: BTreeMap::new(),
             selections: BTreeMap::new(),
+            projections: BTreeMap::new(),
+            captured_regions: BTreeMap::new(),
             inputs: vec![],
             writes: BTreeSet::new(),
             reads: BTreeSet::new(),
@@ -320,10 +335,10 @@ impl FlowState {
             .map(|projection| match projection {
                 Projection::Static(component) => Ok(*component),
                 Projection::Saved(node) => self
-                    .selections
+                    .projections
                     .get(node)
                     .copied()
-                    .map(Component::Selected)
+                    .or_else(|| self.selections.get(node).copied().map(Component::Selected))
                     .ok_or_else(|| {
                         ValidationError::ImplementationGap(format!(
                             "missing saved selection {}",
@@ -971,6 +986,60 @@ impl<'a> FlowRunner<'a> {
         instruction: &FlowInstruction,
     ) -> Result<Vec<Action>, ValidationError> {
         let operation = match instruction {
+            FlowInstruction::CaptureRegion { source, selection } => {
+                let region = state.region(source)?;
+                let (position, _) = self.engine.selection_parent(&state.path, &region)?;
+                state
+                    .captured_regions
+                    .insert(*selection, (region, position));
+                return Ok(vec![]);
+            }
+            FlowInstruction::SequenceIndex {
+                source,
+                index,
+                known_index,
+                selection,
+                shape,
+            } => {
+                let (region, captured) =
+                    state.captured_regions.remove(selection).ok_or_else(|| {
+                        ValidationError::ImplementationGap(
+                            "missing captured indexing receiver".into(),
+                        )
+                    })?;
+                if state.region(source)? != region
+                    || self.engine.selection_parent(&state.path, &region)?.0 != captured
+                {
+                    return Err(ValidationError::Inactive(region));
+                }
+                let operand = state.operand(index)?;
+                let mut actions = self
+                    .engine
+                    .apply(
+                        &mut state.path,
+                        &Operation::AccessOperand {
+                            source: operand,
+                            write: false,
+                        },
+                    )?
+                    .actions;
+                let token = self.engine.ids.fresh_selection(*selection);
+                let selected = self.engine.apply(
+                    &mut state.path,
+                    &Operation::SelectElement {
+                        source: region,
+                        index: *known_index,
+                        selection: token,
+                        shape: shape.clone(),
+                    },
+                )?;
+                state.projections.insert(
+                    *selection,
+                    *selected.value.as_ref().unwrap().path.last().unwrap(),
+                );
+                actions.extend(selected.actions);
+                return Ok(actions);
+            }
             FlowInstruction::AddressOf {
                 source,
                 output,

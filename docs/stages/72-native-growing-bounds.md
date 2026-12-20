@@ -117,8 +117,9 @@ binding and two derived bindings without authority, including equal first
 addresses. It also checks the unchanged 16-byte layout and complete reclamation.
 
 These establish native bounds transport and initialization/range integration,
-not executable source push. Stored-item placement, prefix finalization, repeated
-contents summaries and executable append remain tracked in
+not executable source push. Finite linked-item placement is covered in
+[Stage 73](73-sequence-item-placement.md), alongside scalar-copy initialization
+destinations for raw bytes and other scalars. Prefix finalization, repeated contents summaries and executable append remain tracked in
 [Stage 71](71-stored-sequence-items.md) and [the issue ledger](../ISSUES.md).
 The constant policy remains provisional and to be challenged. Native execution
 evidence is macOS ARM64; no additional platform execution is claimed.

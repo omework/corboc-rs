@@ -47,6 +47,7 @@ pub use finalizers::FinalizationContract;
 pub use recursive::{EffectContract, EffectTrace, TraceStep};
 mod lowering;
 pub use analysis::{OwnershipAnalyzer, OwnershipError};
+mod regions;
 mod sequences;
 mod shapes;
 pub use effects::{BodyOwnership, CallableEffects, EffectParameter, EffectTable, OwnershipInfo};
@@ -67,6 +68,7 @@ pub use engine::{Action, ActionKind, Engine, Operation, Region, Transition, Vali
 
 pub use identities::{
     Address, AddressId, Component, LabelId, LabelOrigin, OwnerId, OwnershipIdentities, SelectionId,
+    SelectionRegion,
 };
 pub use state::{
     ActivationId, LabelView, Owner, OwnerStack, PathState, RestitutionObligation, ScopeFrame,

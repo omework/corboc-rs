@@ -84,7 +84,33 @@ impl Engine<'_> {
                 },
             },
         )?;
-        let old = result.value.take().unwrap();
+        let mut old = result.value.take().unwrap();
+        // Cell initialization has the same scalar-copy effect as ordinary
+        // scalar field initialization. The argument's retain contract above
+        // still governs acquisition; the stored copy has a fresh identity.
+        if self.is_scalar(actual) {
+            let copied = self.ids.fresh_label(LabelOrigin::Temporary(
+                self.ids.selection_origin(selection).unwrap(),
+            ));
+            let copy = self.apply(
+                state,
+                &Operation::Copy {
+                    source: Region::whole(label),
+                    destination: copied,
+                },
+            )?;
+            result.actions.extend(copy.actions);
+            result.actions.extend(
+                self.apply(
+                    state,
+                    &Operation::Finalize {
+                        source: Region::whole(label),
+                    },
+                )?
+                .actions,
+            );
+            old = copy.value.unwrap();
+        }
         let tree = state.position(&old).unwrap().clone();
         let mut stored = position.clone();
         stored.path.push(component);

@@ -15,6 +15,8 @@ pub use address::{
 mod layout;
 mod planner;
 mod regions;
+#[cfg(test)]
+mod sequence_tests;
 pub use cursor::{CursorModel, InstanceId, MarkId, ModelError};
 mod constants;
 pub use constants::{LayoutConstant, LayoutConstantTable};
@@ -120,6 +122,11 @@ pub enum ReservationPoint {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SitePlacement {
+    /// Storage initialized at a checked component-binding point, rather than
+    /// an independent reservation. The binding supplies its bounded cell view.
+    Component {
+        point: (crate::ownership::BlockId, usize),
+    },
     Datastack {
         scope: ScopeId,
         point: ReservationPoint,
@@ -307,6 +314,25 @@ pub struct RepeatReuseProof {
     pub convergences: Vec<usize>,
 }
 
+/// A saved append witness. Scalar initialization copies into a fresh bounded
+/// component; composites bind existing storage without relocation. This record
+/// contains no second ownership tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceInsertion {
+    pub proof_step: usize,
+    pub context: BodyKey,
+    pub calls: Vec<NodeId>,
+    pub node: NodeId,
+    pub point: (crate::ownership::BlockId, usize),
+    pub sequence: AddressId,
+    pub source: AddressId,
+    pub item: AddressId,
+    pub copy: bool,
+    pub component: Component,
+    pub cell: Layout,
+    pub field: Option<FieldLayout>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BodyMemoryPlan {
     pub key: BodyKey,
@@ -325,6 +351,7 @@ pub struct BodyMemoryPlan {
     pub suspension_states: Vec<StorageState>,
     pub cancellations: Vec<CancellationPlan>,
     pub regions: Vec<BackingRegion>,
+    pub sequence_insertions: Vec<SequenceInsertion>,
     pub owned_bindings: Vec<OwnedReservationBinding>,
     /// Creation dependencies for independent auxiliary resources. Their saved
     /// scope/result lifetime is separate from the creating root's release.

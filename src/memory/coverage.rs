@@ -2,7 +2,8 @@
 //! access resources, not another ownership/initialization/restitution validator.
 use super::*;
 use crate::ownership::{
-    Availability, ByteRange, FlowState, Initialization, OwnershipPosition, OwnershipTree, SlotId,
+    Availability, ByteRange, FlowState, Initialization, OwnershipPosition, OwnershipTree,
+    SelectionRegion, SlotId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -341,19 +342,15 @@ impl Builder<'_> {
             };
             let mut holes = vec![];
             for (component, child) in tree.children() {
-                if child.availability() != Availability::Transferred {
+                if child.availability() == Availability::Available {
                     continue;
                 }
                 match component {
                     Component::Interval(range, _) => {
-                        let start = range
-                            .start
-                            .checked_sub(bounds.bounds.start)
-                            .ok_or(MemoryErrorKind::Overflow)?;
-                        let end = range
-                            .end
-                            .checked_sub(bounds.bounds.start)
-                            .ok_or(MemoryErrorKind::Overflow)?;
+                        // Component endpoints are relative to this position;
+                        // the backing binding already supplies its absolute start.
+                        let start = range.start;
+                        let end = range.end;
                         if start != end {
                             holes.push(ByteRange { start, end });
                         }
@@ -367,9 +364,26 @@ impl Builder<'_> {
                             .ok_or(MemoryErrorKind::Overflow)?;
                         holes.push(ByteRange { start, end });
                     }
-                    // A runtime selection conservatively masks its container in
-                    // the saved state. Do not invent an unrecorded complement.
-                    Component::Selected(_) | Component::Element(_) => return Ok(()),
+                    Component::Selected(selection) | Component::Element(selection) => {
+                        match self.info.identities().selection_region(*selection) {
+                            Some(SelectionRegion::Element(Some(index))) => {
+                                let start = index
+                                    .checked_mul(cell.size)
+                                    .ok_or(MemoryErrorKind::Overflow)?;
+                                let end = start
+                                    .checked_add(cell.size)
+                                    .ok_or(MemoryErrorKind::Overflow)?;
+                                holes.push(ByteRange { start, end });
+                            }
+                            Some(SelectionRegion::Bytes(Some(range))) => {
+                                if !range.is_empty() {
+                                    holes.push(range);
+                                }
+                            }
+                            // No numeric complement without evaluated bounds.
+                            _ => return Ok(()),
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -393,6 +407,17 @@ impl Builder<'_> {
                     start,
                     end: length,
                 });
+            }
+            // Inserted payloads can remain in independent stable reservations.
+            // Cell coverage alone does not describe those linked possessions.
+            if let Some(contents) = tree.sequence_contents() {
+                for stored in contents.inserted() {
+                    if let Some(child) = tree.children().get(&stored.component) {
+                        path.push(stored.component);
+                        self.tree(child, path, out)?;
+                        path.pop();
+                    }
+                }
             }
             return Ok(());
         }

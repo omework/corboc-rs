@@ -2,9 +2,9 @@
 
 ## Scope and inputs
 
-This implements the validated relationship: a sequence retains an inserted item
-while preserving the item's existing ownership tree and contained restitution
-obligations. It extends the shared ownership representation, engine and typed
+This implements the validated relationship: a sequence acquires an inserted item
+under retain, initializes scalar cells by copying, and preserves composite
+ownership trees and contained restitution obligations. It extends the shared ownership representation, engine and typed
 source-call integration. Native execution is still unsupported. No grammar,
 parser or AST shortcut is added.
 
@@ -51,9 +51,12 @@ programmer-visible address/reference type is introduced.
 Operation::AppendSequence validates an active writable complete sequence, matching
 element type, non-derived growing bounds, count arithmetic and insertion identity.
 It composes the existing retained Transfer, so partial or already temporary items
-are rejected by the ordinary rules. Contained debts remain untouched.
+are rejected by the ordinary rules. Contained composite debts remain untouched.
+Scalar initialization composes ordinary Copy and Finalize: the stored value gets
+a fresh identity and the retained input ends after copying. This applies the
+existing initialization rule without changing the argument's retain contract.
 
-The operation attaches the existing child tree, retargets its contained links,
+The operation attaches the initialized child tree, retargets its contained links,
 removes the intermediate holder and records the new initialized count. Physical
 byte bounds remain unresolved until checked layout/backing evidence is available;
 an element count is not permission to access unused capacity. Move and Mutate
@@ -97,7 +100,7 @@ syntax, repeat type analysis or maintain an independent ownership validator.
 
 The normal source tests cover generic typing and item contracts, rejection of
 consumed-name reuse/read receivers/temporary item retain, returned containers,
-nested obligations and exactly-once source-defined cleanup. Exact prefixes pass
+nested obligations and exactly-once source-defined cleanup. Finite link-cell prefixes pass
 the driver check through ownership, memory and constants.
 
 ## Finite-prefix boundary
@@ -111,10 +114,12 @@ distinct finite helper calls and a statically terminating one-shot loop have
 source regressions. General repeated insertion needs a parametric contents effect;
 origins and obligations must never be erased to force convergence.
 
-Incoming-prefix finalization and saved physical/backend append operations remain
-subsequent work. Native ABI 3 now preserves original growth authority separately
+Incoming-prefix finalization and executable append operations remain
+subsequent work. [Stage 73](73-sequence-item-placement.md) now saves finite
+composite insertion placements using stable retained reservations and scalar
+copies using checked component destinations, including raw bytes. Native ABI 3 preserves original growth authority separately
 from the empty initialized view; see [native growing bounds](72-native-growing-bounds.md).
-Placement still needs to cover all stored values' lifetimes
+Placement must cover all stored values' lifetimes
 and preserve stable addresses. No relocation, hidden allocator, alternate pipeline
 or native byte-writing shortcut is introduced.
 
@@ -130,8 +135,8 @@ The existing constant policy remains provisional and to be challenged.
 ## Verification
 
 The shared tests in
-[sequences.rs](../../src/ownership/validation_tests/sequences.rs) cover retained
-scalar identity, nested obligations, multiple distinct restitution targets,
+[sequences.rs](../../src/ownership/validation_tests/sequences.rs) cover independent
+scalar initialization copies, nested obligations, multiple distinct restitution targets,
 temporary and definitive sequence transfers, scope lifetime failure, exactly-once
 finalization, dynamic masking and pruning, count overflow, read/partial/derived
 rejection, duplicate insertion identity and transactional failure.

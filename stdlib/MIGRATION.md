@@ -84,9 +84,14 @@ yet: byte length/index access awaits the common sequence interface, alongside
 Vector/String initialization and growth. `push(self, item: retain T)` is approved;
 its shared inserted-possession representation and ownership primitive are
 implemented, together with source call selection, typing and ownership lowering.
-Exact prefixes pass check through memory and constants. Source-to-binary append,
+Finite prefixes pass check through memory and constants. Source-to-binary append,
 finite repeated insertion and saved incoming-prefix finalization remain pending;
 native growth authority now uses the validated ABI 3 bounded-position extension.
+Finite link-cell insertions now retain stable item reservations through returns
+and child scopes, including nested obligations and growing-field capacities.
+Scalar cell initialization now uses the existing copy primitive with a fresh
+checked destination, including raw `[u8]`; its earlier placement blocker is removed.
+See [Stage 73](../docs/stages/73-sequence-item-placement.md).
 The len/capacity queries and pop extraction require separate validation. See
 STD-001 through STD-006 in [the issue ledger](../docs/ISSUES.md).
 
@@ -245,3 +250,9 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 | `text/utf8.crb` | Complete — `src/text/utf8.crb` | ordinary syntax rewrite |
 | `time/asyn/asyn.crb` | Pending | refs, casts |
 | `time/time.crb` | Complete — Duration, Instant, Timer and sleep installed | current contracts, shared repeated-result storage |
+
+Array partial availability now accepts distinguishable element/byte-range loans
+and scalar copies through source check/memory planning. Dynamic stored-composite
+identity and executable element selection remain explicit boundaries; this does
+not yet unblock executable Vector/String push. See
+[Stage 74](../docs/stages/74-array-partial-availability.md).

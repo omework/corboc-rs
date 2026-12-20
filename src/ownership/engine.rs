@@ -32,6 +32,12 @@ impl Region {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
+    SelectElement {
+        source: Region,
+        index: Option<u64>,
+        selection: SelectionId,
+        shape: ValueShape,
+    },
     BindAddressRange {
         source: Region,
         address_range: ByteRange,
@@ -405,6 +411,7 @@ impl<'a> Engine<'a> {
         }
         let mut node = owner.tree();
         for component in &region.path {
+            self.check_sibling_regions(node, *component)?;
             if let Component::Alternative(tag, _) = component {
                 if !node
                     .alternatives()
@@ -509,17 +516,6 @@ impl<'a> Engine<'a> {
         Ok(owner.tree_mut())
     }
 
-    pub(super) fn guard_path(path: &[Component]) -> &[Component] {
-        if let Some(index) = path
-            .iter()
-            .position(|c| matches!(c, Component::Selected(_) | Component::Element(_)))
-        {
-            &path[..index]
-        } else {
-            path
-        }
-    }
-
     pub(super) fn action(
         &self,
         kind: ActionKind,
@@ -559,6 +555,14 @@ impl<'a> Engine<'a> {
     ) -> Result<Transition, ValidationError> {
         let mut result = Transition::default();
         match operation {
+            Operation::SelectElement {
+                source,
+                index,
+                selection,
+                shape,
+            } => {
+                return self.select_element(state, source, *index, *selection, shape);
+            }
             Operation::BindAddressRange {
                 source,
                 address_range,
@@ -621,6 +625,8 @@ impl<'a> Engine<'a> {
                 result.value = Some(position);
             }
             Operation::SelectDynamicInterval { source, selection } => {
+                self.ids
+                    .record_selection_region(*selection, SelectionRegion::Bytes(None))?;
                 let (_, tree) = self.resolve(state, source, false)?;
                 let ty = self.type_of(tree)?;
                 if !matches!(self.types.get(ty), Some(Type::Sequence(_))) {
@@ -654,45 +660,27 @@ impl<'a> Engine<'a> {
                 interval,
                 selection,
             } => {
-                let view = state
-                    .lookup(source.label)
-                    .ok_or_else(|| ValidationError::UnknownLabel(source.label))?;
-                let owner = view
-                    .owners
-                    .and_then(|v| v.stack.active())
-                    .filter(|o| o.label() == source.label)
-                    .ok_or_else(|| ValidationError::Inactive(source.clone()))?;
-                let tree = owner
-                    .tree()
-                    .at(&source.path)
-                    .ok_or_else(|| StateError::UnknownPath(source.path.clone()))?;
-                if owner.tree().effective_availability(&source.path)? == Availability::Transferred {
-                    return Err(ValidationError::Unavailable(source.clone()));
-                }
-                if tree.is_initializing() || tree.initialization() != Initialization::Initialized {
-                    return Err(ValidationError::InitializationInProgress(source.clone()));
-                }
+                self.ids
+                    .record_selection_region(*selection, SelectionRegion::Bytes(Some(*interval)))?;
+                let (mut position, tree) = self.selection_parent(state, source)?;
                 let ty = self.type_of(tree)?;
                 if !matches!(self.types.get(ty), Some(Type::Sequence(_))) {
                     return Err(ValidationError::InvalidType(ty));
                 }
-                for (component, child) in tree.children() {
-                    if child.availability() != Availability::Available
-                        && match component {
-                            Component::Interval(other, _) => interval.overlaps(*other),
-                            _ => !interval.is_empty(),
-                        }
-                    {
-                        return Err(ValidationError::OverlappingRegions);
-                    }
-                }
+                self.check_sibling_regions(tree, Component::Interval(*interval, *selection))?;
                 let bounds = tree
                     .bounds()
                     .narrow(*interval)
                     .map_err(ValidationError::Bounds)?;
+                if matches!(self.types.get(ty), Some(Type::Sequence(element))
+                    if matches!(self.types.get(*element), Some(Type::Builtin(crate::ast::BuiltinTypeKind::U8))))
+                    && tree
+                        .initialized_elements()
+                        .is_some_and(|len| interval.end > len)
+                {
+                    return Err(ValidationError::Bounds(BoundsError::OutOfBounds));
+                }
                 let address = tree.address();
-                let mut position = owner.position();
-                position.path = source.path.clone();
                 let mut selected = self.ids.component_tree(
                     address,
                     Component::Interval(*interval, *selection),
@@ -1305,10 +1293,6 @@ impl<'a> Engine<'a> {
                     self.owner_tree_mut(state, &source_position)?
                         .set_initialization(&source.path, Initialization::Ended)?;
                 }
-                if Self::guard_path(&source.path) != source.path {
-                    self.owner_tree_mut(state, &source_position)?
-                        .mark_unavailable(Self::guard_path(&source.path), None)?;
-                }
                 self.retarget_children(state, &source_position, &position, &tree)?;
                 result.actions.push(self.action(
                     if contract.retain {
@@ -1504,7 +1488,8 @@ impl<'a> Engine<'a> {
                 self.ids.selection_origin(*selection).ok_or_else(|| {
                     ValidationError::ImplementationGap("unknown saved selection".into())
                 })?;
-                let (position, tree) = self.resolve(state, source, false)?;
+                let (position, tree) = self.selection_parent(state, source)?;
+                self.check_sibling_regions(tree, Component::Selected(*selection))?;
                 let tree = self.ids.component_tree(
                     tree.address(),
                     Component::Selected(*selection),
@@ -1740,22 +1725,9 @@ impl<'a> Engine<'a> {
                 continue;
             }
             let path = &target.path[..index];
-            let node = root
-                .at(path)
+            root.at(path)
                 .ok_or_else(|| ValidationError::DanglingTarget(target.clone()))?;
-            let blocked = node.children().iter().any(|(c, n)| {
-                matches!(c, Component::Selected(_) | Component::Element(_))
-                    && n.availability() != Availability::Available
-            });
-            if blocked
-                && matches!(
-                    target.path[index],
-                    Component::Selected(_) | Component::Element(_)
-                )
             {
-                root.mark_unavailable(path, None)?;
-            } else {
-                root.clear_unavailable(path)?;
                 let prune: Vec<_> = root
                     .at(path)
                     .unwrap()
@@ -1869,6 +1841,36 @@ impl<'a> Engine<'a> {
                     );
                     tree = state.position(position).unwrap().clone();
                 }
+            }
+        }
+        let sequence = matches!(
+            self.types.get(self.type_of(&tree)?),
+            Some(Type::Sequence(_))
+        );
+        if sequence {
+            let views: Vec<_> = tree
+                .children()
+                .iter()
+                .filter(|(component, child)| {
+                    matches!(component, Component::Selected(_) | Component::Interval(..))
+                        && child.availability() == Availability::Available
+                        && child
+                            .nodes()
+                            .all(|n| matches!(n.possession(), Possession::Definitive))
+                })
+                .map(|(&component, _)| component)
+                .collect();
+            for view in views {
+                self.owner_tree_mut(state, position)?
+                    .remove_component(&position.path, view)?;
+            }
+            tree = state.position(position).unwrap().clone();
+            if tree.children().keys().any(|component| {
+                matches!(component, Component::Selected(_) | Component::Interval(..))
+            }) {
+                return Err(ValidationError::ImplementationGap(
+                    "projected sequence items require a saved prefix finalization partition".into(),
+                ));
             }
         }
         let children: Vec<_> = if let Some(contents) = tree.sequence_contents() {

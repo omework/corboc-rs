@@ -241,7 +241,7 @@ impl AddressTable {
                 size: r.size.clone(),
                 alignment: r.alignment,
                 reservation: Some(r.id),
-                requires_runtime_check: false,
+                requires_runtime_check: matches!(r.place.base, StorageBase::Projection(..)),
                 forbidden_tail: r.forbidden_tail,
             });
         }
@@ -272,7 +272,7 @@ impl AddressTable {
                     size: AddressSize::Known(layout.size),
                     alignment: layout.align,
                     reservation: None,
-                    requires_runtime_check: false,
+                    requires_runtime_check: matches!(place.base, StorageBase::Projection(..)),
                     forbidden_tail: 0,
                 });
                 id

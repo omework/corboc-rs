@@ -1348,6 +1348,23 @@ impl<'a> Lowerer<'a> {
                         .and_then(|c| c.values.index(id(i)))
                         .or_else(|| self.program.value_types().index(id(i)))
                         .ok_or_else(|| gap("missing saved indexed-place typing"))?;
+                    if saved.method.is_none()
+                        && matches!(self.types.get(saved.receiver), Some(Type::Sequence(_)))
+                    {
+                        let result = self.sequence_index(
+                            id(i),
+                            Value {
+                                place,
+                                ty,
+                                owned: false,
+                            },
+                            &i.index,
+                            saved.result,
+                        )?;
+                        place = result.place;
+                        ty = result.ty;
+                        continue;
+                    }
                     let symbol = saved
                         .method
                         .ok_or_else(|| gap("indexed place has no saved implementation"))?;

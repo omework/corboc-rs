@@ -6,6 +6,7 @@ mod deferred;
 mod enum_finalizers;
 mod finalizers;
 mod read_types;
+mod regions;
 mod sequences;
 use super::*;
 use crate::{

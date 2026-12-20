@@ -6,6 +6,7 @@ mod fallback;
 mod lifetime;
 mod owned;
 mod reuse;
+mod sequences;
 use crate::{
     Program,
     ownership::{
@@ -765,6 +766,18 @@ impl<'a> Pass<'a> {
         };
         if let Some((parent, component)) = data.parent {
             if self.source_place(parent, places, seen)?.is_some() {
+                if matches!(
+                    self.program
+                        .types()
+                        .get(self.info.identities().address(parent).unwrap().ty),
+                    Some(crate::types::Type::Sequence(_))
+                ) && matches!(component, Component::Index(_) | Component::Selected(_))
+                {
+                    return Ok(Some(StoragePlace {
+                        base: StorageBase::Projection(parent, component),
+                        offset: 0,
+                    }));
+                }
                 if let Some(field) = self
                     .layouts
                     .get(self.info.identities().address(parent).unwrap().ty)
@@ -1104,19 +1117,27 @@ impl<'a> Pass<'a> {
                 direct: false,
             });
         }
+        let sequence_insertions = self.plan_insertions(&addresses)?;
+        let copied_elements: BTreeSet<_> = sequence_insertions
+            .iter()
+            .filter(|i| i.copy)
+            .map(|i| i.item)
+            .collect();
         // A worklist can expose several return outcomes for one invocation.
         // They are alternate witnesses for the same caller reservation, never
         // extra runtime buffers. Do not merge separate invocation instances.
         let mut aliases = BTreeMap::new();
         for (index, r) in reservations.iter().enumerate() {
             if let Some(first) = reservations[..index].iter().find(|other| {
-                (self.same_invocation(r.witness, other.witness)
-                    || (self.births[&r.witness].key == self.births[&other.witness].key
-                        && self.births[&r.witness].key.kind == AllocationKind::Copy
-                        && self.births[&r.witness].frames == self.births[&other.witness].frames
-                        && self.births[&r.witness].key.body == self.body.effects.key
-                        && self.births[&r.witness].calls == self.births[&other.witness].calls
-                        && !self.cyclic.contains(&self.births[&r.witness].key.node)))
+                !copied_elements.contains(&r.witness)
+                    && (self.same_invocation(r.witness, other.witness)
+                        || (self.births[&r.witness].key == self.births[&other.witness].key
+                            && self.births[&r.witness].key.kind == AllocationKind::Copy
+                            && self.births[&r.witness].frames
+                                == self.births[&other.witness].frames
+                            && self.births[&r.witness].key.body == self.body.effects.key
+                            && self.births[&r.witness].calls == self.births[&other.witness].calls
+                            && !self.cyclic.contains(&self.births[&r.witness].key.node)))
                     && !self.co_live(r.witness, other.witness)
             }) {
                 addresses.insert(r.witness, addresses[&first.witness].clone());
@@ -1179,6 +1200,24 @@ impl<'a> Pass<'a> {
         }
         let baseline = addresses.clone();
         let mut placements = vec![];
+        for insertion in &sequence_insertions {
+            if insertion.copy {
+                let after = StoragePlace {
+                    base: StorageBase::Projection(insertion.sequence, insertion.component),
+                    offset: 0,
+                };
+                let before = addresses.insert(insertion.item, after.clone()).unwrap();
+                placements.push(Placement {
+                    address: insertion.item,
+                    before,
+                    after,
+                    reason: PlacementReason::InlineComponent {
+                        parent: insertion.sequence,
+                        component: insertion.component,
+                    },
+                });
+            }
+        }
         let frame = self.frame_layout()?;
         if let Some(frame) = &frame {
             for &a in &included {
@@ -1617,6 +1656,13 @@ impl<'a> Pass<'a> {
         for site in &mut sites {
             for r in reservations.iter().filter(|r| r.site == site.id) {
                 let placement = match r.place.base {
+                    StorageBase::Projection(..) => SitePlacement::Component {
+                        point: self.births[&r.witness].key.point.ok_or_else(|| {
+                            MemoryErrorKind::MissingEvidence(
+                                "component initialization has no source point".into(),
+                            )
+                        })?,
+                    },
                     StorageBase::Result => SitePlacement::Result {
                         offset: r.place.offset,
                     },
@@ -2124,6 +2170,7 @@ impl<'a> Pass<'a> {
                 .collect(),
             cancellations,
             regions,
+            sequence_insertions,
             owned_bindings: vec![],
             reservation_dependencies: BTreeMap::new(),
             allocation_contexts: self.region_policies.clone(),

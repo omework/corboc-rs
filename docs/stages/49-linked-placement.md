@@ -212,3 +212,14 @@ proof preserves allocation origins across canonical convergence. Retained
 replacements remain rejected. Timer/wait/sleep use the normal caller reservation
 ABI; no storage is moved or allocated by an error-specific path. See
 [Stage 70](70-repeated-placement.md) for proof publication and native coverage.
+
+Finite stored sequence items now use this same retention proof. Their cells live
+in separate backing, so Index/Element containment is not resolved as a static
+descriptor field. Existing item reservations remain independent and follow a
+proved local or caller-supplied holder lifetime. Supplied input and persistent
+frame holders can retain a finite dependency when the saved holder remains live
+throughout all uses of that storage; forwarding preserves the exact original
+reservation. No payload relocation or new ownership check follows. Scalar
+initialization instead creates a copied value in its checked component destination;
+this includes raw bytes. Executable append remains a separate boundary. See
+[Stage 73](73-sequence-item-placement.md).

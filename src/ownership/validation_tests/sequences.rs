@@ -190,15 +190,31 @@ fn item_with_debt(h: &mut Harness, target: LabelId) -> LabelId {
 }
 
 #[test]
-fn append_retains_scalars_without_copying_their_identity() {
+fn append_initializes_an_independent_scalar_copy_under_the_retain_contract() {
     let mut h = Harness::new();
     let scalar = h.scalar;
     let seq = sequence(&mut h, scalar, true);
     let item = h.create(scalar);
     let original = tree(&h, item).clone();
-    let inserted = append(&mut h, seq, item).value.unwrap();
+    let result = append(&mut h, seq, item);
+    let inserted = result.value.unwrap();
     assert_eq!(inserted.path, [Component::Index(0)]);
-    assert_eq!(h.state.position(&inserted), Some(&original));
+    let copied = h.state.position(&inserted).unwrap().address();
+    assert_ne!(copied, original.address());
+    assert!(
+        result
+            .actions
+            .iter()
+            .any(|a| a.kind == ActionKind::Copy && a.region == copied)
+    );
+    assert_eq!(
+        result
+            .actions
+            .iter()
+            .filter(|a| a.kind == ActionKind::Destroy && a.region == original.address())
+            .count(),
+        1
+    );
     assert!(matches!(
         h.access(item),
         Err(ValidationError::Unavailable(_))
@@ -213,7 +229,7 @@ fn append_retains_scalars_without_copying_their_identity() {
         finalized
             .actions
             .iter()
-            .filter(|a| a.kind == ActionKind::Destroy && a.region == original.address())
+            .filter(|a| a.kind == ActionKind::Destroy && a.region == copied)
             .count(),
         1
     );

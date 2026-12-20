@@ -480,9 +480,16 @@ For a partial transfer:
 A Partial ancestor does not itself block an available sibling; a
 Transferred ancestor blocks access through it.
 
-If the selected component is not distinguishable, make the smallest
-identifiable containing region unavailable as a whole. Store the exact
-restitution destination separately from that mark.
+Element selection saves its evaluated coordinates independently of its source
+expression. A distinguishable element or interval marks only that region as
+transferred; available disjoint siblings remain usable. A scalar `=` read copies
+through the ordinary Copy primitive and creates no continuing source acquisition.
+Whole-value operations still require the complete position to be available.
+
+When disjointness cannot be established, reject a competing access/acquisition
+until an executable checked-region proof exists. Different selection IDs alone
+are never a proof of different runtime indices. Preserve the exact captured
+restitution destination; do not reevaluate a mutable index when restoring it.
 
 This does not authorize dynamic partial transfers that the current
 language specification otherwise prohibits. Apply those restrictions
@@ -709,8 +716,15 @@ operation. The existing fixed-capacity, checked-initialization and stable-addres
 requirements still apply. This approves the append contract, not element
 extraction or an implicit relocation.
 
-The shared AppendSequence primitive now retains the existing item tree and
-attaches it as an ordinary sequence child. SequenceContents records insertion
+Cell initialization follows the existing scalar initialization rule: after
+ordinary retain acquisition of the argument, a scalar is copied with the shared
+Copy primitive into a fresh stored identity and the retained input is finalized.
+This does not make ordinary arguments or returns implicit copies; a named
+argument consumed by retain remains unavailable. No user type receives an
+automatic clone. A composite keeps its existing tree and contained obligations.
+
+The shared AppendSequence primitive attaches the initialized item tree as an
+ordinary sequence child. SequenceContents records insertion
 order and the preceding incoming extent; StoredElement records an insertion
 instance and its child selector, without duplicating the child's possessions.
 Known element indices use Component::Index; unknown indices use a distinct
@@ -1535,13 +1549,18 @@ effects, not only success/failure. Failed operations leave state
 unchanged.
 
 Implemented by the shared [transition engine](docs/stages/32-ownership-transitions.md).
-Dynamic selection uses exact per-region links plus conservative container guards.
+[Stage 74](docs/stages/74-array-partial-availability.md) adds saved element
+coordinates and common overlap checks for access, copy, assignment and acquisition.
+Partial ancestors no longer receive a separate direct whole-container mask.
+Unknown competing coordinates remain conservatively rejected; the whole position
+remains unavailable while any nonempty child is outstanding.
 [Stage 60](docs/stages/60-byte-intervals.md) adds shared bounds evidence and
 same-type interval components over those resources. BindAddressRange and
 UpdateBounds preserve storage identity and usable capacity; SelectInterval checks
 initialized extent and disjointness before ordinary Transfer. Empty intervals
 mask no bytes but retain distinct restitution/liveness obligations. Runtime
-intervals keep conservative guards. No separate range ownership validator is used.
+intervals retain exact links and conservatively reject unproved competing regions.
+No separate range ownership validator is used.
 
 ### Stage C — Scope contracts and restitution
 

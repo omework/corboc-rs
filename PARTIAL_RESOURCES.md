@@ -388,10 +388,19 @@ has a distinct selection identity and a live restitution destination. Several
 empty acquisitions at the same endpoint must not replace one another's links.
 Destruction or bounds changes cannot invalidate those links.
 
-Where the compiler cannot distinguish regions, apply the existing
-conservative container-level availability rule. This specification does
-not independently authorize dynamically selected partial transfers that
-are currently forbidden by the language.
+Arrays use the same structural partial availability as structs. `let n = data[i]`
+for a scalar performs an independent copy. `let item := data[i]` holds only the
+selected element; the existing `[u8]` interval primitive can hold disjoint ranges
+beside it. Whole-array operations remain blocked until the missing parts return.
+The saved selection, not the current value of an index variable, is the restitution
+target. The compiler must not substitute a default-shaped item for a stored item
+carrying existing obligations.
+
+Where coordinates cannot be distinguished, reject a competing access rather than
+assume that different selection IDs mean different indices. Dynamic disjointness
+checks and conditional stored-item identities remain explicit implementation
+boundaries. This does not independently authorize transfers otherwise forbidden
+by the language. See [Stage 74](docs/stages/74-array-partial-availability.md).
 
 While an obligation is outstanding, operations on the source must not
 invalidate the storage, bounds or restitution destination. This follows

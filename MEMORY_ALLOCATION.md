@@ -100,6 +100,12 @@ introduced by replacement. Nested fields, tuples, enum payloads and slices share
 this representation. Enum conditions and zero-sized identities remain typed.
 Runtime extent recipes resolve to the same list once initialized backing is
 bound. Resolved coverage preserves reservation identity across address reuse.
+Known acquired sequence elements use saved logical coordinates and the concrete
+cell stride, including padding, to leave exact backing holes. Selected byte
+interval endpoints remain relative to each derived binding. Unknown selections
+must not fabricate a numeric complement. Element projections reuse checked
+address recipes rather than reserve a new payload; restoration recovers the
+original regions. See [Stage 74](docs/stages/74-array-partial-availability.md).
 See [Stage 63](docs/stages/63-flat-coverage.md). No earlier stage is rerun.
 
 ### 2.1 Bounded addresses are a compiler resource
@@ -408,6 +414,17 @@ transfer, restitution and finalization use the shared ownership primitives.
 The allocator reclaims whole regions; element bounds/finalization belong to the
 sequence implementation and its shared runtime contract. Runtime execution and
 source-level growth APIs remain separate work.
+
+Finite retained composite insertions using link cells preserve the item's original storage
+through the shared reservation-retention and caller-requirement proof. The cell
+binds that storage; it does not relocate or copy a live payload. Flat coverage
+includes those actual inserted subtrees as well as initialized backing. Scalar
+cell initialization uses the existing Copy primitive and creates a fresh stored
+identity. Its bounded destination is supplied at the append initialization point,
+inside the prepared cell (directly for raw `[u8]`, inside the existing inline
+buffer for other scalar cells). No independent scratch reservation or relocation
+is needed for that copy. The input retain contract remains unchanged.
+See [Stage 73](docs/stages/73-sequence-item-placement.md).
 
 #### 4.4.2 Configuration
 
