@@ -2,6 +2,7 @@
 //! numerical virtual bases are supplied only by runtime reservation bindings.
 use super::*;
 use crate::symbol::SymbolId;
+use crate::timing::addresses::{AddressProfile, Phase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MemoryAddressId(pub usize);
@@ -214,8 +215,10 @@ impl AddressTable {
         layouts: &LayoutTable,
         plan: &BodyMemoryPlan,
         types: &crate::types::TypeTable,
+        timings: &AddressProfile,
     ) -> Result<Self, MemoryErrorKind> {
         let mut table = Self::default();
+        let phase = timings.start(Phase::Reservations);
         for r in &plan.reservations {
             let id = MemoryAddressId(table.entries.len());
             debug_assert_eq!(id, r.address);
@@ -229,6 +232,8 @@ impl AddressTable {
                 forbidden_tail: r.forbidden_tail,
             });
         }
+        drop(phase);
+        let phase = timings.start(Phase::Values);
         for (&value, place) in &plan.addresses {
             if place.base == StorageBase::Vacant {
                 continue;
@@ -262,6 +267,8 @@ impl AddressTable {
             };
             table.values.insert(value, id);
         }
+        drop(phase);
+        let phase = timings.start(Phase::Dependencies);
         for allocation in &plan.reservations {
             if let Some(owner) = allocation.owner {
                 table
@@ -277,6 +284,8 @@ impl AddressTable {
                 }
             }
         }
+        drop(phase);
+        let phase = timings.start(Phase::Bounds);
         for address in &table.entries {
             let AddressLocation::Storage(place) = &address.location else {
                 continue;
@@ -299,7 +308,10 @@ impl AddressTable {
                 }
             }
         }
-        table.coverage = CoverageTable::build(info, layouts, types, plan, &mut table)?;
+        drop(phase);
+        table.coverage = timings.measure(Phase::Coverage, || {
+            CoverageTable::build(info, layouts, types, plan, &mut table, timings)
+        })?;
         Ok(table)
     }
 }
@@ -317,13 +329,15 @@ impl AddressResource {
         bodies: &HashMap<BodyKey, BodyMemoryPlan>,
         types: &crate::types::TypeTable,
     ) -> Result<Self, MemoryErrorKind> {
+        let timings = AddressProfile::new();
         let mut result = Self::default();
         for (key, plan) in bodies {
             result.bodies.insert(
                 key.clone(),
-                AddressTable::build(info, layouts, plan, types)?,
+                AddressTable::build(info, layouts, plan, types, &timings)?,
             );
         }
+        timings.report();
         Ok(result)
     }
 }

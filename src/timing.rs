@@ -1,6 +1,7 @@
 //! Opt-in wall-clock observations of the existing pipeline, never semantic state.
 //! Records go to stderr only with CORBO_TIMINGS=1. IDs/parents let consumers
 //! distinguish inclusive stage durations from self time without double counting.
+pub(crate) mod addresses;
 use std::{
     cell::RefCell,
     io::Write,

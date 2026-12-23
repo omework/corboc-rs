@@ -6,6 +6,7 @@ use crate::ownership::{
     GuardedCoverageHole, OwnershipPosition, ResourceCondition, SelectionRegion, SlotId,
     StoragePointId,
 };
+use crate::timing::addresses::{AddressProfile, Phase};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BoundedRegion {
@@ -400,12 +401,14 @@ impl CoverageTable {
         types: &crate::types::TypeTable,
         plan: &BodyMemoryPlan,
         addresses: &mut AddressTable,
+        timings: &AddressProfile,
     ) -> Result<Self, MemoryErrorKind> {
         let body = info
             .bodies
             .get(&plan.key)
             .ok_or_else(|| MemoryErrorKind::MissingEvidence("missing coverage flow".into()))?;
         let mut builder = Builder {
+            timings,
             layouts,
             types,
             addresses,
@@ -468,6 +471,7 @@ impl CoverageTable {
     }
 }
 struct Builder<'a> {
+    timings: &'a AddressProfile,
     layouts: &'a LayoutTable,
     types: &'a crate::types::TypeTable,
     addresses: &'a mut AddressTable,
@@ -481,9 +485,15 @@ impl Builder<'_> {
         point: StoragePointId,
         membership: usize,
     ) -> Result<(), MemoryErrorKind> {
-        for coverage in bindings.coverage_at(point, ids, self.types).map_err(|e| {
-            MemoryErrorKind::MissingEvidence(format!("invalid saved coverage: {e:?}"))
-        })? {
+        for coverage in self
+            .timings
+            .measure(Phase::Geometry, || {
+                bindings.measured_coverage_at(point, ids, self.types, self.timings)
+            })
+            .map_err(|e| {
+                MemoryErrorKind::MissingEvidence(format!("invalid saved coverage: {e:?}"))
+            })?
+        {
             let slot = coverage.slot;
             let root = &coverage.root.value;
             CoverageTable::add(
@@ -496,13 +506,16 @@ impl Builder<'_> {
                 .owner_label(root.position.owner)
                 .and_then(|label| ids.label_origin(label))
             {
+                let _symbols = self.timings.start(Phase::Symbols);
                 let r = bindings;
                 let invalid =
                     |e| MemoryErrorKind::MissingEvidence(format!("invalid symbol binding: {e:?}"));
                 let when = r.points[point.ordinal()].source.when;
-                let available = r
-                    .available
-                    .at(&r.guards, &root.position, point, when)
+                let available = self
+                    .timings
+                    .measure(Phase::SymbolAvailability, || {
+                        r.available.at(&r.guards, &root.position, point, when)
+                    })
                     .map_err(invalid)?
                     .into_iter()
                     .map(|(g, _)| g)
@@ -513,9 +526,11 @@ impl Builder<'_> {
                     .covered_by(&r.guards, &available)
                     .map_err(invalid)?;
                 let names = self.table.names.entry(symbol).or_default();
-                for (under, &address) in r
-                    .storage
-                    .at(&r.guards, &root.position, point, when)
+                for (under, &address) in self
+                    .timings
+                    .measure(Phase::SymbolStorage, || {
+                        r.storage.at(&r.guards, &root.position, point, when)
+                    })
                     .map_err(invalid)?
                 {
                     if coverage
@@ -544,6 +559,7 @@ impl Builder<'_> {
                 }
             }
             for fact in &coverage.pieces {
+                let _regions = self.timings.start(Phase::Regions);
                 let piece = &fact.value;
                 let mut regions = vec![];
                 let layout = self

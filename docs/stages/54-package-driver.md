@@ -302,6 +302,29 @@ to calculate self wall time; do not sum inclusive parent and child rows as
 independent work. Repeated source-file observations can be grouped by stage.
 These are elapsed times, including subprocess waits, not CPU-time samples.
 
+### Address construction detail
+
+Set both timing variables for an aggregate breakdown of `memory.addresses`.
+
+```sh
+CORBO_TIMINGS=1 CORBO_ADDRESS_TIMINGS=1 corboc-rs build main.crb -o main
+```
+
+[AddressProfile](../../src/timing/addresses.rs) accumulates the duration
+of repeated queries locally. After address construction succeeds the driver
+writes one tab-separated record per phase to stderr, including zero counts.
+The five columns are `corboc-address`, phase name, call count, inclusive
+nanoseconds and self nanoseconds. A self duration excludes all timed work
+nested inside that phase. Summing self durations gives the measured portion
+of address construction. The enclosing stage also covers setup, result
+publication and diagnostic output.
+
+The detailed rows partition work already inside the normal stage timer.
+Keep them separate from the `corboc-timing` span stream. Fine-grained clock
+reads have a cost, so use ordinary timing alone for comparisons with older
+builds. [Measurement 104](../measurements/104-address-coverage.md) describes
+the query counts and the paired hex measurements.
+
 The [full hex timing script](../measurements/80-time-hex-stages.py) invokes this
 same driver on the original hash-verified fixture. It records compiler/source
 hashes, raw nested observations, accounting checks, wall time, peak RSS and the

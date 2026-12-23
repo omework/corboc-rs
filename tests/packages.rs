@@ -250,8 +250,26 @@ fn pipeline_timings_are_opt_in_and_preserve_emitted_cpp_and_failure_boundaries()
         .unwrap();
     assert!(plain.status.success());
     assert!(timing_stages(&plain.stderr).is_empty());
+    let details = |stderr: &[u8]| {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .filter_map(|line| line.strip_prefix("corboc-address\t"))
+            .map(|record| {
+                let mut fields = record.split('\t');
+                let phase = fields.next().unwrap().to_string();
+                let calls = fields.next().unwrap().parse::<u64>().unwrap();
+                let elapsed = fields.next().unwrap().parse::<u128>().unwrap();
+                let own = fields.next().unwrap().parse::<u128>().unwrap();
+                assert!(fields.next().is_none());
+                assert!(own <= elapsed);
+                (phase, (calls, elapsed, own))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert!(details(&plain.stderr).is_empty());
     let timed = t
         .command()
+        .env_remove("CORBO_ADDRESS_TIMINGS")
         .env("CORBO_TIMINGS", "1")
         .args(["emit-cpp", "main.crb"])
         .output()
@@ -262,6 +280,31 @@ fn pipeline_timings_are_opt_in_and_preserve_emitted_cpp_and_failure_boundaries()
         String::from_utf8_lossy(&timed.stderr)
     );
     assert_eq!(plain.stdout, timed.stdout);
+    let detailed = t
+        .command()
+        .env("CORBO_TIMINGS", "1")
+        .env("CORBO_ADDRESS_TIMINGS", "1")
+        .args(["emit-cpp", "main.crb"])
+        .output()
+        .unwrap();
+    assert!(detailed.status.success());
+    assert_eq!(plain.stdout, detailed.stdout);
+    assert!(details(&timed.stderr).is_empty());
+    let samples = details(&detailed.stderr);
+    for phase in [
+        "Reservations",
+        "Values",
+        "Dependencies",
+        "Bounds",
+        "Coverage",
+        "Geometry",
+        "Roots",
+        "Descendants",
+        "Regions",
+    ] {
+        assert!(samples[phase].0 > 0, "missing {phase}");
+    }
+    assert!(samples["Coverage"].1 >= samples["Geometry"].1);
     let stages = timing_stages(&timed.stderr);
     for name in [
         "compilation",

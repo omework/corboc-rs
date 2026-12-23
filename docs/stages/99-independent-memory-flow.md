@@ -112,3 +112,10 @@ must include backend IR and total compilation to account for this change.
   descriptors, result selection, restitution, cancellation and cleanup.
 - [Measurement 103](../measurements/103-independent-memory-flow.md) reports
   the unchanged full hex client through native execution.
+
+## Address construction cost
+
+[Measurement 104](../measurements/104-address-coverage.md) separates
+reservation setup and bounds checks from the guarded state queries used
+to build coverage. The [driver timing options](54-package-driver.md#address-construction-detail)
+enable these counters without changing which addresses are published.

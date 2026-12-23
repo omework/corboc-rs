@@ -3210,3 +3210,12 @@ The combined timer does not identify which address or coverage operation
 accounts for the increase. The native output matched the baseline and the
 detached-proof regression reproduced coverage at every tested location.
 Preserve all guards, holes and bounds when investigating this cost.
+
+[Measurement 104](measurements/104-address-coverage.md) now separates the
+physical table from guarded component queries and coverage publication.
+The largest individual query totals are storage lookup per component and
+root resolution. Descendant enumeration resolves the current slot again
+with the same namespace, location and guard. Preserve the full guarded
+root set when evaluating reuse. This identifies work in the current build.
+Attributing the difference from measurement 102 would require profiling
+that version with the same counters. Optimization remains open.

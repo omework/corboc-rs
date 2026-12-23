@@ -1,6 +1,7 @@
 //! Saved-resource queries for later passes. Conditions retain conjunctions of
 //! the relevant fields only; no ownership state or complete worlds are rebuilt.
 use super::*;
+use crate::timing::addresses::{AddressProfile, Phase};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceCondition {
@@ -45,7 +46,6 @@ impl EvolvingResourceView<'_> {
         let source = &self.points.get(birth.point.ordinal())?.source;
         Some((source, &birth.site.path))
     }
-
 }
 
 impl BindingState<'_> {
@@ -231,13 +231,33 @@ impl BindingState<'_> {
         Vec<SavedResourceValue<(Vec<Component>, OwnershipPosition, AddressId)>>,
         GuardedResourceError,
     > {
+        self.measured_descendants_at(namespace, source, point, when, None)
+    }
+
+    pub(crate) fn measured_descendants_at(
+        &self,
+        namespace: ActivationId,
+        source: &Place,
+        point: StoragePointId,
+        when: GuardId,
+        timings: Option<&AddressProfile>,
+    ) -> Result<
+        Vec<SavedResourceValue<(Vec<Component>, OwnershipPosition, AddressId)>>,
+        GuardedResourceError,
+    > {
         let mut result = vec![];
-        for root in self.place_at(namespace, source, point, when)? {
+        let query = timings.and_then(|t| t.start(Phase::RepeatedRoots));
+        let roots = self.place_at(namespace, source, point, when)?;
+        drop(query);
+        for root in roots {
             let SavedSlotValue::Owned(root_position) = root.value else {
                 continue;
             };
             for position in self.descendants.get(&root_position).into_iter().flatten() {
-                for (stored, &address) in self.storage.at(&self.guards, position, point, when)? {
+                let query = timings.and_then(|t| t.start(Phase::ComponentStorage));
+                let storage = self.storage.at(&self.guards, position, point, when)?;
+                drop(query);
+                for (stored, &address) in storage {
                     if let Some(condition) = root.condition.and(&self.guards, stored)? {
                         result.push(SavedResourceValue {
                             condition,
