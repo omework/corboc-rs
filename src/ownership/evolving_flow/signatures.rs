@@ -75,7 +75,14 @@ where
                             .get(&Component::Field(field))
                             .ok_or_else(|| gap("return field outside saved input shape"))?;
                     }
-                    mapped.push((shape.ty, place));
+                    mapped.push((
+                        if source.partial {
+                            code.return_type
+                        } else {
+                            shape.ty
+                        },
+                        place,
+                    ));
                 }
                 sources.push(mapped);
             }
@@ -271,7 +278,7 @@ where
                 let mut alternatives = choices
                     .carried
                     .into_iter()
-                    .map(|choice| (choice.when, Some(sources[choice.alternative].clone())))
+                    .map(|choice| (choice.when, Some(choice.alternative)))
                     .collect::<Vec<_>>();
                 alternatives.push((choices.independent, None));
                 for (when, source) in alternatives {
@@ -280,8 +287,38 @@ where
                     }
                     state.set_reachable(when).map_err(state_error)?;
                     header.when = when;
-                    let output = if let Some(source) = source {
+                    let output = if let Some(alternative) = source {
+                        let mut source = sources[alternative].clone();
                         let mut next_slot = slot.0 + 1;
+                        let mut selected = vec![];
+                        for (spec, (_, place)) in
+                            contract.alternatives[alternative].iter().zip(&mut source)
+                        {
+                            if !spec.partial {
+                                continue;
+                            }
+                            let destination = SlotId(next_slot);
+                            next_slot += 1;
+                            let index = self
+                                .effects
+                                .selection_keys
+                                .get(&(point.body.clone(), point.node, spec.parameter))
+                                .copied();
+                            selected.extend(engine.partial_receipt(
+                                state,
+                                &code,
+                                place,
+                                &shape,
+                                spec.unique.is_some(),
+                                index,
+                                point.node,
+                                destination,
+                            )?);
+                            *place = Place::whole(destination);
+                        }
+                        for action in selected {
+                            self.emit(engine, state, &header, EvolvingFlowEvent::Action(action))?;
+                        }
                         let actions = if requires_position {
                             result::receipt(
                                 engine,

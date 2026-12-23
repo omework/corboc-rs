@@ -83,9 +83,7 @@ impl Engine<'_> {
         match overlap {
             Some(false) => Ok(()),
             Some(true) => Err(ValidationError::OverlappingRegions),
-            None => Err(ValidationError::ImplementationGap(
-                "runtime region-disjointness check required for captured selections".into(),
-            )),
+            None => Err(ValidationError::UnprovenDisjointness),
         }
     }
 

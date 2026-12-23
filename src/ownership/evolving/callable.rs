@@ -433,7 +433,7 @@ impl Engine<'_> {
         // Reading a receipt is validation, not a second acquisition. Source
         // lowering has already prepared the arguments under their contracts.
         state.transaction(|state| {
-            for (parameter, operands) in code.parameters.iter().zip(&actuals) {
+            for (i, (parameter, operands)) in code.parameters.iter().zip(&actuals).enumerate() {
                 for (under, operand) in operands
                     .guarded_values(&mut state.guards, entry)
                     .map_err(guard_error)?
@@ -447,7 +447,11 @@ impl Engine<'_> {
                             value.ty
                         }
                         Operand::Owned(region) => {
-                            let positions = self.resolve_evolving(state, region, false)?;
+                            let positions = if code.selects_from(i) {
+                                self.resolve_evolving_parent(state, region)?
+                            } else {
+                                self.resolve_evolving(state, region, false)?
+                            };
                             let storage = self.evolving_storage(state, &positions, under)?;
                             self.evolving_storage_type(state, &storage, under)?
                         }
@@ -471,7 +475,7 @@ impl Engine<'_> {
         let result = self.evolving_transaction(state, |engine, state| {
             let mut inputs = vec![];
             let mut actions = vec![];
-            for (parameter, operands) in code.parameters.iter().zip(actuals) {
+            for (i, (parameter, operands)) in code.parameters.iter().zip(actuals).enumerate() {
                 let mut input = ConditionalFact::known(None);
                 let mut destination = None;
                 for (under, operand) in operands
@@ -486,7 +490,11 @@ impl Engine<'_> {
                         Operand::Owned(region) => {
                             let label = *destination
                                 .get_or_insert_with(|| engine.ids.fresh_label(parameter.origin));
-                            let result = engine.move_evolving(state, region, label)?;
+                            let result = if code.selects_from(i) {
+                                engine.move_selection_parent(state, region, label, None)?
+                            } else {
+                                engine.move_evolving(state, region, label)?
+                            };
                             input = ConditionalFact::select(
                                 &state.guards,
                                 under,

@@ -15,7 +15,7 @@ fn sparse_metadata_updates_skip_raw_cells_inside_variant_guards() {
 fn sequence_cleanup_callbacks_receive_the_saved_region_capacity() {
     let p = ready(concat!(
         "#(datastack:region_size=4K)struct Blob{data:[u8];new(){}}",
-        "struct Item{counter:i64;blob:Blob;new(counter:i64) #(return: counter) {self.counter:=counter;self.blob=Blob::new();}fn clean(self){self.blob=Blob::new();self.counter+=1;}}",
+        "struct Item{counter:i64;blob:Blob;new(counter:i64){self.counter=counter;self.blob=Blob::new();}fn clean(self){self.blob=Blob::new();self.counter+=1;}}",
         "struct List{items:[Item];new(){}}",
         "fn consume(list:retain List){}fn forward(list:retain List){consume(list);}",
         "fn main()i64{let list=List::new();forward(list);return 3;}"
@@ -74,10 +74,10 @@ static CorboAddress observe_reserve(CorboStack* s,uint64_t size,uint64_t alignme
 int main() noexcept {{
  using namespace corbo_generated;
  auto* stack=corbo_stack_open(1024*1024);
- Ref root,elements,original_bytes,count;reserve(stack,root,{list_size},8,0);reserve(stack,elements,{stride},8,0);reserve(stack,original_bytes,4096,1,1);reserve(stack,count,8,8,0);store(stack,count,K{{64,0}},0);
+ Ref root,elements,original_bytes;reserve(stack,root,{list_size},8,0);reserve(stack,elements,{stride},8,0);reserve(stack,original_bytes,4096,1,1);
  Cell element{{0,{inline},{item_size},8}},counter{{{counter_link},{counter_inline},8,8}},blob{{{blob_link},{blob_inline},{blob_size},8}},bytes{{{bytes_link},{bytes_inline},16,8}},items{{{items_link},{items_inline},16,8}};
  clear_cell(stack,elements,0);auto value=component(stack,elements,element);
- clear_cell(stack,value,counter.link);auto loan=count;loan.definitive=false;bind_cell(stack,value,counter,loan);
+ clear_cell(stack,value,counter.link);auto count=component(stack,value,counter);store(stack,count,K{{64,0}},0);
  clear_cell(stack,value,blob.link);auto data=component(stack,value,blob);clear_cell(stack,data,bytes.link);
  bind_backing(stack,component(stack,data,bytes),view(stack,original_bytes,0,0,1),0);
  clear_cell(stack,root,items.link);bind_backing(stack,component(stack,root,items),elements,1);
@@ -86,7 +86,7 @@ int main() noexcept {{
  (void)f{function}(stack,Ref{{}},root,argument_payload(root),ownership,8192);
  assert(load(stack,count,K{{64,0}})==1);assert(inherited_allocations==1);
  assert(corbo_stack_info(stack).live_slots==live);
- release(stack,count);release(stack,original_bytes);release(stack,elements);release(stack,root);corbo_stack_reclaim(stack);corbo_stack_close(stack);
+ release(stack,original_bytes);release(stack,elements);release(stack,root);corbo_stack_reclaim(stack);corbo_stack_close(stack);
 }}
 "#,
         cpp = p.backend().unwrap().emit_cpp(),
@@ -111,19 +111,31 @@ int main() noexcept {{
 
 #[test]
 fn returned_wrapper_preserves_path_dependent_component_restitution() {
-    for (flag, expected) in [("1==1", 11), ("1==0", 1)] {
-        returns_parts(
-            &[
-                "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}",
-                "struct Wrap{item:Item;new(item:Item) #(return: item) {self.item:=item;}}",
-                "fn choose(flag:bool,old:Item,count:i64)Item #(return: old | count) {if flag{return Item::new(count);}return old;}",
-                "fn prepare(flag:bool,old:Item,count:i64)Wrap #(return:old|count){let selected=choose(flag,old,count);return Wrap::new(selected);}",
-                &format!(
-                    "fn main()i64{{let count=0;let previous=0;{{let old=Item::new(previous);{{let wrapped=prepare({flag},old,count);}}}}return count*10+previous;}}"
-                ),
-            ],
-            expected,
-        );
+    // A variant can carry a temporary input or an owned item. A struct
+    // field would require the item to be definitive on both paths.
+    for (flag, expected) in [("1==1", &[11, 20, 21][..]), ("1==0", &[20, 21][..])] {
+        let source = "
+            struct Item{
+                counter:i64;
+                new(counter:i64){self.counter=counter;}
+                fn clean(self){self.counter+=1;mark(self.counter);}
+            }
+            enum Wrap{Value(Item)}
+            fn choose(flag:bool,old:Item,count:i64)Item #(return:old){
+                if flag{return Item::new(count);}return old;
+            }
+            fn prepare(flag:bool,old:Item,count:i64)Wrap #(return:old){
+                let selected=choose(flag,old,count);
+                return Wrap::Value(selected);
+            }
+            fn main()i64{
+                let old=Item::new(20);
+                {let wrapped=prepare(FLAG,old,10);}
+                mark(old.counter);
+                return 42;
+            }"
+            .replace("FLAG", flag);
+        assert_trace(&source, 42, expected);
     }
 }
 #[test]
@@ -132,16 +144,24 @@ fn stored_general_and_recursive_sequence_descriptors_execute_shared_finalizers()
         "#(datastack:region_size=4K)struct Data{items:[i64];new(){}}fn main()i64{let data=Data::new();{let loan:=data;}return 3;}",
     );
     assert_eq!(output.status.code(), Some(3), "{output:?}");
-    let output = run(
-        "#(datastack:region_size=4K)struct Node{counter:i64;children:[Node];new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}fn main()i64{let count=0;{let node=Node::new(count);}return count;}",
+    assert_trace(
+        "#(datastack:region_size=4K)
+        struct Node{
+            counter:i64;
+            children:[Node];
+            new(counter:i64){self.counter=counter;}
+            fn clean(self){self.counter+=1;mark(self.counter);}
+        }
+        fn main()i64{let count=0;{let node=Node::new(count);}return count;}",
+        0,
+        &[1],
     );
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
 }
 
 #[test]
-fn nonempty_sequence_callbacks_preserve_borrowed_elements_and_cross_workspace_fields() {
+fn nonempty_sequence_callbacks_preserve_temporarily_acquired_elements_and_cross_workspace_fields() {
     let p = ready(
-        "#(datastack:region_size=4K)struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}struct Data{items:[Item];new(){}}fn consume(data:retain Data){}fn main(){let data=Data::new();consume(data);}",
+        "#(datastack:region_size=4K)struct Item{counter:i64;new(counter:i64){self.counter=counter;}fn clean(self){self.counter+=1;}}struct Data{items:[Item];new(){}}fn consume(data:retain Data){}fn main(){let data=Data::new();consume(data);}",
     );
     let item = p
         .type_of_symbol(p.symbols().lookup(p.root_scope(), "Item").unwrap())
@@ -184,19 +204,28 @@ fn nonempty_sequence_callbacks_preserve_borrowed_elements_and_cross_workspace_fi
 int main() noexcept {{
  using namespace corbo_generated;
  auto* stack=corbo_stack_open(1024*1024);auto* other=corbo_stack_open(1024*1024);
- Ref root,data,counters,borrowed;reserve(stack,root,{root_size},8,0);reserve(stack,data,{data_size},8,{stride});reserve(other,counters,16,8,0);reserve(other,borrowed,{item_size},8,0);
+ Ref root,data,counters,remote_item;reserve(stack,root,{root_size},8,0);reserve(stack,data,{data_size},8,{stride});reserve(other,counters,16,8,0);reserve(other,remote_item,{item_size},8,0);
  auto first=view(other,counters,0,8,8),second=view(other,counters,8,8,8);store(other,first,K{{64,0}},0);store(other,second,K{{64,0}},0);
  Cell element{{0,{inline},{item_size},8}},counter{{{counter_link},{counter_inline},8,8}},items{{{items_link},{items_inline},16,8}};
  auto one=view(stack,data,0,{stride},8),two=view(stack,data,{stride},{stride},8);clear_cell(stack,one,0);clear_cell(stack,two,0);
- auto owned=component(stack,one,element);clear_cell(stack,owned,counter.link);clear_cell(other,borrowed,counter.link);
- first.definitive=false;second.definitive=false;bind_cell(stack,owned,counter,first);bind_cell(other,borrowed,counter,second);
- auto loan=borrowed;loan.definitive=false;bind_cell(stack,two,element,loan);
+ auto owned=component(stack,one,element);clear_cell(stack,owned,counter.link);clear_cell(other,remote_item,counter.link);
+ assert(first.definitive && second.definitive);bind_cell(stack,owned,counter,first);bind_cell(other,remote_item,counter,second);
+ bind_cell(stack,two,element,remote_item);
  clear_cell(stack,root,items.link);auto descriptor=component(stack,root,items);bind_backing(stack,descriptor,data,2);
+ // Both elements belong to the sequence. Only the temporary acquisition
+ // from its second cell has to relinquish the value without cleaning it.
+ {{
+   auto temporary=component(stack,two,element);
+   assert(temporary.definitive && same_binding(temporary,remote_item));
+   temporary.definitive=false;
+   finalize_{item_id}(stack,temporary);
+ }}
+ assert(load(other,second,K{{64,0}})==0);
+ assert(component(stack,two,element).definitive);
  const bool ownership[]={{ {ownership} }};
  (void)f{function}(stack,Ref{{}},root,argument_payload(root),ownership);
- assert(load(other,first,K{{64,0}})==1);assert(load(other,second,K{{64,0}})==0);
- finalize_{item_id}(other,borrowed);assert(load(other,second,K{{64,0}})==1);
- release(other,borrowed);release(other,counters);release(stack,data);release(stack,root);
+ assert(load(other,first,K{{64,0}})==1);assert(load(other,second,K{{64,0}})==1);
+ release(other,remote_item);release(other,counters);release(stack,data);release(stack,root);
  corbo_stack_reclaim(other);corbo_stack_close(other);corbo_stack_reclaim(stack);corbo_stack_close(stack);
 }}
 "#,
@@ -219,7 +248,7 @@ int main() noexcept {{
 #[test]
 fn recursive_sequence_callbacks_visit_each_owned_descendant_once() {
     let p = ready(
-        "#(datastack:region_size=4K)struct Node{counter:i64;children:[Node];new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}fn consume(node:retain Node){}fn main(){let count=0;let root=Node::new(count);consume(root);}",
+        "#(datastack:region_size=4K)struct Node{counter:i64;children:[Node];new(counter:i64){self.counter=counter;}fn clean(self){self.counter+=1;}}fn consume(node:retain Node){}fn main(){let count=0;let root=Node::new(count);consume(root);}",
     );
     let node = p
         .type_of_symbol(p.symbols().lookup(p.root_scope(), "Node").unwrap())
@@ -268,7 +297,7 @@ int main() noexcept {{
  clear_cell(stack,a,0);clear_cell(stack,b,0);clear_cell(stack,c,0);
  Ref nodes[]={{root,component(stack,a,node),component(stack,b,node),component(stack,c,node)}};
  for(unsigned i=0;i<4;++i){{
-   auto count=view(other,counters,i*8,8,8);store(other,count,K{{64,0}},0);count.definitive=false;
+   auto count=view(other,counters,i*8,8,8);store(other,count,K{{64,0}},0);assert(count.definitive);
    clear_cell(stack,nodes[i],counter.link);bind_cell(stack,nodes[i],counter,count);
    clear_cell(stack,nodes[i],children.link);auto descriptor=component(stack,nodes[i],children);
    store(stack,view(stack,descriptor,0,8,8),K{{64,0}},0);store(stack,view(stack,descriptor,8,8,8),K{{64,0}},0);
@@ -402,7 +431,7 @@ fn sequence_scalar_writes_finish_projections_and_preserve_enclosing_receipts() {
 #[test]
 fn recursive_index_results_preserve_the_selected_callee_binding() {
     returns(
-        "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}fn choose(data:[i64],again:bool)i64{if again{return choose(data,false);}return data[0];}fn main()i64{let values=Values::new();values.data.push(42);let copied=choose(values.data,true);return copied;}",
+        "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}fn choose(data:[i64],again:bool)i64 #(return:partial data){if again{return choose(data,false);}return data[0];}fn main()i64{let values=Values::new();values.data.push(42);let copied=choose(values.data,true);return copied;}",
         42,
     );
 }
@@ -460,4 +489,44 @@ fn inserted_items_outlive_the_helper_and_are_cleaned_by_the_caller() {
         assert_eq!(output.status.code(), Some(42), "{output:?}");
         assert_eq!(output.stdout, b"AXX", "{helper}");
     }
+}
+
+#[test]
+fn unique_partial_returns_keep_disjoint_items_live_and_restitute_on_exit() {
+    returns(
+        concat!(
+            "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}",
+            "fn get(data:[i64],i:usize)i64 #(return: partial data in scope(i: unique)){return data[i];}",
+            "fn main()i64{let v=Values::new();v.data.push(39);v.data.push(2);",
+            "{let item:=get(v.data,0);item+=1;}",
+            "let a:=get(v.data,0);let b:=get(v.data,1);return a+b;}"
+        ),
+        42,
+    );
+}
+
+#[test]
+fn computed_unique_key_and_direct_index_share_the_same_selection() {
+    returns(
+        concat!(
+            "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}",
+            "fn get(data:[i64],i:usize)i64 #(return: partial data in scope(i%2: unique)){return data[i%2];}",
+            "fn main()i64{let v=Values::new();v.data.push(40);v.data.push(2);",
+            "let a:=get(v.data,4);let b:=v.data[1];return a+b;}"
+        ),
+        42,
+    );
+}
+
+#[test]
+fn unique_method_keys_reuse_the_frozen_receiver_and_nested_sequence() {
+    returns(
+        concat!(
+            "#(datastack:region_size=1K)struct Values{data:[i64];new(){}",
+            "fn index(self,i:usize)i64 #(return: partial self in scope(i: unique)){return self.data[i];}}",
+            "fn main()i64{let v=Values::new();v.data.push(40);v.data.push(2);",
+            "let a:=v[0];let b:=v[1];return a+b;}"
+        ),
+        42,
+    );
 }

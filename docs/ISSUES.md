@@ -2250,8 +2250,7 @@ substantial costs. No main-first production cutover is claimed.
 
 ### OWN-063 — declared return sources need guarded, exact conformance
 
-**Status: whole inputs, exact field paths, independent paths and joint groups
-implemented; main-first contract production remains OWN-061.** A returned value
+**Whole inputs, exact field paths, partial sources, independent paths and joint groups are implemented.** See OWN-091 and OWN-092 for keyed selections. A returned value
 may preserve an input's storage identity, contain that input, or carry a debt to
 an updated input slot despite having a fresh payload identity. Comparing only
 result types, root addresses or independent input flags loses these distinctions.
@@ -3034,3 +3033,73 @@ The updated fixtures use owned fields, test temporary access to an inserted
 element and observe actual cleanup order. Enum coverage checks use the
 conditional region table for alternative payloads and require the unconditional
 view to exclude them. See [Stage 95](stages/95-memory-planning.md).
+
+### OWN-088 — Caller requirements stopped at the last forwarding call
+
+A temporary acquisition of a chained range used only the last position
+requirement. Propagate it through saved whole-input forwarding edges and
+verify every producer's exits. For a byte interval, keep the full selection
+and bind only its corresponding backing input. See [Stage 91](stages/91-recursion-and-call-state.md#call-results-across-independent-body-proofs).
+
+### OWN-089 — Scalar closure calls lacked a checked result interface
+
+Prepare a candidate for locally produced scalar results, then require the
+same local conformance and publication proof as other calls. The closure
+tests exercise computed values and repeated updates to a scalar capture.
+A direct return of an unclassified input still fails closed.
+
+### OWN-090 — Returning a constant lost its origin or read restriction
+
+Keep non-scalar operands on their return witnesses and require an exact
+constant receipt at invocation. Owned scalar materialization and a later
+read-qualified acquisition have separate effects. The nested scalar test
+uses assignment to export a copy. The negative test retains the original
+direct return and checks that validation rejects the escaping restriction.
+
+### MEM-027 — A forwarded retained value lost its physical destination
+
+A member created by a nested call has no outer formal input of its own.
+Bind it to the guarded result holder and follow concrete component sources
+through the saved call links. Reversed same-typed fields verify that each
+source keeps its own address. See [Stage 95](stages/95-memory-planning.md#forwarded-components-and-return-evidence).
+
+### MEM-028 — Return metadata lost the selected runtime disposition
+
+A proved retention had erased the address needed to identify an enum
+payload's prior carrier. Compare the original guarded modes during witness
+selection. A second issue promoted static text to definitive ownership
+because the owned storage columns omit constants. Check all return operands
+before promoting a closed result. Native tests exercise both enum paths
+and a string passed through a yielding child and its parent.
+
+### OWN-091 — A result selected from an input had no usable contract
+
+`return data[0]` and an index method returning one of two nested enum
+payloads both carry input storage. Advertising an independent return
+lost that link. Advertising the entire parent overstated what was returned.
+
+`#(return: partial data)` requires a strict descendant for a carried result.
+Keep candidate positions under their original variant guards. A selected
+position used for assignment still requires a successful position proof
+from every relevant exit. Recursive calls connect the formal projection
+to their own guarded selection witnesses. A pushed item's creation address
+can predate its insertion, so the parent at acquisition and the exact
+stored address both matter. The original recursive and nested-variant
+fixtures now exercise their native assertions. See [Stage 83](stages/83-return-annotations.md).
+
+### OWN-092 — A second disjoint call required the entire input
+
+Ordinary argument acquisition checked the completeness of the whole
+sequence before selecting its item. A live result therefore blocked
+even a provably separate index. A declared `in scope(i: unique)` now
+permits a verified selection parent to carry existing holes across
+argument preparation and call entry. Overloaded indexing preserves both
+receiver receipts, including the one frozen before index evaluation.
+
+Verify the projection against the declared key before accepting the body.
+Use the ordinary selected region for built-in indexing and for calls.
+Repeated coordinates conflict, including arithmetic collisions such as
+0 and 2 under `i % 2`. Unknown overlap produces `UnprovenDisjointness`
+at compilation. The original rollback test now checks the specific error
+and still verifies frozen coordinates and identity rollback. Restitution
+releases only the selected acquisition. No runtime registry is needed.

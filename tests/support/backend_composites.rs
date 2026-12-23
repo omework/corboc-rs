@@ -32,13 +32,20 @@ fn nested_construction_and_component_mutation() {
     );
 }
 #[test]
-fn cleanup_mutates_borrowed_component_before_restitution() {
-    returns_parts(
-        &[
-            "struct Box{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=4;}}",
-            "fn main()i64{let n=1;{let b=Box::new(n);}return n;}",
-        ],
-        5,
+fn cleanup_mutates_owned_component_after_restitution() {
+    assert_trace(
+        "struct Box{
+            n:i64;
+            new(n:i64){self.n=n;}
+            fn clean(self){self.n+=4;mark(self.n);}
+        }
+        fn main()i64{
+            let n=1;
+            {let b=Box::new(n);{let temp:=b.n;temp+=2;}if b.n!=3{return 0;}}
+            return n;
+        }",
+        1,
+        &[7],
     );
 }
 #[test]
@@ -77,8 +84,8 @@ fn composite_parameters_methods_returns_and_scalar_component_arguments() {
 fn generic_constructors_and_retained_components() {
     returns_parts(
         &[
-            "#(type:T)struct Box{value:T;new(value:T) #(return: value) {self.value:=value;}}",
-            "fn main()i64{let n=6;{let b=Box<i64>::new(n);b.value+=1;}return n;}",
+            "#(type:T)struct Box{value:T;new(value:T){self.value=value;}}",
+            "fn main()i64{let n=6;{let b=Box<i64>::new(n);b.value+=1;if n!=6{return 0;}let result=b.value;return result;}}",
         ],
         7,
     );
@@ -151,13 +158,20 @@ fn branch_initialization_and_repeated_constructor_instances() {
 }
 #[test]
 fn parent_clean_runs_before_nested_component_clean() {
-    returns_parts(
-        &[
-            "struct Leaf{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=2;}}",
-            "struct Box{leaf:Leaf;new(leaf:retain Leaf) #(return: leaf) {self.leaf=leaf;}fn clean(self){self.leaf.n+=3;}}",
-            "fn main()i64{let n=1;{let leaf=Leaf::new(n);let b=Box::new(leaf);}return n;}",
-        ],
-        6,
+    assert_trace(
+        "struct Leaf{
+            n:i64;
+            new(n:i64){self.n=n;}
+            fn clean(self){self.n+=2;mark(self.n);}
+        }
+        struct Box{
+            leaf:Leaf;
+            new(leaf:retain Leaf) #(return:leaf){self.leaf=leaf;}
+            fn clean(self){self.leaf.n+=3;mark(self.leaf.n);}
+        }
+        fn main()i64{let n=1;{let leaf=Leaf::new(n);let b=Box::new(leaf);}return n;}",
+        1,
+        &[4, 6],
     );
 }
 #[test]
@@ -172,14 +186,57 @@ fn acquired_component_targets_use_the_saved_predecessor() {
     );
 }
 #[test]
+fn temporary_receiver_replaces_only_the_owned_subtree() {
+    assert_trace(
+        "struct Leaf{n:i64;new(n:i64){self.n=n;}fn clean(self){mark(self.n);}}
+        struct Holder{
+            leaf:Leaf;
+            new(){self.leaf=Leaf::new(1);}
+            fn reset(self){self.leaf=Leaf::new(3);mark(2);}
+        }
+        fn main()i64{
+            let holder=Holder::new();
+            holder.reset();
+            let n=holder.leaf.n;
+            return n;
+        }",
+        3,
+        &[1, 2, 3],
+    );
+}
+
+#[test]
+fn unpacked_call_result_keeps_each_child_until_its_new_owner_ends() {
+    assert_trace(
+        "struct Item{n:i64;new(n:i64){self.n=n;}fn clean(self){mark(self.n);}}
+        fn pair()(Item,Item){return (Item::new(1),Item::new(2));}
+        fn consume(item:retain Item){}
+        fn main()i64{
+            let (a,b)=pair();
+            mark(3);
+            consume(a);
+            mark(4);
+            consume(b);
+            return 42;
+        }",
+        42,
+        &[3, 1, 4, 2],
+    );
+}
+
+#[test]
 fn cleanup_can_replace_a_component_using_saved_storage() {
-    returns_parts(
-        &[
-            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
-            "struct Box{leaf:Leaf;count:i64;new(count:i64) #(return: count) {self.leaf=Leaf::new(1);self.count:=count;}fn clean(self){self.leaf=Leaf::new(9);self.count+=3;}}",
-            "fn main()i64{let n=1;{let b=Box::new(n);}return n;}",
-        ],
-        4,
+    assert_trace(
+        "struct Leaf{n:i64;new(n:i64){self.n=n;}fn clean(self){mark(self.n);}}
+        struct Box{
+            leaf:Leaf;
+            count:i64;
+            new(count:i64){self.leaf=Leaf::new(1);self.count=count;}
+            fn clean(self){self.leaf=Leaf::new(9);self.count+=3;mark(self.count);}
+        }
+        fn main()i64{let n=1;{let b=Box::new(n);}return n;}",
+        1,
+        &[1, 4, 9],
     );
 }
 #[test]
@@ -213,17 +270,53 @@ fn tuple_constants_and_empty_structs_use_existing_operand_contracts() {
 }
 
 #[test]
-fn recursive_components_preserve_stored_temporary_obligations_and_stable_storage() {
-    let source = "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}}fn recur(again:bool,item:Item)Item #(return: item) {if again{return recur(false,item);}return item;}fn main()i64{let counter=0;{let item=Item::new(counter);{let result=recur(true,item);result.counter+=42;}}return counter;}";
-    returns(source, 42);
-    returns(
-        &source.replace("item:Item)Item", "item:retain Item)Item"),
-        42,
-    );
+fn recursive_components_preserve_field_restitution_and_stable_storage() {
+    for (mode, after) in [("", "let n=item.counter;return n;"), ("retain ", "return 42;")] {
+        let source = "
+            struct Item{
+                counter:i64;
+                new(counter:i64){self.counter=counter;}
+                fn clean(self){mark(self.counter);}
+            }
+            fn recur(again:bool,item:MODEItem)Item #(return:item){
+                if again{return recur(false,item);}
+                return item;
+            }
+            fn main()i64{
+                let item=Item::new(0);
+                {let result=recur(true,item);{let n:=result.counter;n+=42;}}
+                AFTER
+            }"
+            .replace("MODE", mode)
+            .replace("AFTER", after);
+        assert_trace(&source, 42, &[42]);
+    }
 }
 #[test]
 fn result_memberships_preserve_same_typed_field_restitution_and_cleanup() {
-    returns("struct Item{value:i64;new(){self.value=1;}fn clean(self){self.value+=10;}}struct Pair{left:Item;right:Item;new(item:Item)#(return:item){self.left:=item;self.right=Item::new();}}fn main()i64{let item=Item::new();{let pair=Pair::new(item);pair.left.value=42;}let answer=item.value;return answer;}", 42);
+    assert_trace(
+        "struct Item{
+            value:i64;
+            new(value:i64){self.value=value;}
+            fn clean(self){self.value+=10;mark(self.value);}
+        }
+        struct Pair{
+            left:Item;
+            right:Item;
+            new(item:retain Item) #(return:item){self.left=item;self.right=Item::new(1);}
+            fn select(self)Item #(return:self.left){return self.left;}
+        }
+        fn main()i64{
+            let item=Item::new(1);
+            let pair=Pair::new(item);
+            {let selected=pair.select();selected.value=42;}
+            let answer=pair.left.value;
+            if pair.right.value!=1{return 0;}
+            return answer;
+        }",
+        42,
+        &[11, 52],
+    );
 }
 
 
@@ -265,6 +358,25 @@ fn retained_constructor_input_stays_in_the_original_slot() {
             "fn address(item:read Leaf)usize{let value:usize=0;unchecked{let p=addrof(item);let out=addrof(value);@c++(includes={\"stdint.h\"}){*static_cast<uint64_t*>(${out})=reinterpret_cast<uintptr_t>(${p});}}return value;}",
             "fn main()i64{let leaf=Leaf::new();let before=address(leaf);let b=Box::new(leaf);",
             "if before!=address(b.leaf){return 1;}let n=b.leaf.n;return n;}",
+        ),
+        42,
+    );
+}
+
+#[test]
+fn forwarded_retained_components_keep_distinct_source_addresses() {
+    returns(
+        concat!(
+            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+            "struct Pair{left:Leaf;right:Leaf;",
+            "new(a:retain Leaf,b:retain Leaf) #(return:(a,b)){self.left=b;self.right=a;}}",
+            "fn wrap(a:retain Leaf,b:retain Leaf)Pair #(return:(a,b)){return Pair::new(a,b);}",
+            "fn address(item:read Leaf)usize{let value:usize=0;unchecked{let p=addrof(item);let out=addrof(value);@c++(includes={\"stdint.h\"}){*static_cast<uint64_t*>(${out})=reinterpret_cast<uintptr_t>(${p});}}return value;}",
+            "fn build()Pair{let a=Leaf::new(20);let b=Leaf::new(22);",
+            "let left=address(b);let right=address(a);let pair=wrap(a,b);",
+            "if left!=address(pair.left){pair.left.n=0;}",
+            "if right!=address(pair.right){pair.right.n=0;}return pair;}",
+            "fn main()i64{let pair=build();return pair.left.n+pair.right.n;}"
         ),
         42,
     );

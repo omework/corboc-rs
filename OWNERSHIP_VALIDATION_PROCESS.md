@@ -1436,9 +1436,13 @@ path must satisfy the complete declared alternative: `(a,b)` requires both,
 while `a | b` permits either. Exact input field paths are approved, including
 nested paths, alternatives and groups. Preserve resolved field symbols alongside
 formal positions. A descendant cannot establish whole-parent identity; a parent
-cannot masquerade as only a permitted field. Array-index, enum-payload,
-captured-source notation remain unselected. Surface those concrete gaps without
-silently widening sources. The specification remains
+cannot masquerade as only a permitted field. A `partial` source instead requires a proper
+descendant. A scoped unique key narrows the sequence selection only after
+a structural body check. Freeze each evaluated key at the call and use
+the same active positions, selection guards and restitution stacks as
+direct indexing. Require proof of disjointness for every simultaneous
+acquisition. Restore availability only when that acquisition ends.
+The specification remains
 provisional as new cases arise. See [Stage 83](docs/stages/83-return-annotations.md).
 
 ### 10.1 Argument evaluation and acquisition

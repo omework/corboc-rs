@@ -213,6 +213,46 @@ mod tests {
     use crate::memory::MemoryPlanner;
 
     #[test]
+    fn only_intact_call_results_use_whole_wrapper_finalization() {
+        let p = crate::memory::tests::planned(concat!(
+            "struct Item{new(){}fn clean(self){}}",
+            "fn pair()(Item,Item){return (Item::new(),Item::new());}",
+            "fn main(){{let both=pair();}let (first,second)=pair();}"
+        ));
+        let saved = p.memory().unwrap().prepared_ownership();
+        let (proof, extraction) = saved
+            .bodies()
+            .find_map(|body| {
+                body.proof.steps.iter().find_map(|step| {
+                    let Some(ProofOperation::Instruction(LocatedInstruction {
+                        instruction: FlowInstruction::Unpack { .. },
+                        ..
+                    })) = &step.operation
+                    else {
+                        return None;
+                    };
+                    Some((&body.proof, (step.block, step.instruction)))
+                })
+            })
+            .expect("pair extraction");
+        let mut whole_pairs = 0;
+        for (point, callbacks) in &proof.callbacks {
+            for callback in callbacks.as_ref().unwrap() {
+                if let CallbackKind::Finalize(ty) = callback.kind
+                    && matches!(p.types().get(ty), Some(crate::types::Type::Tuple(_)))
+                {
+                    assert_ne!(
+                        *point, extraction,
+                        "the extracted pair no longer owns its children"
+                    );
+                    whole_pairs += 1;
+                }
+            }
+        }
+        assert_eq!(whole_pairs, 1, "only the undivided pair ends as a whole");
+    }
+
+    #[test]
     fn ownership_stays_semantic_and_memory_prepares_its_own_consumer_views() {
         let mut p = crate::memory::tests::typed(concat!(
             "fn inspect(value:read i64){unchecked{@c++{(void)${value};}}}",

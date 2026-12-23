@@ -224,6 +224,8 @@ pub struct Transition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValidationError {
+    UnprovenDisjointness,
+    InvalidUniqueSelection(&'static str),
     ReturnRelationship {
         declaration: crate::ast::NodeId,
         expected: Vec<Vec<crate::types::ReturnSource>>,

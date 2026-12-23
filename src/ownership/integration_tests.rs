@@ -2217,3 +2217,100 @@ fn native_access_requirements_remain_semantic_without_memory_preparation() {
         }));
     }
 }
+
+#[test]
+fn unique_key_checks_the_body_and_every_live_selection() {
+    fn check(key: &str, body: &str, uses: &str) -> Result<(), ValidationError> {
+        let source = format!(
+            "fn get(data:[i64],i:usize)i64 #(return: partial data in scope({key}: unique)){{{body}}}
+             fn run(items:[i64],j:usize){{let a:=get(items,0);{uses}}}"
+        );
+        let mut program = typed_array(&source);
+        match OwnershipAnalyzer::new().resolve(&mut program) {
+            Ok(_) => {
+                assert!(program.ownership().unwrap().is_complete());
+                Ok(())
+            }
+            Err(errors) => {
+                assert!(program.ownership().is_none());
+                Err(errors[0].error.clone())
+            }
+        }
+    }
+
+    let item = "return data[i];";
+    let parity = "return data[i%2];";
+    check("i", item, "let b:=get(items,1);").unwrap();
+    check("i%2", parity, "let b:=get(items,3);").unwrap();
+    for (key, body, second) in [
+        ("i", item, "let b:=get(items,0);"),
+        ("i", item, "let b:=get(items,j);"),
+        ("i", item, "let b:=items[0];"),
+        ("i%2", parity, "let b:=get(items,2);"),
+    ] {
+        let error = check(key, body, second).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ValidationError::OverlappingRegions | ValidationError::UnprovenDisjointness
+            ),
+            "{error:?}"
+        );
+    }
+    for body in [
+        parity,
+        "i=0;return data[i];",
+        "let x=data[0];return data[i];",
+    ] {
+        let error = check("i", body, "").unwrap_err();
+        assert!(
+            matches!(error, ValidationError::InvalidUniqueSelection(_)),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn partial_returns_require_a_proper_descendant_and_preserve_unrelated_fields() {
+    let source = concat!(
+        "struct Pair{a:i64;b:bool;}",
+        "fn first(data:Pair)i64 #(return: partial data){return data.a;}",
+        "fn run(pair:Pair){let value:=first(pair);let flag=pair.b;}"
+    );
+    let mut program = typed_array(source);
+    OwnershipAnalyzer::new().resolve(&mut program).unwrap();
+    for invalid in [
+        source.replace("let flag=pair.b;", "let second:=first(pair);"),
+        source.replace("let flag=pair.b;", "let other:=pair.a;"),
+        "struct Pair{a:i64;}fn wrong(data:Pair)Pair #(return:partial data){return data;}".into(),
+        "fn wrong(data:[i64])i64 #(return:data){return data[0];}".into(),
+    ] {
+        let mut program = typed_array(&invalid);
+        assert!(
+            OwnershipAnalyzer::new().resolve(&mut program).is_err(),
+            "{invalid}"
+        );
+        assert!(program.ownership().is_none());
+    }
+}
+
+#[test]
+fn unique_coordinates_belong_to_storage_and_end_on_restitution() {
+    let source = concat!(
+        "fn get(items:[i64],i:usize)i64 #(return: partial items in scope(i:unique)){return items[i];}",
+        "fn run(left:[i64],right:[i64],i:usize,j:usize){",
+        "let a:=get(left,0);let b:=get(right,0);",
+        "{let c:=get(left,1);}let d:=get(left,1);}"
+    );
+    let mut program = typed_array(source);
+    OwnershipAnalyzer::new().resolve(&mut program).unwrap();
+    for invalid in [
+        source.replace("get(right,0)", "get(left,0)"),
+        source.replace("get(left,0)", "get(left,i)").replace("get(right,0)", "get(left,j)"),
+        source.replace(" in scope(i:unique)", ""),
+    ] {
+        let mut program = typed_array(&invalid);
+        assert!(OwnershipAnalyzer::new().resolve(&mut program).is_err(), "{invalid}");
+        assert!(program.ownership().is_none());
+    }
+}

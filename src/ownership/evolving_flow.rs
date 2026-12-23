@@ -697,8 +697,11 @@ where
         } else {
             None
         };
+        let selection_parent = matches!(instruction, FlowInstruction::Bind { slot, .. }
+            if !self.effects.selection_arguments.is_empty()
+                && self.effects.selection_arguments.contains(&(point.body.clone(), *slot)));
         let mut cursor = engine
-            .begin_instruction_with_rhs_evolving(state, instruction, rhs)?
+            .begin_instruction_with_rhs_evolving(state, instruction, rhs, selection_parent)?
             .ok_or_else(|| gap("saved instruction has no evolving dispatcher"))?;
         loop {
             match cursor.next(engine, state, self.effects)? {

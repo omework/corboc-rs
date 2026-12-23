@@ -330,7 +330,7 @@ impl Engine<'_> {
         state: &mut EvolvingScopeState,
         instruction: &FlowInstruction,
     ) -> Result<Option<EvolvingInstruction>, ValidationError> {
-        self.begin_instruction_with_rhs_evolving(state, instruction, None)
+        self.begin_instruction_with_rhs_evolving(state, instruction, None, false)
     }
 
     pub(in crate::ownership) fn begin_instruction_with_rhs_evolving(
@@ -338,8 +338,19 @@ impl Engine<'_> {
         state: &mut EvolvingScopeState,
         instruction: &FlowInstruction,
         rhs: Option<&PreparedRhsMutation>,
+        selection_parent: bool,
     ) -> Result<Option<EvolvingInstruction>, ValidationError> {
-        if let Some(result) = self.immediate_instruction_evolving(state, instruction)? {
+        let immediate = match instruction {
+            FlowInstruction::Bind {
+                slot,
+                origin,
+                value,
+            } if selection_parent => {
+                Some(self.bind_argument_evolving(state, *slot, *origin, value, true)?)
+            }
+            _ => self.immediate_instruction_evolving(state, instruction)?,
+        };
+        if let Some(result) = immediate {
             return Ok(Some(EvolvingInstruction {
                 work: VecDeque::from([Work::Emit(result.actions.into())]),
                 live: state.reachable(),

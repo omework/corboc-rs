@@ -81,8 +81,21 @@ pub struct CallableEffects {
     pub is_async: bool,
 }
 
+impl CallableEffects {
+    pub(super) fn selects_from(&self, parameter: usize) -> bool {
+        self.return_contract
+            .iter()
+            .flat_map(|c| c.alternatives.iter().flatten())
+            .any(|s| s.parameter == parameter && s.unique.is_some())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct EffectTable {
+    /// Only the prepared argument receipt can carry an incomplete selection parent.
+    pub(super) selection_arguments: std::collections::HashSet<(BodyKey, SlotId)>,
+    /// Concrete acquisition keys proved from saved typed actuals at this exact call.
+    pub(super) selection_keys: HashMap<(BodyKey, crate::ast::NodeId, usize), u64>,
     pub(super) entries: HashMap<BodyKey, Arc<CallableEffects>>,
     /// Dedicated source constructors promise a freshly initialized root.
     /// Contained input resources still keep their own existing obligations.

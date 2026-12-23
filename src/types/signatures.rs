@@ -47,6 +47,16 @@ pub struct ParameterSignature {
     pub contract: ParameterContract,
 }
 
+/// Canonical, side-effect-free integer expression. Positions include the
+/// receiver. No source spelling or callee body is needed to substitute a key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum AcquisitionKey {
+    Input(usize),
+    Constant(SymbolId),
+    Integer(u64),
+    Binary(crate::ast::BinaryOperatorKind, Box<Self>, Box<Self>),
+}
+
 /// Provisional position-based return relationship. Positions include an
 /// explicit receiver first, then declaration parameters. An empty table is
 /// the independent-result default; source locations belong to the signature.
@@ -55,12 +65,16 @@ pub struct ReturnSource {
     pub parameter: usize,
     /// Declaration identities, never lexical spellings or byte offsets.
     pub fields: Vec<SymbolId>,
+    pub partial: bool,
+    pub unique: Option<AcquisitionKey>,
 }
 impl ReturnSource {
     pub fn input(parameter: usize) -> Self {
         Self {
             parameter,
             fields: vec![],
+            partial: false,
+            unique: None,
         }
     }
 }

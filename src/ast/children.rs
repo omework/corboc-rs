@@ -513,4 +513,4 @@ component_children!(UnitExpression {});
 
 component_children!(ReturnAnnotation { sources });
 
-component_children!(ReturnSource { path });
+component_children!(ReturnSource { path, unique });

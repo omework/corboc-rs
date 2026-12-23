@@ -379,9 +379,13 @@ permitted, not required on every path. Together `(a,b)` still requires both when
 inputs are carried; fully independent paths are permitted. Exact field paths
 are approved, including `self.value`, `a.left | b.right` and `(a.left,b.right)`.
 Save formal positions and resolved field declaration identities, never reduce a
-field to its parent or a group to independent per-input possibilities. Array-index,
-enum-payload and captured-source notation remain unselected;
-surface concrete gaps before inventing syntax or widening a source.
+field to its parent or a group to independent per-input possibilities. Use
+`partial data` for a proper descendant, including a sequence item or an
+active enum payload. `in scope(i: unique)` requires a verified selection
+key and disjointness from every conflicting live acquisition. Reuse normal
+region checks and owner stacks through restitution. Preserve frozen keys,
+guarded projection witnesses and exact input bindings. Direct array-path,
+variant-path and capture syntax remain unselected.
 Return conformance reads saved guarded storage and current predecessor links,
 with one reachability guard per position; it must not enumerate state combinations
 or scan action histories. Preserve original predicate bindings and exact successful

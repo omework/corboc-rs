@@ -137,6 +137,8 @@ pub struct GuardedCallResource {
     pub activation: ActivationId,
     pub entry: usize,
     pub returns: Vec<usize>,
+    /// Exact saved selection witnesses in this invocation, excluding nested calls.
+    pub selections: Vec<usize>,
     pub end: Option<(GuardId, StoragePointId)>,
     /// Shared local conformance proof plus this call's entry/return bindings.
     pub state_function: Option<std::sync::Arc<ValidatedStateFunction>>,
@@ -270,6 +272,11 @@ impl GuardedProofRecorder {
             other => GuardedWitness::Flow(other),
         };
         if let GuardedWitness::Action(action) = &witness {
+            if action.kind == ActionKind::SaveSelection
+                && let Some(&call) = self.pending_calls.last()
+            {
+                self.calls[call].selections.push(self.events.len());
+            }
             if action.kind == ActionKind::Materialize {
                 if let Some(constant) = action.constant {
                     for (_, address) in &action.region {
@@ -321,6 +328,7 @@ impl GuardedProofRecorder {
                     activation: *activation,
                     entry: self.events.len(),
                     returns: vec![],
+                    selections: vec![],
                     end: None,
                     state_function: None,
                     state_function_assumption: None,

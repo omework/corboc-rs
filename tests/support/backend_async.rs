@@ -109,16 +109,29 @@ int main() noexcept {{
 }
 
 #[test]
-fn unstarted_future_finalizes_retained_captures_once_and_restitutes_their_fields() {
-    let source = "struct Data{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}async fn work(value:retain Data){yield;}fn main()i64{let n=0;{let data=Data::new(n);let future=work(data);}return n;}";
-    let result = run(source);
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
+fn unstarted_future_finalizes_retained_capture_once_after_field_restitution() {
+    assert_trace(
+        "struct Data{
+            counter:i64;
+            new(counter:i64){self.counter=counter;}
+            fn clean(self){self.counter+=1;mark(self.counter);}
+        }
+        async fn work(value:retain Data){mark(99);yield;}
+        fn main()i64{
+            let n=0;
+            {let data=Data::new(n);{let temp:=data.counter;temp+=1;}let future=work(data);}
+            mark(3);
+            return n;
+        }",
+        0,
+        &[2, 3],
+    );
 }
 
 #[test]
 fn suspended_parent_cancels_child_and_cleans_retained_non_send_capture_once() {
-    let p = ready(
-        "struct Data:!send{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}async fn child(value:retain Data){yield;}async fn parent(value:retain Data){child(value).await;}fn main(){let n=0;let value=Data::new(n);let future=parent(value);}",
+    let p = traced_program(
+        "struct Data:!send{counter:i64;new(counter:i64){self.counter=counter;}fn clean(self){self.counter+=1;mark(self.counter);}}async fn child(value:retain Data){yield;}async fn parent(value:retain Data){child(value).await;}fn main(){let n=0;let value=Data::new(n);let future=parent(value);}",
     );
     let info = p.backend().unwrap();
     let memory = p.memory().unwrap();
@@ -186,15 +199,16 @@ int main(int argc,char**argv) noexcept {{
  auto* stack=corbo_stack_open(1024*1024);deferred_runtime=corbo_runtime_open(CorboRuntimeConfig{{CORBO_RUNTIME_ABI_VERSION,1,1024*1024}});
  Ref count,data,frame,supplied[{requirements}]{{}};reserve(stack,count,8,8,0);store(stack,count,K{{64,1}},0);reserve(stack,data,{data_size},8,0);(void)f{constructor}(stack,data,count,argument_payload(count),0);
  reserve(stack,frame,{frame_size}ULL,{frame_align}ULL,0);{allocation}
- bind_cell(stack,frame,Cell{{{link},{inline},{data_size},8}},data);const bool ownership[]={{true,false}};
+ bind_cell(stack,frame,Cell{{{link},{inline},{data_size},8}},data);const bool ownership[]={{ {ownership} }};
  create_deferred{parent}(stack,frame,Ref{{}},supplied,ownership,0,false);
  auto task=deferred_control(stack,frame)->task;
  auto root_address=corbo_stack_reserve(stack,sizeof(Root),alignof(Root),0);::new(corbo_address_access(stack,root_address,0,sizeof(Root),alignof(Root)))Root{{task,!std::strcmp(argv[1],"cancel")}};
  auto root=corbo_task_create(deferred_runtime,stack,root_address,CorboTaskCallbacks{{root_poll,root_take,root_drop}},CorboTaskOptions{{0,1}});CorboTaskResult result{{}};corbo_task_block_on(root,&result);
- assert(load(stack,count,K{{64,1}})==1);release(stack,frame);{release}release(stack,data);release(stack,count);corbo_runtime_close(deferred_runtime);deferred_runtime=nullptr;assert(corbo_stack_info(stack).live_slots==0);corbo_stack_close(stack);
+ assert(load(stack,count,K{{64,1}})==0);release(stack,frame);{release}release(stack,data);release(stack,count);corbo_runtime_close(deferred_runtime);deferred_runtime=nullptr;assert(corbo_stack_info(stack).live_slots==0);corbo_stack_close(stack);
 }}
 "#,
         cpp = info.emit_cpp(),
+        ownership = vec!["true"; f.ownership_inputs.len()].join(","),
         requirements = f.requirements.len().max(1),
         data_size = data_layout.layout.size,
         frame_size = f.deferred.as_ref().unwrap().frame.size,
@@ -204,6 +218,7 @@ int main(int argc,char**argv) noexcept {{
     );
     for result in native_runs(&source, &["normal", "cancel"]) {
         assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, [1]);
     }
 }
 
@@ -606,11 +621,15 @@ fn async_selected_receiver_preserves_its_saved_input_and_replacement_binding() {
 #[test]
 fn unstarted_future_enum_capture_finalization_uses_the_future_root_guards() {
     for variant in ["First", "Second"] {
-        returns(
-            &format!(
-                "struct Item{{counter:i64;new(counter:i64) #(return: counter) {{self.counter:=counter;}}fn clean(self){{self.counter+=1;}}}}enum Choice{{First(Item),Second(Item)}}async fn work(value:retain Choice){{yield;}}fn main()i64{{let counter=0;{{let future=work(Choice::{variant}(Item::new(counter)));}}return counter;}}"
-            ),
-            1,
-        );
+        let source = "struct Item{
+            counter:i64;
+            new(counter:i64){self.counter=counter;}
+            fn clean(self){self.counter+=1;mark(self.counter);}
+        }
+        enum Choice{First(Item),Second(Item)}
+        async fn work(value:retain Choice){yield;}
+        fn main()i64{let counter=0;{let future=work(Choice::VARIANT(Item::new(counter)));}return counter;}"
+            .replace("VARIANT", variant);
+        assert_trace(&source, 0, &[1]);
     }
 }

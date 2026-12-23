@@ -80,11 +80,18 @@ impl Lowerer<'_> {
     pub(super) fn runtime_cleanup_disposition(
         &self,
         source: &crate::ownership::Place,
+        replacement: Option<&crate::ownership::Place>,
         types: &BTreeMap<SlotId, TypeId>,
     ) -> Result<Disposition, Error> {
-        let mut current = crate::ownership::Place::whole(source.slot);
+        // A temporary holder may replace an owned component. Only the
+        // retiring value and its descendants govern that destruction.
+        // Keep the full path for tag guards and for unrelated callbacks.
+        let mut current = replacement
+            .filter(|root| root.slot == source.slot && source.path.starts_with(&root.path))
+            .cloned()
+            .unwrap_or_else(|| crate::ownership::Place::whole(source.slot));
         let mut values = vec![self.runtime_disposition(&current, &[], types)?];
-        for projection in &source.path {
+        for projection in &source.path[current.path.len()..] {
             current.path.push(projection.clone());
             values.push(self.runtime_disposition(&current, &[], types)?);
         }

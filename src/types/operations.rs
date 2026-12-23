@@ -283,7 +283,7 @@ fn constrain(session: &mut Session<'_>, node: NodeId, input: &OperatorInput) {
         }
     }
 }
-fn integer(kind: B) -> bool {
+pub(crate) fn integer(kind: B) -> bool {
     matches!(
         kind,
         B::U8 | B::U16 | B::U32 | B::U64 | B::Usize | B::I8 | B::I16 | B::I32 | B::I64 | B::Isize

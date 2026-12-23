@@ -38,6 +38,7 @@ mod scalar;
 mod sequences;
 mod settlement;
 mod signature_effects;
+mod partial_returns;
 mod structure;
 #[cfg(test)]
 mod transitions_tests;

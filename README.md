@@ -131,8 +131,10 @@ scope and unresolved native interface decisions.
 - [x] Allow contracts to create fresh invocation-local state entries through shared construction primitives, preserving definitive struct fields, variant payloads, cleanup and original construction evidence. See [Stage 82](docs/stages/82-callable-levels.md).
 - [x] Add provisional suffix return annotations for whole-input identity/containment through grammar, CST, AST, saved signatures/callables, ownership conformance and native execution. See [Stage 83](docs/stages/83-return-annotations.md).
 - [x] Permit independent annotated paths and preserve exact resolved input field paths, alternatives and together groups.
-- [ ] Define element/variant-payload source selectors. Two existing native cases stop at ownership until their exact contracts can be expressed; see [OWN-063](docs/ISSUES.md).
-- [x] Restrict return annotations to source paths, alternatives and joint groups; reject the removed conditional `when` clauses throughout the shared grammar/parser path.
+- [x] Preserve scalar closure results, chained position requirements and exact byte selections across calls. See [Stage 91](docs/stages/91-recursion-and-call-state.md#call-results-across-independent-body-proofs).
+- [x] Follow retained components through forwarding calls and preserve conditional payload and static text dispositions at return. See [Stage 95](docs/stages/95-memory-planning.md#forwarded-components-and-return-evidence).
+- [x] Support `#(return: partial data)` and `in scope(i: unique)` for selected input storage through native execution. [Stage 83](docs/stages/83-return-annotations.md) covers guarded payloads, indexed calls, overlap checks and restitution.
+- [x] Keep exact and partial sources, alternatives and joint groups. Reject the removed `when` clauses throughout the shared grammar and parser.
 - [ ] Complete conservative caller masking for all signature-only result forms. The normal mutation producer applies declared source sets and validated resource memberships, including same-typed fields and joint sources; complete downstream proof composition remains unfinished. See [Stage 90](docs/stages/90-normal-mutation-cutover.md).
 - [x] Discharge recursive ownership equations, including nonreturning prefixes, through the normal mutation producer. See [Stage 91](docs/stages/91-recursion-and-call-state.md).
 - [x] Refresh mutable call contents with guarded payloads, capture obligations and typed sequence cleanup. See [Stage 91](docs/stages/91-recursion-and-call-state.md).

@@ -139,10 +139,48 @@ unchanged. For a selected capture the physical candidate proves containment
 in its frame. The descriptor component still identifies its attachment.
 No forwarding operation commits pages.
 
+## Cleanup at a storage boundary
+
+The compiler distinguishes the position that is ending from the holder
+used to reach it. Two operations make this distinction observable.
+
+### Replacement
+
+When `self.leaf = Leaf::new(9)` replaces an initialized field, the old leaf
+ends before the new binding is installed. A method, including `clean`, holds
+`self` temporarily. Testing the whole receiver's definitive flag would skip
+the old leaf's cleanup.
+
+[Callback lowering](../../src/backend/lower/callbacks.rs) reads the target of
+the saved assignment or replacement. For an acquired target it uses the
+selected predecessor and keeps the receipt comparison. The
+[runtime disposition](../../src/backend/lower/ownership.rs) checks the retiring
+position and every component below it on the path to the callback. The full
+place still supplies the enum tag guards. An unrelated callback or ordinary
+scope exit retains the checks from the slot root.
+
+### Extraction
+
+The [unpack primitive](../../src/ownership/evolving/unpack.rs) cleans the
+wrapper, transfers selected children and ends the remaining contents.
+A typed whole-value finalizer walks the contents visible before the
+instruction. Calling it for a dismantled wrapper would finalize the children
+that are about to survive in new bindings.
+
+[Callback preparation](../../src/memory/ownership_metadata.rs) checks the
+saved source positions of moves in the same step. If a move leaves a strict
+descendant of the ending position under a compatible guard, preparation
+keeps the individual cleanup actions for that wrapper and its remaining
+contents. Containment uses the scope, owner, address and component path.
+An intact result can still use its whole-value finalizer. This applies to
+tuple extraction and enum payload propagation through the same proof.
+
 ## Verification
 
 ```sh
 cargo test --lib -- memory:: ast::memory:: core07
+cargo test --lib -- only_intact_call_results replacement_cleanup_checks
+cargo test --test backend -- cleanup_can_replace temporary_receiver_replaces unpacked_call_result question_propagation_changes
 cargo test --test evolving -- physical_interference one_declared_result
 cargo test --test backend -- inserted_items_outlive appended_composites finite_scalar_cells question_failure_payloads composite_parameters_methods return_source_alternatives scalar_arithmetic_calls generated_await async_return_choices conditional_result_cleanup
 ```
@@ -183,6 +221,93 @@ the previous backend comparison. Each fails before a memory plan is requested.
 | Read-only violation | 1 |
 | Return relationship violation | 1 |
 
-These failures remain open for the ownership and fixture work. The memory
-planner requires successful ownership validation and never supplies a
-missing origin, state interface or region proof.
+The [CORE-07 fixture migration](92-definitive-fields.md#backend-fixtures)
+removed the 26 field rejections and exposed four later failures. The two
+native cleanup failures now pass. The replacement and propagation examples
+produced the same traces in debug CLI builds and optimized native tests.
+The [additional native tests](../../tests/support/backend_composites.rs)
+verify replacement through a temporary method receiver and separate
+destruction of unpacked tuple children.
+
+The backend rerun passed 128 of 140 tests. Eleven failures stop at ownership
+validation, including the missing caller binding for explicit error mapping.
+One stops at backend lowering because a returned enum lacks a runtime
+witness for its payload's ownership. No previously passing test failed.
+The related library filter passed all 81 tests, including the link from
+the caller's typed finalizer to the cleanup body's replacement reservation.
+
+## Forwarded components and return evidence
+
+Consider a constructor that receives two retained values of the same type
+and installs them in reverse order. A forwarding method returns the
+constructor's result. The caller needs a destination for each original
+value before either is constructed.
+
+1. The [output binder](../../src/ownership/call_proof_binding/outputs.rs)
+   saves the holder position when it visits a guarded resource membership.
+   A result created inside the forwarding body can have no matching caller
+   input. Its projection then names the enclosing result's actual binding
+   under the same return event and covering holder guard. The empty relative
+   path records membership only. The member keeps its separate storage ID
+   and construction witness.
+2. [Component placement](../../src/memory/planner/bindings.rs) follows the
+   saved invocation and component path through each forwarding body. It
+   checks the logical slot identity, the nested formal input and its actual
+   storage against the forwarding body's entry origins. Every applicable
+   witness must agree. Cycles, missing identities and conflicting choices
+   yield no static source. The existing placement checks still decide
+   whether a retained root can use the destination.
+3. [Runtime metadata](../../src/memory/ownership_metadata.rs) uses covered
+   retain actions to determine whether a disposition update is needed.
+   For a conditional update it compares the original address-tagged modes
+   to find the runtime witness, preserving the selected producer. An enum
+   payload can therefore return a temporary input or a definitive local.
+   The native trace checks that the latter is cleaned once and the former
+   is restored before the caller reads it.
+4. A constant exit has no owned position. If the result includes a constant
+   alternative, the closed-scope rule cannot force a definitive flag from
+   the owned alternatives alone. A forwarded static text descriptor keeps
+   its read disposition after child completion and frame release.
+
+The native tests `forwarded_retained_components_keep_distinct_source_addresses`
+and `explicit_error_mapping_preserves_nested_restitution_and_cleanup` check
+actual addresses and cleanup. The enum and async tests check both payload
+choices and program-lifetime text after executor shutdown. The complete
+suite runs with `cargo test --test backend -- --test-threads=6`.
+
+### Verification after the binding fixes
+
+| Command | Passed | Failed |
+| --- | ---: | ---: |
+| `cargo test --lib -- ownership:: memory:: backend:: --test-threads=4` | 873 | 0 |
+| `cargo test --test evolving -- physical_interference one_declared_result recursive_contracts_publish recursive_payload_modes simple_state_functions_transport_existing simple_state_functions_preserve_constant --test-threads=2` | 6 | 0 |
+| `cargo test --test backend -- --test-threads=6` | 139 | 2 |
+
+The full backend run took 300.07 seconds with zero ignored or filtered
+tests. All 128 previously passing tests passed again. Ten prior failures and
+the new reversed-field address test passed. The scalar optimization fixture
+now copies the read result before returning it. The library suite checks
+that the direct escape still fails.
+
+The two failures at that checkpoint were resolved by
+[partial return contracts](83-return-annotations.md). The recursive selector
+declares `partial data`. The writable variant selector declares `partial self`.
+Storage planning uses the saved selected item or active payload at each call,
+including inserted items whose original address predates their containment.
+
+Both tests remain enabled and execute their original native assertions.
+
+### Verification after partial-source integration
+
+The final rerun included both previously blocked fixtures and three new
+native tests for keyed functions, direct indexing and method receivers.
+Each suite ran without filters or ignored tests.
+
+| Command | Passed | Failed | Elapsed |
+| --- | ---: | ---: | ---: |
+| `cargo test --lib -- --test-threads=5` | 1,672 | 0 | 168.11 s |
+| `cargo test --test evolving -- --test-threads=2` | 27 | 0 | 43.59 s |
+| `cargo test --test backend -- --test-threads=6` | 144 | 0 | 338.63 s |
+
+These are test suite durations. The runs overlapped and do not measure
+the cost of compiling a single Corbo program.

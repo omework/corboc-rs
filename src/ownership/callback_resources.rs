@@ -34,12 +34,15 @@ pub struct CallbackResource {
 }
 pub type CallbackPlan = Result<Vec<CallbackResource>, String>;
 
-#[cfg(test)]
-fn within(child: &OwnershipPosition, parent: &OwnershipPosition) -> bool {
-    child.address == parent.address
-        && child.owner == parent.owner
-        && child.scope == parent.scope
-        && child.path.starts_with(&parent.path)
+impl OwnershipPosition {
+    /// Structural containment for cleanup. A shared physical address alone
+    /// cannot identify which holder's subtree is ending.
+    pub(crate) fn is_within(&self, parent: &Self) -> bool {
+        self.address == parent.address
+            && self.owner == parent.owner
+            && self.scope == parent.scope
+            && self.path.starts_with(&parent.path)
+    }
 }
 #[cfg(test)]
 pub(super) fn collect(
@@ -93,7 +96,7 @@ pub(super) fn collect(
     for action in actions {
         if let Some(root) = deferred
             .iter()
-            .filter(|root| within(&action.position, &root.position))
+            .filter(|root| action.position.is_within(&root.position))
             .min_by_key(|r| r.position.path.len())
         {
             if activated == Some(root.region) {

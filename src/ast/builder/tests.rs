@@ -1999,3 +1999,37 @@ fn return_annotations_accept_when_as_an_ordinary_source_name() {
     assert_eq!(input.span.line, 2);
     assert_eq!(&source[input.span.start..input.span.end], "when");
 }
+
+#[test]
+fn scoped_selection_preserves_the_key_and_requires_a_partial_path() {
+    let source = "fn get(data:[i64],i:usize)i64\n#(return: partial data in scope(i%2: unique)){return data[i%2];}";
+    let Item::Function(function) = Builder::new()
+        .item(&cst("function_definition", source))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let annotation = function.header.return_annotation.as_ref().unwrap();
+    let input = &annotation.sources[0];
+    assert!(input.partial);
+    assert_eq!(input.path.segments[0].text, "data");
+    let Some(Expression::Binary(key)) = &input.unique else {
+        panic!("lost acquisition key")
+    };
+    assert_eq!(key.operator.kind, BinaryOperatorKind::Remainder);
+    assert_eq!(key.span.line, 2);
+    assert_eq!(input.syntax.production_name(), "return_source");
+
+    let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+    grammar.parse().unwrap();
+    for invalid in [
+        "#(return:data in scope(i:unique))",
+        "#(return:partial data in scope(unique:i))",
+        "#(return:partial data in scope(i))",
+    ] {
+        let mut source = crate::cst::consumer::Source::new(invalid);
+        assert!(crate::cst::consumer::Parser::new(grammar.grammar.clone(), &mut source)
+            .parse_production("return_annotation")
+            .is_err(), "{invalid}");
+    }
+}

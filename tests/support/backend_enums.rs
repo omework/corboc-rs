@@ -110,16 +110,17 @@ fn question_control_suffixes_are_lazy_and_unwind_scopes() {
 #[test]
 fn composite_payload_cleanup_selects_the_active_variant() {
     for (flag, expected) in [("1==1", 4), ("1==0", 7)] {
-        returns_parts(
-            &[
-                "struct A{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=3;}}",
-                "struct B{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=6;}}",
-                "enum Choice{First(A),Second(B),Empty}",
-                "fn get(flag:bool,n:i64)Choice #(return:n){if flag{return Choice::First(A::new(n));}return Choice::Second(B::new(n));}",
-                &format!("fn main()i64{{let n=1;{{let value=get({flag},n);}}return n;}}"),
-            ],
-            expected,
-        );
+        let source = "
+            struct A{n:i64;new(n:i64){self.n=n;}fn clean(self){self.n+=3;mark(self.n);}}
+            struct B{n:i64;new(n:i64){self.n=n;}fn clean(self){self.n+=6;mark(self.n);}}
+            enum Choice{First(A),Second(B),Empty}
+            fn get(flag:bool,n:i64)Choice{
+                if flag{return Choice::First(A::new(n));}
+                return Choice::Second(B::new(n));
+            }
+            fn main()i64{let n=1;{let value=get(FLAG,n);}return n;}"
+            .replace("FLAG", flag);
+        assert_trace(&source, 1, &[expected]);
     }
 }
 
@@ -239,51 +240,47 @@ fn ordinary_parser_compiles_question_return_without_member_ambiguity() {
 
 #[test]
 fn retained_unknown_and_nested_enum_cleanup_uses_short_circuit_guards() {
-    for (flag, expected) in [("1==1", 5), ("1==0", 1)] {
-        returns_parts(
-            &[
-                "struct Item{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=4;}}",
-                "enum Inner{Value(Item),Empty}",
-                "enum Outer{Value(Inner),Empty}",
-                "fn make(flag:bool,n:i64)Outer #(return:n){if flag{return Outer::Value(Inner::Value(Item::new(n)));}return Outer::Empty;}",
-                "fn consume(value:retain Outer){}",
-                &format!(
-                    "fn main()i64{{let n=1;let value=make({flag},n);consume(value);return n;}}"
-                ),
-            ],
-            expected,
-        );
+    for (flag, expected) in [("1==1", &[5][..]), ("1==0", &[])] {
+        let source = "
+            struct Item{n:i64;new(n:i64){self.n=n;}fn clean(self){self.n+=4;mark(self.n);}}
+            enum Inner{Value(Item),Empty}
+            enum Outer{Value(Inner),Empty}
+            fn make(flag:bool,n:i64)Outer{
+                if flag{return Outer::Value(Inner::Value(Item::new(n)));}
+                return Outer::Empty;
+            }
+            fn consume(value:retain Outer){}
+            fn main()i64{let n=1;let value=make(FLAG,n);consume(value);return n;}"
+            .replace("FLAG", flag);
+        assert_trace(&source, 1, expected);
     }
 }
 
 #[test]
 fn retained_wrappers_preserve_payload_restitution_through_helpers() {
-    for setup in [
-        "let item=Item::new(n);let wrapped=Choice::Value(item);forward(wrapped);",
-        "let wrapped=Choice::Value(Item::new(n));forward(wrapped);",
+    for (setup, expected) in [
+        ("let item=Item::new(n);let wrapped=Choice::Value(item);forward(wrapped);mark(item.n);", &[1,5][..]),
+        ("let wrapped=Choice::Value(Item::new(n));forward(wrapped);", &[5][..]),
     ] {
-        returns_parts(
-            &[
-                "struct Item{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=4;}}",
-                "enum Choice{Value(Item),Empty}",
-                "fn consume(value:retain Choice){}",
-                "fn forward(value:retain Choice){consume(value);}",
-                &format!("fn main()i64{{let n=1;{{{setup}}}return n;}}"),
-            ],
-            5,
-        );
+        let source = "
+            struct Item{n:i64;new(n:i64){self.n=n;}fn clean(self){self.n+=4;mark(self.n);}}
+            enum Choice{Value(Item),Empty}
+            fn consume(value:retain Choice){}
+            fn forward(value:retain Choice){consume(value);}
+            fn main()i64{let n=1;{SETUP}return n;}"
+            .replace("SETUP", setup);
+        assert_trace(&source, 1, expected);
     }
 }
 
 #[test]
 fn replacing_an_enum_finalizes_its_old_payload_before_changing_tags() {
-    returns_parts(
-        &[
-            "struct Item{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=4;}}",
-            "enum Choice{Value(Item),Empty}",
-            "fn main()i64{let n=1;let value=Choice::Value(Item::new(n));value=Choice::Empty;return n;}",
-        ],
-        5,
+    assert_trace(
+        "struct Item{n:i64;new(n:i64){self.n=n;}fn clean(self){self.n+=4;mark(self.n);}}
+        enum Choice{Value(Item),Empty}
+        fn main()i64{let n=1;let value=Choice::Value(Item::new(n));value=Choice::Empty;mark(6);return n;}",
+        1,
+        &[5, 6],
     );
 }
 
@@ -318,16 +315,6 @@ fn annotated_enum_constraints_reuse_concrete_layouts_and_execution() {
 fn question_propagation_changes_success_type_without_copying_error_payloads() {
     returns_parts(
         &[
-            "enum Outcome<T,E>{Ok(T),#(?)Err(E)}",
-            "struct Problem{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}",
-            "fn fail(counter:i64)Outcome<i64,Problem> #(return:counter){return Outcome::Err(Problem::new(counter));}",
-            "fn forward(counter:i64)Outcome<(),Problem> #(return:counter){let value=fail(counter)?;return Outcome::Ok(());}",
-            "fn main()i64{let counter=0;{let result=forward(counter);match result{Outcome::Err(error)=>{},_=>{return 1;}}}return counter+41;}",
-        ],
-        42,
-    );
-    returns_parts(
-        &[
             "enum Maybe<T>{Some(T),#(?)None}",
             "fn none()Maybe<i64>{return Maybe::None;}",
             "fn forward()Maybe<()>{let value=none()?;return Maybe::Some(());}",
@@ -343,6 +330,23 @@ fn question_propagation_changes_success_type_without_copying_error_payloads() {
             "fn main()i64{let result=forward();match result{Outcome::Err(code,flag)=>{if flag{return code+2;}},_=>{return 1;}}return 2;}",
         ],
         42,
+    );
+    assert_trace(
+        "enum Outcome<T,E>{Ok(T),#(?)Err(E)}
+        struct Problem{
+            counter:i64;
+            new(counter:i64){self.counter=counter;}
+            fn clean(self){self.counter+=1;mark(self.counter);}
+        }
+        fn fail(counter:i64)Outcome<i64,Problem>{return Outcome::Err(Problem::new(counter));}
+        fn forward(counter:i64)Outcome<(),Problem>{let value=fail(counter)?;return Outcome::Ok(());}
+        fn main()i64{
+            let result=forward(41);
+            match result{Outcome::Err(error)=>{mark(error.counter);},_=>{return 1;}}
+            return 42;
+        }",
+        42,
+        &[41, 42],
     );
 }
 
@@ -363,15 +367,28 @@ fn explicit_error_mapping_calls_an_ordinary_method() {
 
 #[test]
 fn explicit_error_mapping_preserves_nested_restitution_and_cleanup() {
-    returns_parts(
-        &[
-            "enum Outcome<T,E>{Ok(T),#(?)Err(E)}",
-            "struct InnerError{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}",
-            "struct OuterError{inner:InnerError;new(inner:InnerError) #(return: inner) {self.inner:=inner;}pub fn from(inner:InnerError)OuterError #(return:inner){return OuterError::new(inner);}}",
-            "fn load(counter:i64)OuterError #(return:counter){return OuterError::from(InnerError::new(counter));}",
-            "fn main()i64{let counter=0;{let error=load(counter);}return counter+41;}",
-        ],
+    assert_trace(
+        "enum Outcome<T,E>{Ok(T),#(?)Err(E)}
+        struct InnerError{
+            counter:i64;
+            new(counter:i64){self.counter=counter;}
+            fn clean(self){self.counter+=1;mark(self.counter);}
+        }
+        struct OuterError{
+            inner:InnerError;
+            new(inner:retain InnerError) #(return:inner){self.inner=inner;}
+            pub fn from(inner:retain InnerError)OuterError #(return:inner){
+                return OuterError::new(inner);
+            }
+        }
+        fn load(counter:i64)OuterError{return OuterError::from(InnerError::new(counter));}
+        fn main()i64{
+            let error=load(40);
+            {let inner:=error.inner;inner.counter+=1;}
+            return error.inner.counter+1;
+        }",
         42,
+        &[42],
     );
 }
 

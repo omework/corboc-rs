@@ -25,15 +25,23 @@ fn ready(source: &str) -> Program {
 
 #[test]
 fn simple_state_functions_execute_retention_forwarding_cleanup_and_restitution() {
-    let program = ready(
-        "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}\n\
-         fn observe(item:read Item){}\n\
-         fn second(first:retain Item,item:Item)Item #(return: item) {return item;}\n\
-         fn consume(item:retain Item){}\n\
-         fn main()i64{let first_count=0;let second_count=41;\
-           let first=Item::new(first_count);let item=Item::new(second_count);\
-           {let forwarded=second(first,item);observe(forwarded);}\
-           if first_count!=1{return 1;}consume(item);return second_count;}",
+    let program = traced_program(
+        "struct Item{
+            counter:i64;
+            new(counter:i64){self.counter=counter;}
+            fn clean(self){self.counter+=1;mark(self.counter);}
+        }
+        fn observe(item:read Item){}
+        fn second(first:retain Item,item:Item)Item #(return:item){return item;}
+        fn consume(item:retain Item){}
+        fn main()i64{
+            let first=Item::new(0);
+            let item=Item::new(41);
+            {let forwarded=second(first,item);observe(forwarded);}
+            let n=item.counter;
+            consume(item);
+            return n+1;
+        }",
     );
     let proof = &program
         .ownership()
@@ -61,6 +69,7 @@ fn simple_state_functions_execute_retention_forwarding_cleanup_and_restitution()
     );
     let output = run_program(program, false);
     assert_eq!(output.status.code(), Some(42), "{output:?}");
+    assert_eq!(output.stdout, [1, 42]);
 }
 
 #[test]
@@ -87,14 +96,19 @@ fn returning_a_scalar_constant_creates_an_owned_mutable_native_result() {
 }
 #[test]
 fn construction_state_functions_execute_fresh_results_and_temporary_field_cleanup() {
-    let program = ready(
-        "struct Item{value:i64;new(value:i64) #(return: value) {self.value:=value;}fn clean(self){self.value+=1;}}
-\
-         fn pair()(i64,i64){return (20,21);}
-\
-         fn main()i64{let count=0;{let a=Item::new(count);}
-\
-           let (first,second)=pair();return first+second+count;}",
+    let program = traced_program(
+        "struct Leaf{value:i64;new(){self.value=0;}}
+        struct Item{
+            leaf:Leaf;
+            new(leaf:retain Leaf) #(return:leaf){self.leaf=leaf;}
+            fn clean(self){self.leaf.value+=1;mark(self.leaf.value);}
+        }
+        fn pair()(i64,i64){return (20,21);}
+        fn main()i64{
+            {let leaf=Leaf::new();let a=Item::new(leaf);{let temp:=a.leaf.value;temp+=1;}}
+            let (first,second)=pair();
+            return first+second+1;
+        }",
     );
     let info = program.ownership().unwrap();
     let summaries: Vec<_> = info
@@ -120,18 +134,25 @@ fn construction_state_functions_execute_fresh_results_and_temporary_field_cleanu
     );
     let output = run_program(program, false);
     assert_eq!(output.status.code(), Some(42), "{output:?}");
+    assert_eq!(output.stdout, [2]);
 }
 
 #[test]
 fn provisional_return_annotations_execute_identity_containment_and_alternatives() {
-    let program = ready(
-        "struct Data{value:i64;new(value:i64) #(return:value){self.value:=value;}fn clean(self){self.value+=1;}}
-\
-         fn choose(flag:bool,a:Data,b:Data)Data #(return:a|b){if flag{return a;}return b;}
-\
-         fn main()i64{let left=20;let right=40;{let a=Data::new(left);let b=Data::new(right);
-\
-           {let selected=choose(false,a,b);selected.value=41;}}return right;}"
+    let program = traced_program(
+        "struct Data{
+            value:i64;
+            new(value:i64){self.value=value;}
+            fn clean(self){self.value+=1;mark(self.value);}
+        }
+        fn choose(flag:bool,a:Data,b:Data)Data #(return:a|b){if flag{return a;}return b;}
+        fn main()i64{
+            let a=Data::new(20);
+            let b=Data::new(40);
+            {let selected=choose(false,a,b);selected.value=41;}
+            if a.value!=20{return 0;}
+            return b.value+1;
+        }",
     );
     let ownership = program.ownership().unwrap();
     let choice = ownership
@@ -159,6 +180,7 @@ fn provisional_return_annotations_execute_identity_containment_and_alternatives(
     );
     let output = run_program(program, false);
     assert_eq!(output.status.code(), Some(42), "{output:?}");
+    assert_eq!(output.stdout, [42, 21]);
 }
 
 fn ready_parts(pieces: &[&str]) -> Program {
@@ -203,6 +225,26 @@ fn ready_ast(ast: ast::SourceFile) -> Program {
 fn run(source: &str) -> std::process::Output {
     run_program(ready(source), false)
 }
+
+// Cleanup must be observable without installing an external counter in a field.
+// Each mark writes one byte, so order, omissions and duplicate calls are visible.
+fn traced_program(source: &str) -> Program {
+    let trace = r#"fn mark(code:read i64){
+        let value=code;
+        unchecked {
+            let p=addrof(value);
+            @c++(includes={"stdio.h","stdint.h"}){putchar(*static_cast<int64_t*>(${p}));}
+        }
+    }"#;
+    ready(&format!("{source}{trace}"))
+}
+
+fn assert_trace(source: &str, status: i32, trace: &[u8]) {
+    let output = run_program(traced_program(source), true);
+    assert_eq!(output.status.code(), Some(status), "{source}: {output:?}");
+    assert_eq!(output.stdout, trace, "{source}");
+}
+
 fn run_program(p: Program, optimized: bool) -> std::process::Output {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -694,10 +736,25 @@ fn evolving_loop_reentry_preserves_runtime_storage_and_does_not_emit_proof_termi
 
 #[test]
 fn provisional_return_field_and_together_contracts_execute_through_native_pipeline() {
-    let source = "struct Data{value:i64;new(value:i64) #(return:value){self.value:=value;}fn field(self)i64 #(return:self.value){return self.value;}}
+    let source = "struct Data{value:i64;new(value:i64){self.value=value;}fn field(self)i64 #(return:self.value){return self.value;}}
         fn pair(a:Data,b:Data)(Data,Data) #(return:(a,b)){return (a,b);}
         fn maybe(flag:bool,value:i64)i64 #(return:value){if flag{return value;}return 42;}
-        fn main()i64{let left=12;let right=30;{let a=Data::new(left);let b=Data::new(right);{let values=pair(a,b);}}{let data=Data::new(left);{let get=data.field;let field=get();field+=30;}}return maybe(false,left);}";
+        fn main()i64{
+            let left=12;
+            let right=30;
+            {
+                let a=Data::new(left);
+                let b=Data::new(right);
+                {let values=pair(a,b);}
+                if a.value+b.value!=42{return 0;}
+            }
+            {
+                let data=Data::new(left);
+                {let get=data.field;let field:=get();field+=30;}
+                if data.value!=42{return 1;}
+            }
+            return maybe(false,left);
+        }";
     let program = ready(source);
     let output = run_program(program, false);
     assert_eq!(output.status.code(), Some(42), "{output:?}");

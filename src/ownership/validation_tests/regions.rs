@@ -212,9 +212,7 @@ fn selection_ids_never_prove_unknown_indices_disjoint_and_coordinates_are_frozen
             selection,
             shape: ValueShape::leaf(byte),
         });
-        assert!(
-            matches!(error, ValidationError::ImplementationGap(m) if m.contains("disjointness"))
-        );
+        assert_eq!(error, ValidationError::UnprovenDisjointness);
         assert_eq!(h.ids.selection_region(selection), None);
     }
     h.finalize(held).unwrap();

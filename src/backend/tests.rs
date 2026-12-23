@@ -319,6 +319,50 @@ fn overlapping_inputs_fail_before_the_backend_can_emit_a_promise() {
 }
 
 #[test]
+fn replacement_cleanup_checks_the_retiring_field_without_requiring_owned_self() {
+    let mut p = ready(concat!(
+        "struct Leaf{n:i64;new(){self.n=0;}fn clean(self){self.n+=1;}}",
+        "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new();}",
+        "fn reset(self){self.leaf=Leaf::new();}}",
+        "fn main(){let b=Box::new();b.reset();}"
+    ));
+    Backend::new().lower(&mut p).unwrap();
+    let reset = p
+        .backend()
+        .unwrap()
+        .functions
+        .iter()
+        .find(|f| {
+            p.symbols()
+                .symbol(p.signature_of(f.key.declaration).unwrap().symbol)
+                .unwrap()
+                .name
+                == "reset"
+        })
+        .unwrap();
+    let (field, checks) = reset
+        .blocks
+        .iter()
+        .flat_map(|b| &b.instructions)
+        .find_map(|i| match &i.instruction {
+            Instruction::Cleanup {
+                source,
+                disposition: Disposition::All(checks),
+                ..
+            }
+            | Instruction::Finalize {
+                source,
+                disposition: Disposition::All(checks),
+                ..
+            } if source.fields.len() == 1 => Some((source, checks)),
+            _ => None,
+        })
+        .expect("replacement must retire the original leaf");
+    assert_eq!(field.slot, reset.parameters[0]);
+    assert!(matches!(checks.as_slice(), [Disposition::Value { source, .. }] if source == field));
+}
+
+#[test]
 fn composite_ir_reuses_layouts_and_keeps_cleanup_invocation_provenance() {
     let mut p = ready_parts(&[
         "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
@@ -345,11 +389,12 @@ fn composite_ir_reuses_layouts_and_keeps_cleanup_invocation_provenance() {
     crate::memory::MemoryPlanner::new().plan(&mut p).unwrap();
     assert!(p.backend().is_none());
     assert_eq!(saved.emit_cpp(), cpp);
-    let p = ready_parts(&[
+    let mut p = ready_parts(&[
         "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
         "struct Box{leaf:Leaf;new(){self.leaf=Leaf::new(1);}fn clean(self){self.leaf=Leaf::new(2);}}",
         "fn main(){let b=Box::new();}",
     ]);
+    Backend::new().lower(&mut p).unwrap();
     let clean = p
         .ownership()
         .unwrap()
@@ -381,13 +426,28 @@ fn composite_ir_reuses_layouts_and_keeps_cleanup_invocation_provenance() {
         && step.calls.first() == Some(&source.node)));
     assert!(main.proof.calls.iter().any(|call| call.key == clean.key
         && call.source.node == source.node && call.end.is_some()));
-    assert!(
-        p.memory()
-            .unwrap()
-            .body(&main.effects.key)
-            .unwrap()
-            .sites
-            .iter()
-            .any(|s| s.key.body == clean.key)
-    );
+    // The caller runs a typed finalizer. Its replacement storage belongs to
+    // the cleanup body and is supplied by the finalizer at invocation.
+    let ir = p.backend().unwrap();
+    let callback = ir
+        .finalizers
+        .iter()
+        .find(|f| f.ty == clean.parameters[0].ty)
+        .and_then(|f| f.cleanup.as_ref())
+        .unwrap();
+    let method = &ir.functions[callback.function];
+    assert_eq!(method.key, clean.key);
+    assert!(ir.functions[ir.entry].blocks.iter().flat_map(|b| &b.instructions).any(|i| {
+        matches!(&i.instruction, Instruction::Finalize { ty, .. } if *ty == clean.parameters[0].ty)
+    }));
+    let plan = p.memory().unwrap().body(&method.key).unwrap();
+    assert_eq!(callback.attachments.len(), method.requirements.len());
+    assert!(callback.attachments.iter().any(|attachment| {
+        let reservation = &plan.reservations[method.requirements[attachment.id]];
+        let site = &plan.sites[reservation.site.0];
+        site.key.body == clean.key
+            && site.key.kind == crate::memory::AllocationKind::CallResult
+            && attachment.size == CallbackSize::Fixed(site.layout.size)
+            && attachment.alignment == site.layout.align
+    }));
 }

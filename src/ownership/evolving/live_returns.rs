@@ -14,14 +14,14 @@ impl Engine<'_> {
         returned: &GuardedReturn,
     ) -> Result<(), ValidationError> {
         let when = returned.point.when;
-        if returned
+        for (_, value) in returned
             .output
             .guarded_values(&mut state.guards, when)
             .map_err(guard_error)?
-            .iter()
-            .any(|(_, value)| matches!(value, Some(Operand::Constant(_))))
         {
-            return Err(ValidationError::ImplementationGap("signature-only result needs its constant origin mapping; no owned result may replace that value".into()));
+            if let Some(Operand::Constant(value)) = value {
+                self.check_constant(*value)?;
+            }
         }
         let mut present = BTreeMap::new();
         let mut reached = BTreeMap::new();

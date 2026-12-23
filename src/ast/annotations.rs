@@ -76,6 +76,10 @@ pub struct ReturnAnnotation {
 pub struct ReturnSource {
     /// Exact source path; a selected field must not silently widen to its parent or siblings.
     pub path: FieldPath,
+    /// The public relationship permits a selected part of the source.
+    pub partial: bool,
+    /// A pure acquisition key, evaluated using the argument values at entry.
+    pub unique: Option<Expression>,
     /// Owned CST provenance for diagnostics and tools; inspecting this component never needs the
     /// parser or source input again.
     pub syntax: crate::cst::Node,

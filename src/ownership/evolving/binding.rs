@@ -12,6 +12,17 @@ impl Engine<'_> {
         origin: LabelOrigin,
         value: &ValueInit,
     ) -> Result<EvolvingTransition, ValidationError> {
+        self.bind_argument_evolving(state, slot, origin, value, false)
+    }
+
+    pub(super) fn bind_argument_evolving(
+        &mut self,
+        state: &mut EvolvingScopeState,
+        slot: SlotId,
+        origin: LabelOrigin,
+        value: &ValueInit,
+        selection_parent: bool,
+    ) -> Result<EvolvingTransition, ValidationError> {
         if state
             .guards
             .is_false(state.reachable())
@@ -155,9 +166,21 @@ impl Engine<'_> {
             }
             for (under, operation) in primitives {
                 state.set_reachable(under).map_err(invalid)?;
-                let output = engine
-                    .begin_operation_evolving(state, &operation)?
-                    .into_immediate()?;
+                let output = match &operation {
+                    Operation::Transfer {
+                        source,
+                        destination,
+                        contract,
+                    } if selection_parent && !contract.retain => engine.move_selection_parent(
+                        state,
+                        source,
+                        *destination,
+                        Some(*contract),
+                    )?,
+                    _ => engine
+                        .begin_operation_evolving(state, &operation)?
+                        .into_immediate()?,
+                };
                 let label = destination.unwrap();
                 state.bind_slot(slot, Some(label)).map_err(invalid)?;
                 if let ValueInit::Boolean(_, value) = value {

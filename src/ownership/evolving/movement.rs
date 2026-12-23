@@ -102,6 +102,20 @@ impl Engine<'_> {
         self.move_evolving_inner(state, source, destination, Movement::Carry(activation), None)
     }
 
+    /// Transfer the selection parent with its existing holes. The child
+    /// acquisition must still pass the ordinary active-owner and overlap checks.
+    pub(super) fn move_selection_parent(
+        &mut self,
+        state: &mut EvolvingScopeState,
+        source: &Region,
+        destination: LabelId,
+        contract: Option<ParameterContract>,
+    ) -> Result<EvolvingTransition, ValidationError> {
+        let positions = self.resolve_evolving_parent(state, source)?;
+        let movement = contract.map_or(Movement::Move, Movement::Acquire);
+        self.move_evolving_inner(state, source, destination, movement, Some(positions))
+    }
+
     fn move_evolving_inner(
         &mut self,
         state: &mut EvolvingScopeState,

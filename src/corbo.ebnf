@@ -710,8 +710,21 @@ const_definition
 return_path
     = ( ( NAME - ( RESERVED_NAME | "self" ) ) | SELF ), { DOT, (NAME - RESERVED_NAME) };
 
+RETURN_PARTIAL
+    = "partial";
+
+RETURN_SCOPE
+    = "scope";
+
+RETURN_UNIQUE
+    = "unique";
+
+return_scope
+    = IN, RETURN_SCOPE, LEFT_PARENT, expression, COLON, RETURN_UNIQUE, RIGHT_PARENT;
+
 return_source
-    = return_path;
+    = return_path
+    | RETURN_PARTIAL, return_path, [ return_scope ];
 
 return_relationship
     = return_source, { PIPE, return_source }

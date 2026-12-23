@@ -58,7 +58,7 @@ pub use generics::{
 pub use send::{SendCheck, SendStatus, SendTable};
 pub use signatures::{
     ConstructorSignature, FunctionSignature, ParameterContract, ParameterSignature,
-    PartialTypeSignature, ReturnContract, ReturnSource, SignatureTable, SignatureType,
+    AcquisitionKey, PartialTypeSignature, ReturnContract, ReturnSource, SignatureTable, SignatureType,
     TypeRestriction, VariantSignature,
 };
 

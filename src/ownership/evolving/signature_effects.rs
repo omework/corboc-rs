@@ -15,7 +15,10 @@ impl Engine<'_> {
     ) -> Result<(), ValidationError> {
         let when = state.reachable();
         let mut pending = vec![];
-        for parameter in &code.parameters {
+        for (i, parameter) in code.parameters.iter().enumerate() {
+            if code.selects_from(i) {
+                continue;
+            }
             let operands = self.operand_evolving(state, &Place::whole(parameter.slot))?;
             for (under, operand) in operands
                 .guarded_values(&mut state.guards, when)
@@ -73,7 +76,7 @@ impl Engine<'_> {
             let mut actions = vec![];
             let when = state.reachable();
             for (index, parameter) in code.parameters.iter().enumerate() {
-                if parameter.contract.read {
+                if parameter.contract.read || code.selects_from(index) {
                     continue;
                 }
                 if parameter.contract.retain

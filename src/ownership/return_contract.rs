@@ -382,6 +382,7 @@ fn contained_source(origin: &InputRegion, source: &crate::types::ReturnSource) -
             .zip(&source.fields)
             .all(|(component, field)| *component == Component::Field(*field))
         && origin.path.len() >= source.fields.len()
+        && (!source.partial || origin.path.len() > source.fields.len())
 }
 fn same_source(
     origin: &InputRegion,
@@ -389,16 +390,20 @@ fn same_source(
     ids: &OwnershipIdentities,
 ) -> bool {
     contained_source(origin, source)
-        && origin.path[source.fields.len()..]
-            .iter()
-            .all(|component| match component {
-                Component::Interval(..) => true,
-                Component::Selected(selection) => matches!(
-                    ids.selection_region(*selection),
-                    Some(SelectionRegion::Bytes(_))
-                ),
-                _ => false,
-            })
+        && (source.partial || only_byte_selections(&origin.path[source.fields.len()..], ids))
+}
+
+/// A narrowed byte interval keeps its source identity. Indexing and field
+/// descent always name different source positions.
+pub(super) fn only_byte_selections(path: &[Component], ids: &OwnershipIdentities) -> bool {
+    path.iter().all(|component| match component {
+        Component::Interval(..) => true,
+        Component::Selected(selection) => matches!(
+            ids.selection_region(*selection),
+            Some(SelectionRegion::Bytes(_))
+        ),
+        _ => false,
+    })
 }
 fn gap(error: impl std::fmt::Debug) -> ValidationError {
     ValidationError::ImplementationGap(format!("return contract proof: {error:?}"))

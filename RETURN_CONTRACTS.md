@@ -103,11 +103,67 @@ cannot satisfy a declaration permitting only `a.left`: the parent carries more
 than that source. Ordinary same-type bounded narrowing retains its existing
 identity/bounds rules.
 
-Array-index, enum-payload and captured-variable source notations have not been
-selected. Surface concrete gaps instead of widening an
-unexpressible source to a parent. In particular, `a | b` does not say which
-boolean condition chooses either source; callers cannot derive that correlation
-from this annotation alone.
+## Partial input sources and unique selections
+
+```corbo
+fn first(data: Data) i64
+#(return: partial data) {
+    return data.value;
+}
+
+fn at(data: [i64], i: usize) i64
+#(return: partial data in scope(i: unique)) {
+    return data[i];
+}
+
+fn parity(data: [i64], i: usize) i64
+#(return: partial data in scope(i % 2: unique)) {
+    return data[i % 2];
+}
+```
+
+`partial data` permits a proper part of the input, including a stored field,
+an active variant payload or a selected sequence element. Returning the whole
+input violates this contract. The exact spelling `data.value` still promises
+that specific field. A source may also start at a field, as in `partial self.items`.
+The definition can permit more than one possible part. At a call, each
+potentially selected part must be treated as unavailable for conflicting
+access while the returned acquisition lives. Unrelated parts remain usable.
+The runtime result carries only the actual selected storage and restitution
+target. An independent return is permitted by the ordinary relationship rules.
+
+`in scope(i: unique)` says that the acquired part is indexed by the value
+of `i` at entry. The compiler checks the definition and the calls separately.
+The key is local to the selected storage. On two distinct arrays the same
+key is valid. Two simultaneously active selections of the same array require
+proof that their keys are different. The obligation follows the value through
+transfers and ends on restitution. A nested lexical scope does not reset it.
+
+```corbo
+{
+    let a := parity(data, 0);
+    let b := parity(data, 3);
+    // parity(data, 2) would select the same element as a.
+}
+let c := parity(data, 2);
+```
+
+The example requires at least two initialized elements. Its first two keys
+are 0 and 1. After the block restores both items, key 0 is available again.
+A direct `data[0]` acquisition conflicts with the same live key. Distinct
+variable names alone prove nothing. If the compiler cannot establish
+disjointness, it rejects the second acquisition at compile time.
+
+The first implementation recognizes integer parameters, integer literals,
+integer constants and arithmetic with `+`, `-`, `*`, `/` and `%`. The body
+must justify its key by a matching built-in sequence projection. Equivalent
+expressions requiring algebraic reasoning and arbitrary helper calls do not
+supply this proof. See [Stage 83](docs/stages/83-return-annotations.md) for
+the conservative verification boundary. Bounds, initialization, input modes
+and definitive field ownership still apply.
+
+Exact index or variant syntax, captured-variable source paths and conditional
+return guards remain outside this notation.
 
 ## Validation and stages
 

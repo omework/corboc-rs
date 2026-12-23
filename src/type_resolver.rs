@@ -792,7 +792,22 @@ impl<'a> Pass<'a> {
         let mut sources = vec![];
         let mut seen = HashSet::new();
         for source in &annotation.sources {
-            let (selected, ty) = self.return_input(&source.path, &parameters)?;
+            let (mut selected, ty) = self.return_input(&source.path, &parameters)?;
+            selected.partial = source.partial;
+            if let Some(key) = &source.unique {
+                let Some(expression) = self.acquisition_key(key, &parameters) else {
+                    self.error(
+                        key.as_component(),
+                        TypeResolutionErrorKind::InvalidReturnRelationship,
+                    );
+                    return None;
+                };
+                if parameters[selected.parameter].contract.retain {
+                    self.error(source, TypeResolutionErrorKind::InvalidReturnRelationship);
+                    return None;
+                }
+                selected.unique = Some(expression);
+            }
             self.nodes.insert(id(source), ty);
             if matches!(self.types.get(result), Some(Type::Unit))
                 && !matches!(
@@ -820,6 +835,48 @@ impl<'a> Pass<'a> {
         };
         alternatives.sort();
         Some(crate::types::ReturnContract { alternatives })
+    }
+
+    fn acquisition_key(
+        &mut self,
+        key: &ast::Expression,
+        parameters: &[&ParameterSignature],
+    ) -> Option<crate::types::AcquisitionKey> {
+        use crate::types::AcquisitionKey as K;
+        use ast::{BinaryOperatorKind as O, Expression as E};
+        Some(match key {
+            E::Name(name) => {
+                let symbol = self.program.resolutions().get(id(name))?;
+                let (ty, value) =
+                    if let Some(index) = parameters.iter().position(|p| p.symbol == symbol) {
+                        (parameters[index].ty.type_id()?, K::Input(index))
+                    } else if self.program.symbols().symbol(symbol)?.kind == SymbolKind::Constant {
+                        (*self.symbols.get(&symbol)?, K::Constant(symbol))
+                    } else {
+                        return None;
+                    };
+                if !matches!(self.types.get(ty), Some(Type::Builtin(k)) if crate::types::operations::integer(*k))
+                {
+                    return None;
+                }
+                self.nodes.insert(id(name), ty);
+                value
+            }
+            E::Literal(ast::Literal::Integer(literal)) => K::Integer(literal.digits.parse().ok()?),
+            E::Binary(b)
+                if matches!(
+                    b.operator.kind,
+                    O::Add | O::Subtract | O::Multiply | O::Divide | O::Remainder
+                ) =>
+            {
+                K::Binary(
+                    b.operator.kind,
+                    Box::new(self.acquisition_key(&b.left, parameters)?),
+                    Box::new(self.acquisition_key(&b.right, parameters)?),
+                )
+            }
+            _ => return None,
+        })
     }
 
     fn return_input(
@@ -936,6 +993,8 @@ impl<'a> Pass<'a> {
             crate::types::ReturnSource {
                 parameter: position,
                 fields,
+                partial: false,
+                unique: None,
             },
             selected,
         ))

@@ -26,10 +26,27 @@ impl Builder {
         loop {
             let source = parts.expect("return_source")?;
             let mut item = Cursor::new(source);
+            let partial = item.take("RETURN_PARTIAL").is_some();
             let path = self.return_path(item.expect("return_path")?)?;
+            let unique = if let Some(scope) = item.take("return_scope") {
+                let mut key = Cursor::new(scope);
+                key.expect("IN")?;
+                key.expect("RETURN_SCOPE")?;
+                key.expect("LEFT_PARENT")?;
+                let expression = self.expression(key.expect("expression")?)?;
+                key.expect("COLON")?;
+                key.expect("RETURN_UNIQUE")?;
+                key.expect("RIGHT_PARENT")?;
+                key.finish()?;
+                Some(expression)
+            } else {
+                None
+            };
             item.finish()?;
             sources.push(ReturnSource {
                 path,
+                partial,
+                unique,
                 syntax: source.clone(),
                 node_id: None,
                 scope_id: None,

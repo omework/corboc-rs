@@ -112,9 +112,41 @@ An unfiltered run reached that separate planner assertion and found one
 physical output where it expected two. The ownership proof retains the two
 callee exits. The planner and its tests are unchanged.
 
-Older downstream fixtures in the memory, package and backend suites still
-construct fields with `:=`. Those programs now fail ownership validation.
-They need owned fixtures before they can exercise their downstream assertions.
+## Backend fixtures
+
+The [Stage 95 baseline](95-memory-planning.md#regression-boundary) identified
+26 backend tests that stopped at `FieldRestitution`. The updated constructors
+copy scalars or install definitive values. To exercise restitution, a temporary
+label acquires an initialized field and returns it before its owner is cleaned.
+The [wrapper test](../../tests/support/backend_sequences.rs) uses an enum
+payload for the choice between a temporary input and a fresh item.
+
+The [backend test helper](../../tests/backend.rs) adds a Corbo function that
+writes one byte per observation. Tests check the exit code and the exact bytes
+emitted by the executable. This makes an omitted, repeated or out-of-order
+cleanup visible without giving a struct a temporary counter. For example, the
+parent adds three to its leaf's initial value of one and emits four. The leaf
+adds two during its own cleanup and emits six.
+
+```sh
+cargo test --lib core07
+cargo test --test backend -- --test-threads=6
+```
+
+All five CORE-07 tests passed. The initial fixture migration passed 124 of 138 backend tests.
+None of the 26 migrated tests failed with `FieldRestitution`. The final
+cross-workspace fixture, which acquires a temporary from an owned sequence
+cell, also passed separately. The ten unrelated baseline failures remain.
+Four migrated tests exposed further failures. The
+[cleanup changes](95-memory-planning.md#cleanup-at-a-storage-boundary)
+address two of them.
+
+| Test operation | Result after cleanup changes |
+| --- | --- |
+| Replace a leaf during parent cleanup | Fixed. The native trace changed from `[4, 9]` to `[1, 4, 9]`. The original leaf is cleaned before replacement and the new leaf after parent cleanup. |
+| Forward an error through an explicit conversion | Ownership validation cannot link the conversion result to its original caller binding. |
+| Propagate an error with `?` across different success types | Fixed. The native trace changed from `[42, 42, 43]` to `[41, 42]`. The caller sees the unmodified payload and cleanup runs once. |
+| Return an enum containing either an input or a fresh value | Backend lowering lacks the saved runtime evidence to select restitution or destruction. |
 
 [Stage 91](91-recursion-and-call-state.md) records the remaining limits on
 dynamic composite indexing and return-path syntax. CORE-07 changes neither capacity configuration nor placement.

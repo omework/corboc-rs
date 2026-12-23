@@ -17,13 +17,11 @@ The current regression in read_type_tests.rs records the existing behavior and
 will need updating when this decision is implemented. It is not a new approved
 language rule requiring a read return qualifier.
 
-## Source selectors awaiting discussion
+## Resolved source selection
 
-Element and enum-payload selectors in provisional return annotations still need
-syntax validation. Previously proposed examples were `data[0]` and
-`self.choice::Direct.0 | self.choice::Nested.0.leaf`. They are not approved syntax.
-The two affected native fixtures remain visible in Stage 83 / OWN-063. They do
-not justify changing or shortening the full hex profiling fixture.
+[Stage 83](../stages/83-return-annotations.md) covers the indexed and nested
+variant fixtures using `partial` and the optional `in scope(i: unique)`.
+The earlier explicit payload and array-path spellings were never adopted.
 
 ## Implementation boundary to resume after profiling
 

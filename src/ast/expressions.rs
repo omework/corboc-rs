@@ -463,7 +463,7 @@ pub struct BinaryOperator {
 /// The established semantic pass restricts remainder to integers, permits integer
 /// shift counts independently of the left operand type, and rejects nominal
 /// operators for now. This enum alone is not an operator-overloading interface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BinaryOperatorKind {
     /// Arithmetic sum for supported builtin numeric types.
     Add,

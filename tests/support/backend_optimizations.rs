@@ -178,7 +178,9 @@ fn scalar_scopes_restitution_same_owner_effects_and_constant_operands() {
         &[
             "const N:u32=4;",
             "fn identity(value:read u32)u32 #(return: value) {return value;}",
-            "fn main()u32{return identity(identity(N));}",
+            // The outer read call can carry the inner materialized
+            // scalar. Copy it before exporting an unrestricted result.
+            "fn main()u32{let copy=identity(identity(N));return copy;}",
         ],
         4,
     );

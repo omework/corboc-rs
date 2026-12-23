@@ -25,7 +25,7 @@ fn limits(signed: bool, bits: u32) -> (i128, i128) {
         (0, (1i128 << bits) - 1)
     }
 }
-pub(super) fn validate(types: &TypeTable, ty: TypeId, data: &D) -> Result<(), E> {
+pub(crate) fn validate(types: &TypeTable, ty: TypeId, data: &D) -> Result<(), E> {
     match data {
         D::Integer(value) => {
             let (signed, bits) = integer(types, ty).ok_or(E::NonConstant)?;
@@ -68,7 +68,7 @@ pub(super) fn unary(types: &TypeTable, ty: TypeId, op: U, value: D) -> Result<D,
         _ => return Err(E::NonConstant),
     })
 }
-pub(super) fn binary(
+pub(crate) fn binary(
     types: &TypeTable,
     ty: TypeId,
     op: O,

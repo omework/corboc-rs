@@ -156,6 +156,7 @@ fn metadata_after(
     effects: &EffectTable,
 ) -> Result<MetadataFacts, String> {
     let mut after = MetadataFacts::new();
+    let mut returns_constant = false;
     for &(_, end) in &step.endings {
         for (place, values) in metadata_facts(proof, end, ids, effects, false)? {
             after.entry(place).or_default().extend(values);
@@ -172,11 +173,15 @@ fn metadata_after(
         for &(_, point) in &step.endings {
             for event in proof.events.iter().filter(|event| event.point == point) {
                 let GuardedWitness::Return {
-                    when, positions, ..
+                    when, positions, output
                 } = &event.witness
                 else {
                     continue;
                 };
+                // A constant has no entry in the storage columns. An owned
+                // alternative alone cannot justify overwriting the actual
+                // returned descriptor's runtime disposition on both paths.
+                returns_constant |= output.iter().any(|(_, v)| matches!(v, Operand::Constant(_)));
                 for (under, root) in positions {
                     for position in proof.resources.descendants.get(root).into_iter().flatten() {
                         for (stored, address) in proof
@@ -226,7 +231,7 @@ fn metadata_after(
     // successful exit the saved root predecessor proves the result definitive,
     // including the path on which a local acquisition has just been settled.
     // This says nothing about synthetic components or parameterized returns.
-    if proof.entry.origins.is_empty()
+    if proof.entry.origins.is_empty() && !returns_constant
         && let Some(ProofOperation::Exit {
             value: Some(slot), ..
         }) = &step.operation
@@ -243,8 +248,17 @@ fn metadata_after(
             }
         }
     }
+    Ok(after)
+}
+
+// Retentions can settle a produced root at exit. Keep the unmodified
+// address-tagged modes for finding a matching runtime witness, so two
+// unrelated produced values cannot become interchangeable.
+fn apply_proved_retentions(
+    proof: &GuardedBodyProof, step: &GuardedProofStep, facts: &mut MetadataFacts,
+) -> Result<(), String> {
     let retentions = proof.regional_actions(step);
-    for values in after.values_mut() {
+    for values in facts.values_mut() {
         for value in values {
             let MetadataMode::Produced(address) = value.value else { continue; };
             if !proof.resources.birth_coordinate(address).is_some_and(|(_, path)| path.is_empty()) {
@@ -262,7 +276,7 @@ fn metadata_after(
             }
         }
     }
-    Ok(after)
+    Ok(())
 }
 fn same_modes(
     proof: &GuardedBodyProof,
@@ -386,7 +400,8 @@ impl GuardedBodyProof {
                     _ => None,
                 };
                 let before = metadata_facts(self, step.before, ids, effects, true)?;
-                let after = metadata_after(self, step, ids, effects)?;
+                let mut after = metadata_after(self, step, ids, effects)?;
+                apply_proved_retentions(self, step, &mut after)?;
                 for (target, values) in &after {
                     // A descendant write cannot replace an ancestor binding.
                     // Still compare both guarded modes before omitting an update.
@@ -565,18 +580,38 @@ impl GuardedBodyProof {
         let r = &self.resources;
         let namespace = r.points[boundary.ordinal()].namespace;
         let actions = self.regional_actions(step);
-        let deferred: Vec<_> = actions
-            .iter()
-            .filter(|(_, a)| {
-                // The typed sequence finalizer visits the live cells once,
-                // including the suffix whose logical holder actions appear
-                // separately in the proof. Coalesce only under covering reach.
-                a.kind == ActionKind::Destroy
-                    && (matches!(types.get(a.ty), Some(crate::types::Type::Future(_) | crate::types::Type::Sequence(_)))
-                        || declared_output(self, a.region))
-            })
-            .map(|(_, a)| a)
+        let extracted: Vec<_> = self
+            .actions(step)
+            .filter(|action| action.kind == ActionKind::Move)
+            .flat_map(|action| &action.related)
+            .filter(|(_, from)| !from.path.is_empty())
             .collect();
+        let mut deferred = vec![];
+        'roots: for (_, action) in &actions {
+            if action.kind != ActionKind::Destroy
+                || !(matches!(
+                    types.get(action.ty),
+                    Some(crate::types::Type::Future(_) | crate::types::Type::Sequence(_))
+                ) || declared_output(self, action.region))
+            {
+                continue;
+            }
+            // A whole-value callback traverses the pre-instruction contents.
+            // After extraction that would also destroy the transferred child.
+            // Keep the individual clean and remaining-child actions instead.
+            let root = action.position;
+            for &(under, from) in &extracted {
+                if from.path.len() > root.path.len()
+                    && from.is_within(root)
+                    && action.when.and(&r.guards, *under).map_err(gap)?.is_some()
+                {
+                    continue 'roots;
+                }
+            }
+            // Intact typed finalizers visit their live descendants once,
+            // including sequence cells with separate logical holder actions.
+            deferred.push(action);
+        }
         let mut dropped = BTreeSet::new();
         let mut result = vec![];
         for (_, action) in &actions {
@@ -584,13 +619,9 @@ impl GuardedBodyProof {
                 .iter()
                 .copied()
                 .filter(|root| {
-                    let contained = (root.position.owner == action.position.owner
-                        && root.position.address == action.position.address
-                        && action.position.path.starts_with(&root.position.path))
+                    let contained = action.position.is_within(root.position)
                         || r.member_positions_at(root.position, boundary, step.when).is_ok_and(|members| {
-                            let matching = members.iter().filter(|member| member.value.owner == action.position.owner
-                                && member.value.address == action.position.address
-                                && action.position.path.starts_with(&member.value.path))
+                            let matching = members.iter().filter(|member| action.position.is_within(&member.value))
                                 .map(|member| member.condition.terms().to_vec()).collect::<Vec<_>>();
                             r.guards.all_imply_any_terms(action.when.terms(), &matching).unwrap_or(false)
                         });

@@ -2,6 +2,77 @@
 //! coordinate. No new payload, return, address alias or constructor is invented.
 use super::*;
 
+/// A selection is made after parameter entry. Its formal parent has an
+/// entry binding, while the element itself has a body-local coordinate.
+fn element(ids: &OwnershipIdentities, path: &[Component]) -> Option<Option<u64>> {
+    match path {
+        [Component::Index(i)] => Some(Some(*i)),
+        [Component::Selected(s)] => match ids.selection_region(*s)? {
+            SelectionRegion::Element(index) => Some(index),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+
+/// Inserted items keep their original address, which need not have a
+/// creation-time parent. Match the exact guarded projection at this call.
+fn selection_conditions(
+    caller: &GuardedBodyProof,
+    call: &CallProofBinding,
+    identities: &OwnershipIdentities,
+    parent: &OwnershipPosition,
+    storage: AddressId,
+    expected: Option<u64>,
+    input: &ResourceCondition,
+    output: &ResourceCondition,
+) -> Result<Vec<ResourceCondition>, ValidationError> {
+    let mut result = vec![];
+    for &event in &caller.calls[call.invocation].selections {
+        let GuardedWitness::Action(action) = &caller.events[event].witness else {
+            return Err(gap("missing selection witness"));
+        };
+        for (present, child) in &action.position {
+            if child.owner != parent.owner || child.address != parent.address {
+                continue;
+            }
+            let Some(path) = child.path.strip_prefix(parent.path.as_slice()) else {
+                continue;
+            };
+            let Some(index) = element(identities, path) else {
+                continue;
+            };
+            if expected.is_some() && index.is_some() && expected != index {
+                continue;
+            }
+            for (stored, address) in &action.region {
+                if *address != storage {
+                    continue;
+                }
+                let mut condition = Some(output.clone());
+                for term in input
+                    .terms()
+                    .iter()
+                    .copied()
+                    .chain([action.when, *present, *stored])
+                {
+                    let Some(c) = condition else {
+                        break;
+                    };
+                    condition = c
+                        .and(&caller.resources.guards, term)
+                        .map_err(|_| gap("invalid selection binding"))?;
+                }
+                if let Some(condition) = condition {
+                    result.push(condition);
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutputOrigin {
     Input(InputRegion),
@@ -45,13 +116,22 @@ pub struct OutputProjectionBinding {
     pub caller_event: ProofEventRef,
     pub formal_parent: AddressId,
     pub actual_parent: SavedResourceValue<BoundValue>,
+    /// Empty only for abstract membership, whose exact holder and
+    /// return event replace a physical field coordinate.
     pub path: Vec<Component>,
 }
 
 fn regions(
     proof: &GuardedBodyProof,
     event: &ProofEventRef,
-) -> Result<Vec<(Vec<Component>, bool, SavedResourceValue<BoundValue>)>, ValidationError> {
+) -> Result<
+    Vec<(
+        Vec<Component>,
+        Option<OwnershipPosition>,
+        SavedResourceValue<BoundValue>,
+    )>,
+    ValidationError,
+> {
     let returned = proof
         .events
         .get(event.event)
@@ -78,7 +158,7 @@ fn regions(
             {
                 result.push((
                     vec![],
-                    false,
+                    None,
                     SavedResourceValue {
                         condition,
                         value: BoundValue::Constant(*value),
@@ -114,7 +194,7 @@ fn regions(
                 {
                     result.push((
                         position.path[root.path.len()..].to_vec(),
-                        false,
+                        None,
                         SavedResourceValue {
                             condition,
                             value: BoundValue::Owned {
@@ -148,7 +228,7 @@ fn regions(
                 if let Some(condition) = condition {
                     result.push((
                         vec![],
-                        true,
+                        Some(root.clone()),
                         SavedResourceValue {
                             condition,
                             value: BoundValue::Owned {
@@ -191,7 +271,7 @@ pub(super) fn resolve(
         .iter()
         .map(|event| Ok((event.clone(), regions(caller, event)?)))
         .collect::<Result<Vec<_>, ValidationError>>()?;
-    let mut result = vec![];
+    let mut result: Vec<OutputRegionBinding> = vec![];
     let mut prefix = call.source.calls.clone();
     prefix.push(call.source.node);
     for &event in &callee.root_returns {
@@ -200,10 +280,17 @@ pub(super) fn resolve(
             point: callee.events[event].point,
         };
         let formal_regions = regions(callee, &event)?;
-        for (path, resource_membership, formal) in formal_regions.clone() {
+        for (path, holder_position, formal) in formal_regions.clone() {
+            let resource_membership = holder_position.is_some();
             let BoundValue::Owned { storage, .. } = &formal.value else {
-                // Constant output ownership is represented by its original
-                // constant operand, not a stored-region/construction identity.
+                // A constant has no storage. Keep its exact operand on the
+                // saved exit and require it on the receiving edge as well.
+                if !actuals
+                    .iter()
+                    .any(|(_, values)| values.iter().any(|(_, _, v)| v.value == formal.value))
+                {
+                    return Err(gap("constant return lacks its original caller operand"));
+                }
                 continue;
             };
             let ty = identities
@@ -239,20 +326,41 @@ pub(super) fn resolve(
                     }
                 }
             };
+            let input_binding = match &origin {
+                OutputOrigin::Input(input) => Some(
+                    inputs
+                        .iter()
+                        .filter(|region| {
+                            region.input.parameter == input.parameter
+                                && input.path.starts_with(&region.input.path)
+                                && (element(identities, &input.path[region.input.path.len()..])
+                                    .is_some()
+                                    || super::super::return_contract::only_byte_selections(
+                                        &input.path[region.input.path.len()..],
+                                        identities,
+                                    ))
+                        })
+                        .max_by_key(|region| region.input.path.len())
+                        .ok_or_else(|| gap("returned input has no region binding"))?,
+                ),
+                _ => None,
+            };
             let mut matching = vec![];
             let logical_components = actuals
                 .iter()
                 .flat_map(|(event, values)| {
                     values
                         .iter()
-                        .filter(|(candidate, member, _)| !*member && *candidate == path)
+                        .filter(|(candidate, member, _)| member.is_none() && *candidate == path)
                         .map(|(_, _, value)| (event.clone(), value.clone()))
                 })
                 .collect();
             for (actual_event, values) in &actuals {
                 for (actual_path, actual_member, value) in values {
-                    if *actual_member
-                        && !resource_membership
+                    // An abstract member has no component coordinate. Only
+                    // input identity can match it directly. Locally supplied
+                    // members travel with their already bound holder below.
+                    if (resource_membership || actual_member.is_some())
                         && !matches!(origin, OutputOrigin::Input(_))
                     {
                         continue;
@@ -261,23 +369,48 @@ pub(super) fn resolve(
                     // path. Require the exact input storage and intersect
                     // its entry and result guards below, even for a member.
                     if *actual_path != path
-                        && !((*actual_member || resource_membership)
+                        && !((actual_member.is_some() || resource_membership)
                             && matches!(origin, OutputOrigin::Input(_)))
                     {
                         continue;
                     }
                     let matches = match (&origin, &value.value) {
                         (OutputOrigin::Input(input), actual) => {
-                            let region = inputs
-                                .iter()
-                                .find(|region| region.input == *input)
+                            let region = input_binding
                                 .ok_or_else(|| gap("returned input has no region binding"))?;
                             for input_value in &region.actuals {
                                 let same = match (&input_value.value, actual) {
                                     (
-                                        BoundValue::Owned { storage: a, .. },
+                                        BoundValue::Owned {
+                                            storage: a,
+                                            position,
+                                        },
                                         BoundValue::Owned { storage: b, .. },
-                                    ) => a == b,
+                                    ) => {
+                                        let suffix = &input.path[region.input.path.len()..];
+                                        if let Some(expected) = element(identities, suffix) {
+                                            for condition in selection_conditions(
+                                                caller,
+                                                call,
+                                                identities,
+                                                position,
+                                                *b,
+                                                expected,
+                                                &input_value.condition,
+                                                &value.condition,
+                                            )? {
+                                                matching.push((
+                                                    actual_event.clone(),
+                                                    SavedResourceValue {
+                                                        condition,
+                                                        value: value.value.clone(),
+                                                    },
+                                                ));
+                                            }
+                                            continue;
+                                        }
+                                        a == b
+                                    }
                                     (BoundValue::Constant(a), BoundValue::Constant(b)) => a == b,
                                     (
                                         BoundValue::Constant(constant),
@@ -385,21 +518,55 @@ pub(super) fn resolve(
                     }
                 }
             }
-            let absent_input = match &origin {
-                OutputOrigin::Input(input) => inputs
-                    .iter()
-                    .any(|region| region.input == *input && region.actuals.is_empty()),
-                OutputOrigin::Constructed { .. } | OutputOrigin::CallResult { .. } => false,
-            };
+            let absent_input = input_binding.is_some_and(|region| region.actuals.is_empty());
             let mut projections = vec![];
-            if matching.is_empty() && caller.calls[call.invocation].declared_signature {
+            if resource_membership
+                && !matches!(origin, OutputOrigin::Input(_))
+                && caller.calls[call.invocation].declared_signature
+            {
+                // regions() emits the holder before its members. Bind the
+                // actual holder of this exact guarded membership. An empty
+                // relative path means no physical field has been asserted;
+                // the member's own storage and birth remain in formal/origin.
+                for holder in result.iter().filter(|row| {
+                    row.callee_event == event && !row.resource_membership && row.path.is_empty()
+                }) {
+                    let BoundValue::Owned { position, storage } = &holder.formal.value else {
+                        continue;
+                    };
+                    if Some(position) != holder_position.as_ref()
+                        || !callee
+                            .resources
+                            .guards
+                            .all_imply_any_terms(
+                                formal.condition.terms(),
+                                &[holder.formal.condition.terms().to_vec()],
+                            )
+                            .map_err(|_| gap("invalid output holder coverage"))?
+                    {
+                        continue;
+                    }
+                    for (caller_event, actual_parent) in &holder.actuals {
+                        projections.push(OutputProjectionBinding {
+                            caller_event: caller_event.clone(),
+                            formal_parent: *storage,
+                            actual_parent: actual_parent.clone(),
+                            path: vec![],
+                        });
+                    }
+                }
+            }
+            if matching.is_empty()
+                && !resource_membership
+                && caller.calls[call.invocation].declared_signature
+            {
                 for (actual_event, values) in &actuals {
                     // Prefer the nearest saved sequence binding, never an
                     // enclosing byte span that fills holes or loses identity.
                     let mut parents = values
                         .iter()
                         .filter(|(parent, member, _)| {
-                            !*member
+                            member.is_none()
                                 && path.starts_with(parent)
                                 && parent.len() < path.len()
                                 && matches!(
@@ -421,7 +588,7 @@ pub(super) fn resolve(
                         };
                         for (_, _, parent) in formal_regions
                             .iter()
-                            .filter(|(p, member, _)| !*member && p == parent_path)
+                            .filter(|(p, member, _)| member.is_none() && p == parent_path)
                         {
                             let BoundValue::Owned {
                                 storage: formal_parent,

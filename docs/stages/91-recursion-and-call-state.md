@@ -147,5 +147,55 @@ genuinely unknown prefix remains unresolved. The ownership check for
 replacing a nested enum field passes. [Stage 95](95-memory-planning.md)
 covers the storage links for input replacement and finite helper insertions.
 An indexed return such as `return data[0];` cannot be advertised as an
-independent result. Index paths in return annotations are still undecided.
+independent result. A recursive forwarding call can declare
+`#(return: partial data)`. The callee and caller have different local
+selection identities. [Stage 83](83-return-annotations.md) connects them
+through the guarded receipt of each invocation.
 This change leaves the field-placement question open.
+
+## Call results across independent body proofs
+
+The [interface preparation](../../src/ownership/analysis/interfaces.rs)
+works from typed flow slots before main-first scheduling. It records two
+facts that the caller can use without entering the callee.
+
+* An internal closure with a scalar result can supply an independent
+  candidate when every result slot comes from a local scalar operation or
+  local reservation. A direct argument, capture or opaque invocation supplies
+  no such evidence. Ordinary live-return checks reject any actual input debt
+  on a candidate. Publication requires the return certificate for the exact
+  checked closure body. Named signatures keep their declared relationships.
+* An operation requiring a position can depend on several calls.
+  For `let part := pass(pass(first(item)));`, follow whole-slot acquisitions
+  and single whole-input forwarding contracts backward. Each marked call must
+  satisfy the [position check](../../src/ownership/analysis/mutations/result_requirements.rs)
+  on every returning path. If `first` can return a fresh item, the check
+  fails even when both `pass` calls return their inputs. Optional independent
+  results stay legal when the operation does not require a position.
+
+The [output binder](../../src/ownership/call_proof_binding/outputs.rs) keeps
+the full source path on a narrowed byte result. For a selection inside
+`self.second` it binds the existing storage of `self.second` and preserves
+the exact evaluated selection ID or interval. Only byte selections may
+follow the saved input path under this rule. An element, variant payload
+or neighboring field cannot acquire its parent's identity that way.
+
+### Constants and read restrictions
+
+The constant policy remains **provisional, to be challenged**. A scalar
+constant materializes once at its return boundary. If a subsequent read
+call carries this materialized scalar, its result can be read-restricted.
+An ordinary scalar assignment creates an independent copy suitable for a
+plain result. The direct escape remains rejected.
+
+An owner-free return retains its validated constant operand in the guarded
+exit. At a compiler-checked invocation the output binding must contain that
+same operand. A signature that supplies only fresh owned storage cannot
+substitute for a hidden constant origin. A directly driven async body can
+expose its saved static text descriptor at the executor boundary. See
+[Stage 95](95-memory-planning.md#forwarded-components-and-return-evidence)
+for the runtime disposition of a forwarded constant.
+
+Run `cargo test --lib -- analysis::interfaces` for the local certificates,
+negative position and read checks, byte paths, membership guards and
+constant-origin validation.

@@ -1,9 +1,58 @@
 //! Translate a result's logical component into the storage already supplied
 //! by this invocation. Keep ambiguous choices as dynamic projections.
 use super::*;
-use crate::ownership::{BoundValue, OutputOrigin};
+use crate::ownership::{
+    BoundValue, InputRegion, OutputOrigin, OutputRegionBinding, ResolvedCallProofBinding,
+};
 
 impl Pass<'_> {
+    /// Follow a forwarded component through the saved invocation that
+    /// produced it. A wrapper can return another constructor's result without
+    /// naming the physical field in its own signature. Only an unambiguous
+    /// chain of actual storage identities proves the caller's destination.
+    fn forwarded_input(
+        &self,
+        link: &ResolvedCallProofBinding,
+        row: &OutputRegionBinding,
+        visiting: &mut BTreeSet<AddressId>,
+    ) -> Option<InputRegion> {
+        match &row.origin {
+            OutputOrigin::Input(input) => Some(input.clone()),
+            OutputOrigin::Constructed { .. } => None,
+            OutputOrigin::CallResult { invocation, path } => {
+                let BoundValue::Owned { storage, .. } = row.formal.value else {
+                    return None;
+                };
+                if !visiting.insert(storage) {
+                    return None;
+                }
+                let nested = self.info.call_bindings().find(|candidate| {
+                    candidate.call.caller == link.call.callee
+                        && candidate.call.invocation == *invocation
+                })?;
+                let body = self.info.body(&link.call.callee)?;
+                let mut unique = None;
+                for child in nested.output_regions.iter().filter(|child| {
+                    !child.resource_membership && child.path == *path &&
+                    child.logical_components.iter().any(|(_, logical)|
+                        matches!(logical.value, BoundValue::Owned { storage: id, .. } if id == storage))
+                }) {
+                    let source = self.forwarded_input(nested, child, visiting)?;
+                    let region = nested.input_regions.iter().find(|r| r.input == source)?;
+                    if region.actuals.is_empty() { return None; }
+                    for value in &region.actuals {
+                        let BoundValue::Owned { storage, .. } = value.value else { return None };
+                        let input = body.proof.entry.origins.get(&storage)?;
+                        if unique.as_ref().is_some_and(|prior| prior != input) { return None; }
+                        unique = Some(input.clone());
+                    }
+                }
+                visiting.remove(&storage);
+                unique
+            }
+        }
+    }
+
     pub(super) fn component_sources(
         &mut self,
         places: &BTreeMap<AddressId, StoragePlace>,
@@ -32,16 +81,28 @@ impl Pass<'_> {
                         continue;
                     }
                     let options = choices.entry(storage).or_default();
-                    let OutputOrigin::Input(input) = &row.origin else {
+                    let Some(input) = self.forwarded_input(link, row, &mut BTreeSet::new()) else {
                         options.insert(None);
                         continue;
                     };
                     let retained_root =
                         input.path.is_empty() && effect.parameters[input.parameter].contract.retain;
-                    if row.actuals.is_empty() {
+                    let actuals = if matches!(row.origin, OutputOrigin::Input(_)) {
+                        row.actuals
+                            .iter()
+                            .map(|(_, actual)| actual)
+                            .collect::<Vec<_>>()
+                    } else {
+                        link.input_regions
+                            .iter()
+                            .filter(|region| region.input == input)
+                            .flat_map(|region| &region.actuals)
+                            .collect()
+                    };
+                    if actuals.is_empty() {
                         options.insert(None);
                     }
-                    for (_, actual) in &row.actuals {
+                    for actual in actuals {
                         options.insert(match actual.value {
                             BoundValue::Owned {
                                 storage: source, ..

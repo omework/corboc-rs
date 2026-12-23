@@ -54,19 +54,33 @@ fn selected_composite_assignments_rebind_only_the_actual_component() {
 
 #[test]
 fn selected_composite_replacement_finalizes_old_and_new_values_once() {
-    let prefix = "struct Counters{a:i64;b:i64;c:i64;new(){self.a=0;self.b=0;self.c=0;}}struct Leaf{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=1;}}struct Data{a:Leaf;b:Leaf;new(c:Counters) #(return:(c.a,c.b)){let a:=c.a;let b:=c.b;self.a=Leaf::new(a);self.b=Leaf::new(b);}fn index(self,i:usize)Leaf #(return:self.a|self.b){if i==0{return self.a;}return self.b;}}";
+    let prefix = "
+        struct Leaf{n:i64;new(n:i64){self.n=n;}fn clean(self){mark(self.n);}}
+        struct Data{
+            a:Leaf;
+            b:Leaf;
+            new(){self.a=Leaf::new(1);self.b=Leaf::new(2);}
+            fn index(self,i:usize)Leaf #(return:self.a|self.b){
+                if i==0{return self.a;}return self.b;
+            }
+        }";
     for index in [0, 1] {
         let source = format!(
-            "{prefix}fn main()i64{{let counters=Counters::new();{{let data=Data::new(counters);let third:=counters.c;data[{index}]=Leaf::new(third);}}return counters.a+counters.b+counters.c;}}"
+            "{prefix}fn main()i64{{{{let data=Data::new();data[{index}]=Leaf::new(3);mark(4);}}return 3;}}"
         );
-        let output = run(&source);
+        let output = run_program(traced_program(&source), false);
         assert_eq!(output.status.code(), Some(3), "{source}: {output:?}");
+        assert_eq!(output.stdout.len(), 4);
+        assert_eq!(&output.stdout[..2], &[index + 1, 4]);
+        let mut remaining = output.stdout[2..].to_vec();
+        remaining.sort_unstable();
+        assert_eq!(remaining, [2 - index, 3]);
     }
 }
 
 #[test]
 fn selected_nested_variant_assignment_checks_tags_before_accessing_payload_cells() {
-    let prefix = "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Wrap{pad:i64;leaf:Leaf;new(){self.pad=0;self.leaf=Leaf::new(2);}}enum Choice{Direct(Leaf),Nested(Wrap)}struct Data{choice:Choice;new(flag:bool){if flag{self.choice=Choice::Direct(Leaf::new(1));}else{self.choice=Choice::Nested(Wrap::new());}}fn index(self,i:usize)Leaf{match self.choice{Choice::Direct(leaf)=>{return leaf;},Choice::Nested(wrapper)=>{return wrapper.leaf;}}}}";
+    let prefix = "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Wrap{pad:i64;leaf:Leaf;new(){self.pad=0;self.leaf=Leaf::new(2);}}enum Choice{Direct(Leaf),Nested(Wrap)}struct Data{choice:Choice;new(flag:bool){if flag{self.choice=Choice::Direct(Leaf::new(1));}else{self.choice=Choice::Nested(Wrap::new());}}fn index(self,i:usize)Leaf #(return:partial self){match self.choice{Choice::Direct(leaf)=>{return leaf;},Choice::Nested(wrapper)=>{return wrapper.leaf;}}}}";
     for flag in ["true", "false"] {
         let source = format!(
             "{prefix}fn main()i64{{let data=Data::new({flag});data[0]=Leaf::new(9);let selected=data[0];let n=selected.n;return n;}}"

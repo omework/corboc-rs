@@ -490,6 +490,9 @@ impl Pass {
         for source in &annotation.sources {
             self.mark_only(source, scope);
             self.return_input_path(&source.path, scope);
+            if let Some(key) = &source.unique {
+                self.visit(key.as_component(), scope);
+            }
             if let Some(symbol) = self.resolutions.get(id(&source.path)) {
                 self.resolutions.bind(id(source), symbol);
             }

@@ -14,7 +14,7 @@ use std::{
     fmt,
     sync::Arc,
 };
-mod arithmetic;
+pub(crate) mod arithmetic;
 #[cfg(test)]
 mod tests;
 

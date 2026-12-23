@@ -12,6 +12,8 @@ use std::{
     sync::Arc,
 };
 mod mutations;
+mod selection;
+mod interfaces;
 mod state;
 pub use state::StateOwnershipValidation;
 
@@ -80,6 +82,7 @@ fn ownership_error(
                         let declared = expected.iter().map(|group| {
                             let sources = group.iter().map(|source| {
                                 let mut path = input_name(source.parameter);
+                                if source.partial { path.insert_str(0, "partial "); }
                                 for field in &source.fields { path.push('.'); path.push_str(&program.symbols().symbol(*field).unwrap().name); }
                                 path
                             }).collect::<Vec<_>>().join(", ");
@@ -88,6 +91,10 @@ fn ownership_error(
                         format!("{name} does not satisfy #(return: {declared}); possible input origins: [{origins}]")
                     }
                 })
+    } else if let ValidationError::InvalidUniqueSelection(reason) = &error {
+        Some(format!("cannot verify unique selection: {reason}"))
+    } else if let ValidationError::UnprovenDisjointness = &error {
+        Some("cannot prove this selection is disjoint from a live acquisition".into())
     } else if let ValidationError::UnsettledInput(input) = &error {
         Some(format!(
             "a value inside retained argument {} still owes restitution at exit and is not carried by the result",
@@ -578,7 +585,10 @@ pub(super) fn prepare(
             &mut shapes,
             key.clone(),
         ) {
-            Ok((code, mutations)) => {
+            Ok((mut code, mutations)) => {
+                if code.return_contract.is_none() && interfaces::independent_scalar_closure(&code, &types) {
+                    code.return_contract = Some(crate::types::ReturnContract::default());
+                }
                 effects.rhs_mutations.insert(key.clone(), mutations);
                 let declaration = program.node(key.declaration).map(|node| node.as_any());
                 let constructor = declaration
@@ -648,9 +658,12 @@ pub(super) fn prepare(
     if !errors.is_empty() {
         return Err(errors);
     }
+    if let Err((node, error)) = selection::prepare(program, &types, &shapes, &mut effects) {
+        return Err(vec![report(Some(node), Some(node), error)]);
+    }
     drop(lowering_timing);
     for (key, code) in &effects.entries {
-        let positions = code
+        let mut positions = code
             .graph
             .blocks
             .iter()
@@ -674,6 +687,7 @@ pub(super) fn prepare(
                 _ => None,
             })
             .collect::<HashSet<_>>();
+        interfaces::propagate_positions(code, &effects, &mut positions);
         for (block, code) in code.graph.blocks.iter().enumerate() {
             for (instruction, located) in code.instructions.iter().enumerate() {
                 if matches!(&located.instruction, FlowInstruction::Invoke { output, .. } if positions.contains(output))

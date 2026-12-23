@@ -757,3 +757,44 @@ fn return_source_named_when_remains_an_ordinary_identifier() {
         0
     );
 }
+
+#[test]
+fn partial_unique_signatures_keep_fields_positions_and_arithmetic() {
+    use crate::types::AcquisitionKey as Key;
+    let program = resolve(concat!(
+        "struct Store{items:[i64];}",
+        "fn at(store:Store,i:usize)i64\n",
+        "#(return: partial store.items in scope(i%2: unique)){return store.items[i%2];}"
+    ));
+    let signature = program.signature(root(&program, "at")).unwrap();
+    let source = &signature.return_contract.alternatives[0][0];
+    assert!(source.partial);
+    assert_eq!(source.parameter, 0);
+    assert_eq!(source.fields.len(), 1);
+    assert_eq!(
+        program.symbols().symbol(source.fields[0]).unwrap().name,
+        "items"
+    );
+    assert_eq!(
+        source.unique,
+        Some(Key::Binary(
+            ast::BinaryOperatorKind::Remainder,
+            Box::new(Key::Input(1)),
+            Box::new(Key::Integer(2)),
+        ))
+    );
+    for source in [
+        "fn at(xs:[i64],flag:bool)i64 #(return:partial xs in scope(flag:unique)){return xs[0];}",
+        "fn at(xs:retain [i64],i:usize)i64 #(return:partial xs in scope(i:unique)){return xs[i];}",
+        "fn at(xs:[i64],i:usize)i64 #(return:partial xs in scope(i==0:unique)){return xs[i];}",
+    ] {
+        let mut program = named(Program::new(file(source)));
+        let errors = TypeResolver::new().resolve(&mut program).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.kind == TypeResolutionErrorKind::InvalidReturnRelationship)
+        );
+        assert!(!program.has_declaration_types());
+    }
+}
