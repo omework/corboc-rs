@@ -56,6 +56,8 @@ mod expression_tests;
 
 mod native;
 mod parser;
+mod network;
+pub(crate) use parser::CompiledParser;
 pub use parser::{ParseError, Parser};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,8 +142,7 @@ pub trait Matcher {
 
     fn is_unique_match(&self) -> bool;
 
-    /// Named nodes that the current paths can accept next. Parser uses this
-    /// to schedule lower stages; matching still consumes their completed CSTs.
+    /// Named nodes that the current standalone matcher paths can accept next.
     fn expected_productions(&self) -> HashSet<String> {
         HashSet::new()
     }
@@ -500,13 +501,11 @@ struct TreeCandidate<'a> {
 pub struct TreeConsumer<'a> {
     grammar: &'a Grammar,
     productions: &'a HashMap<String, grammar::Production>,
-    production: Option<&'a grammar::Production>,
     nodes: Vec<cst::Node>,
     candidates: Vec<TreeCandidate<'a>>,
     initialized: bool,
     state: State,
     result: Option<cst::Node>,
-    exhaustive: bool,
 }
 
 impl<'a> TreeConsumer<'a> {
@@ -524,23 +523,12 @@ impl<'a> TreeConsumer<'a> {
         Self {
             grammar,
             productions,
-            production: None,
             nodes: vec![],
             candidates: vec![],
             initialized: false,
             state: State::Unmatched,
             result: None,
-            exhaustive: false,
         }
-    }
-
-    /// Keep a production's candidates separate while Parser resolves context
-    /// across stages, rather than choosing between overlapping productions here.
-    fn with_production(grammar: &'a Grammar, production: &'a grammar::Production) -> Self {
-        let mut consumer = Self::new(grammar);
-        consumer.production = Some(production);
-        consumer.exhaustive = true;
-        consumer
     }
 
     fn initialize(&mut self, node: &cst::Node) -> bool {
@@ -568,22 +556,16 @@ impl<'a> TreeConsumer<'a> {
         names.extend(self.grammar.resolvable.iter());
         let mut productions: Vec<_> = names
             .into_iter()
-            .filter_map(|name| match self.production {
-                Some(production) => (production.name == *name).then_some(production),
-                None => self.productions.get(name),
-            })
+            .filter_map(|name| self.productions.get(name))
             .collect();
         productions.sort_unstable_by(|left, right| left.name.cmp(&right.name));
         for production in productions {
-            let Some(mut matcher) = get_factor_matcher(self.grammar, &production.children) else {
+            let Some(matcher) = get_factor_matcher(self.grammar, &production.children) else {
                 // A construction failure cannot silently remove an alternative.
                 self.candidates.clear();
                 self.state = State::Rejected;
                 return false;
             };
-            if self.exhaustive {
-                matcher.enable_alternatives();
-            }
             self.candidates.push(TreeCandidate {
                 name: production.name.clone(),
                 matcher,

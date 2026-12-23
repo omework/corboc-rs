@@ -171,13 +171,10 @@ fn candidates(
 fn parse(
     path: &Path,
     text: &str,
-    grammar: &crate::grammar::Grammar,
+    parser: &cst::consumer::CompiledParser<'_>,
 ) -> Result<ast::SourceFile, PackageError> {
     let mut input = cst::consumer::Source::new(text);
-    let tree = crate::timing::measure("cst", || {
-        cst::consumer::Parser::new(grammar.clone(), &mut input).parse()
-    })
-    .map_err(|e| {
+    let tree = crate::timing::measure("cst", || parser.parse(&mut input)).map_err(|e| {
         let start = match &e {
             cst::consumer::ParseError::UnexpectedInput { start, .. }
             | cst::consumer::ParseError::Ambiguous { start, .. } => *start,
@@ -265,6 +262,10 @@ pub fn load_sources(
     let mut source_map = SourceMap::default();
     crate::driver::dump::write("grammar", None, &grammar)
         .map_err(|e| PackageError::new(&target.input, format!("stage output: {e}")))?;
+    let parser = crate::timing::measure("grammar.network", || {
+        cst::consumer::CompiledParser::new(&grammar, "source_file")
+    })
+    .map_err(|e| PackageError::new(&target.input, format!("compiler grammar: {e}")))?;
     let mut loaded: BTreeMap<String, Content> = BTreeMap::new();
     let mut references = vec![];
     let mut imports = vec![];
@@ -286,7 +287,7 @@ pub fn load_sources(
             for path in files {
                 let text = crate::timing::measure("source_read", || std::fs::read_to_string(&path))
                     .map_err(|e| PackageError::io(&path, e))?;
-                let parsed = parse(&path, &text, &grammar)?;
+                let parsed = parse(&path, &text, &parser)?;
                 crate::driver::dump::text("source", Some(&path), &text)
                     .map_err(|e| PackageError::new(&path, format!("stage output: {e}")))?;
                 let mut local_refs = vec![];

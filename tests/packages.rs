@@ -1484,10 +1484,17 @@ fn hex_candidate_keeps_all_placement_proofs_through_native_build() {
     let output = t
         .command()
         .env("CORBO_STDLIB_DIR", &stdlib)
+        .env("CORBO_TIMINGS", "1")
         .args(["build", "isolated.crb", "-o", "isolated"])
         .output()
         .unwrap();
+    let stages = timing_stages(&output.stderr);
     success(output);
+    assert_eq!(stages.iter().filter(|s| *s == "grammar.network").count(), 1);
+    assert_eq!(stages.iter().filter(|s| *s == "cst").count(), 3);
+    assert!(
+        stages.iter().position(|s| s == "grammar.network") < stages.iter().position(|s| s == "cst")
+    );
     assert!(t.0.join("isolated").exists());
     assert_eq!(
         Command::new(t.0.join("isolated")).status().unwrap().code(),

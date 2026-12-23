@@ -17,57 +17,39 @@ match of the remaining input. They do not return the first valid prefix.
 
 ## Execution sequence
 
-1. Traverse productions reachable from the requested root and validate matcher
-   construction, including nested alternatives.
+1. Validate definitions reachable from the selected root. Compile their
+   [recursive transition network](97-transition-network.md) and word prefixes.
+   The package driver shares this immutable parser across all files.
 2. Read the remaining source with comment skipping temporarily disabled.
-3. Classify whitespace/comments as trivia outside quotes. Preserve all original
-   characters, and disable word recognition inside quoted content.
-4. Seed raw character edges, named character views and exact word views.
-5. Predict required named productions and schedule matching branches until the
-   work queue is exhausted.
-6. Select a unique complete root satisfying lexical maximality constraints.
-7. Flatten selected primitive/word wrappers, attach trivia and commit input.
+3. Classify whitespace and comments outside quotes as trivia. Preserve
+   original characters, quoted content and opaque native bodies.
+4. Seed raw character and word edges and named interpretations.
+5. Start the root rule at position zero. Follow compiled transitions,
+   waking callers by requested production and position.
+6. Select a unique complete CST after maximal lexical matches.
+7. Flatten selected primitive and word wrappers, attach trivia and commit.
 
-The implementation buffers the remaining input before matching. Its consumer
-interfaces are incremental, but a public parse call is not a bounded-memory,
-incrementally publishing file parser.
+The parser buffers the remaining input. Significant positions index this
+buffer. Each CST node retains its absolute location in the original source.
+The API commits the file as one transaction.
 
 ## Shared recognition state
 
-`Input` owns original characters, significant characters, per-position word
-enablement and trivia. `Stages` maintains:
-
 | Structure | Purpose |
-| --- | --- |
-| `edges` | Completed CST nodes with significant-input start/end positions and an ambiguity flag |
-| `by_start` | Completed edges beginning at a position |
-| `waiting` | Branches waiting for more input at a position |
-| `work` | Branch/edge pairs still to consume |
-| `predicted` | Already-requested production/position pairs |
-| `consumed` | Already-consumed production/start/input-edge combinations |
+|---|---|
+| `Network` | Immutable rule entries, transitions, predicates, exclusion checks and accepting states |
+| `edges` | Existing nodes and their exclusive end positions |
+| `raw` | Character and word alternatives available at each position |
+| `calls` | Prediction status, callers and completed edges per rule and start |
+| `paths`, `marks` | Shared child sequences and nested factor boundaries |
+| `seen`, `accepted` | Deduplication of graph items and distinct completions |
+| `lexical`, `longest`, `work` | Primitive and lexical closure, maximal tokens and pending syntax |
 
-An edge's positions index significant input; its CST node retains absolute
-source bounds. A branch owns a single-production tree consumer and matcher
-snapshots, its original start/current position and consumed edge IDs.
-
-Raw nodes and completed lower-stage interpretations coexist. A higher production
-can choose the appropriate already-built interpretation. No single greedy word
-or character-class choice determines the whole parse.
-
-Nullable productions can create zero-width named tree edges. Prediction and
-consumption deduplication, plus same-bound recursive-cycle checks, prevent
-unbounded rescheduling of equivalent constructions.
-
-Pending branches receive named tree edges only when their matchers expect that
-production. Completed prefixes are published independently, so unrelated trees
-are not needed as lookahead. Feeding them previously produced a combinatorial
-number of duplicate continuations for partial parameters followed by another
-parameter. Primitive Char/Word inputs retain terminal/predicate matching.
-Expected names include reachable following group elements and the next repeated
-occurrence when the current occurrence can finish through a nullable suffix.
-This preserves token replay and alternatives without dropping valid chained
-component expressions. An ambiguous completed alternative does not prevent
-scheduling the next required element.
+A continuation records the caller's destination and its child sequence.
+No matcher snapshot is required to resume it. A named zero-width edge
+can satisfy a required factor. Repetition takes another iteration only
+after input progress. A tree cannot wrap the same production recursively
+over the same span. A recursive call over a larger span remains valid.
 
 ## Lexical boundaries and ambiguity
 
@@ -77,8 +59,7 @@ cannot bridge trivia gaps. Maximal completed spans are selected for the same
 production and starting location, while differently named interpretations remain
 available for surrounding syntax to distinguish.
 
-More than one distinct complete root, or an ambiguity flag carried into that
-root, produces `ParseError::Ambiguous`. The AST builder does not choose between
+More than one distinct complete root produces `ParseError::Ambiguous`. The AST builder does not choose between
 such CSTs. Source order of alternative definitions is not a priority rule.
 
 ## Output representation
@@ -98,7 +79,7 @@ tree in the AST therefore does not duplicate its whole subtree.
 | Error | Meaning |
 | --- | --- |
 | `MissingProduction` | Requested/referenced production is absent |
-| `UnsupportedProduction` | A reachable definition cannot construct its matcher |
+| `UnsupportedProduction` | A reachable definition contains an unsupported factor |
 | `UnexpectedInput { start, end }` | No complete root; reports furthest input or EOF |
 | `Ambiguous { production, start, end }` | Multiple complete interpretations remain |
 | `Source` | Source rewind/commit failed |
@@ -140,9 +121,7 @@ class; names already recognized as STRUCT_NAME keep that representation. This av
 for uppercase names while allowing FileMode::READ_ONLY in ordinary expressions,
 not only in constant declarations. AST and semantic name resolution are shared.
 
-Nonlexical branches apply Matcher::accepts_primitive to raw character/word inputs.
-This mirrors expected_productions filtering for named tree inputs: a completed
-nullable prefix does not consume unrelated lookahead. Groups and repetitions also
-predict primitive inputs reachable after nullable elements. Lexical stopping and
-maximal-token rules remain unchanged. The longer generic-header and complete IPv4
-source regressions are described in [Stage 69](69-parser-growth-blocker.md).
+Primitive transitions use literal lookup and the saved special-sequence
+predicates. The earlier scheduling issue and its regressions are recorded
+in [Stage 69](69-parser-growth-blocker.md). See
+[Stage 97](97-transition-network.md) for the current algorithm and profile.

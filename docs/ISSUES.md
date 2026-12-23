@@ -3165,3 +3165,18 @@ the result lives. The positive fixture reads the inputs after restitution
 and runs all four branch combinations. The guarded empty codec path
 returns its declared error. An unconditional access to an empty input
 still fails before planning.
+
+### PERF-009 — Unrelated parser continuations shared one queue
+
+A completed production was queued against every waiter at its position.
+The parser then recomputed expected names to discard mismatches. Advancing
+a surviving branch copied its matcher state and input list. The old full
+hex measurement spent 20.799 seconds constructing three CSTs.
+
+[Stage 97](stages/97-transition-network.md) compiles the reachable grammar
+once per package build. The current state supplies legal transitions.
+Joining on production and position wakes the appropriate continuations.
+Persistent child paths preserve ambiguity without copying whole histories.
+Nullable loops require input progress and exclusions keep their exact
+factor boundaries. The [measurement](measurements/101-transition-network.md)
+includes graph compilation, CST parity and native execution.

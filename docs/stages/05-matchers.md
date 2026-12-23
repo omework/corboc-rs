@@ -119,17 +119,12 @@ aliases; arbitrary parsed trees remain opaque.
 
 ## Forking, prediction and supported definitions
 
-`clone_box()` snapshots matching state. `fork()` exposes independent branches
-when a surrounding group/parser must preserve alternatives.
-`enable_alternatives()` enables nullable stop/continue paths for exhaustive
-parser use. `expected_productions()` advertises names the current state can
-accept next; it schedules construction without rebuilding those productions.
-Group prediction includes following elements reachable through a complete child
-alternative, even when other alternatives remain pending. Repetition prediction
-also includes a fresh occurrence when the current occurrence can finish through
-an optional suffix. The parser uses these names to filter unrelated named trees;
-therefore they must describe continuation as well as the current child. Primitive
-terminal/predicate input remains available separately.
+`clone_box()` and `fork()` support independent standalone matcher paths.
+`enable_alternatives()` keeps nullable stop and continue paths.
+`expected_productions()` describes callable names after nullable suffixes.
+The normal [file parser](97-transition-network.md) obtains these choices
+from compiled transitions. It uses the same definition checks, character
+predicates and exclusion membership rules.
 
 The private factory recursively validates definitions, including branches that
 matching might not reach. Optional/repeated nodes must contain exactly one

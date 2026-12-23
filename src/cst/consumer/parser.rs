@@ -1,3 +1,4 @@
+use super::network::{Boundary, Network, RuleId, StateId};
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,49 +67,81 @@ impl<'a> Parser<'a> {
     }
 
     pub fn parse_production(&mut self, root: &str) -> Result<cst::Node, ParseError> {
-        let reachable = reachable(&self.grammar, root)?;
-        let start = self.source.position();
+        CompiledParser::new(&self.grammar, root)?.parse(self.source)
+    }
+}
+
+/// One immutable grammar and transition table for every file of a package.
+/// A public Parser can also request a different root on the same source.
+pub(crate) struct CompiledParser<'g> {
+    grammar: &'g Grammar,
+    primitive: HashSet<String>,
+    words: WordConsumer<'g>,
+    graph: Network<'g>,
+}
+
+impl<'g> CompiledParser<'g> {
+    pub(crate) fn new(grammar: &'g Grammar, root: &str) -> Result<Self, ParseError> {
+        let names = reachable(grammar, root)?;
+        let mut primitive_names: HashSet<_> = grammar.chars.keys().cloned().collect();
+        loop {
+            let before = primitive_names.len();
+            for production in grammar.assembled.values() {
+                if matches!(production.children.as_slice(), [node] if primitive(node, &primitive_names))
+                {
+                    primitive_names.insert(production.name.clone());
+                }
+            }
+            if primitive_names.len() == before {
+                break;
+            }
+        }
+        Ok(Self {
+            grammar,
+            words: WordConsumer::new(grammar),
+            graph: Network::compile(grammar, &names, &primitive_names, root),
+            primitive: primitive_names,
+        })
+    }
+
+    pub(crate) fn parse(&self, source: &mut Source) -> Result<cst::Node, ParseError> {
+        let start = source.position();
         // Source's standalone API keeps its existing comment-skipping behavior.
         // Parser needs original characters to preserve trivia and quoted //.
-        let skip_comments = self.source.skip_comments;
-        self.source.skip_comments = false;
-        let original: Vec<_> = std::iter::from_fn(|| self.source.get_next_char()).collect();
-        self.source.skip_comments = skip_comments;
-        let end = self.source.position();
-        let native_enabled = reachable
-            .iter()
-            .filter_map(|name| self.grammar.get(name))
-            .any(|production| production.children.iter().any(native::uses_body));
+        let skip_comments = source.skip_comments;
+        source.skip_comments = false;
+        let original: Vec<_> = std::iter::from_fn(|| source.get_next_char()).collect();
+        source.skip_comments = skip_comments;
+        let end = source.position();
         let input = match Input::new(
             original,
-            (start, self.source.line, self.source.column + 1),
-            native_enabled,
+            (start, source.line, source.column + 1),
+            self.graph.native,
         ) {
             Ok(input) => input,
             Err(error) => {
-                self.source.rewind(start).map_err(ParseError::Source)?;
+                source.rewind(start).map_err(ParseError::Source)?;
                 return Err(error);
             }
         };
-        let mut stages = Stages::new(&self.grammar, &input, reachable);
+        let mut stages = Stages::new(self, &input);
         stages.seed();
-        stages.predict(root, 0);
         stages.run();
-        let result = stages.result(root, start, end);
+        let result = stages.result(start, end);
         match result {
             Ok(node) => {
-                self.source.commit(end).map_err(ParseError::Source)?;
+                source.commit(end).map_err(ParseError::Source)?;
                 Ok(node)
             }
             Err(error) => {
-                self.source.rewind(start).map_err(ParseError::Source)?;
+                source.rewind(start).map_err(ParseError::Source)?;
                 Err(error)
             }
         }
     }
 }
 
-fn references(node: &Node, names: &mut HashSet<String>) {
+pub(super) fn references(node: &Node, names: &mut HashSet<String>) {
     match node {
         Node::ProductionName(name) => {
             names.insert(name.clone());
@@ -141,7 +174,12 @@ fn reachable(grammar: &Grammar, root: &str) -> Result<HashSet<String>, ParseErro
         let production = grammar
             .get(&name)
             .ok_or_else(|| ParseError::MissingProduction(name.clone()))?;
-        if get_factor_matcher(grammar, &production.children).is_none() {
+        if production.children.len() > 1
+            || !production
+                .children
+                .iter()
+                .all(matcher_definition_is_supported)
+        {
             return Err(ParseError::UnsupportedProduction(name));
         }
         let mut next = HashSet::new();
@@ -255,41 +293,6 @@ impl Input {
     }
 }
 
-struct Edge {
-    start: usize,
-    end: usize,
-    node: Rc<cst::Node>,
-    ambiguous: bool,
-}
-
-#[derive(Clone)]
-struct Branch<'a> {
-    production: &'a grammar::Production,
-    consumer: TreeConsumer<'a>,
-    start: usize,
-    at: usize,
-    inputs: Vec<usize>,
-    ambiguous: bool,
-}
-
-/// Shares completed CST nodes between stage consumers and schedules pending
-/// matchers. Each branch owns its TreeConsumer and matcher snapshots.
-struct Stages<'a> {
-    grammar: &'a Grammar,
-    input: &'a Input,
-    reachable: HashSet<String>,
-    primitive: HashSet<String>,
-    contiguous: HashSet<String>,
-    edges: Vec<Edge>,
-    unique_edges: HashSet<(usize, usize, Rc<cst::Node>, bool)>,
-    by_start: Vec<Vec<usize>>,
-    waiting: Vec<Vec<Rc<Branch<'a>>>>,
-    work: VecDeque<(Rc<Branch<'a>>, usize)>,
-    predicted: HashSet<(String, usize)>,
-    consumed: HashSet<(String, usize, Vec<usize>)>,
-    furthest: usize,
-}
-
 fn primitive(node: &Node, known: &HashSet<String>) -> bool {
     match node {
         Node::Terminal(text) => text.chars().count() == 1,
@@ -302,101 +305,314 @@ fn primitive(node: &Node, known: &HashSet<String>) -> bool {
     }
 }
 
-impl<'a> Stages<'a> {
-    fn new(grammar: &'a Grammar, input: &'a Input, reachable: HashSet<String>) -> Self {
-        let mut primitive_names: HashSet<_> = grammar.chars.keys().cloned().collect();
-        loop {
-            let before = primitive_names.len();
-            for production in grammar.assembled.values() {
-                if matches!(production.children.as_slice(), [node] if primitive(node, &primitive_names))
-                {
-                    primitive_names.insert(production.name.clone());
-                }
-            }
-            if primitive_names.len() == before {
-                break;
-            }
-        }
-        let contiguous = grammar
-            .assembled
-            .values()
-            .filter_map(|production| {
-                let mut names = HashSet::new();
-                for node in &production.children {
-                    references(node, &mut names);
-                }
-                names
-                    .iter()
-                    .all(|name| primitive_names.contains(name))
-                    .then(|| production.name.clone())
-            })
-            .collect();
-        let positions = input.chars.len() + 1;
+/// A continuation keeps its parent's history and the graph state after
+/// the call. Histories and nested factor boundaries are persistent lists
+/// in file-local arenas. Forking never clones a matcher or a partial CST.
+type EdgeId = usize;
+type PathId = usize;
+
+struct Edge {
+    end: usize,
+    node: cst::Node,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Item {
+    rule: RuleId,
+    start: usize,
+    at: usize,
+    state: StateId,
+    path: PathId,
+    mark: Option<usize>,
+}
+
+#[derive(Default)]
+struct Calls {
+    requested: bool,
+    waiting: Vec<Item>,
+    completed: Vec<EdgeId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Mark {
+    previous: Option<usize>,
+    at: usize,
+    path: PathId,
+}
+
+#[derive(Default)]
+struct Longest {
+    end: usize,
+    paths: Vec<PathId>,
+}
+
+struct Stages<'a, 'g> {
+    compiled: &'a CompiledParser<'g>,
+    input: &'a Input,
+    edges: Vec<Edge>,
+    raw: Vec<Vec<EdgeId>>,
+    calls: HashMap<(RuleId, usize), Calls>,
+    work: VecDeque<Item>,
+    lexical: VecDeque<Item>,
+    longest: HashMap<(RuleId, usize), Longest>,
+    seen: HashSet<Item>,
+    accepted: HashSet<(RuleId, usize, PathId)>,
+    paths: Vec<(PathId, EdgeId)>,
+    extensions: HashMap<(PathId, EdgeId), PathId>,
+    marks: Vec<Mark>,
+    mark_ids: HashMap<Mark, usize>,
+    furthest: usize,
+}
+
+impl<'a, 'g> Stages<'a, 'g> {
+    fn new(compiled: &'a CompiledParser<'g>, input: &'a Input) -> Self {
         Self {
-            grammar,
+            compiled,
             input,
-            reachable,
-            primitive: primitive_names,
-            contiguous,
             edges: vec![],
-            unique_edges: HashSet::new(),
-            by_start: vec![vec![]; positions],
-            waiting: vec![vec![]; positions],
+            raw: vec![vec![]; input.chars.len() + 1],
+            calls: HashMap::new(),
             work: VecDeque::new(),
-            predicted: HashSet::new(),
-            consumed: HashSet::new(),
+            lexical: VecDeque::new(),
+            longest: HashMap::new(),
+            seen: HashSet::new(),
+            accepted: HashSet::new(),
+            paths: vec![],
+            extensions: HashMap::new(),
+            marks: vec![],
+            mark_ids: HashMap::new(),
             furthest: 0,
         }
     }
 
-    fn insert(&mut self, start: usize, end: usize, node: cst::Node, ambiguous: bool) {
-        fn cycles(node: &cst::Node, name: &str, bounds: (usize, usize)) -> bool {
-            if let cst::Node::Tree(tree) = node {
-                if tree.production_name == name && (tree.start, tree.end) == bounds {
-                    return true;
-                }
-                return tree
-                    .subtrees
-                    .iter()
-                    .any(|child| cycles(child, name, bounds));
+    fn enqueue(&mut self, item: Item) {
+        if self.seen.insert(item) {
+            if self.compiled.graph.rules[item.rule].contiguous {
+                self.lexical.push_back(item);
+            } else {
+                self.work.push_back(item);
             }
-            false
-        }
-        if let cst::Node::Tree(tree) = &node {
-            if tree
-                .subtrees
-                .iter()
-                .any(|child| cycles(child, &tree.production_name, (tree.start, tree.end)))
-            {
-                return;
-            }
-            if self.contiguous.contains(&tree.production_name)
-                && start < end
-                && tree.end - tree.start != end - start
-            {
-                return;
-            }
-        }
-        let node = Rc::new(node);
-        if !self
-            .unique_edges
-            .insert((start, end, node.clone(), ambiguous))
-        {
-            return;
-        }
-        let id = self.edges.len();
-        self.edges.push(Edge {
-            start,
-            end,
-            node,
-            ambiguous,
-        });
-        self.by_start[start].push(id);
-        for branch in &self.waiting[start] {
-            self.work.push_back((branch.clone(), id));
         }
     }
 
+    fn predict(&mut self, rule: RuleId, at: usize) {
+        let slot = self.calls.entry((rule, at)).or_default();
+        if std::mem::replace(&mut slot.requested, true) {
+            return;
+        }
+        if let Some(state) = self.compiled.graph.rules[rule].entry {
+            self.enqueue(Item {
+                rule,
+                start: at,
+                at,
+                state,
+                path: 0,
+                mark: None,
+            });
+        }
+    }
+
+    fn advance(&mut self, mut item: Item, id: EdgeId) {
+        let end = self.edges[id].end;
+        if self.compiled.graph.rules[item.rule].contiguous
+            && item.at > item.start
+            && end > item.at
+            && self.input.chars[item.at - 1].end != self.input.chars[item.at].start
+        {
+            return;
+        }
+        let link = (item.path, id);
+        item.path = *self.extensions.entry(link).or_insert_with(|| {
+            self.paths.push(link);
+            self.paths.len()
+        });
+        item.at = end;
+        self.furthest = self.furthest.max(end);
+        self.enqueue(item);
+    }
+
+    /// The two directions of the same indexed join. Each pair is scheduled
+    /// on arrival of its second member, regardless of prediction order.
+    fn wait(&mut self, rule: RuleId, caller: Item) {
+        let key = (rule, caller.at);
+        self.predict(rule, caller.at);
+        let slot = self.calls.get_mut(&key).unwrap();
+        slot.waiting.push(caller);
+        for i in 0..slot.completed.len() {
+            self.advance(caller, self.calls[&key].completed[i]);
+        }
+    }
+
+    fn publish(&mut self, rule: RuleId, start: usize, end: usize, node: cst::Node) {
+        let id = self.edges.len();
+        self.edges.push(Edge { end, node });
+        let key = (rule, start);
+        let slot = self.calls.entry(key).or_default();
+        slot.completed.push(id);
+        for i in 0..slot.waiting.len() {
+            self.advance(self.calls[&key].waiting[i], id);
+        }
+    }
+
+    fn seed_edge(&mut self, start: usize, end: usize, node: cst::Node) {
+        if let cst::Node::Tree(t) = &node {
+            if let Some(&rule) = self.compiled.graph.ids.get(t.production_name.as_str()) {
+                self.publish(rule, start, end, node);
+            }
+        } else {
+            self.raw[start].push(self.edges.len());
+            self.edges.push(Edge { end, node });
+        }
+    }
+
+    fn nodes(&self, mut path: PathId, until: PathId) -> Vec<cst::Node> {
+        let mut nodes = vec![];
+        while path != until {
+            let (previous, id) = self.paths[path - 1];
+            nodes.push(self.edges[id].node.clone());
+            path = previous;
+        }
+        nodes.reverse();
+        nodes
+    }
+
+    fn complete(&mut self, rule: RuleId, start: usize, end: usize, path: PathId) {
+        let name = self.compiled.graph.rules[rule].name;
+        let node = if path == 0 {
+            let (offset, line, column) = self.input.location(start);
+            cst::Node::Tree(cst::Tree {
+                production_name: name.to_owned(),
+                subtrees: vec![].into(),
+                start: offset,
+                end: offset,
+                line,
+                column,
+            })
+        } else {
+            let nodes = self.nodes(path, 0);
+            let span = (node_bound(&nodes[0]).0, node_bound(nodes.last().unwrap()).1);
+            // Only an equal-span descendant can make a recursive wrapper
+            // cycle. An ordinary recursive child has strictly smaller bounds.
+            fn repeats(node: &cst::Node, name: &str, span: (usize, usize)) -> bool {
+                matches!(node,cst::Node::Tree(t) if (t.start,t.end)==span &&
+                    (t.production_name==name || t.subtrees.iter().any(|n| repeats(n,name,span))))
+            }
+            if nodes.iter().any(|n| repeats(n, name, span)) {
+                return;
+            }
+            if self.compiled.graph.rules[rule].contiguous && span.1 - span.0 != end - start {
+                return;
+            }
+            TreeConsumer::make_tree(name, nodes).expect("nonempty path")
+        };
+        self.publish(rule, start, end, node);
+    }
+
+    fn accept(&mut self, item: Item) {
+        if !self.accepted.insert((item.rule, item.start, item.path)) {
+            return;
+        }
+        if self.compiled.graph.rules[item.rule].maximal {
+            let best = self.longest.entry((item.rule, item.start)).or_default();
+            if item.at > best.end {
+                best.end = item.at;
+                best.paths.clear();
+            }
+            if item.at == best.end {
+                best.paths.push(item.path);
+            }
+        } else {
+            self.complete(item.rule, item.start, item.at, item.path);
+        }
+    }
+
+    fn boundary(&mut self, op: Boundary, mut item: Item) {
+        if op == Boundary::Mark {
+            let mark = Mark {
+                previous: item.mark,
+                at: item.at,
+                path: item.path,
+            };
+            item.mark = Some(*self.mark_ids.entry(mark).or_insert_with(|| {
+                self.marks.push(mark);
+                self.marks.len() - 1
+            }));
+        } else {
+            let mark = self.marks[item.mark.expect("balanced graph boundary")];
+            match op {
+                Boundary::Progress if item.at == mark.at => return,
+                Boundary::Except(check) => {
+                    let nodes = self.nodes(item.path, mark.path);
+                    if self.compiled.graph.exclusions[check].excluded_matches(&nodes) != Some(false)
+                    {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            item.mark = mark.previous;
+        }
+        self.enqueue(item);
+    }
+
+    fn step(&mut self, item: Item) {
+        let state = &self.compiled.graph.states[item.state];
+        if state.accepting {
+            self.accept(item);
+        }
+        for &(op, to) in &state.boundaries {
+            self.boundary(op, Item { state: to, ..item });
+        }
+        for &(name, to) in &state.calls {
+            self.wait(name, Item { state: to, ..item });
+        }
+        if state.literals.is_empty() && state.predicates.is_empty() {
+            return;
+        }
+        for i in 0..self.raw[item.at].len() {
+            let id = self.raw[item.at][i];
+            let mut utf8 = [0; 4];
+            let spelling = match &self.edges[id].node {
+                cst::Node::Char(c) => {
+                    let ch = c.value;
+                    for &(test, to) in &state.predicates {
+                        if test(ch) {
+                            self.advance(Item { state: to, ..item }, id);
+                        }
+                    }
+                    &*ch.encode_utf8(&mut utf8)
+                }
+                cst::Node::Word(w) => &w.value,
+                _ => unreachable!("only primitives are indexed as raw"),
+            };
+            if let Some(targets) = state.literals.get(spelling) {
+                for &to in targets {
+                    self.advance(Item { state: to, ..item }, id);
+                }
+            }
+        }
+    }
+
+    fn run(&mut self) {
+        self.predict(self.compiled.graph.root, 0);
+        loop {
+            if let Some(item) = self.lexical.pop_front() {
+                self.step(item);
+            } else if !self.longest.is_empty() {
+                // A contiguous lexical rule depends only on primitives.
+                // Finish that closure before exposing maximal tokens to syntax.
+                for ((rule, start), best) in std::mem::take(&mut self.longest) {
+                    for path in best.paths {
+                        self.complete(rule, start, best.end, path);
+                    }
+                }
+            } else if let Some(item) = self.work.pop_front() {
+                self.step(item);
+            } else {
+                break;
+            }
+        }
+    }
     fn wrap(node: cst::Node) -> cst::Node {
         let (name, start, end, line, column) = match &node {
             cst::Node::Char(node) => (
@@ -427,23 +643,18 @@ impl<'a> Stages<'a> {
 
     fn seed(&mut self) {
         for (start, end, body) in &self.input.native {
-            self.insert(*start, *end, body.clone(), false);
+            self.seed_edge(*start, *end, body.clone());
         }
-        let mut chars = CharConsumer::new(self.grammar);
-        let words = WordConsumer::new(self.grammar);
-        let mut active: Vec<(usize, WordConsumer<'a>)> = vec![];
+        let mut chars = CharConsumer::new(self.compiled.grammar);
+        let words = &self.compiled.words;
+        let mut active: Vec<(usize, WordConsumer<'g>)> = vec![];
         for (position, node) in self.input.chars.iter().enumerate() {
             let raw = cst::Node::Char(node.clone());
-            self.insert(position, position + 1, raw.clone(), false);
+            self.seed_edge(position, position + 1, raw.clone());
             chars.reset();
             chars.consume(&raw);
             for alternative in &chars.alternatives {
-                self.insert(
-                    position,
-                    position + 1,
-                    Self::wrap(alternative.clone()),
-                    false,
-                );
+                self.seed_edge(position, position + 1, Self::wrap(alternative.clone()));
             }
             if !self.input.words_enabled[position] {
                 // A grammar terminal may include its surrounding quotes, as
@@ -459,7 +670,7 @@ impl<'a> Stages<'a> {
                 active.clear();
             }
             if self.input.words_enabled[position] {
-                active.push((position, words.clone()));
+                active.push((position, (*words).clone()));
             }
             let mut pending = vec![];
             for (start, mut consumer) in active {
@@ -468,19 +679,21 @@ impl<'a> Stages<'a> {
                     if consumer.words.contains(&word.value) && word.end == node.end {
                         let mut literal = word.clone();
                         literal.production_name.clear();
-                        self.insert(start, position + 1, cst::Node::Word(literal), false);
-                        if let Some(names) =
-                            self.grammar.index.get(&Term::Terminal(word.value.clone()))
+                        self.seed_edge(start, position + 1, cst::Node::Word(literal));
+                        if let Some(names) = self
+                            .compiled
+                            .grammar
+                            .index
+                            .get(&Term::Terminal(word.value.clone()))
                         {
                             for name in names {
-                                if self.grammar.identifiers.contains_key(name) {
+                                if self.compiled.grammar.identifiers.contains_key(name) {
                                     let mut named = word.clone();
                                     named.production_name = name.clone();
-                                    self.insert(
+                                    self.seed_edge(
                                         start,
                                         position + 1,
                                         Self::wrap(cst::Node::Word(named)),
-                                        false,
                                     );
                                 }
                             }
@@ -495,256 +708,24 @@ impl<'a> Stages<'a> {
         }
     }
 
-    fn register(&mut self, branch: Branch<'a>) -> HashSet<String> {
-        let expected = if branch.consumer.initialized {
-            branch
-                .consumer
-                .candidates
-                .iter()
-                .flat_map(|candidate| candidate.matcher.expected_productions())
-                .collect()
-        } else {
-            get_factor_matcher(self.grammar, &branch.production.children)
-                .unwrap()
-                .expected_productions()
-        };
-        let at = branch.at;
-        let branch = Rc::new(branch);
-        for id in &self.by_start[at] {
-            self.work.push_back((branch.clone(), *id));
-        }
-        self.waiting[at].push(branch);
-        expected
-    }
-
-    fn predict(&mut self, name: &str, position: usize) {
-        let mut pending = vec![name.to_owned()];
-        while let Some(name) = pending.pop() {
-            if !self.reachable.contains(&name) || !self.predicted.insert((name.clone(), position)) {
-                continue;
-            }
-            if self.grammar.chars.contains_key(&name)
-                || self.grammar.identifiers.contains_key(&name)
-            {
-                continue;
-            }
-            let production = self.grammar.get(&name).unwrap();
-            let mut matcher = get_factor_matcher(self.grammar, &production.children).unwrap();
-            if matcher.node().is_some_and(|nodes| nodes.is_empty()) {
-                let (offset, line, column) = self.input.location(position);
-                self.insert(
-                    position,
-                    position,
-                    cst::Node::Tree(cst::Tree {
-                        production_name: name.clone(),
-                        subtrees: vec![].into(),
-                        start: offset,
-                        end: offset,
-                        line,
-                        column,
-                    }),
-                    false,
-                );
-            }
-            let expected = self.register(Branch {
-                production,
-                consumer: TreeConsumer::with_production(self.grammar, production),
-                start: position,
-                at: position,
-                inputs: vec![],
-                ambiguous: false,
-            });
-            pending.extend(expected);
-        }
-    }
-
-    fn completions(&mut self, branch: &Branch<'a>) {
-        let lexical = self.contiguous.contains(&branch.production.name)
-            && !self.primitive.contains(&branch.production.name);
-        let boundary = branch.at == self.input.chars.len()
-            || (branch.at > branch.start
-                && self.input.chars[branch.at - 1].end != self.input.chars[branch.at].start);
-        if lexical && branch.consumer.state == State::Pending && !boundary {
-            return;
-        }
-        let mut completed = vec![];
-        for candidate in &branch.consumer.candidates {
-            if let Some(tree) = &candidate.tree {
-                completed.push(tree.clone());
-                continue;
-            }
-            let alternatives = candidate
-                .matcher
-                .fork()
-                .unwrap_or_else(|| vec![candidate.matcher.clone_box()]);
-            for mut alternative in alternatives {
-                if let Some(nodes) = alternative.node() {
-                    if let Some(tree) = TreeConsumer::make_tree(&candidate.name, nodes) {
-                        completed.push(tree);
-                    }
-                }
-            }
-        }
-        let mut unique = HashSet::new();
-        completed.retain(|node| unique.insert(node.clone()));
-        if lexical {
-            // A pending lexical construction accumulates until its grammar
-            // stops matching, a source boundary, or EOF. Keep the longest
-            // completed token, preserving alternatives with different names.
-            let end = completed.iter().map(|node| node_bound(node).1).max();
-            completed.retain(|node| Some(node_bound(node).1) == end);
-        }
-        let mut alternatives = HashMap::new();
-        for node in &completed {
-            *alternatives.entry(node_bound(node)).or_insert(0) += 1;
-        }
-        for node in completed {
-            let ambiguous = branch.ambiguous || alternatives[&node_bound(&node)] > 1;
-            let bound = node_bound(&node).1;
-            let end = self.input.chars.partition_point(|node| node.end <= bound);
-            if end >= branch.start {
-                self.insert(branch.start, end, node, ambiguous);
-            }
-        }
-    }
-
-    fn run(&mut self) {
-        while let Some((branch, id)) = self.work.pop_front() {
-            let edge = &self.edges[id];
-            debug_assert_eq!(edge.start, branch.at);
-            // Higher-stage constructions match production names. Publishing a
-            // completed prefix already handles stopping/lookahead; feeding an
-            // unrelated tree only duplicates pending continuations.
-            if matches!(edge.node.as_ref(), cst::Node::Tree(_)) {
-                let expected: HashSet<_> = if branch.consumer.initialized {
-                    branch
-                        .consumer
-                        .candidates
-                        .iter()
-                        .flat_map(|c| c.matcher.expected_productions())
-                        .collect()
-                } else {
-                    get_factor_matcher(self.grammar, &branch.production.children)
-                        .unwrap()
-                        .expected_productions()
-                };
-                if !expected
-                    .iter()
-                    .any(|name| production_matches(name, &edge.node))
-                {
-                    continue;
-                }
-            }
-            if !matches!(edge.node.as_ref(), cst::Node::Tree(_))
-                && !self.contiguous.contains(&branch.production.name)
-            {
-                let accepts = if branch.consumer.initialized {
-                    branch
-                        .consumer
-                        .candidates
-                        .iter()
-                        .any(|c| c.matcher.accepts_primitive(&edge.node))
-                } else {
-                    get_factor_matcher(self.grammar, &branch.production.children)
-                        .unwrap()
-                        .accepts_primitive(&edge.node)
-                };
-                if !accepts {
-                    continue;
-                }
-            }
-            if branch.at > branch.start
-                && self.contiguous.contains(&branch.production.name)
-                && !self.primitive.contains(&branch.production.name)
-                && branch.at < self.input.chars.len()
-                && self.input.chars[branch.at - 1].end != self.input.chars[branch.at].start
-            {
-                self.completions(&branch);
-                continue;
-            }
-            let mut inputs = branch.inputs.clone();
-            inputs.push(id);
-            if !self
-                .consumed
-                .insert((branch.production.name.clone(), branch.start, inputs.clone()))
-            {
-                continue;
-            }
-            let mut next = branch.as_ref().clone();
-            next.inputs = inputs;
-            next.at = edge.end;
-            next.ambiguous |= edge.ambiguous;
-            let state = next.consumer.consume(&edge.node);
-            if state == State::Unmatched {
-                continue;
-            }
-            self.furthest =
-                self.furthest
-                    .max(if matches!(state, State::Complete | State::Pending) {
-                        edge.end
-                    } else {
-                        edge.start
-                    });
-            self.completions(&next);
-            if state == State::Pending {
-                let expected = self.register(next);
-                for name in expected {
-                    self.predict(&name, self.edges[id].end);
-                }
-            }
-        }
-    }
-
-    fn result(&self, root: &str, start: usize, end: usize) -> Result<cst::Node, ParseError> {
-        // A raw character and its named character-class node are alternative
-        // views at one position. One view failing cannot terminate a lexical
-        // token while another still extends it. Resolve maximal token spans
-        // after the shared queue has exhausted all such views.
-        let mut longest = HashMap::new();
-        for edge in &self.edges {
-            if let cst::Node::Tree(tree) = edge.node.as_ref() {
-                if self.contiguous.contains(&tree.production_name)
-                    && !self.primitive.contains(&tree.production_name)
-                {
-                    let end = longest
-                        .entry((tree.production_name.as_str(), tree.start))
-                        .or_insert(tree.end);
-                    *end = (*end).max(tree.end);
-                }
-            }
-        }
-        fn maximal(node: &cst::Node, longest: &HashMap<(&str, usize), usize>) -> bool {
-            if let cst::Node::Tree(tree) = node {
-                if longest
-                    .get(&(tree.production_name.as_str(), tree.start))
-                    .is_some_and(|end| *end > tree.end)
-                {
-                    return false;
-                }
-                return tree.subtrees.iter().all(|node| maximal(node, longest));
-            }
-            true
-        }
-        let mut results = vec![];
-        for edge in &self.edges {
-            if edge.start == 0
-                && edge.end == self.input.chars.len()
-                && production_matches(root, &edge.node)
-                && maximal(&edge.node, &longest)
-            {
-                results.push((edge.node.as_ref().clone(), edge.ambiguous));
-            }
-        }
-        results.sort_by_key(|(node, _)| format!("{node:?}"));
-        results.dedup();
-        if results.len() > 1 || results.iter().any(|(_, ambiguous)| *ambiguous) {
+    fn result(&self, start: usize, end: usize) -> Result<cst::Node, ParseError> {
+        let root = self.compiled.graph.root;
+        let mut results = self
+            .calls
+            .get(&(root, 0))
+            .into_iter()
+            .flat_map(|slot| &slot.completed)
+            .map(|&id| &self.edges[id])
+            .filter(|edge| edge.end == self.input.chars.len());
+        let selected = results.next();
+        if results.next().is_some() {
             return Err(ParseError::Ambiguous {
-                production: root.into(),
+                production: self.compiled.graph.rules[root].name.to_owned(),
                 start,
                 end,
             });
         }
-        let Some((mut result, _)) = results.pop() else {
+        let Some(mut result) = selected.map(|e| e.node.clone()) else {
             let (start, _, _) = self.input.location(self.furthest);
             let end = self
                 .input
@@ -775,18 +756,40 @@ impl<'a> Stages<'a> {
             self.flatten(child, false);
         }
         if !root && tree.subtrees.len() == 1 {
-            if self.primitive.contains(&tree.production_name) {
+            if self.compiled.primitive.contains(&tree.production_name) {
                 if let cst::Node::Char(mut char) = tree.subtrees[0].clone() {
                     char.production_name = tree.production_name.clone();
                     *node = cst::Node::Char(char);
                 }
-            } else if self.grammar.identifiers.contains_key(&tree.production_name) {
+            } else if self
+                .compiled
+                .grammar
+                .identifiers
+                .contains_key(&tree.production_name)
+            {
                 if let cst::Node::Word(mut word) = tree.subtrees[0].clone() {
                     word.production_name = tree.production_name.clone();
                     *node = cst::Node::Word(word);
                 }
             }
         }
+    }
+
+    // Trivia is in source order. Never scan the whole file per CST child.
+    fn gap(&self, start: usize, end: usize) -> Option<cst::Node> {
+        if start >= end {
+            return None;
+        }
+        let trivia = &self.input.trivia;
+        let first = trivia.partition_point(|c| c.start < start);
+        let last = trivia.partition_point(|c| c.end <= end);
+        cst::Node::from_trivia(
+            trivia[first..last]
+                .iter()
+                .cloned()
+                .map(cst::Node::Char)
+                .collect(),
+        )
     }
 
     fn trivia(&self, node: &mut cst::Node) {
@@ -800,31 +803,61 @@ impl<'a> Stages<'a> {
         let mut position = tree.start;
         for child in std::sync::Arc::unwrap_or_clone(std::mem::take(&mut tree.subtrees)) {
             let (start, end) = node_bound(&child);
-            if let Some(trivia) = cst::Node::from_trivia(
-                self.input
-                    .trivia
-                    .iter()
-                    .filter(|node| node.start >= position && node.end <= start)
-                    .cloned()
-                    .map(cst::Node::Char)
-                    .collect(),
-            ) {
+            if let Some(trivia) = self.gap(position, start) {
                 children.push(trivia);
             }
             children.push(child);
             position = end;
         }
-        if let Some(trivia) = cst::Node::from_trivia(
-            self.input
-                .trivia
-                .iter()
-                .filter(|node| node.start >= position && node.end <= tree.end)
-                .cloned()
-                .map(cst::Node::Char)
-                .collect(),
-        ) {
+        if let Some(trivia) = self.gap(position, tree.end) {
             children.push(trivia);
         }
         tree.subtrees = children.into();
+    }
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+
+    #[test]
+    fn optional_and_alternative_entries_are_closed_before_parsing() {
+        let mut grammar = grammar::Parser::new(r#"A="a"; B="b"; C="c"; source_file=[A],(B|C);"#);
+        grammar.parse().unwrap();
+        let parser = CompiledParser::new(&grammar.grammar, "source_file").unwrap();
+        let net = &parser.graph;
+        let entry = net.rules[net.root].entry.unwrap();
+        let next = |id: StateId| {
+            net.states[id]
+                .calls
+                .iter()
+                .map(|(rule, _)| net.rules[*rule].name)
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(next(entry), HashSet::from(["A", "B", "C"]));
+        for &(name, to) in &net.states[entry].calls {
+            if net.rules[name].name == "A" {
+                assert_eq!(next(to), HashSet::from(["B", "C"]));
+                assert!(!net.states[to].accepting);
+            } else {
+                assert!(net.states[to].accepting);
+            }
+        }
+    }
+
+    #[test]
+    fn recursive_definitions_use_a_finite_back_edge() {
+        let mut grammar = grammar::Parser::new(r#"A="a"; expr=A|("(",expr,")");"#);
+        grammar.parse().unwrap();
+        let parser = CompiledParser::new(&grammar.grammar, "expr").unwrap();
+        let net = &parser.graph;
+        let entry = net.rules[net.root].entry.unwrap();
+        let after_open = net.states[entry].literals["("][0];
+        let [(rule, after_child)] = net.states[after_open].calls.as_slice() else {
+            panic!()
+        };
+        assert_eq!(net.rules[*rule].entry, Some(entry));
+        let end = net.states[*after_child].literals[")"][0];
+        assert!(net.states[end].accepting);
     }
 }

@@ -33,6 +33,7 @@ APIs and external dependency integration remain separate work; see the
 ### 2. Syntax analysis
 
 - [x] Implement staged CST parsing, the AST model and CST-to-AST construction.
+- [x] Compile the grammar once per package build and dispatch CST continuations by production and position. See [Stage 97](docs/stages/97-transition-network.md) and the [hex measurement](docs/measurements/101-transition-network.md).
 - [ ] Audit every grammar production against the parser.
 - [ ] Extend the independent grammar oracle to all syntax categories.
 - [x] Test valid and invalid syntax, source locations and error reporting.

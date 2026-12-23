@@ -14,7 +14,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Word consumer | Character nodes | Fixed terminal words and replayable input | [04 — Words](04-words.md) |
 | Grammar matchers | Existing CST nodes | Candidate CST fragments | [05 — Matchers](05-matchers.md) |
 | Tree consumer | Existing CST nodes | Named production trees | [06 — Trees](06-trees.md) |
-| Parser orchestration | Grammar and source | One complete CST | [07 — Parser](07-parser.md) |
+| Parser orchestration | Grammar and source | One complete CST | [07 — Parser](07-parser.md), [97 — Transition network](97-transition-network.md) |
 | AST builder | Complete CST | Typed AST components | [08 — AST](08-ast.md) |
 | Program construction | Main and prebuilt module ASTs | Owned AST forest, node index and resource tables | [09 — Program](09-program.md) |
 | Symbol resolver | Indexed `Program`, optional explicit target | Scopes, declarations, imports, value/type usage bindings and active nodes | [10 — Symbol resolution](10-symbol-resolution.md) |
@@ -78,9 +78,9 @@ module privacy and accessibility diagnostics.
 [Named-type resolution](16-named-types.md) documents bindings from type syntax
 to the existing declarations, using the same resolution table and traversal.
 
-Matchers, `Program` and semantic type storage are supporting abstractions, rather than separate source
-recognition passes. Character, word and tree consumers are coordinated by the
-parser; the table is not a description of a greedy token pipeline.
+The parser reads character and word alternatives, follows the compiled
+transition network and builds named trees. Standalone matcher and tree
+consumer APIs share its predicates and constructors.
 
 [Remaining stages](11-planned-stages.md) describes the work after lexical
 resolution without presenting proposed APIs as implemented ones.

@@ -54,22 +54,19 @@ an accepted-token count.
 
 `make_tree` uses the selected production name, accepted matcher nodes, the first
 child's start/line/column, and the last child's end. It requires a nonempty
-fragment. Nullable named productions are seeded separately by parser prediction.
+fragment. The parser emits nullable named trees at an accepting graph state.
 
 `finish()` finalizes independent matcher branches and collects complete trees.
 One unique completed candidate succeeds; multiple closed constructions reject.
 It neither reads nor commits source input. Resetting clears all candidate and
 accumulation state while retaining the grammar/partition configuration.
 
-## Parser-specific mode
+## Full-file parsing
 
-The parser uses a private single-production constructor with exhaustive matching.
-It separates competing production names into parser branches and retains
-nullable alternatives through matcher snapshots. Therefore, a standalone
-`TreeConsumer`'s unique-result policy is not the parser's entire ambiguity policy.
-
-See [Parser](07-parser.md) for shared edges, branch scheduling and full-root
-selection.
+The [transition network](97-transition-network.md) reuses the same
+`make_tree` constructor. It stores alternatives as paths of child edge
+IDs and resolves ambiguity at the complete root. The standalone
+`TreeConsumer` keeps its own unique-result policy.
 
 ## Tests
 

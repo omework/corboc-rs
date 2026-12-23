@@ -500,3 +500,87 @@ fn primitive_scheduling_preserves_nullable_suffixes_and_rejects_skipped_input() 
         );
     }
 }
+
+#[test]
+fn shared_definition_resumes_every_caller_at_its_own_return_state() {
+    let grammar = grammar(
+        r#"
+        A="a"; B="b"; C="c"; leaf=A;
+        left=leaf,B; right=leaf,C; source_file=left|right;
+    "#,
+    );
+    let parser = CompiledParser::new(&grammar, "source_file").unwrap();
+    // An intervening failure must not retain waiters from another source.
+    for (input, expected) in [("ab", "left"), ("ax", ""), ("ac", "right"), ("ab", "left")] {
+        let mut source = Source::new(input);
+        let result = parser.parse(&mut source);
+        if expected.is_empty() {
+            assert_eq!(
+                result,
+                Err(ParseError::UnexpectedInput { start: 1, end: 2 })
+            );
+            assert_eq!(source.position(), 0);
+        } else {
+            let node = result.unwrap();
+            assert!(names(&node).contains(&expected));
+            assert_eq!(text(&node), input);
+            assert_eq!(source.committed(), input.len());
+        }
+    }
+}
+
+#[test]
+fn accepting_graph_states_can_continue_and_reenter_left_recursion() {
+    let def = r#"A="a"; PLUS="+"; expr=(expr,PLUS,A)|A; source_file=expr;"#;
+    let node = parse(def, "a+a+a").unwrap();
+    assert_eq!(names(&node).iter().filter(|n| **n == "expr").count(), 3);
+    assert_eq!(text(&node), "a+a+a");
+    assert_eq!(
+        parse(def, "a+"),
+        Err(ParseError::UnexpectedInput { start: 2, end: 2 })
+    );
+}
+
+#[test]
+fn repeated_arms_cannot_switch_alternatives_and_nullable_iterations_make_progress() {
+    let def = r#"A="a"; B="b"; C="c"; source_file=({[A]}|B),C;"#;
+    for input in ["c", "ac", "aaaaac", "bc"] {
+        assert_eq!(text(&parse(def, input).unwrap()), input);
+    }
+    assert!(parse(def, "abc").is_err());
+    let named = r#"EMPTY=; A="a"; source_file={EMPTY},EMPTY,A;"#;
+    let node = parse(named, "a").unwrap();
+    assert_eq!(names(&node).iter().filter(|n| **n == "EMPTY").count(), 1);
+}
+
+#[test]
+fn exclusion_is_scoped_to_its_factor_inside_an_enclosing_loop() {
+    let def = r#"A="a"; B="b"; C="c"; source_file=C,{((A,[B])-A),C};"#;
+    assert_eq!(text(&parse(def, "cabcabc").unwrap()), "cabcabc");
+    assert!(parse(def, "cabcac").is_err());
+}
+
+#[test]
+fn shared_graph_prefixes_distinguish_cst_identity_from_derivation_count() {
+    let def = r#"A="a"; B="b"; source_file=(A,[B]) | (A,B);"#;
+    assert_eq!(text(&parse(def, "ab").unwrap()), "ab");
+    let def = r#"A="a"; B="b"; left=A; right=A; source_file=(left,B)|(right,B);"#;
+    assert!(matches!(
+        parse(def, "ab"),
+        Err(ParseError::Ambiguous { .. })
+    ));
+}
+
+#[test]
+fn unreachable_invalid_definitions_do_not_poison_a_named_root() {
+    let mut source = Source::new("x");
+    let mut parser = Parser::new(
+        grammar(r#"X="x"; valid=X; invalid=X|? unsupported ?;"#),
+        &mut source,
+    );
+    assert_eq!(
+        parser.parse_production("invalid"),
+        Err(ParseError::UnsupportedProduction("invalid".into()))
+    );
+    assert_eq!(text(&parser.parse_production("valid").unwrap()), "x");
+}
