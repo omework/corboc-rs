@@ -1,0 +1,61 @@
+{
+  "status": "verified_with_preexisting_native_failures",
+  "documentation": "docs/stages/85-local-ownership-tracking.md",
+  "tests": {
+    "library": {
+      "log": "docs/measurements/90-tests-library.log",
+      "sha256": "912761d1fe52c301ef2a34d1c8d4e1e9da8e47098b15bdca5fb2455f0a70adb9",
+      "result": "ok",
+      "passed": 1532,
+      "failed": 0,
+      "ignored": 0
+    },
+    "local_state": {
+      "log": "docs/measurements/90-tests-local-state.log",
+      "sha256": "c2d6b06f77151a06051166b29a2542576ed9648986d46583f4dfbed95e68da56",
+      "result": "ok",
+      "passed": 191,
+      "failed": 0,
+      "ignored": 0
+    },
+    "normal_pipeline": {
+      "log": "docs/measurements/90-tests-evolving.log",
+      "sha256": "5925b2bc8b387bc8be08363f6115af652ab40eadc613451834861deb56656cbd",
+      "result": "ok",
+      "passed": 26,
+      "failed": 0,
+      "ignored": 0
+    },
+    "driver_and_dumps": {
+      "log": "docs/measurements/90-tests-driver.log",
+      "sha256": "4c22204b2423ea66ae0a8c48279a04aee15910007bd9a03a46f92358f0353792",
+      "result": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0
+    },
+    "native": {
+      "log": "docs/measurements/90-tests-backend.log",
+      "sha256": "b3778e9a462e48991c7b464d3a54700afafb301796b1c7acedf11e8d2f9742c6",
+      "result": "FAILED",
+      "passed": 124,
+      "failed": 2,
+      "ignored": 0
+    },
+    "guard_queries": {
+      "log": "docs/measurements/90-tests-guard-queries.log",
+      "sha256": "ecce2f44507b709782e159d02bfea67adcbf23b8e8a8451f87d278692a7b52cf",
+      "result": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "preserved_known_failures": [
+    "partials::selected_nested_variant_assignment_checks_tags_before_accessing_payload_cells",
+    "sequences::recursive_index_results_preserve_the_selected_callee_binding"
+  ],
+  "native_baseline": "docs/measurements/89-semantic-boundary-verification.json",
+  "scope": "sequential production ownership; unchanged analysis guards and fixture; no production parallel worker or legacy publisher fallback",
+  "native_run_limit": "Broad native run preceded final old-region coherence restoration; final source/library/driver tests cover that restoration and evidence dumps."
+}

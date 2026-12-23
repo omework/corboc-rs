@@ -1,0 +1,119 @@
+{
+  "method": "Two external 5-second stack samples at 1 ms requested interval during the timed build. Timings include any sampling perturbation; this is a diagnostic profile, not an unsampled speed comparison.",
+  "samples": [
+    {
+      "phase": "ownership",
+      "started_utc": "2026-12-21T19:13:10.594034+00:00",
+      "active_before": [
+        {
+          "id": 1,
+          "stage": "compilation"
+        },
+        {
+          "id": 32,
+          "stage": "ownership"
+        },
+        {
+          "id": 37,
+          "stage": "ownership.contracts"
+        },
+        {
+          "id": 82,
+          "stage": "ownership.round.9"
+        },
+        {
+          "id": 83,
+          "stage": "ownership.body.130.main.[]"
+        },
+        {
+          "id": 84,
+          "stage": "ownership.evaluate"
+        },
+        {
+          "id": 143,
+          "stage": "ownership.call_graph"
+        }
+      ],
+      "command": [
+        "/usr/bin/sample",
+        "40103",
+        "5",
+        "1",
+        "-file",
+        "/Users/jabarkarim/sources/corboc-rs/docs/measurements/84-full-hex-ownership.sample.txt"
+      ],
+      "elapsed_seconds": 5.228716708996217,
+      "exit_code": 0,
+      "diagnostic": "Sampling process 40103 for 5 seconds with 1 millisecond of run time between samples\nSampling completed, processing symbols...\nSample analysis of process 40103 written to file /Users/jabarkarim/sources/corboc-rs/docs/measurements/84-full-hex-ownership.sample.txt\n",
+      "active_after": [
+        {
+          "id": 1,
+          "stage": "compilation"
+        },
+        {
+          "id": 32,
+          "stage": "ownership"
+        },
+        {
+          "id": 37,
+          "stage": "ownership.contracts"
+        },
+        {
+          "id": 82,
+          "stage": "ownership.round.9"
+        },
+        {
+          "id": 83,
+          "stage": "ownership.body.130.main.[]"
+        },
+        {
+          "id": 84,
+          "stage": "ownership.evaluate"
+        },
+        {
+          "id": 143,
+          "stage": "ownership.call_graph"
+        },
+        {
+          "id": 148,
+          "stage": "ownership.call_graph"
+        }
+      ]
+    },
+    {
+      "phase": "memory",
+      "started_utc": "2026-12-21T19:13:57.626576+00:00",
+      "active_before": [
+        {
+          "id": 1,
+          "stage": "compilation"
+        },
+        {
+          "id": 167,
+          "stage": "memory"
+        }
+      ],
+      "command": [
+        "/usr/bin/sample",
+        "40103",
+        "5",
+        "1",
+        "-file",
+        "/Users/jabarkarim/sources/corboc-rs/docs/measurements/84-full-hex-memory.sample.txt"
+      ],
+      "elapsed_seconds": 5.110463500008336,
+      "exit_code": 0,
+      "diagnostic": "Sampling process 40103 for 5 seconds with 1 millisecond of run time between samples\nSampling completed, processing symbols...\nSample analysis of process 40103 written to file /Users/jabarkarim/sources/corboc-rs/docs/measurements/84-full-hex-memory.sample.txt\n",
+      "active_after": [
+        {
+          "id": 1,
+          "stage": "compilation"
+        },
+        {
+          "id": 167,
+          "stage": "memory"
+        }
+      ]
+    }
+  ]
+}

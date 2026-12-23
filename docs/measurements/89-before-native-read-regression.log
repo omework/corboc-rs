@@ -1,0 +1,4 @@
+Checking /tmp/corbo-memory-consumer-separation/native-read-regression.crb
+/private/tmp/corbo-memory-consumer-separation/native-read-regression.crb:1:55: ownership: 1:55: ownership validation: ReadOnly(Region { label: LabelId { namespace: IdentityNamespace(0), index: 6 }, path: [] })
+     1 | fn native(value:i64){unchecked{@c++{(void)${value};}}}fn run(value:read i64){native(value);}
+       |                                                       ^

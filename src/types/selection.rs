@@ -91,6 +91,65 @@ impl fmt::Display for PartialFieldError {
 }
 impl std::error::Error for PartialFieldError {}
 
+/// Shared declaration/visibility operation for partial types and return sources.
+/// The caller supplies already-typed owner data; this invokes no compiler pass.
+pub(crate) fn field_declaration(
+    program: &Program,
+    symbol: SymbolId,
+    name: &ast::Identifier,
+) -> Result<SymbolId, PartialFieldErrorKind> {
+    let scope = program
+        .symbols()
+        .symbol(symbol)
+        .and_then(|s| s.member_scope)
+        .ok_or(PartialFieldErrorKind::InvalidSelectionMetadata)?;
+    let field = program
+        .symbols()
+        .lookup_local(scope, &name.text)
+        .ok_or_else(|| PartialFieldErrorKind::UnknownField {
+            owner: symbol,
+            name: name.text.clone(),
+        })?;
+    let declaration = program.symbols().symbol(field).unwrap();
+    if declaration.kind != SymbolKind::Field {
+        return Err(PartialFieldErrorKind::NotField(field));
+    }
+    if declaration.visibility != ast::Visibility::Public
+        && Some(declaration.module) != program.module_of(id(name))
+    {
+        return Err(PartialFieldErrorKind::PrivateField {
+            symbol: field,
+            declaration: declaration.declaration,
+        });
+    }
+    Ok(field)
+}
+
+/// Instantiates a saved field type in the selected nominal owner's environment.
+pub(crate) fn specialize_field(
+    program: &Program,
+    types: &mut TypeTable,
+    symbol: SymbolId,
+    arguments: &[TypeId],
+    source: TypeId,
+) -> Result<TypeId, PartialFieldErrorKind> {
+    let parameters = &program.symbols().symbol(symbol).unwrap().generic_parameters;
+    if parameters.len() != arguments.len() {
+        return Err(PartialFieldErrorKind::InvalidGenericArguments {
+            symbol,
+            expected: parameters.len(),
+            actual: arguments.len(),
+        });
+    }
+    let mut substitution = Substitution::default();
+    for (&parameter, &argument) in parameters.iter().zip(arguments) {
+        substitution.insert(parameter, argument);
+    }
+    substitution
+        .apply_inner(types, source, &mut HashMap::new())
+        .map_err(PartialFieldErrorKind::Substitution)
+}
+
 /// Reuses a cached context or instantiates a new finite selection from saved data.
 /// The caller owns draft tables and is responsible for transactional publication.
 pub(crate) fn resolve_selection(
@@ -158,31 +217,10 @@ impl Selection<'_> {
                 self.error(node, PartialFieldErrorKind::MissingFieldType(field));
                 return None;
             };
-            let parameters = &self
-                .program
-                .symbols()
-                .symbol(symbol)
-                .unwrap()
-                .generic_parameters;
-            if parameters.len() != arguments.len() {
-                self.error(
-                    node,
-                    PartialFieldErrorKind::InvalidGenericArguments {
-                        symbol,
-                        expected: parameters.len(),
-                        actual: arguments.len(),
-                    },
-                );
-                return None;
-            }
-            let mut substitution = Substitution::default();
-            for (&parameter, &argument) in parameters.iter().zip(arguments) {
-                substitution.insert(parameter, argument);
-            }
-            match substitution.apply_inner(self.types, source, &mut HashMap::new()) {
+            match specialize_field(self.program, self.types, symbol, arguments, source) {
                 Ok(ty) => ty,
                 Err(error) => {
-                    self.error(node, PartialFieldErrorKind::Substitution(error));
+                    self.error(node, error);
                     return None;
                 }
             }
@@ -245,40 +283,13 @@ impl Selection<'_> {
                         break;
                     }
                 };
-                let scope = self
-                    .program
-                    .symbols()
-                    .symbol(symbol)
-                    .unwrap()
-                    .member_scope
-                    .unwrap();
-                let Some(field) = self.program.symbols().lookup_local(scope, &name.text) else {
-                    self.error(
-                        node,
-                        PartialFieldErrorKind::UnknownField {
-                            owner: symbol,
-                            name: name.text.clone(),
-                        },
-                    );
-                    break;
+                let field = match field_declaration(self.program, symbol, name) {
+                    Ok(field) => field,
+                    Err(error) => {
+                        self.error(node, error);
+                        break;
+                    }
                 };
-                let declaration = self.program.symbols().symbol(field).unwrap();
-                if declaration.kind != SymbolKind::Field {
-                    self.error(node, PartialFieldErrorKind::NotField(field));
-                    break;
-                }
-                if declaration.visibility != ast::Visibility::Public
-                    && Some(declaration.module) != self.program.module_of(node)
-                {
-                    self.error(
-                        node,
-                        PartialFieldErrorKind::PrivateField {
-                            symbol: field,
-                            declaration: declaration.declaration,
-                        },
-                    );
-                    break;
-                }
                 let Some(ty) = self.member_type(owner, symbol, &arguments, field, node) else {
                     break;
                 };

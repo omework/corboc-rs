@@ -8,7 +8,7 @@ use crate::{
     symbol::SymbolId,
     types::{self, ParameterContract, Substitution, Type, TypeId, TypeTable},
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 mod asynchronous;
 mod control;
 mod protocols;
@@ -52,6 +52,11 @@ pub(super) struct Lowerer<'a> {
     next_slot: usize,
     construction: Option<Value>,
     loops: Vec<LoopTarget>,
+    rhs_mutations: BodyRhsMutations,
+    /// Produced immutable operands already resolved by the upper value/type
+    /// stages. This selects scalar return materialization without inspecting a
+    /// callee body or pretending that an input possession is a constant.
+    constant_slots: HashSet<SlotId>,
 }
 impl<'a> Lowerer<'a> {
     pub fn compile(
@@ -60,6 +65,15 @@ impl<'a> Lowerer<'a> {
         shapes: &'a mut ShapeTable,
         key: BodyKey,
     ) -> Result<CallableEffects, ValidationError> {
+        Self::compile_with_mutations(program, types, shapes, key).map(|(code, _)| code)
+    }
+
+    pub fn compile_with_mutations(
+        program: &'a Program,
+        types: &'a mut TypeTable,
+        shapes: &'a mut ShapeTable,
+        key: BodyKey,
+    ) -> Result<(CallableEffects, BodyRhsMutations), ValidationError> {
         let context = program.body_types().get(&key).or_else(|| {
             program.body_types().contexts().find(|c| {
                 c.key.arguments == key.arguments && c.node_types.contains_key(&key.declaration)
@@ -86,6 +100,8 @@ impl<'a> Lowerer<'a> {
             next_slot: 0,
             construction: None,
             loops: vec![],
+            rhs_mutations: BodyRhsMutations::new(),
+            constant_slots: HashSet::new(),
         };
         let entry = l.block(key.declaration);
         l.current = Some(entry);
@@ -225,16 +241,20 @@ impl<'a> Lowerer<'a> {
                 value: Some(value.place.slot),
             });
             let parameter_scope = program.symbols().symbol(symbol).unwrap().scope_id;
-            return Ok(CallableEffects {
-                key,
-                parameter_scope,
-                parameters,
-                return_type: ty,
-                graph: l.graph,
-                origins: l.origins,
-                captures,
-                is_async: false,
-            });
+            return Ok((
+                CallableEffects {
+                    key,
+                    parameter_scope,
+                    parameters,
+                    return_type: ty,
+                    graph: l.graph,
+                    origins: l.origins,
+                    captures,
+                    is_async: false,
+                    return_contract: None,
+                },
+                l.rhs_mutations,
+            ));
         } else {
             return Err(gap("callable kind has no compiled effect program"));
         }
@@ -246,16 +266,23 @@ impl<'a> Lowerer<'a> {
         let is_async = program
             .signature_of(key.declaration)
             .is_some_and(|s| s.is_async);
-        Ok(CallableEffects {
-            key,
-            parameter_scope,
-            parameters,
-            return_type,
-            graph: l.graph,
-            origins: l.origins,
-            captures,
-            is_async,
-        })
+        let return_contract = program
+            .signature_of(key.declaration)
+            .map(|signature| signature.return_contract.clone());
+        Ok((
+            CallableEffects {
+                key,
+                parameter_scope,
+                parameters,
+                return_type,
+                graph: l.graph,
+                origins: l.origins,
+                captures,
+                is_async,
+                return_contract,
+            },
+            l.rhs_mutations,
+        ))
     }
     fn substitute(&mut self, ty: TypeId) -> Result<TypeId, ValidationError> {
         self.substitution
@@ -354,6 +381,41 @@ impl<'a> Lowerer<'a> {
                 });
         }
     }
+    fn emit_assignment(
+        &mut self,
+        node: NodeId,
+        source_node: NodeId,
+        receiving_role: NodeId,
+        target: Place,
+        source: &Value,
+        effect: AssignmentEffect,
+        acquired: bool,
+        request: Option<&OwnershipScopeMutation>,
+    ) -> Result<(), ValidationError> {
+        if let Some(block) = self.current {
+            let index = self.graph.blocks[block.0].instructions.len();
+            let mutation = PreparedRhsMutation::complete(
+                request,
+                source_node,
+                receiving_role,
+                source.ty,
+                self.scalar(source.ty),
+                effect,
+            )?;
+            self.rhs_mutations.insert((block, index), mutation);
+            self.emit(
+                node,
+                FlowInstruction::Assign {
+                    target,
+                    source: source.place.clone(),
+                    effect,
+                    acquired,
+                },
+            );
+        }
+        Ok(())
+    }
+
     fn end(&mut self, t: Terminator) {
         if let Some(b) = self.current.take() {
             self.graph.blocks[b.0].terminator = t;
@@ -361,6 +423,13 @@ impl<'a> Lowerer<'a> {
     }
     fn bind(&mut self, n: NodeId, origin: LabelOrigin, value: ValueInit, ty: TypeId) -> Value {
         let slot = self.slot();
+        let constant = match &value {
+            ValueInit::Constant(_) => true,
+            ValueInit::Move(source) | ValueInit::Acquire { source, .. } =>
+                source.path.is_empty() && self.constant_slots.contains(&source.slot),
+            _ => false,
+        };
+        if constant { self.constant_slots.insert(slot); }
         self.emit(
             n,
             FlowInstruction::Bind {
@@ -477,6 +546,8 @@ impl<'a> Lowerer<'a> {
         name: &ast::Identifier,
         source: Value,
         operator: ast::AssignmentOperatorKind,
+        source_node: NodeId,
+        request: Option<&OwnershipScopeMutation>,
     ) -> Result<Place, ValidationError> {
         let n = id(name);
         let symbol = self.declared(n)?;
@@ -488,15 +559,16 @@ impl<'a> Lowerer<'a> {
         let ty = self.substitute(ty)?;
         let target = self.reserve_value(n, LabelOrigin::Binding(symbol), ty)?;
         let effect = self.assignment_effect(&source, operator);
-        self.emit(
+        self.emit_assignment(
             n,
-            FlowInstruction::Assign {
-                target: target.place.clone(),
-                source: source.place.clone(),
-                effect,
-                acquired: false,
-            },
-        );
+            source_node,
+            n,
+            target.place.clone(),
+            &source,
+            effect,
+            false,
+            request,
+        )?;
         self.finish_assignment_source(n, &source, effect, std::slice::from_ref(&target.place));
         self.env.insert(symbol, target.place.clone());
         Ok(target.place)
@@ -541,7 +613,12 @@ impl<'a> Lowerer<'a> {
         };
         let value = v
             .map(|v| {
-                if v.owned && v.place.path.is_empty() {
+                if self.scalar(v.ty) && v.place.path.is_empty() && self.constant_slots.contains(&v.place.slot) {
+                    // A returned scalar constant produces independent owned
+                    // storage. Ordinary owned inputs keep their temporary
+                    // acquisition/return contract; this does not copy them.
+                    self.bind(n, LabelOrigin::Temporary(n), ValueInit::Copy(v.place.clone()), v.ty)
+                } else if v.owned && v.place.path.is_empty() {
                     v
                 } else {
                     self.acquire(n, v, TEMP)
@@ -823,6 +900,14 @@ impl<'a> Lowerer<'a> {
     }
     fn call(&mut self, c: &ast::CallExpression) -> Result<Value, ValidationError> {
         let n = id(c);
+        if let Some(query) = self
+            .context
+            .and_then(|ctx| ctx.calls.sequence_query(n))
+            .or_else(|| self.program.call_types().sequence_query(n))
+            .cloned()
+        {
+            return self.sequence_query(c, query.kind);
+        }
         if self
             .context
             .and_then(|ctx| ctx.calls.sequence_push(n))
@@ -1032,12 +1117,24 @@ impl<'a> Lowerer<'a> {
                     .or_else(|| self.program.value_types().initialization(n))
                     .ok_or_else(|| gap("missing saved initialization typing"))?;
                 let operator = typed.operator;
+                let request = v.scope_mutation();
                 let source = self.expr(&v.initializer)?;
                 match &v.binding {
                     ast::Binding::Name(name) => {
-                        self.initialize_binding(name, source, operator)?;
+                        self.initialize_binding(
+                            name,
+                            source,
+                            operator,
+                            id(&v.initializer),
+                            request.as_ref(),
+                        )?;
                     }
                     ast::Binding::Tuple(tuple) => {
+                        // The saved tuple shape resolves the aggregate request
+                        // into exact component operands before RHS preparation.
+                        // Each selected source/receiver below is already bound;
+                        // do not pass an unresolved whole-tuple request as if it
+                        // described one of those individual bindings.
                         let ty = source.ty;
                         let Some(Type::Tuple(elements)) = self.types.get(ty).cloned() else {
                             return Err(gap("missing tuple initialization shape"));
@@ -1054,20 +1151,27 @@ impl<'a> Lowerer<'a> {
                                     ty: elements[i],
                                     owned: false,
                                 };
-                                self.initialize_binding(name, selected, operator)?;
+                                self.initialize_binding(
+                                    name,
+                                    selected,
+                                    operator,
+                                    id(&v.initializer),
+                                    None,
+                                )?;
                             }
                         } else {
                             let bundle = self.reserve_value(n, LabelOrigin::Temporary(n), ty)?;
                             let effect = self.assignment_effect(&source, operator);
-                            self.emit(
+                            self.emit_assignment(
                                 n,
-                                FlowInstruction::Assign {
-                                    target: bundle.place.clone(),
-                                    source: source.place.clone(),
-                                    effect,
-                                    acquired: false,
-                                },
-                            );
+                                id(&v.initializer),
+                                n,
+                                bundle.place.clone(),
+                                &source,
+                                effect,
+                                false,
+                                None,
+                            )?;
                             self.finish_assignment_source(
                                 n,
                                 &source,
@@ -1098,7 +1202,13 @@ impl<'a> Lowerer<'a> {
                             );
                             let mut survivors = vec![];
                             for (name, part) in tuple.names.iter().zip(parts) {
-                                survivors.push(self.initialize_binding(name, part, operator)?);
+                                survivors.push(self.initialize_binding(
+                                    name,
+                                    part,
+                                    operator,
+                                    id(&v.initializer),
+                                    None,
+                                )?);
                             }
                             self.emit(
                                 n,
@@ -1210,15 +1320,24 @@ impl<'a> Lowerer<'a> {
                 };
                 let effect = self.assignment_effect(&value, a.operator.kind);
                 let acquired = target.path.is_empty() && target_temporaries.contains(&target.slot);
-                self.emit(
+                let source_node = if matches!(
+                    a.operator.kind,
+                    ast::AssignmentOperatorKind::Assign | ast::AssignmentOperatorKind::Temporary
+                ) {
+                    id(&a.value)
+                } else {
+                    n
+                };
+                self.emit_assignment(
                     n,
-                    FlowInstruction::Assign {
-                        target: target.clone(),
-                        source: value.place.clone(),
-                        effect,
-                        acquired,
-                    },
-                );
+                    source_node,
+                    id(&a.target),
+                    target.clone(),
+                    &value,
+                    effect,
+                    acquired,
+                    a.scope_mutation().as_ref(),
+                )?;
                 self.finish_assignment_source(
                     n,
                     &value,
@@ -1236,6 +1355,7 @@ impl<'a> Lowerer<'a> {
                         survivors: vec![],
                     },
                 );
+                self.emit(n, FlowInstruction::FinishProjection(target));
             }
             ast::Statement::Conditional(c) => {
                 for s in &c.statements {

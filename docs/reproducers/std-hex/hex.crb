@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Hexadecimal conversion into initialized caller-owned byte storage.
+use std::Result;
+
+pub enum Error {
+    BufferTooSmall,
+    InvalidLength,
+    InvalidCharacter
+}
+
+fn digit(value:u8) u8 {
+    if value < 10 { return value + 48; }
+    return value - 10 + 97;
+}
+fn nibble(byte:u8) u8 {
+    if byte >= 48 && byte <= 57 { return byte - 48; }
+    if byte >= 97 && byte <= 102 { return byte - 97 + 10; }
+    if byte >= 65 && byte <= 70 { return byte - 65 + 10; }
+    return 16;
+}
+
+/// Writes lowercase digits; insufficient output leaves all bytes unchanged.
+pub fn encode(input:read [u8],output:[u8]) Result<usize,Error> {
+    let size=input.len();
+    if size > output.len()/2 { return Result::Err(Error::BufferTooSmall); }
+    let index:usize=0;
+    while index < size {
+        output[2*index]=digit(input[index] >> 4);
+        output[2*index+1]=digit(input[index] & 15);
+        index+=1;
+    }
+    return Result::Ok(size*2);
+}
+
+/// Accepts either case. Every error is detected before the first output write.
+pub fn decode(input:read [u8],output:[u8]) Result<usize,Error> {
+    let size=input.len();
+    if size%2 != 0 { return Result::Err(Error::InvalidLength); }
+    let index:usize=0;
+    while index < size {
+        if nibble(input[index]) == 16 { return Result::Err(Error::InvalidCharacter); }
+        index+=1;
+    }
+    let written=size/2;
+    if written > output.len() { return Result::Err(Error::BufferTooSmall); }
+    index=0;
+    while index < written {
+        output[index]=(nibble(input[2*index]) << 4) | nibble(input[2*index+1]);
+        index+=1;
+    }
+    return Result::Ok(written);
+}

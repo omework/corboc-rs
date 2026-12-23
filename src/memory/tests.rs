@@ -60,18 +60,13 @@ fn finalization_callbacks_save_the_nearest_active_capacity_for_later_emission() 
     let plan = p.memory().unwrap().body(&body.effects.key).unwrap();
     let mut found = false;
     for row in &body.proof.steps {
-        if !row.calls.is_empty()
-            || row
-                .context
-                .as_ref()
-                .is_some_and(|key| key != &body.effects.key)
-        {
+        if !row.calls.is_empty() || row.source.body != body.effects.key {
             continue;
         }
-        if row
-            .actions
-            .iter()
-            .any(|(_, action)| action.kind == crate::ownership::ActionKind::FinalizeElements)
+        if body
+            .proof
+            .actions(row)
+            .any(|action| action.kind == crate::ownership::ActionKind::FinalizeElements)
         {
             assert_eq!(
                 plan.finalization_contexts[&(row.block, row.instruction)]
@@ -154,7 +149,7 @@ fn unbounded_stored_cycles_fail_without_publishing_a_memory_resource() {
         "#(type:T)struct Wrapper{value:T;}struct Node{next:Wrapper<Node>;}fn run(){}",
         "struct A{next:B;}enum B{End,Next(A)}fn run(){}",
         "struct A{value:u8;next:A;}fn run(){let size=A::SIZE;}",
-        "struct Node{next:Node;new(value:Node){self.next:=value;}}fn run(value:Node){let node=Node::new(value);}",
+        "struct Node{next:Node;new(value:Node) #(return: value) {self.next:=value;}}fn run(value:Node){let node=Node::new(value);}",
     ] {
         let mut p = typed(source);
         let ast = p.ast().clone();
@@ -338,7 +333,7 @@ fn baseline_reserves_on_demand_and_resets_only_finalized_scope_ranges() {
 #[test]
 fn transfers_and_returned_temporary_values_keep_input_storage() {
     let p = planned(
-        "fn identity(value:i64)i64{return value;}fn run(value:i64){let result=identity(value);}",
+        "fn identity(value:i64)i64 #(return: value) {return value;}fn run(value:i64){let result=identity(value);}",
     );
     let m = p.memory().unwrap();
     let id = p.symbols().lookup(p.root_scope(), "identity").unwrap();
@@ -456,7 +451,9 @@ fn branch_results_share_a_destination_only_without_overlap() {
 }
 #[test]
 fn input_field_projections_remain_dynamic_links_and_are_not_assumed_inline() {
-    let p = planned("struct Item{number:i64;}fn get(value:Item)i64{return value.number;}");
+    let p = planned(
+        "struct Item{number:i64;}fn get(value:Item)i64 #(return:value.number){return value.number;}",
+    );
     let body = p.memory().unwrap().bodies().next().unwrap();
     assert!(
         body.returned
@@ -549,8 +546,12 @@ fn opened_future_storage_is_pinned_by_the_existing_trace_until_invocation_comple
                 .is_some_and(|f| f.header.name.text == "run")
         })
         .unwrap();
-    let step=body.proof.steps.iter().find(|s|matches!(s.after.trace.steps.last(),Some(crate::ownership::TraceStep::Instruction(i)) if matches!(i.instruction,crate::ownership::FlowInstruction::OpenCapture{..}))).unwrap();
-    let pinned = planner::pinned_addresses(&step.after);
+    let step=body.proof.steps.iter().find(|s|matches!(s.operation.as_ref(),Some(crate::ownership::ProofOperation::Instruction(i)) if matches!(i.instruction,crate::ownership::FlowInstruction::OpenCapture{..}))).unwrap();
+    let pinned = body
+        .proof
+        .storage
+        .pins(step.endings[0].1)
+        .collect::<BTreeSet<_>>();
     assert_eq!(pinned.len(), 1);
     let address = *pinned.first().unwrap();
     assert!(matches!(
@@ -569,14 +570,20 @@ fn opened_future_storage_is_pinned_by_the_existing_trace_until_invocation_comple
         .steps
         .iter()
         .find(|s| {
-            s.context.is_none()
+            s.calls.is_empty()
                 && matches!(
-                    s.after.trace.steps.last(),
-                    Some(crate::ownership::TraceStep::Call { .. })
+                    s.operation.as_ref(),
+                    Some(crate::ownership::ProofOperation::Call { .. })
                 )
         })
         .unwrap();
-    assert!(planner::pinned_addresses(&returned.after).is_empty());
+    assert!(
+        body.proof
+            .storage
+            .pins(returned.endings[0].1)
+            .next()
+            .is_none()
+    );
 }
 #[test]
 fn cancellation_reuses_saved_actions_and_preserves_persistent_frames() {
@@ -624,7 +631,7 @@ fn uninitialized_binding_placeholders_do_not_allocate_value_storage() {
         .filter(|s| {
             s.actions
                 .iter()
-                .any(|(_, a)| a.kind == crate::ownership::ActionKind::Reserve)
+                .any(|&index| matches!(&p.ownership().unwrap().bodies().next().unwrap().proof.events[index].witness, crate::ownership::GuardedWitness::Action(a) if a.kind == crate::ownership::ActionKind::Reserve))
         })
         .count();
     assert!(before > 0);
@@ -729,9 +736,7 @@ fn initialized_destinations_are_not_overwritten_during_early_construction() {
         .body(&constructor.key)
         .unwrap()
         .proof
-        .steps
-        .iter()
-        .flat_map(|s| &s.actions)
+        .all_regional_actions()
         .find(|(_, a)| a.kind == crate::ownership::ActionKind::Mutate)
         .unwrap()
         .1
@@ -755,7 +760,7 @@ fn initialized_destinations_are_not_overwritten_during_early_construction() {
 #[test]
 fn nested_owned_construction_keeps_one_containing_reservation_and_original_effects() {
     let p = planned(
-        "struct Number{value:i64;new(){self.value=1;}}struct Holder{number:Number;new(value:retain Number){self.number=value;}}fn run(){let first=Number::new();let holder=Holder::new(first);}",
+        "struct Number{value:i64;new(){self.value=1;}}struct Holder{number:Number;new(value:retain Number) #(return: value) {self.number=value;}}fn run(){let first=Number::new();let holder=Holder::new(first);}",
     );
     let info = p.memory().unwrap();
     let run = info
@@ -833,7 +838,7 @@ fn malformed_layouts_overflow_and_missing_prerequisites_fail_without_publication
 fn async_called_frames_and_generic_instances_use_saved_concrete_layouts() {
     planned("async fn work(){let value=1;yield;}fn run(){let task=work();}");
     planned(
-        "#(type:T)async fn identity(value:T)T{yield;return value;}async fn run(value:str){let result=identity(value).await;}",
+        "#(type:T)async fn identity(value:T)T #(return: value) {yield;return value;}async fn run(value:str){let result=identity(value).await;}",
     );
 }
 
@@ -882,8 +887,7 @@ fn saved_cancellation_events_keep_original_destruction_order() {
     for plan in info.bodies() {
         let proof = &info.ownership().body(&plan.key).unwrap().proof;
         for cancellation in &plan.cancellations {
-            let saved =
-                &proof.suspensions[cancellation.suspension].destruction[cancellation.outcome].1;
+            let saved = &proof.suspensions[cancellation.suspension].destruction;
             let indices: Vec<_> = cancellation
                 .events
                 .iter()
@@ -934,15 +938,13 @@ fn sequence_fields_have_saved_types_empty_initialization_and_element_finalizers(
     let info = p.ownership().unwrap();
     assert!(
         info.bodies()
-            .flat_map(|b| &b.proof.steps)
-            .flat_map(|s| &s.actions)
+            .flat_map(|b| b.proof.all_regional_actions())
             .any(|(_, a)| a.ty == sequence
                 && a.kind == crate::ownership::ActionKind::InitializeSequence)
     );
     assert!(
         info.bodies()
-            .flat_map(|b| &b.proof.steps)
-            .flat_map(|s| &s.actions)
+            .flat_map(|b| b.proof.all_regional_actions())
             .any(|(_, a)| a.ty == sequence
                 && a.kind == crate::ownership::ActionKind::FinalizeElements)
     );
@@ -958,7 +960,7 @@ fn sequence_fields_have_saved_types_empty_initialization_and_element_finalizers(
 #[test]
 fn sequence_generic_inference_and_marker_propagation_use_element_types() {
     typed(
-        "#(type:T)fn identity(value:[T])[T]{return value;}fn run(value:[i64]){let result=identity(value);}",
+        "#(type:T)fn identity(value:[T])[T] #(return: value) {return value;}fn run(value:[i64]){let result=identity(value);}",
     );
     typed("#(type:T)struct Vector{data:[T];new(){}}fn run(){let value=Vector<u8>::new();}");
     let p = typed(
@@ -1161,12 +1163,24 @@ fn backing_region_events_execute_as_whole_exclusive_reservations() {
         }
     };
     apply(&plan.entry);
-    let mut state = proof.steps[plan.steps[0].proof_step].before.clone();
+    // This straight-line source executes each local CFG point once. Nested
+    // callable witnesses describe their own workspace, not a second invocation.
+    let mut visited = BTreeSet::new();
     for step in &plan.steps {
         let saved = &proof.steps[step.proof_step];
-        if saved.before == state {
+        if saved.calls.is_empty()
+            && saved.source.body == *&plan.key
+            && visited.insert((
+                saved.block,
+                saved.instruction,
+                saved
+                    .edges
+                    .iter()
+                    .map(|(_, target, _)| *target)
+                    .collect::<Vec<_>>(),
+            ))
+        {
             apply(&step.events);
-            state = saved.after.clone();
         }
     }
     assert!(instances.is_empty());

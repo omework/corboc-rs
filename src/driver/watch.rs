@@ -4,22 +4,26 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Entry {
     Bytes(Vec<u8>),
     Missing,
     Error(String),
 }
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     entries: BTreeMap<PathBuf, Entry>,
 }
+
 #[derive(Clone, Debug, Default)]
 pub struct Inputs {
     pub roots: BTreeSet<PathBuf>,
     pub files: BTreeSet<PathBuf>,
     pub excluded: BTreeSet<PathBuf>,
 }
+
 impl Inputs {
     pub fn snapshot(&self) -> Snapshot {
         let mut result = Snapshot::default();
@@ -37,6 +41,7 @@ impl Inputs {
         result
     }
 }
+
 impl Snapshot {
     pub fn errors(&self) -> impl Iterator<Item = PackageError> + '_ {
         self.entries.iter().filter_map(|(p, e)| {
@@ -48,6 +53,7 @@ impl Snapshot {
         })
     }
 }
+
 fn read(path: &Path, out: &mut Snapshot) {
     let value = match std::fs::read(path) {
         Ok(bytes) => Entry::Bytes(bytes),
@@ -56,6 +62,7 @@ fn read(path: &Path, out: &mut Snapshot) {
     };
     out.entries.insert(path.to_owned(), value);
 }
+
 fn scan(path: &Path, depth: usize, out: &mut Snapshot, excluded: &BTreeSet<PathBuf>) {
     if excluded.iter().any(|e| path.starts_with(e)) {
         return;
@@ -115,6 +122,7 @@ fn scan(path: &Path, depth: usize, out: &mut Snapshot, excluded: &BTreeSet<PathB
         }
     }
 }
+
 /// Captures new roots *before* they are read by package/source loading. Edits
 /// during a slow check stay visible against this baseline on the next poll.
 #[derive(Default)]
@@ -122,6 +130,7 @@ pub struct Tracker {
     pub inputs: Inputs,
     pub before: Snapshot,
 }
+
 fn watch_identity(path: &Path) -> Result<PathBuf, PackageError> {
     crate::package::absolute(path).or_else(|_| {
         if path.is_absolute() {
@@ -133,6 +142,7 @@ fn watch_identity(path: &Path) -> Result<PathBuf, PackageError> {
         }
     })
 }
+
 impl Tracker {
     pub fn root(&mut self, path: &Path) -> Result<(), PackageError> {
         let path = watch_identity(path)?;
@@ -161,11 +171,13 @@ impl Tracker {
         Ok(())
     }
 }
+
 #[derive(Clone, Debug)]
 pub struct Debounce {
     committed: Snapshot,
     pending: Option<Snapshot>,
 }
+
 impl Debounce {
     pub fn new(committed: Snapshot) -> Self {
         Self {

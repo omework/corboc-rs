@@ -412,8 +412,9 @@ The grammar, AST, semantic sequence types, symbolic initialized-element extent
 and backing-region plans implement this contract. Ordinary initialization,
 transfer, restitution and finalization use the shared ownership primitives.
 The allocator reclaims whole regions; element bounds/finalization belong to the
-sequence implementation and its shared runtime contract. Runtime execution and
-source-level growth APIs remain separate work.
+sequence implementation and its shared runtime contract. Finite tracked append
+and element access now execute through saved placement witnesses; arbitrary
+repeated contents and incoming-prefix finalization remain unfinished.
 
 Finite retained composite insertions using link cells preserve the item's original storage
 through the shared reservation-retention and caller-requirement proof. The cell
@@ -424,7 +425,12 @@ identity. Its bounded destination is supplied at the append initialization point
 inside the prepared cell (directly for raw `[u8]`, inside the existing inline
 buffer for other scalar cells). No independent scratch reservation or relocation
 is needed for that copy. The input retain contract remains unchanged.
-See [Stage 73](docs/stages/73-sequence-item-placement.md).
+LayoutTable publishes SequenceCellLayout for each concrete sequence element
+after building finite value layouts. The saved stride/alignment and optional
+link/inline field layout are shared by coverage, placement, finalization and
+backend lowering; later consumers do not recalculate the ABI.
+See [Stage 73](docs/stages/73-sequence-item-placement.md) and
+[Stage 75](docs/stages/75-sequence-execution.md).
 
 #### 4.4.2 Configuration
 

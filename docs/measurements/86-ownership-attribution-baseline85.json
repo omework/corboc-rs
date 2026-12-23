@@ -1,0 +1,97 @@
+{
+  "source": "docs/measurements/85-full-hex-ownership.demangled.txt",
+  "main_thread_samples": 3917,
+  "method": "Exclusive node weights are inclusive samples minus immediate children; sum verifies the main-thread root. Family membership counts each sample once, even with recursion. Different families overlap and must not be added. Actual method prefixes exclude generic caller-type names.",
+  "family_memberships": {
+    "resource_publication": {
+      "samples": 2998,
+      "percent": 76.53816696451366
+    },
+    "guarded_values_queries": {
+      "samples": 1869,
+      "percent": 47.71508807761042
+    }
+  },
+  "nearest_ownership_frames": [
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<corboc_rs::ownership::evolving::structure::StructuralValue>>::guarded_values",
+      "samples": 1020
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::apply",
+      "samples": 274
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<corboc_rs::ownership::evolving::EncounteredBinding>>::guarded_values",
+      "samples": 198
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::intern",
+      "samples": 166
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<_>>::predicate::visit::<corboc_rs::ownership::tree::Initialization, <corboc_rs::ownership::evolving::EvolvingScopeState>::position_present_when::{closure#0}>",
+      "samples": 151
+    },
+    {
+      "frame": "<corboc_rs::ownership::evolving::publication::EvolvingResourcePublisher>::observe_classified",
+      "samples": 148
+    },
+    {
+      "frame": "<corboc_rs::ownership::evolving::EvolvingScopeState>::structural::{closure#0}",
+      "samples": 115
+    },
+    {
+      "frame": "<corboc_rs::ownership::tree::OwnershipPosition as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 111
+    },
+    {
+      "frame": "<corboc_rs::ownership::conditional_stack::ConditionalStacks<corboc_rs::ownership::tree::OwnershipPosition>>::entries",
+      "samples": 98
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::not::visit",
+      "samples": 90
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::select::visit",
+      "samples": 76
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<_>>::predicate::visit::<corboc_rs::ownership::evolving::structure::StructuralValue, <corboc_rs::ownership::evolving::EvolvingScopeState>::position_read_when::{closure#0}>",
+      "samples": 74
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::PredicateId as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 71
+    },
+    {
+      "frame": "<corboc_rs::ownership::identities::AddressId as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 66
+    },
+    {
+      "frame": "<corboc_rs::ownership::guarded_resources::GuardedResourceColumns<corboc_rs::ownership::tree::OwnershipPosition, ()>>::record::<[(corboc_rs::ownership::guard::GuardId, ()); 1]>",
+      "samples": 59
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<_>>::predicate::visit::<corboc_rs::ownership::tree::Initialization, <corboc_rs::ownership::evolving::EvolvingScopeState>::position_condition_when::visit::{closure#0}>",
+      "samples": 58
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<core::option::Option<corboc_rs::ownership::evolving::publication::SavedPredecessor>>>::guarded_values",
+      "samples": 58
+    },
+    {
+      "frame": "<corboc_rs::ownership::evolving::EvolvingScopeState>::position::{closure#0}",
+      "samples": 52
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::binary",
+      "samples": 48
+    },
+    {
+      "frame": "<corboc_rs::ownership::identities::OwnerId as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 47
+    }
+  ]
+}

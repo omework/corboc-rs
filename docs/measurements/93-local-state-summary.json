@@ -1,0 +1,711 @@
+{
+  "baseline": "89-semantic-ownership-stage-times.json",
+  "final": "93-local-state-stage-times.json",
+  "observations": 18098,
+  "body_and_finalizer_rows": 43,
+  "same_observation_counts_by_declaration": true,
+  "same_fixture_hashes": true,
+  "same_compiler_profile": true,
+  "same_native_sha256": true,
+  "native": {
+    "exit_code": 42,
+    "stdout": "",
+    "stderr": "",
+    "sha256": "5a08fde2e391ad51d16c5bfe8476367f73e2090003dfe850b2061ac0594a39a8"
+  },
+  "stopped_diagnostics": [
+    "90-local-state-stage-times.json",
+    "91-local-state-stage-times.json",
+    "92-local-state-stage-times.json"
+  ],
+  "comparisons": {
+    "source_loading": {
+      "before_seconds": 20.866812792,
+      "after_seconds": 20.697974292,
+      "difference_seconds": -0.16883849999999967,
+      "ratio_before_over_after": 1.0081572475459715
+    },
+    "ownership": {
+      "before_seconds": 80.27872075,
+      "after_seconds": 23.697364417,
+      "difference_seconds": -56.581356333,
+      "ratio_before_over_after": 3.387664524094068
+    },
+    "memory": {
+      "before_seconds": 219.103852708,
+      "after_seconds": 777.108654917,
+      "difference_seconds": 558.004802209,
+      "ratio_before_over_after": 0.2819475131587637
+    },
+    "memory_consumer_preparation": {
+      "before_seconds": 14.072098042,
+      "after_seconds": 90.270572167,
+      "difference_seconds": 76.19847412499999,
+      "ratio_before_over_after": 0.15588798989737992
+    },
+    "native": {
+      "before_seconds": 5.885697708,
+      "after_seconds": 5.855187959,
+      "difference_seconds": -0.03050974900000014,
+      "ratio_before_over_after": 1.005210720682861
+    },
+    "compilation": {
+      "before_seconds": 326.253384667,
+      "after_seconds": 827.495621292,
+      "difference_seconds": 501.24223662500003,
+      "ratio_before_over_after": 0.39426599521772493
+    },
+    "evolution_recording": {
+      "before_seconds": 60.591651732,
+      "after_seconds": 1.352220602,
+      "difference_seconds": -59.23943113,
+      "ratio_before_over_after": 44.808999095548465
+    },
+    "ordered_witness_recording": {
+      "before_seconds": 0.586831236,
+      "after_seconds": 0.584276644,
+      "difference_seconds": -0.0025545919999999667,
+      "ratio_before_over_after": 1.00437223022045
+    }
+  },
+  "ownership_rows": [
+    {
+      "declaration": 26,
+      "observations": 19,
+      "recording_ns": 676247,
+      "witness_ns": 83125
+    },
+    {
+      "declaration": 31,
+      "observations": 175,
+      "recording_ns": 7682547,
+      "witness_ns": 322969
+    },
+    {
+      "declaration": 777,
+      "observations": 18,
+      "recording_ns": 626790,
+      "witness_ns": 44248
+    },
+    {
+      "declaration": 783,
+      "observations": 17,
+      "recording_ns": 723836,
+      "witness_ns": 36961
+    },
+    {
+      "declaration": 805,
+      "observations": 108,
+      "recording_ns": 1354875,
+      "witness_ns": 436248
+    },
+    {
+      "declaration": 937,
+      "observations": 684,
+      "recording_ns": 13687639,
+      "witness_ns": 4556198
+    },
+    {
+      "declaration": 842,
+      "observations": 355,
+      "recording_ns": 4183825,
+      "witness_ns": 2028798
+    },
+    {
+      "declaration": 1104,
+      "observations": 1849,
+      "recording_ns": 43779167,
+      "witness_ns": 20458843
+    },
+    {
+      "declaration": 130,
+      "observations": 14519,
+      "recording_ns": 1276983757,
+      "witness_ns": 555724964
+    },
+    {
+      "declaration": 799,
+      "observations": 12,
+      "recording_ns": 200331,
+      "witness_ns": 29669
+    },
+    {
+      "declaration": 801,
+      "observations": 12,
+      "recording_ns": 146128,
+      "witness_ns": 18874
+    },
+    {
+      "declaration": 803,
+      "observations": 12,
+      "recording_ns": 141500,
+      "witness_ns": 18166
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 61915,
+      "witness_ns": 22374
+    },
+    {
+      "declaration": 0,
+      "observations": 13,
+      "recording_ns": 126708,
+      "witness_ns": 23084
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 56835,
+      "witness_ns": 15125
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 54916,
+      "witness_ns": 14875
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 54126,
+      "witness_ns": 14584
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53625,
+      "witness_ns": 14625
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53501,
+      "witness_ns": 14459
+    },
+    {
+      "declaration": 0,
+      "observations": 11,
+      "recording_ns": 53832,
+      "witness_ns": 16540
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53668,
+      "witness_ns": 14541
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53416,
+      "witness_ns": 14583
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53459,
+      "witness_ns": 14167
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52875,
+      "witness_ns": 14292
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53208,
+      "witness_ns": 14375
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52958,
+      "witness_ns": 14292
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52998,
+      "witness_ns": 14459
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52834,
+      "witness_ns": 14336
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53041,
+      "witness_ns": 14210
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52752,
+      "witness_ns": 14209
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52752,
+      "witness_ns": 14331
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52749,
+      "witness_ns": 14292
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 54332,
+      "witness_ns": 14291
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52459,
+      "witness_ns": 14207
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52708,
+      "witness_ns": 14210
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52667,
+      "witness_ns": 14124
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 79874,
+      "witness_ns": 14415
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52623,
+      "witness_ns": 14375
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 52709,
+      "witness_ns": 14207
+    },
+    {
+      "declaration": 0,
+      "observations": 14,
+      "recording_ns": 323795,
+      "witness_ns": 66875
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 54459,
+      "witness_ns": 14792
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53084,
+      "witness_ns": 14124
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "recording_ns": 53082,
+      "witness_ns": 14208
+    }
+  ],
+  "peak_rss_mib": {
+    "before": 260.21875,
+    "after": 308.40625
+  },
+  "other_ownership_seconds": {
+    "before": 19.100237782000004,
+    "after": 21.760867171
+  },
+  "final_stage_timings": {
+    "compilation": {
+      "calls": 1,
+      "inclusive_seconds": 827.495621292,
+      "self_seconds": 0.040076455
+    },
+    "package_graph": {
+      "calls": 1,
+      "inclusive_seconds": 0.000889917,
+      "self_seconds": 0.000889917
+    },
+    "source_loading": {
+      "calls": 1,
+      "inclusive_seconds": 20.697974292,
+      "self_seconds": 0.002089166
+    },
+    "grammar": {
+      "calls": 1,
+      "inclusive_seconds": 0.009952125,
+      "self_seconds": 0.009952125
+    },
+    "source_read": {
+      "calls": 3,
+      "inclusive_seconds": 0.000215001,
+      "self_seconds": 0.000215001
+    },
+    "cst": {
+      "calls": 3,
+      "inclusive_seconds": 20.682652583,
+      "self_seconds": 20.682652583
+    },
+    "ast": {
+      "calls": 3,
+      "inclusive_seconds": 0.00139475,
+      "self_seconds": 0.00139475
+    },
+    "program": {
+      "calls": 1,
+      "inclusive_seconds": 0.001670667,
+      "self_seconds": 0.001670667
+    },
+    "symbols": {
+      "calls": 1,
+      "inclusive_seconds": 0.004198792,
+      "self_seconds": 0.004198792
+    },
+    "types": {
+      "calls": 1,
+      "inclusive_seconds": 0.059231917,
+      "self_seconds": 0.000274375
+    },
+    "types.program_draft": {
+      "calls": 1,
+      "inclusive_seconds": 0.000336917,
+      "self_seconds": 0.000336917
+    },
+    "types.declarations": {
+      "calls": 1,
+      "inclusive_seconds": 0.001447625,
+      "self_seconds": 0.001447625
+    },
+    "types.generics": {
+      "calls": 1,
+      "inclusive_seconds": 0.000816125,
+      "self_seconds": 0.000816125
+    },
+    "types.partial fields": {
+      "calls": 1,
+      "inclusive_seconds": 4.8958e-05,
+      "self_seconds": 4.8958e-05
+    },
+    "types.features": {
+      "calls": 1,
+      "inclusive_seconds": 0.000235792,
+      "self_seconds": 0.000235792
+    },
+    "types.expressions": {
+      "calls": 1,
+      "inclusive_seconds": 0.004776583,
+      "self_seconds": 0.004776583
+    },
+    "types.operators": {
+      "calls": 1,
+      "inclusive_seconds": 0.004230458,
+      "self_seconds": 0.004230458
+    },
+    "types.members": {
+      "calls": 1,
+      "inclusive_seconds": 0.004885958,
+      "self_seconds": 0.004885958
+    },
+    "types.callables": {
+      "calls": 1,
+      "inclusive_seconds": 0.005501667,
+      "self_seconds": 0.005501667
+    },
+    "types.calls": {
+      "calls": 1,
+      "inclusive_seconds": 0.012514083,
+      "self_seconds": 0.012514083
+    },
+    "types.values": {
+      "calls": 1,
+      "inclusive_seconds": 0.022903834,
+      "self_seconds": 0.022903834
+    },
+    "types.numeric values": {
+      "calls": 1,
+      "inclusive_seconds": 0.000727084,
+      "self_seconds": 0.000727084
+    },
+    "types.generic_bodies": {
+      "calls": 1,
+      "inclusive_seconds": 0.000101,
+      "self_seconds": 0.000101
+    },
+    "types.send": {
+      "calls": 1,
+      "inclusive_seconds": 0.000413958,
+      "self_seconds": 0.000413958
+    },
+    "types.completion": {
+      "calls": 1,
+      "inclusive_seconds": 1.75e-05,
+      "self_seconds": 1.75e-05
+    },
+    "ownership": {
+      "calls": 1,
+      "inclusive_seconds": 23.697364417,
+      "self_seconds": 0.000105791
+    },
+    "ownership.inputs": {
+      "calls": 1,
+      "inclusive_seconds": 0.000749417,
+      "self_seconds": 0.000749417
+    },
+    "ownership.shapes": {
+      "calls": 1,
+      "inclusive_seconds": 0.000303916,
+      "self_seconds": 0.000303916
+    },
+    "ownership.lowering": {
+      "calls": 1,
+      "inclusive_seconds": 0.006784084,
+      "self_seconds": 0.006784084
+    },
+    "ownership.contract_setup": {
+      "calls": 1,
+      "inclusive_seconds": 0.000694667,
+      "self_seconds": 0.000694667
+    },
+    "ownership.contracts": {
+      "calls": 1,
+      "inclusive_seconds": 23.635858875,
+      "self_seconds": 0.000125208
+    },
+    "ownership.round.1": {
+      "calls": 1,
+      "inclusive_seconds": 0.002527584,
+      "self_seconds": 6.3918e-05
+    },
+    "ownership.body.26.new.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.002463666,
+      "self_seconds": 4.2375e-05
+    },
+    "ownership.evaluate": {
+      "calls": 12,
+      "inclusive_seconds": 23.595907293,
+      "self_seconds": 4.145529834
+    },
+    "ownership.contract_effects": {
+      "calls": 12,
+      "inclusive_seconds": 0.038665125,
+      "self_seconds": 0.038665125
+    },
+    "ownership.round.2": {
+      "calls": 1,
+      "inclusive_seconds": 0.019017834,
+      "self_seconds": 6.3376e-05
+    },
+    "ownership.body.31.four.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.018954458,
+      "self_seconds": 5.5416e-05
+    },
+    "ownership.apply_state_function": {
+      "calls": 41,
+      "inclusive_seconds": 1.347167964,
+      "self_seconds": 1.347167964
+    },
+    "ownership.round.3": {
+      "calls": 1,
+      "inclusive_seconds": 0.001793958,
+      "self_seconds": 5.7041e-05
+    },
+    "ownership.body.777.Ok.[(SymbolId(35), TypeId(8)), (SymbolId(36), TypeId(4))]": {
+      "calls": 1,
+      "inclusive_seconds": 0.001736917,
+      "self_seconds": 4.0417e-05
+    },
+    "ownership.round.4": {
+      "calls": 1,
+      "inclusive_seconds": 0.001799833,
+      "self_seconds": 4.45e-05
+    },
+    "ownership.body.783.Err.[(SymbolId(35), TypeId(8)), (SymbolId(36), TypeId(4))]": {
+      "calls": 1,
+      "inclusive_seconds": 0.001755333,
+      "self_seconds": 3.2457e-05
+    },
+    "ownership.round.5": {
+      "calls": 1,
+      "inclusive_seconds": 0.00598525,
+      "self_seconds": 6.0209e-05
+    },
+    "ownership.body.805.digit.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.005925041,
+      "self_seconds": 4.4542e-05
+    },
+    "ownership.round.6": {
+      "calls": 1,
+      "inclusive_seconds": 0.08384875,
+      "self_seconds": 6.05e-05
+    },
+    "ownership.body.937.encode.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.08378825,
+      "self_seconds": 3.2083e-05
+    },
+    "ownership.call_graph": {
+      "calls": 37,
+      "inclusive_seconds": 26.010822496,
+      "self_seconds": 18.103209495
+    },
+    "ownership.round.7": {
+      "calls": 1,
+      "inclusive_seconds": 0.022505292,
+      "self_seconds": 4.675e-05
+    },
+    "ownership.body.842.nibble.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.022458542,
+      "self_seconds": 3.0375e-05
+    },
+    "ownership.round.8": {
+      "calls": 1,
+      "inclusive_seconds": 0.333610375,
+      "self_seconds": 6.0333e-05
+    },
+    "ownership.body.1104.decode.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.333550042,
+      "self_seconds": 3.3958e-05
+    },
+    "ownership.round.9": {
+      "calls": 1,
+      "inclusive_seconds": 23.1627935,
+      "self_seconds": 7.6458e-05
+    },
+    "ownership.body.130.main.[]": {
+      "calls": 1,
+      "inclusive_seconds": 23.162717042,
+      "self_seconds": 8.4542e-05
+    },
+    "ownership.round.10": {
+      "calls": 1,
+      "inclusive_seconds": 0.000794292,
+      "self_seconds": 5.7e-05
+    },
+    "ownership.body.799.BufferTooSmall.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.000737292,
+      "self_seconds": 3.0125e-05
+    },
+    "ownership.round.11": {
+      "calls": 1,
+      "inclusive_seconds": 0.000541958,
+      "self_seconds": 4.5874e-05
+    },
+    "ownership.body.801.InvalidLength.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.000496084,
+      "self_seconds": 2.7584e-05
+    },
+    "ownership.round.12": {
+      "calls": 1,
+      "inclusive_seconds": 0.000515041,
+      "self_seconds": 4.4333e-05
+    },
+    "ownership.body.803.InvalidCharacter.[]": {
+      "calls": 1,
+      "inclusive_seconds": 0.000470708,
+      "self_seconds": 2.7083e-05
+    },
+    "ownership.return_contracts": {
+      "calls": 1,
+      "inclusive_seconds": 0.044463917,
+      "self_seconds": 0.044463917
+    },
+    "ownership.finalizers": {
+      "calls": 1,
+      "inclusive_seconds": 0.008368375,
+      "self_seconds": 0.008368375
+    },
+    "ownership.publication": {
+      "calls": 1,
+      "inclusive_seconds": 3.5375e-05,
+      "self_seconds": 3.5375e-05
+    },
+    "memory": {
+      "calls": 1,
+      "inclusive_seconds": 777.108654917,
+      "self_seconds": 686.83808275
+    },
+    "memory.ownership_consumers": {
+      "calls": 1,
+      "inclusive_seconds": 90.270572167,
+      "self_seconds": 90.270572167
+    },
+    "constants": {
+      "calls": 1,
+      "inclusive_seconds": 0.004225417,
+      "self_seconds": 0.004225417
+    },
+    "backend_ir": {
+      "calls": 1,
+      "inclusive_seconds": 0.026669959,
+      "self_seconds": 0.026669959
+    },
+    "cpp_emission": {
+      "calls": 1,
+      "inclusive_seconds": 0.00114725,
+      "self_seconds": 0.00114725
+    },
+    "native": {
+      "calls": 1,
+      "inclusive_seconds": 5.855187959,
+      "self_seconds": 0.006696877
+    },
+    "native.setup": {
+      "calls": 1,
+      "inclusive_seconds": 0.012294541,
+      "self_seconds": 0.012294541
+    },
+    "native.program": {
+      "calls": 4,
+      "inclusive_seconds": 1.127439374,
+      "self_seconds": 1.127439374
+    },
+    "native.runtime.platform": {
+      "calls": 4,
+      "inclusive_seconds": 0.902036999,
+      "self_seconds": 0.902036999
+    },
+    "native.runtime.memory": {
+      "calls": 4,
+      "inclusive_seconds": 1.814128,
+      "self_seconds": 1.814128
+    },
+    "native.runtime.async": {
+      "calls": 4,
+      "inclusive_seconds": 1.518698168,
+      "self_seconds": 1.518698168
+    },
+    "native.link": {
+      "calls": 4,
+      "inclusive_seconds": 0.473894,
+      "self_seconds": 0.473894
+    }
+  }
+}

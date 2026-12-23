@@ -1,0 +1,38 @@
+{
+  "status": "Separate diagnostic sample, not a timing benchmark or integrated-state result",
+  "compiler_sha256": "98a4a13b79340f0697e947683657a7a31320c4456d5004cbd43848b35c1a4521",
+  "fixtures_sha256": {
+    "client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "isolated.crb": "c6bb2101a9a8ca06800ef6445864fed00d85ffb1fae85e41044bbad26bd2fa92",
+    "stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d",
+    "stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915"
+  },
+  "command": [
+    "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+    "build",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-shared-callback-inputs-hex-24_hr3gi/client.crb",
+    "--stdlib-dir",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-shared-callback-inputs-hex-24_hr3gi/stdlib",
+    "-o",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-shared-callback-inputs-hex-24_hr3gi/hex"
+  ],
+  "sample_delay_seconds": 35,
+  "sample_duration_seconds": 1,
+  "main_thread_samples": 738,
+  "inclusive_samples": {
+    "ProofResources::observe": 620,
+    "PreparedStep::new": 305,
+    "FlowStep::complete_resources": 330,
+    "StorageEvidence::observe": 278,
+    "PathState::obligations": 289
+  },
+  "inclusive_counts_are_not_additive": true,
+  "profile_run_completed": true,
+  "profile_run_exit_status": 1,
+  "outcome": "unchanged ownership convergence guard; no proof or binary",
+  "observation": "The concrete call/replay interpreter repeatedly scans storage and outstanding relations to publish resource observations. Shared guarded working-state and incremental proof production remain unintegrated.",
+  "limits": [
+    "One one-second sample in a separate run. Not a whole-program percentage or a proof of algorithmic complexity.",
+    "An earlier separate sample landed in parsing; grammar and parser source hashes match the preserved compiler, so that sample does not explain the regression."
+  ]
+}

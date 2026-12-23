@@ -113,8 +113,11 @@ impl FlowRunner<'_> {
         let destruction = destruction?;
         Ok(SuspensionProof {
             node,
-            state: state.clone(),
-            destruction,
+            state: state.checkpoint(),
+            destruction: destruction
+                .into_iter()
+                .map(|(state, actions)| (state.checkpoint(), actions))
+                .collect(),
         })
     }
 }

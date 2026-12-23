@@ -1,0 +1,85 @@
+{
+  "producer": "Sequential semantic ownership with memory-owned physical/executable consumer preparation; complete semantic native access requirements retained. Not main-first contract-only.",
+  "checks": [
+    {
+      "scope": "library",
+      "result": "test result: ok. 1527 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 138.27s",
+      "log": "docs/measurements/89-tests-library.log"
+    },
+    {
+      "scope": "normal evolving pipeline",
+      "result": "test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.20s",
+      "log": "docs/measurements/89-tests-evolving.log"
+    },
+    {
+      "scope": "native boundaries after semantic requirement restoration",
+      "result": "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 121 filtered out; finished in 11.85s",
+      "log": "docs/measurements/89-tests-native-boundaries.log"
+    },
+    {
+      "scope": "driver/native timing",
+      "result": "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.65s",
+      "log": "docs/measurements/89-tests-driver.log"
+    },
+    {
+      "scope": "broad native run before final native requirement restoration",
+      "result": "test result: FAILED. 124 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 380.17s",
+      "log": "docs/measurements/89-tests-backend.log"
+    }
+  ],
+  "known_failures": [
+    "OWN-063: selected_nested_variant_assignment_checks_tags_before_accessing_payload_cells",
+    "OWN-063: recursive_index_results_preserve_the_selected_callee_binding"
+  ],
+  "notes": [
+    "Both OWN-063 sources reject at ownership with matching diagnostics in the saved pre-change and candidate compilers. No assertions, fixtures or guards removed.",
+    "The final library/native/evolving runs include restoration of the semantic native access requirement. Physical view assertions now run in memory.",
+    "The broad native run predates that small restoration; the final native-boundary tests were rerun afterwards."
+  ],
+  "baseline_compiler_sha256": "b4c1cbefb9cdb97df82d690c5545245e224f3dca16d12800796687ee5be48b6d",
+  "final_baseline_rechecks": [
+    {
+      "case": "known-variant-selector-gap",
+      "compiler": "before",
+      "exit_code": 1,
+      "log": "docs/measurements/89-before-known-variant-selector-gap.log",
+      "source": "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Wrap{pad:i64;leaf:Leaf;new(){self.pad=0;self.leaf=Leaf::new(2);}}enum Choice{Direct(Leaf),Nested(Wrap)}struct Data{choice:Choice;new(flag:bool){if flag{self.choice=Choice::Direct(Leaf::new(1));}else{self.choice=Choice::Nested(Wrap::new());}}fn index(self,i:usize)Leaf{match self.choice{Choice::Direct(leaf)=>{return leaf;},Choice::Nested(wrapper)=>{return wrapper.leaf;}}}}fn main()i64{let data=Data::new(true);data[0]=Leaf::new(9);let selected=data[0];let n=selected.n;return n;}"
+    },
+    {
+      "case": "known-variant-selector-gap",
+      "compiler": "final",
+      "exit_code": 1,
+      "log": "docs/measurements/89-final-known-variant-selector-gap.log",
+      "source": "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Wrap{pad:i64;leaf:Leaf;new(){self.pad=0;self.leaf=Leaf::new(2);}}enum Choice{Direct(Leaf),Nested(Wrap)}struct Data{choice:Choice;new(flag:bool){if flag{self.choice=Choice::Direct(Leaf::new(1));}else{self.choice=Choice::Nested(Wrap::new());}}fn index(self,i:usize)Leaf{match self.choice{Choice::Direct(leaf)=>{return leaf;},Choice::Nested(wrapper)=>{return wrapper.leaf;}}}}fn main()i64{let data=Data::new(true);data[0]=Leaf::new(9);let selected=data[0];let n=selected.n;return n;}"
+    },
+    {
+      "case": "known-index-selector-gap",
+      "compiler": "before",
+      "exit_code": 1,
+      "log": "docs/measurements/89-before-known-index-selector-gap.log",
+      "source": "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}fn choose(data:[i64],again:bool)i64{if again{return choose(data,false);}return data[0];}fn main()i64{let values=Values::new();values.data.push(42);let copied=choose(values.data,true);return copied;}"
+    },
+    {
+      "case": "known-index-selector-gap",
+      "compiler": "final",
+      "exit_code": 1,
+      "log": "docs/measurements/89-final-known-index-selector-gap.log",
+      "source": "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}fn choose(data:[i64],again:bool)i64{if again{return choose(data,false);}return data[0];}fn main()i64{let values=Values::new();values.data.push(42);let copied=choose(values.data,true);return copied;}"
+    },
+    {
+      "case": "native-read-regression",
+      "compiler": "before",
+      "exit_code": 1,
+      "log": "docs/measurements/89-before-native-read-regression.log",
+      "source": "fn native(value:i64){unchecked{@c++{(void)${value};}}}fn run(value:read i64){native(value);}"
+    },
+    {
+      "case": "native-read-regression",
+      "compiler": "final",
+      "exit_code": 1,
+      "log": "docs/measurements/89-final-native-read-regression.log",
+      "source": "fn native(value:i64){unchecked{@c++{(void)${value};}}}fn run(value:read i64){native(value);}"
+    }
+  ],
+  "candidate_compiler_sha256": "20f80179b653b91dce107ea8593e432e87604a33c14bc44c0e9c630d1ed0e843"
+}

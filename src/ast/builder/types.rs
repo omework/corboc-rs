@@ -1,6 +1,18 @@
+//! Build written types and parameter contracts from recognized CST productions.
+//! All outputs keep source identity/provenance placeholders; none is a semantic
+//! TypeId. This module normalizes grammar wrappers and validates qualifier structure,
+//! while resolution, inference, finite layouts and ownership eligibility remain
+//! later shared-stage responsibilities.
+
 use super::*;
 
+/// Build written type/qualifier structure without performing semantic type resolution or ownership
+/// acquisition.
 impl Builder {
+    /// Translate recognized primitive, named, tuple, sequence and unit type syntax.
+    /// Single-child grammar layers are forwarded deliberately; tuple construction
+    /// requires multiple elements. The result remains source syntax: no symbol lookup,
+    /// TypeId interning, target layout or generic substitution is performed here.
     pub fn ty(&self, node: &cst::Node) -> Result<Type> {
         let kind = match node.production_name() {
             "TYPE_U8" => Some(BuiltinTypeKind::U8),
@@ -92,6 +104,9 @@ impl Builder {
         }
     }
 
+    /// Build a field-selected type only from a named or contextual Self base.
+    /// Rejecting other bases keeps the grammar's partial-contract domain explicit;
+    /// actual field existence, visibility and disjointness are later semantic checks.
     pub fn partial_type(&self, node: &cst::Node) -> Result<PartialType> {
         require(node, "PARTIAL_TYPE")?;
         let mut cursor = Cursor::new(node);
@@ -112,6 +127,9 @@ impl Builder {
         })
     }
 
+    /// Preserve one located identifier and its written specialization arguments.
+    /// Specialized owner syntax and ordinary bare segments share the same result form,
+    /// without deciding which declaration or generic parameter the spelling resolves to.
     pub(super) fn path_segment(&self, node: &cst::Node) -> Result<PathSegment> {
         if node.production_name() == "SPECIALIZED_STRUCT" {
             let mut cursor = Cursor::new(node);
@@ -145,6 +163,10 @@ impl Builder {
         }
     }
 
+    /// Normalize recognized name/type/variant/future-name paths into ordered segments.
+    /// Each segment retains its own generic arguments and location. Duplicate argument
+    /// lists are rejected; declaration lookup and concrete substitutions are saved by
+    /// later stages rather than being repeated during path inspection.
     pub(super) fn path(&self, node: &cst::Node) -> Result<Path> {
         match node.production_name() {
             "FUTURE_TYPE" => {
@@ -209,6 +231,9 @@ impl Builder {
         }
     }
 
+    /// Consume one explicit nonempty angle-bracket argument list and build each
+    /// written Type. Full delimiter/trailing-child checks prevent accepting a valid
+    /// prefix while silently dropping malformed specialization syntax.
     pub(super) fn type_arguments(&self, node: &cst::Node) -> Result<Vec<Type>> {
         let mut cursor = Cursor::new(node);
         cursor.expect("LEFT_CHEVRON")?;
@@ -221,6 +246,9 @@ impl Builder {
         Ok(arguments)
     }
 
+    /// Build each located nested path in a brace-delimited partial selection.
+    /// The builder keeps path order and segment origins; it does not resolve field
+    /// symbols, merge overlapping selections or replace holes by a parent selection.
     pub(super) fn partial_fields(&self, node: &cst::Node) -> Result<PartialFields> {
         let mut cursor = Cursor::new(node);
         cursor.expect("LEFT_BRACE")?;
@@ -255,6 +283,9 @@ impl Builder {
         })
     }
 
+    /// Normalize permitted whole-value qualifiers in fixed retain/read/send order.
+    /// with contracts use their existing source subset. Extra, duplicate or reordered
+    /// children fail strict consumption; no ownership acquisition is executed here.
     pub(super) fn contract(&self, node: &cst::Node) -> Result<OwnershipContract> {
         let mut cursor = qualifier_cursor(node)?;
         let retain = cursor.take("RETAIN").is_some();
@@ -272,6 +303,9 @@ impl Builder {
         })
     }
 
+    /// Normalize restitution-required read/send qualifiers without any retain form.
+    /// The representation cannot accept a retaining partial by discarding a token;
+    /// finish() rejects every unsupported or misordered qualifier child.
     pub(super) fn partial_contract(&self, node: &cst::Node) -> Result<PartialContract> {
         let mut cursor = qualifier_cursor(node)?;
         let read = cursor.take("READ").is_some();
@@ -288,6 +322,9 @@ impl Builder {
         })
     }
 
+    /// Build one named typed parameter and require agreement between its CST contract
+    /// and whole/partial type category. Keeping that match explicit prevents a partial
+    /// selection from accidentally receiving whole-value retain semantics.
     pub fn parameter(&self, node: &cst::Node) -> Result<Parameter> {
         require(node, "METHOD_IDENTIFIER_PARAM")?;
         let mut cursor = Cursor::new(node);
@@ -324,6 +361,9 @@ impl Builder {
         }
     }
 
+    /// Read a whole or partial self contract without inventing a repeated receiver
+    /// type. Partial self additionally consumes its exact field paths; enclosing
+    /// nominal/feature context later supplies the resolved semantic receiver type.
     pub(super) fn self_parameter(&self, node: &cst::Node) -> Result<SelfParameter> {
         let mut cursor = Cursor::new(node);
         cursor.expect("SELF")?;
@@ -352,6 +392,9 @@ impl Builder {
         Ok(parameter)
     }
 
+    /// Consume the recognized comma-separated explicit parameter sequence in order.
+    /// The same conversion is reused by free functions, methods and constructors so
+    /// parameter positions and qualifier validation cannot drift between those forms.
     pub(super) fn parameters(&self, node: &cst::Node) -> Result<Vec<Parameter>> {
         let mut cursor = Cursor::new(node);
         let mut parameters = vec![];
@@ -365,6 +408,9 @@ impl Builder {
         Ok(parameters)
     }
 
+    /// Distinguish empty, explicitly typed and inferred closure inputs from their
+    /// recognized CST components. An inferred type does not erase its written contract
+    /// or identifier origin; contextual type inference occurs in the later type pass.
     pub(super) fn closure_parameters(&self, node: &cst::Node) -> Result<Vec<ClosureParameter>> {
         let mut cursor = Cursor::new(node);
         if cursor.take("DOUBLE_PIPE_OPERATOR").is_some() {
@@ -404,6 +450,10 @@ impl Builder {
     }
 }
 
+/// Expose the actual qualifier list inside self/inferred-parameter colon syntax.
+/// Bare self/name permits an empty contract; nonempty qualifiers require the colon
+/// and the matching whole/partial wrapper. Return a child cursor only after the
+/// outer wrapper has been completely validated.
 fn qualifier_cursor(node: &cst::Node) -> Result<Cursor<'_>> {
     let mut cursor = Cursor::new(node);
     if matches!(

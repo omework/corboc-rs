@@ -756,6 +756,9 @@ impl Pass<'_> {
                 }
             }
         }
+        if required.return_contract != provided.return_contract {
+            return MemberDecision::No(MemberMismatch::Contract);
+        }
         for (r, p) in required
             .receiver
             .iter()

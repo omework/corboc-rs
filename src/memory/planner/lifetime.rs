@@ -10,7 +10,7 @@ pub(super) fn normalize(
         BTreeMap::new();
     for row in &plan.steps {
         let proof = &body.proof.steps[row.proof_step];
-        if !proof.calls.is_empty() || proof.context.as_ref().is_some_and(|k| k != &plan.key) {
+        if !proof.calls.is_empty() || proof.source.body != plan.key {
             continue;
         }
         let mut schedule = BTreeSet::new();

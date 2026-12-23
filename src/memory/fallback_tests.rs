@@ -95,7 +95,9 @@ fn successive_replacements_have_distinct_bounded_buffers_and_preserve_saved_acti
         .unwrap()
         .bodies()
         .find(|b| {
-            b.returned.values().any(|p| p.base == StorageBase::Result)
+            b.returned.iter().any(|(address, place)| place.base == StorageBase::Result
+                && p.ownership().unwrap().identities().address(*address).unwrap().ty
+                    == caller.sites[root.site.0].key.ty)
                 && b.reservations
                     .iter()
                     .filter(|r| {

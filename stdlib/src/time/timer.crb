@@ -6,7 +6,8 @@ use std::sys::time::pause;
 pub struct Timer {
     deadline:Instant;
 
-    new(deadline:retain Instant) {
+    new(deadline:retain Instant)
+    #(return: deadline) {
         self.deadline=deadline;
     }
 
@@ -16,7 +17,8 @@ pub struct Timer {
         return Result::Ok(Timer::new(deadline));
     }
 
-    pub fn at(deadline:retain Instant) Timer {
+    pub fn at(deadline:retain Instant) Timer
+    #(return: deadline) {
         return Timer::new(deadline);
     }
 

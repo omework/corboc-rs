@@ -1,0 +1,86 @@
+{
+  "baseline": "84-full-hex-current-stage-times.json",
+  "after": "85-full-hex-deduplicated-stage-times.json",
+  "method": "Single serial before/after diagnostic pair, debug compiler and normal release native profile. Each build has two five-second external stack samples; perturbation and normal variance remain. No statistical speedup claim.",
+  "changed_source_files": [
+    "src/memory/planner.rs",
+    "src/memory/planner/lifetime_query_tests.rs"
+  ],
+  "stage_calls_unchanged": true,
+  "balanced_span_count": 192,
+  "native_sha256_unchanged": "5a08fde2e391ad51d16c5bfe8476367f73e2090003dfe850b2061ac0594a39a8",
+  "native_exit_codes": [
+    42,
+    42
+  ],
+  "stages": {
+    "source_loading": {
+      "before_seconds": 19.812887791,
+      "after_seconds": 20.44137325,
+      "saved_seconds": -0.6284854590000002,
+      "decrease_percent": -3.172104266827219
+    },
+    "symbols": {
+      "before_seconds": 0.003884625,
+      "after_seconds": 0.004211709,
+      "saved_seconds": -0.00032708400000000006,
+      "decrease_percent": -8.419963316922484
+    },
+    "types": {
+      "before_seconds": 0.05628375,
+      "after_seconds": 0.058938708,
+      "saved_seconds": -0.002654957999999999,
+      "decrease_percent": -4.717095076287558
+    },
+    "ownership": {
+      "before_seconds": 103.862620958,
+      "after_seconds": 106.235464709,
+      "saved_seconds": -2.372843751000005,
+      "decrease_percent": -2.2845983753476973
+    },
+    "memory": {
+      "before_seconds": 203.613968875,
+      "after_seconds": 198.519205542,
+      "saved_seconds": 5.094763333000003,
+      "decrease_percent": 2.5021678822673077
+    },
+    "constants": {
+      "before_seconds": 0.004104333,
+      "after_seconds": 0.004177833,
+      "saved_seconds": -7.349999999999978e-05,
+      "decrease_percent": -1.790790367155876
+    },
+    "backend_ir": {
+      "before_seconds": 0.02779075,
+      "after_seconds": 0.027085042,
+      "saved_seconds": 0.0007057079999999993,
+      "decrease_percent": 2.539362917517517
+    },
+    "cpp_emission": {
+      "before_seconds": 0.001071083,
+      "after_seconds": 0.001162916,
+      "saved_seconds": -9.183299999999993e-05,
+      "decrease_percent": -8.57384535092051
+    },
+    "native": {
+      "before_seconds": 6.157907167,
+      "after_seconds": 6.101708958,
+      "saved_seconds": 0.05619820900000061,
+      "decrease_percent": 0.9126186458471599
+    },
+    "compilation": {
+      "before_seconds": 333.559353792,
+      "after_seconds": 331.4128915,
+      "saved_seconds": 2.146462292000024,
+      "decrease_percent": 0.6435023535087278
+    }
+  },
+  "command_elapsed_seconds": {
+    "before": 334.02553470799467,
+    "after": 331.8243188750057
+  },
+  "peak_rss_bytes": {
+    "before": 271597568,
+    "after": 269467648
+  }
+}

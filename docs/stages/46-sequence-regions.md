@@ -159,19 +159,19 @@ acquisition, definitive transfer and scope-boundary processing. See
 [Stage 71](71-stored-sequence-items.md).
 
 Source method selection, saved call typing and ownership lowering are implemented.
-Finite link-cell append prefixes pass check through ownership, memory and constants; build
-and emit-cpp explicitly stop at unsupported executable lowering. Native growing
+Finite tracked append prefixes now pass check, emission, build and native execution;
+see [Stage 75](75-sequence-execution.md). Native growing
 bounds are integrated in [Stage 72](72-native-growing-bounds.md). Finite repeated
-contents, incoming-prefix finalization and executable append remain pending.
+contents and incoming-prefix finalization remain pending.
 Stable retained-item reservations, caller/input forwarding and frame dependencies
 are now covered in [Stage 73](73-sequence-item-placement.md), including exact
 inserted payload coverage. Scalar cell initialization uses the existing copy rule,
 including raw-byte push; its checked destination is supplied at initialization.
-This does not claim source-to-binary push. See STD-002 through STD-010 in
+Finite source-to-binary push uses these saved destinations. See STD-002 through STD-010 in
 [the issue ledger](../ISSUES.md).
 
-The proposed len/capacity query contracts and pop extraction contract remain
-separate decisions. In particular, approving append does not authorize removal
+The read len/capacity query contracts are approved and implemented in Stage 75.
+Pop extraction remains a separate decision. In particular, approving append does not authorize removal
 and reuse of storage holding a still-live returned element.
 
 ## Tests

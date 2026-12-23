@@ -1,0 +1,8 @@
+struct Item { value:i64; new(value:i64){self.value=value;} }
+fn choose(flag:read bool,a:Item,b:Item)Item
+#(return:a|b){if flag{return a;}return b;}
+fn main()i64{
+    let a=Item::new(1);let b=Item::new(2);
+    {let selected=choose(true,a,b);let observed=b.value;selected.value+=observed;}
+    return 0;
+}

@@ -207,32 +207,20 @@ partial-construction cleanup conventions remain to be specified.
 
 ## 6. Ownership during construction
 
-Construction changes the initialization state, not the fundamental
-ownership model.
+[CORE-07](RULES_REVISION.md) requires the containing structure to own
+every initialized field definitively. This applies when the field is first
+initialized and whenever its value is replaced. Construction privilege
+for a `read` type does not relax this requirement.
 
-A constructor can construct new component values, retain eligible
-whole values through an appropriate contract, or initialize components
-with temporarily acquired values when the existing restitution rules
-allow the obligation to survive.
+A constructor may create a fresh owned value, transfer an eligible whole
+value definitively or copy a scalar into a field. It may use a temporary
+parameter during construction, but the field cannot owe restitution to
+the caller. Reject `self.field := input` even before the field is initialized.
+Reject a returned acquisition installed with `=` if the installation would
+leave an external obligation in the field.
 
-A temporary acquisition contained inside the constructed instance is
-not converted into a permanent acquisition merely because the instance
-has completed construction.
-
-This is important for objects such as iterators that encapsulate a
-temporarily acquired container. Their construction is a valid means
-of establishing the structural ownership relationships already
-supported by Corbo.
-
-The assignment convention remains:
-
-| Operator | Effect |
-| --- | --- |
-| = | Definitive transfer or implicit scalar copy. |
-| := | Temporary transfer into an eligible uninitialized destination. |
-
-Construction does not grant permission to retain a prohibited partial
-source or overwrite a live field temporarily.
+Temporary acquisition from an available field remains subject to ordinary
+restitution and integrity checks. The receiver owes restitution to the field.
 
 ## 7. Memory allocation and direct construction
 
@@ -312,7 +300,7 @@ Minimum acceptance tests:
 | Initialize and modify fields of a read-qualified type during construction | Accept. |
 | Modify the constructed read-qualified instance | Reject. |
 | Constructor attempts to violate an external read or ownership contract | Reject. |
-| Constructor creates a valid contained temporary acquisition | Preserve restitution obligation. |
+| Constructor initializes a field with a temporary acquisition | Reject under CORE-07. |
 | Constructor attempts temporary overwrite of an initialized field | Reject using the common initialization precondition. |
 | Direct construction into proven final storage | Accept; no redundant instance solely for transfer. |
 | Non-eligible direct placement | Do not apply optimization; use a valid baseline memory plan. |
@@ -343,9 +331,10 @@ generics, implicit defaults and fallible constructors remain unspecified.
 Visibility follows ordinary module rules, with optional `pub`.
 
 Implementation consumes existing typed layouts and lowers to shared reservation,
-assignment, completion and boundary primitives. It preserves contained restitution
-obligations and emits logical construction actions for memory planning. Physical
-placement/code generation remains separate. Type-level `read` in section 4 is
+assignment, completion and boundary primitives. [CORE-07 enforcement](docs/stages/92-definitive-fields.md)
+checks each staged value before any previous occupant is finalized. Even an
+empty field requires a definitively owned value. Physical placement and code
+generation remain separate. Type-level `read` in section 4 is
 now implemented for structs and enums using shared initialization phases and
 transitive effective-read checks; it combines with `!send` as `: read !send`.
 Parameter contracts remain independent. Clean has no extra mutation privilege.

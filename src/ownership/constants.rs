@@ -79,7 +79,8 @@ impl Engine<'_> {
     }
 }
 
-impl FlowState {
+#[cfg(test)]
+impl CurrentOwnership {
     pub fn operand(&self, place: &Place) -> Result<Operand, ValidationError> {
         if let Some((constant, _)) = self.constants.get(&place.slot) {
             if !place.path.is_empty() {
@@ -90,9 +91,13 @@ impl FlowState {
             self.region(place).map(Operand::Owned)
         }
     }
+}
 
+#[cfg(test)]
+impl FlowState {
     pub(super) fn bind_constant(&mut self, slot: SlotId, value: ConstantValue) {
-        self.constants
-            .insert(slot, (value, self.path.scopes().len()));
+        self.facts
+            .constants
+            .insert(slot, (value, self.facts.path.scopes().len()));
     }
 }

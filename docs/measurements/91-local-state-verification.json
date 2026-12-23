@@ -1,0 +1,53 @@
+{
+  "status": "verified_with_preexisting_native_failures",
+  "tests": {
+    "library": {
+      "log": "docs/measurements/91-tests-library.log",
+      "sha256": "4870d8257962dfc7249331cea194ffb6d8b705819418d36088882d6398e2de4f",
+      "result": "ok",
+      "passed": 1532,
+      "failed": 0,
+      "ignored": 0
+    },
+    "local_state": {
+      "log": "docs/measurements/91-tests-local-state.log",
+      "sha256": "5591181935efe46c7ac81a470a0f1c7f678f6454a2fed3ed1a77c92415543d7e",
+      "result": "ok",
+      "passed": 191,
+      "failed": 0,
+      "ignored": 0
+    },
+    "normal_pipeline": {
+      "log": "docs/measurements/91-tests-evolving.log",
+      "sha256": "a71c2df9dc204ffc53a781b1b40714dc7a97c5800d3b8ba0f468276e49ac0dff",
+      "result": "ok",
+      "passed": 26,
+      "failed": 0,
+      "ignored": 0
+    },
+    "driver_and_dumps": {
+      "log": "docs/measurements/91-tests-driver.log",
+      "sha256": "371b717d085e3c614cb5d985b14078b7a64f31e1a44c552b37e8d3733c58013e",
+      "result": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0
+    },
+    "native_boundaries": {
+      "log": "docs/measurements/91-tests-native-boundaries.log",
+      "sha256": "e4e43ada97d9f2f9ac9c42342a4b2c32640574a8c3c629948a63532dafcbb879",
+      "result": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "preserved_known_failures": [
+    "partials::selected_nested_variant_assignment_checks_tags_before_accessing_payload_cells",
+    "sequences::recursive_index_results_preserve_the_selected_callee_binding"
+  ],
+  "broad_native_log": "90-tests-backend.log",
+  "broad_native_limit": "124 passes and 2 pre-existing failures; run preceded final saved-reader short-circuits and coherence restoration. Final source/library/focused native checks cover those changes.",
+  "stopped_diagnostic": "90-local-state-stage-times.json",
+  "scope": "sequential production ownership; no legacy publisher fallback; unchanged validation guards; answer-cache eviction discards no evidence"
+}

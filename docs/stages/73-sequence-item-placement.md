@@ -11,12 +11,12 @@ The source reproducer is
 [sequence-push-retained.crb](../reproducers/sequence-push-retained.crb).
 It constructs an Item whose counter temporarily acquires a caller's value,
 inserts that Item, returns the containing Store and ends the Store in its caller.
-It now passes the ordinary driver check through memory and constants. Executable
-append lowering remains unsupported, so build/emit-cpp still stop explicitly.
+It now passes ordinary check, C++ emission, native build and execution. Finite
+append execution consumes these saved placements; see [Stage 75](75-sequence-execution.md).
 
 Raw `[u8]` scalar initialization is supported by the same copy rule. Incoming-prefix
 finalization and arbitrary repeated insertion remain the Stage 71 boundaries.
-This is not completion of executable push or the std migration.
+General repeated insertion and the full std migration remain incomplete.
 
 ## Shared reservation retention
 
@@ -80,7 +80,7 @@ second ownership tree. Caller observations can have exact indices while the
 callee's reusable witness retains its runtime Element selector. Two helper calls
 keep their distinct saved invocation paths and item storage.
 
-Later executable lowering must consume these facts alongside the saved address,
+Executable lowering consumes these facts alongside the saved address,
 reservation and native current/growth-limit resources. The witness is not an
 instruction to initialize an item twice. A saved scalar copy must execute once
 from its acquired input; retained composites must not be copied. Construction, cell binding
@@ -134,8 +134,8 @@ is recovered by widening an initialized source view, and no separate scalar
 reservation is emitted for the stored copy. This preserves the raw-byte ABI.
 
 The earlier raw-byte design blocker was incorrect: it treated scalar cell
-initialization as retaining the input's storage. It is removed. Source check now
-passes memory and constants; executable append remains the explicit boundary.
+initialization as retaining the input's storage. It is removed. The bounded
+prepared destination is now executed through the normal native pipeline.
 
 ## Verification
 
@@ -146,18 +146,16 @@ payload coverage, nested growing fields and raw-byte scalar-copy placement.
 The numeric caller/result test checks address/token equality before and after a
 child reset, zero commitment during forwarding, access bounds and reclamation.
 
-[Driver tests](../../tests/packages.rs) run normal check on the retained-container
-reproducer and preserve explicit unsupported backend diagnostics with no
-binary/C++ output. A simple append stops at AppendSequence lowering; cleanup of
-the retained-item example first encounters unsupported sequence item access.
-It now reports that boundary instead of an inconsistent component-layout error.
-The raw-byte regression now passes check and verifies the pending backend boundary.
-No native append execution or additional platform execution is claimed.
+[Driver tests](../../tests/packages.rs) check, emit, build and run the finite
+retained-item and raw-byte reproducers. The former native boundary is implemented:
+saved sequence cells supply element access and exactly-once cleanup without
+fabricating descriptor fields. Stage 75 records executable coverage and limits.
+Native regressions run on macOS ARM64; no additional platform execution is claimed.
 
 See STD-007 through STD-010 in [the issue ledger](../ISSUES.md). The constant
 policy remains provisional and to be challenged.
 
-Validation: the full cargo suite passed 1,292 tests: 1,158 library tests (including
+Historical placement-only validation: the full cargo suite passed 1,292 tests: 1,158 library tests (including
 10 placement regressions), 107 backend tests, 22 package/driver tests, 3 runtime
 tests and 2 documentation tests. The 14 sequence primitive tests pass; the final
 strengthened scalar-kind/branch placement test also passed a focused rerun.

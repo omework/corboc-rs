@@ -51,8 +51,8 @@ address, using the explicit result shape of the materializing effect. Its
 `Materialize` action retains the source `ConstantValue` in `Action::constant`,
 so later stages need no fictitious source address or reconstructed expression.
 
-`FlowState::constants` stores immutable operands by evaluation slot and binding
-depth. This is a value environment, not another mutable obligation table.
+`SlotValue::Constant` stores immutable operands in the evolving callable/lexical
+slot namespace. This is a value environment, not another mutable obligation table.
 Acquisition/relocation of a constant operand forwards its identity without
 creating ownership. Scope exits drop aliases, and a carried result preserves the
 same origin/type. Invoke binds constant actuals directly to formal slots and
@@ -84,64 +84,46 @@ instructions. Reachability back to a root identifies direct and indirect cycles.
 Every compiled callable receives an equation, including helpers outside cycles,
 so mutually dependent effects can propagate through the same mechanism.
 
-`EffectContract` contains:
+[Stage 81](81-callable-state-functions.md) orders dependency components before
+their callers. Acyclic independent entries are checked once; only cyclic
+components repeat. Implicit clean dependencies participate conservatively.
+Model generations remain monotonic and fixed-point/finalizer discharge stays
+mandatory. Initial empty-body/direct-forwarding contracts pair a separate local
+proof with an ownership mapping; their calls use common boundary primitives
+without walking the called CFG. Other callable effects retain complete graph
+application. Symbolic input-dependent length/bounds expressions are deferred. The
+user subsequently specified main-first levels instead of dependency-first checking.
+The strict level draft and the remaining contract-coverage blocker are described
+in [Stage 82](82-callable-levels.md); Stage 81 is the interim production boundary.
 
-- Returning outcomes, keyed by canonical ownership state and result slot.
-- Prefix requirements, including operations on paths without returning exits.
-- Accumulated input reads/writes, recursive membership and proof completion.
-- Finite `EffectTrace` witnesses for each outcome and requirement.
+`EffectContract` saves its full GuardedBodyProof, summarized read/write
+requirements, recursive membership, immutable model dependencies and a discharged
+ContractFixedPoint certificate. It contains no production canonical-state keys or
+complete returning-case/trace lists. Those old representations are test-only
+finite oracles. [Stage 80](80-evolving-scope-state.md) specifies the normal model.
 
-The initial contract has no known returning outcome. A recursive call with this
-assumption has no returning successor; it does not fabricate a unit result.
-Reachable base exits add outcomes. Applying current contracts to the saved graph
-propagates new outcomes and checks continuations. Equations are reevaluated until
-no ownership outcome, prefix requirement or finalizer mutation fact changes.
-This is metadata constraint propagation, without AST reconstruction or bounded
-call expansion. Stable equations are then checked with their complete assumed
-contracts before publication. Nonreturning cycles are allowed; this pass does
-not prove termination.
+Entry resources preserve input storage/shadow identities and formal disposition
+fields for existing contained possessions. The primitive runner binds actual
+arguments, applies the saved model graph to the same evolving state and preserves
+its current read restrictions and restitution relationships. A recursive edge
+uses a prior immutable equation hypothesis; bottom has no returning successor.
+It checks acquisitions and prefixes without fabricating cleanup or a unit return.
 
-Return-state equivalence uses the existing complete canonical graph: root and
-component origins, exact restitution edges, availability/initialization, owner
-stacks, read restrictions, constants, input facts and mutations are retained.
-For example, swapping two inputs before a recursive call can add a second
-return origin. These remain separate outcomes and are checked independently at
-the caller. An invalid caller/callee continuation on either outcome fails the
-whole proof. No return obligation is inferred from the signature alone.
+The least fixed point includes complete returning-field relationships and prefix
+requirements, not only read/write unions or result types. It compares both
+simulation directions with consistent formal input predicates and jointly bound
+internal variables. Independent resource factors are projected using the common
+Boolean solver. Output origins, storage identity, exact predecessor links,
+initialization, read, bounds, structural memberships and value predicates remain
+correlated. Distinct live identities never merge physically. Nonreturning cycles
+still check every reachable input requirement.
 
-Prefixes retain input reads/writes and a finite set of primitive requirement
-sites. Requirements are checked even when an invocation or cleanup never
-returns. This prevents a read-only caller from bypassing a mutation merely
-because a recursive cycle has no base case. Repeated visits to an unchanged
-requirement set do not require deeper witnesses.
-
-## Applying a contract
-
-`EffectTrace` contains located primitive instructions, explicit scope exit steps,
-and calls with an already resolved finite callee witness. Those nested witnesses
-reference previously discovered outcomes and are acyclic. They are evidence for
-a semantic outcome, rather than a recursion-depth limit.
-
-At invocation, formal slots are connected to the actual acquired arguments.
-`FlowRunner::replay` reapplies the witness through the same transactional engine,
-boundary resolver and cleanup dispatcher used for normal flow. It never installs
-a symbolic callee snapshot into caller state. Actual contained loans and inherited
-read restrictions therefore survive instantiation. Return values retain their
-exact effective predecessor; ending argument receipts are settled normally.
-Read/materialization restrictions on constant actuals are also enforced here.
-
-Witness replay conservatively includes discovered boolean alternatives rather
-than using a symbolic witness to prove a new caller-specific boolean predicate.
-Enum restrictions needed for payload safety remain explicit instructions;
-impossible actual alternatives are discarded. This may lose precision, while
-preserving all discovered ownership effects. Ordinary graph execution still
-uses its saved boolean facts. No skipped branch is accepted as harmless.
-
-Flow state carries its current trace for contract construction; traces and action
-histories are excluded from canonical ownership equivalence. Symbolic snapshot
-IDs are analysis-local, while replay allocates fresh IDs and reuses actual
-relationships. Missing compiled contracts for a manually supplied recursive
-effect table reject instead of recursively entering bodies forever.
+Each closed equation saves its field keys, factors, variable bindings and
+projection obligations. The original source/primitive witnesses remain attached
+through the immutable model DAG. Arbitrary recursion depth is justified by the
+closed equation, not by the number of generations used to find it. Missing or
+incomplete models reject publication. Program consumers read saved resources;
+they neither reconstruct current ownership environments nor run ownership again.
 
 ## Recursive finalization equations
 
@@ -166,9 +148,9 @@ Every generated type equation is discharged by finalizing a symbolic instance
 through the shared engine, checking its cleanup and all child dependencies.
 No new destruction or restitution rules are introduced.
 
-For a sum with an unknown active alternative, the same transactional boundary
-explorer chooses each possible tag and applies RestrictAlternatives before child
-callbacks. Guarded actions retain their tag conditions. Temporary whole sums
+For a sum with an unknown active alternative, the same evolving primitive
+cursors apply the tag guards before child callbacks, without complete-state
+case enumeration. Guarded actions retain their tag conditions. Temporary whole sums
 restore without selecting or cleaning their contents. [Stage 57](57-enum-backend.md)
 executes these finite effects and passes validated incoming cleanup dispositions
 through native calls; opaque recursive callback emission remains explicit further
@@ -194,8 +176,8 @@ frontend pass does not supply a C++ emitter or prove termination.
 ## Limits and failure behavior
 
 The existing 4096 reachable-state/effect-compilation limit remains. Schema
-generation and each callable's combined return/prefix contract also have an
-explicit 4096-fact limit. Failure to converge within resource bounds rejects
+generation and callable equation convergence also retain explicit resource
+limits. Failure to converge within resource bounds rejects
 publication; it is never evidence that a truncated recursive execution is safe.
 Recursive programs generating indefinitely many distinguishable ownership
 outcomes can therefore be rejected conservatively. Async validation is implemented in [Stage 39](39-async-validation.md). Runtime
@@ -229,19 +211,9 @@ parser alternatives can become expensive. Symbol/type resolution and ownership
 analysis still run on the resulting indexed AST; the ownership implementation
 does not reconstruct or modify any earlier representation.
 
-## Exact prefix coverage
+## Historical prefix coverage
 
-A complete returning witness already checks each exact execution prefix that it
-contains. EffectContract therefore avoids separately replaying those prefixes,
-including a prefix ending inside a nested Call witness. Matching preserves the
-instruction order, branch constraints, invocation identities and nested trace;
-matching a set of similar operations is insufficient. Prefixes not covered by a
-return remain required, including divergent and recursive computations. Input
-read/write facts are accumulated before witness pruning.
-
-This prevents repeated nested prefix replay from multiplying the same validation
-work through std clock/timer calls. It does not impose a recursion-depth cutoff
-or replace common transition checks with a callee state snapshot. The ownership
-integration test completed_contract_witnesses_cover_exact_nested_prefixes_without_losing_effects
-checks a terminating helper chain and rejection of a read violation on a
-non-returning path. The whole constant model remains provisional.
+The old concrete witness-prefix oracle remains in test-only code. Scalar prefix
+coverage is still a saved successful proof resource; normal guarded execution
+preserves the full primitive graph and field witnesses without enumerating
+complete traces or keeping instruction ownership checkpoints.

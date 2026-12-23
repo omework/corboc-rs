@@ -3,7 +3,10 @@
 use super::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-pub(super) fn key(state: &FlowState, ids: &OwnershipIdentities) -> Result<String, ValidationError> {
+pub(super) fn key(
+    state: &OwnershipCheckpoint,
+    ids: &OwnershipIdentities,
+) -> Result<String, ValidationError> {
     Ok(describe(state, ids)?.key)
 }
 
@@ -13,7 +16,15 @@ pub(super) struct Description {
 }
 
 pub(super) fn describe(
-    state: &FlowState,
+    state: &OwnershipCheckpoint,
+    ids: &OwnershipIdentities,
+) -> Result<Description, ValidationError> {
+    describe_current(&state.facts, &state.effects, ids)
+}
+
+pub(super) fn describe_current(
+    state: &CurrentOwnership,
+    effects: &AccessEffects,
     ids: &OwnershipIdentities,
 ) -> Result<Description, ValidationError> {
     let mut c = Canonical {
@@ -36,10 +47,13 @@ pub(super) fn describe(
             .iter()
             .map(|s| s.scope())
             .collect::<Vec<_>>(),
-        state.writes,
-        state.reads
+        effects.writes,
+        effects.reads
     ));
     c.records.push(format!("constants:{:?}", state.constants));
+    // Open descriptors are current storage dependencies, not past operations.
+    c.records
+        .push(format!("open-captures:{:?}", state.open_captures));
     for (node, selection) in &state.selections {
         let selection = c.selection(*selection)?;
         c.records
@@ -50,7 +64,7 @@ pub(super) fn describe(
         c.records
             .push(format!("projection:{}:{component}", node.index()));
     }
-    for (node, (region, position)) in &state.captured_regions {
+    for (node, (region, position, value)) in &state.captured_regions {
         let label = c.label(region.label)?;
         let path = region
             .path
@@ -58,8 +72,9 @@ pub(super) fn describe(
             .map(|component| c.component(*component))
             .collect::<Result<Vec<_>, _>>()?;
         let position = c.position(position)?;
+        let value = c.address(*value)?;
         c.records.push(format!(
-            "captured:{}:L{label}:{path:?}:{position}",
+            "captured:{}:L{label}:{path:?}:{position}:A{value}",
             node.index()
         ));
     }
@@ -151,6 +166,21 @@ pub(super) fn describe(
     }
     facts.sort();
     c.records.push(format!("booleans:{facts:?}"));
+    let mut equalities: Vec<_> = state
+        .boolean_snapshots
+        .groups()
+        .iter()
+        .filter_map(|group| {
+            let mut members: Vec<_> = group
+                .iter()
+                .filter_map(|a| c.addresses.get(a).copied())
+                .collect();
+            members.sort_unstable();
+            (members.len() > 1).then_some(members)
+        })
+        .collect();
+    equalities.sort();
+    c.records.push(format!("boolean-snapshots:{equalities:?}"));
     let mut constants = vec![];
     for (address, fields) in &state.constant_fields {
         if let Some(rank) = c.addresses.get(address) {
@@ -169,7 +199,7 @@ pub(super) fn describe(
 }
 
 struct Canonical<'a> {
-    state: &'a FlowState,
+    state: &'a CurrentOwnership,
     ids: &'a OwnershipIdentities,
     labels: HashMap<LabelId, usize>,
     addresses: HashMap<AddressId, usize>,

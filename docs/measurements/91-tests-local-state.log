@@ -1,0 +1,456 @@
+   Compiling corboc-rs v0.1.0 (/Users/jabarkarim/sources/corboc-rs)
+warning: unused import: `DeclaredReturnChoice`
+  --> src/ownership/evolving.rs:44:28
+   |
+44 | pub use declared_returns::{DeclaredReturnChoice, DeclaredReturnChoices};
+   |                            ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: trait `ownership::identities::PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_available_when`
+   --> src/ownership/evolving/position_queries.rs:99:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+ 99 | /             pub fn position_available_when(
+100 | |                 &mut self,
+101 | |                 position: &OwnershipPosition,
+102 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+103 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_available_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `ownership::identities::PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_bounds)]` on by default
+
+warning: trait `ownership::identities::PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_unmasked_when`
+   --> src/ownership/evolving/position_queries.rs:108:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+108 | /             pub fn position_unmasked_when(
+109 | |                 &mut self,
+110 | |                 position: &OwnershipPosition,
+111 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+112 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_unmasked_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `ownership::identities::PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: trait `ownership::identities::PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_read_when`
+   --> src/ownership/evolving/position_queries.rs:173:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+173 | /             pub fn position_read_when(
+174 | |                 &mut self,
+175 | |                 position: &OwnershipPosition,
+176 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+177 | |                 types: &impl IntrinsicRead,
+178 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_read_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `ownership::identities::PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: trait `evolving::position_queries::IntrinsicRead` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_read_when`
+   --> src/ownership/evolving/position_queries.rs:173:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+173 | /             pub fn position_read_when(
+174 | |                 &mut self,
+175 | |                 position: &OwnershipPosition,
+176 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+177 | |                 types: &impl IntrinsicRead,
+178 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_read_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `evolving::position_queries::IntrinsicRead` is only usable at visibility `pub(crate)`
+   --> src/ownership/evolving/position_queries.rs:3:1
+    |
+  3 | pub(crate) trait IntrinsicRead {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `position_unmasked_when` is never used
+   --> src/ownership/evolving/position_queries.rs:108:20
+    |
+ 16 | macro_rules! position_queries {
+ 17 |     ($state:ty) => {
+ 18 |         impl $state {
+    |         ----------- method in this implementation
+...
+108 |             pub fn position_unmasked_when(
+    |                    ^^^^^^^^^^^^^^^^^^^^^^
+    |
+   ::: src/ownership/evolving/local_evolution/query.rs:301:1
+    |
+301 | position_queries!(LocalQuery<'_, '_>);
+    | ------------------------------------- in this macro invocation
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: multiple fields are never read
+  --> src/ownership/evolving/publication_oracle.rs:10:9
+   |
+ 8 | pub struct RecordedResourceProof {
+   |            --------------------- fields in this struct
+ 9 |     pub guards: GuardProof,
+10 |     pub points: Vec<GuardedResourcePoint>,
+   |         ^^^^^^
+...
+24 |     pub storage_positions: BTreeMap<AddressId, BTreeSet<OwnershipPosition>>,
+   |         ^^^^^^^^^^^^^^^^^
+25 |     pub sources: BTreeMap<OwnershipPosition, BTreeSet<(ActivationId, SlotId)>>,
+   |         ^^^^^^^
+26 |     pub named_positions: BTreeMap<crate::symbol::SymbolId, BTreeSet<OwnershipPosition>>,
+   |         ^^^^^^^^^^^^^^^
+27 |     pub descendants: BTreeMap<OwnershipPosition, BTreeSet<OwnershipPosition>>,
+   |         ^^^^^^^^^^^
+...
+42 |     pub constant_values: BTreeMap<ConstantValue, GuardId>,
+   |         ^^^^^^^^^^^^^^^
+43 |     pub owner_origins: BTreeMap<OwnerId, ActivationId>,
+   |         ^^^^^^^^^^^^^
+44 |     pub types: BTreeMap<OwnershipPosition, crate::types::TypeId>,
+   |         ^^^^^
+   |
+   = note: `RecordedResourceProof` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: fields `point` and `site` are never read
+  --> src/ownership/evolving/publication_oracle.rs:60:5
+   |
+59 | struct StorageBirth {
+   |        ------------ fields in this struct
+60 |     point: StoragePointId,
+   |     ^^^^^
+61 |     site: StorageBirthSite,
+   |     ^^^^
+   |
+   = note: `StorageBirth` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: methods `last_point` and `change_count` are never used
+   --> src/ownership/evolving/publication_oracle.rs:871:12
+    |
+115 | impl RecordedResourcePublisher {
+    | ------------------------------ methods in this implementation
+...
+871 |     pub fn last_point(&self) -> Option<StoragePointId> {
+    |            ^^^^^^^^^^
+...
+874 |     pub fn change_count(&self) -> usize {
+    |            ^^^^^^^^^^^^
+
+warning: function `merge` is never used
+   --> src/ownership/callback_resources.rs:159:4
+    |
+159 | fn merge(
+    |    ^^^^^
+
+warning: method `resolve_callbacks` is never used
+   --> src/ownership/callback_resources.rs:298:19
+    |
+297 | impl FlowResult {
+    | --------------- method in this implementation
+298 |     pub(super) fn resolve_callbacks(
+    |                   ^^^^^^^^^^^^^^^^^
+
+warning: method `resolve_metadata` is never used
+   --> src/ownership/metadata.rs:139:19
+    |
+136 | impl FlowResult {
+    | --------------- method in this implementation
+...
+139 |     pub(super) fn resolve_metadata(
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: method `resolve_coverage` is never used
+   --> src/ownership/coverage_evidence.rs:302:19
+    |
+301 | impl FlowResult {
+    | --------------- method in this implementation
+302 |     pub(super) fn resolve_coverage(&mut self, _ids: &OwnershipIdentities, _types: &TypeTable) {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `any_value` and `changed_keys_between` are never used
+   --> src/ownership/guarded_resources.rs:147:19
+    |
+ 41 | impl<K: Ord, V: Eq> GuardedResourceColumns<K, V> {
+    | ------------------------------------------------ methods in this implementation
+...
+147 |     pub(crate) fn any_value(&self, predicate: impl Fn(&V) -> bool) -> bool {
+    |                   ^^^^^^^^^
+...
+157 |     pub(crate) fn changed_keys_between(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: method `seal` is never used
+   --> src/ownership/storage_evidence.rs:279:8
+    |
+134 | impl StorageEvidence {
+    | -------------------- method in this implementation
+...
+279 |     fn seal(&mut self) {
+    |        ^^^^
+
+warning: method `resolve_storage` is never used
+   --> src/ownership/storage_evidence.rs:476:19
+    |
+475 | impl FlowResult {
+    | --------------- method in this implementation
+476 |     pub(super) fn resolve_storage(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: method `requirements` is never used
+  --> src/ownership/recursive.rs:60:8
+   |
+24 | impl EffectTrace {
+   | ---------------- method in this implementation
+...
+60 |     fn requirements(&self) -> std::collections::BTreeSet<String> {
+   |        ^^^^^^^^^^^^
+
+warning: method `absorb_legacy` is never used
+   --> src/ownership/recursive.rs:191:19
+    |
+145 | impl EffectContract {
+    | ------------------- method in this implementation
+...
+191 |     pub(super) fn absorb_legacy(
+    |                   ^^^^^^^^^^^^^
+
+warning: function `prove_legacy` is never used
+   --> src/ownership/scalar_coverage.rs:182:15
+    |
+182 | pub(super) fn prove_legacy(
+    |               ^^^^^^^^^^^^
+
+warning: `corboc-rs` (lib test) generated 19 warnings (run `cargo fix --lib -p corboc-rs --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.69s
+     Running unittests src/lib.rs (target/debug/build/corboc-rs/225f236b5216bd45/out/corboc_rs-225f236b5216bd45)
+
+running 191 tests
+test ownership::evolving::access::tests::guarded_read_checks_keep_initialization_masking_and_inherited_read_distinct ... ok
+test ownership::evolving::access::tests::guarded_kernel_rejects_a_second_label_without_an_acquisition ... ok
+test ownership::evolving::access::tests::shared_kernel_resolves_a_conditional_receiver_without_materializing_scope_cases ... ok
+test ownership::evolving::access::tests::payload_access_requires_a_unique_tag_including_payload_free_alternatives ... ok
+test ownership::evolving::structure::tests::empty_interval_masks_no_parent_bytes_but_retains_its_exact_predecessor ... ok
+test ownership::evolving::creation::tests::birth_under_a_guard_has_one_storage_identity_and_no_fictitious_other_arm ... ok
+test ownership::evolving::structure::tests::guarded_storage_edits_and_transitive_read_are_fields_not_whole_tree_alternatives ... ok
+test ownership::evolving::tests::conditional_binding_query_follows_the_selected_top_without_cross_product ... ok
+test ownership::evolving::tests::child_settled_consumption_survives_parent_resumption_and_empty_never_falls_back ... ok
+test ownership::evolving::tests::conditional_export_keeps_its_guard_and_duplicate_settlement_cannot_pop_scope ... ok
+test ownership::evolving::creation::tests::reserve_is_uninitialized_and_a_failed_birth_restores_ids_and_only_touched_entries ... ok
+test ownership::evolving::tests::finishing_one_arm_cannot_erase_another_arms_open_scope ... ok
+test ownership::evolving::tests::ended_child_records_are_released_but_an_inherited_empty_stack_stays_explicit ... ok
+test ownership::evolving::tests::inner_failure_restores_outer_edits_and_scope_changes_are_not_primitive_edits ... ok
+test ownership::evolving::tests::guarded_exits_settle_one_ledger_without_restarting_other_arms ... ok
+test ownership::evolving::tests::lexical_rebinding_survives_exit_but_callee_slots_do_not_replace_caller_slots ... ok
+test ownership::evolving::tests::local_live_possession_requires_settlement_and_ended_record_is_not_erased_early ... ok
+test ownership::evolving::tests::rollback_journals_only_touched_fields_and_nested_success_does_not_escape_outer_failure ... ok
+test ownership::evolving::transitions_tests::a_derived_interval_cannot_recover_capacity_by_rebinding_or_updating_bounds ... ok
+test ownership::evolving::transitions_tests::aggregate_copy_is_rejected_without_allocating_or_masking_any_position ... ok
+test ownership::evolving::transitions_tests::a_read_acquisition_prunes_only_new_free_projections_on_restitution ... ok
+test ownership::evolving::transitions_tests::an_uninstantiated_external_endpoint_cannot_erase_a_live_empty_child_loan ... ok
+test ownership::evolving::transitions_tests::assignment_tests::a_read_receipt_cannot_be_restituted_to_bypass_its_read_contract_for_assignment ... ok
+test ownership::evolving::transitions_tests::assignment_restitution_preserves_the_evaluated_projection_until_its_write ... ok
+test ownership::evolving::transitions_tests::assignment_tests::assignment_through_an_acquired_scalar_restitutes_the_receipt_then_writes_its_origin ... ok
+test ownership::evolving::transitions_tests::assignment_tests::constructor_field_initialization_closes_read_privilege_at_publication ... ok
+test ownership::evolving::transitions_tests::assignment_tests::conditional_produced_storage_keeps_both_original_identities_without_a_join_identity ... ok
+test ownership::evolving::transitions_tests::assignment_tests::definitive_replacement_cleans_the_old_value_before_attaching_the_new_storage ... ok
+test ownership::evolving::transitions_tests::assignment_tests::rejecting_a_fresh_temporary_source_leaves_source_destination_and_identities_unchanged ... ok
+test ownership::evolving::transitions_tests::assignment_tests::produced_acquisitions_preserve_their_return_obligation_through_initialization ... ok
+test ownership::evolving::structure::tests::independent_field_masks_use_shared_tops_without_building_complete_object_choices ... ok
+test ownership::evolving::transitions_tests::assignment_tests::replacing_a_temporary_binding_restitutes_its_old_value_before_installing_a_definitive_one ... ok
+test ownership::evolving::transitions_tests::assignment_tests::scalar_initialization_copies_once_and_initialized_assignment_writes_the_existing_identity ... ok
+test ownership::evolving::transitions_tests::assignment_tests::replacing_a_borrowed_component_restitutes_it_without_disturbing_its_sibling ... ok
+test ownership::evolving::transitions_tests::binding_tests::a_constant_copy_materializes_while_a_constant_move_remains_an_immutable_operand ... ok
+test ownership::evolving::transitions_tests::assignment_tests::temporary_initialization_acquires_the_named_origin_instead_of_copying_a_scalar ... ok
+test ownership::evolving::transitions_tests::binding_tests::a_saved_boolean_initializer_uses_the_common_birth_and_current_value_identity ... ok
+test ownership::evolving::transitions_tests::assignment_tests::replacing_reserved_components_retires_nested_placeholder_regions_without_cleanup ... ok
+test ownership::evolving::transitions_tests::binding_tests::a_late_source_failure_rolls_back_all_binding_edits_without_an_instruction_snapshot ... ok
+test ownership::evolving::transitions_tests::binding_tests::conditional_copy_sources_share_the_destination_label_but_keep_their_distinct_storage ... ok
+test ownership::evolving::transitions_tests::boundary_tests::a_loan_of_a_local_ordinary_subobject_is_not_promoted_to_a_definitive_move ... ok
+test ownership::evolving::transitions_tests::binding_tests::aggregate_binding_factors_each_component_instead_of_building_four_environments ... ok
+test ownership::evolving::transitions_tests::boundary_tests::a_partial_temporary_owner_rebases_its_outgoing_child_to_the_original_scope ... ok
+test ownership::evolving::transitions_tests::boundary_tests::whole_local_return_promotion_keeps_the_value_and_discards_only_its_ending_predecessor ... ok
+test ownership::evolving::transitions_tests::callable_tests::a_bad_argument_type_fails_before_entering_a_call_activation ... ok
+test ownership::evolving::transitions_tests::cached_child_facts_do_not_make_a_consumed_owner_a_restitution_origin ... ok
+test ownership::evolving::transitions_tests::boundary_tests::independent_return_loans_rebase_without_crossing_their_guarded_origins ... ok
+test ownership::evolving::transitions_tests::callable_tests::a_call_reuses_the_scope_state_and_preserves_returned_temporary_obligations ... ok
+test ownership::evolving::transitions_tests::callable_tests::a_conditional_constant_argument_is_not_materialized_by_a_call_or_return ... ok
+test ownership::evolving::transitions_tests::callable_tests::parametric_entry_keeps_stored_input_tails_as_independent_fields ... ok
+test ownership::evolving::transitions_tests::callable_tests::saved_parameter_schemas_seed_concrete_caller_shadows_and_input_resources ... ok
+test ownership::evolving::transitions_tests::cancellation_tests::cancellation_preserves_the_running_boolean_version_and_keeps_distinct_witness_identities ... ok
+test ownership::evolving::transitions_tests::cancellation_tests::cancellation_narrows_only_its_scope_context_to_the_actual_suspension_guard ... ok
+test ownership::evolving::transitions_tests::cancellation_tests::cancellation_restitutes_in_its_context_without_restituting_the_running_acquisition ... ok
+test ownership::evolving::transitions_tests::changes_tests::a_committed_inner_operation_is_not_published_if_its_enclosing_primitive_fails ... ok
+test ownership::evolving::transitions_tests::changes_tests::an_inner_failure_does_not_discard_previously_committed_dirty_keys ... ok
+test ownership::evolving::transitions_tests::cancellation_tests::failing_to_dispatch_a_cancellation_clean_rejects_and_restores_the_running_context ... ok
+test ownership::evolving::transitions_tests::changes_tests::scope_exit_marks_context_and_removed_local_resources_without_copying_the_parent ... ok
+test ownership::evolving::transitions_tests::completed_read_type_restricts_children_and_an_external_read_cannot_begin_initialization ... ok
+test ownership::evolving::transitions_tests::declared_returns_tests::declared_return_choice_failure_rolls_back_the_guard_capture ... ok
+test ownership::evolving::transitions_tests::composed_child_preserves_its_external_debt_across_whole_transfers ... ok
+test ownership::evolving::transitions_tests::declared_returns_tests::declared_return_choice_uses_saved_guard_values_without_equating_them_to_selection ... ok
+test ownership::evolving::transitions_tests::changes_tests::observing_a_read_does_not_create_dirty_fields_or_instruction_state_records ... ok
+test ownership::evolving::transitions_tests::declared_returns_tests::declared_return_group_is_one_joint_choice_and_false_guards_remove_only_that_choice ... ok
+test ownership::evolving::transitions_tests::declared_returns_tests::declared_return_choice_is_broad_even_with_a_known_boolean_input ... ok
+test ownership::evolving::transitions_tests::declared_returns_tests::declared_return_choices_do_not_enumerate_cross_call_worlds ... ok
+test ownership::evolving::transitions_tests::ending_instruction_tests::a_cleanup_request_cannot_be_silently_finished_or_resumed_in_another_scope ... ok
+test ownership::evolving::transitions_tests::definitive_transfer_then_temporary_acquisition_restores_only_the_current_owner ... ok
+test ownership::evolving::transitions_tests::ending_instruction_tests::finish_clears_a_slot_only_where_the_instruction_runs ... ok
+test ownership::evolving::transitions_tests::ending_instruction_tests::finish_includes_a_masked_slot_and_rebases_its_surviving_holder ... ok
+test ownership::evolving::transitions_tests::disjoint_intervals_acquire_separately_and_overlaps_are_atomic_failures ... ok
+test ownership::evolving::transitions_tests::evaluated_tests::call_boundaries_isolate_captures_and_a_failed_transaction_leaves_none ... ok
+test ownership::evolving::transitions_tests::evaluated_tests::a_receiver_is_consumed_only_on_its_selected_guard ... ok
+test ownership::evolving::transitions_tests::evaluated_tests::consumption_in_a_child_scope_cannot_reveal_the_parents_old_capture ... ok
+test ownership::evolving::transitions_tests::external_input_restitution_remains_an_explicit_contract_endpoint ... ok
+test ownership::evolving::transitions_tests::evaluated_tests::receiver_slot_rebinding_is_rejected_without_consuming_the_saved_operand ... ok
+test ownership::evolving::transitions_tests::evaluated_tests::a_component_receivers_logical_position_cannot_hide_replaced_payload_storage ... ok
+test ownership::evolving::transitions_tests::failed_completion_keeps_the_reserved_scalar_uninitialized_and_unreadable ... ok
+test ownership::evolving::transitions_tests::finalization_tests::a_nonreturning_clean_cannot_destroy_or_release_its_still_running_value ... ok
+test ownership::evolving::transitions_tests::finalization_tests::a_temporary_finalization_restores_instead_of_cleaning_or_destroying_the_value ... ok
+test ownership::evolving::transitions_tests::callable_tests::parametric_return_keeps_external_field_debts_and_runtime_dispositions ... ok
+test ownership::evolving::transitions_tests::finalization_tests::callback_suspension_retains_only_the_continuation_and_reloads_structure_after_return ... ok
+test ownership::evolving::transitions_tests::finalization_tests::cancelled_initialization_finalizes_only_constructed_children_then_releases_storage ... ok
+test ownership::evolving::transitions_tests::finalization_tests::clean_precedes_reverse_child_finalization_and_parent_destruction ... ok
+test ownership::evolving::transitions_tests::finalization_tests::recursive_finalization_requires_its_saved_contract_and_respects_read_effects ... ok
+test ownership::evolving::transitions_tests::finishing_a_scalar_projection_preserves_its_predecessor_receipt_until_restitution ... ok
+test ownership::evolving::transitions_tests::finalization_tests::independent_enum_finalizers_keep_guarded_children_without_four_complete_outcomes ... ok
+test ownership::evolving::transitions_tests::flow_tests::an_async_saved_cfg_records_cancellation_and_resumed_destruction_in_distinct_contexts ... ok
+test ownership::evolving::transitions_tests::flow_tests::a_finalizer_executes_the_actual_saved_clean_graph_and_preserves_its_invocation_provenance ... ok
+test ownership::evolving::transitions_tests::flow_tests::a_saved_cfg_joins_both_restitution_origins_and_runs_its_common_suffix_once ... ok
+test ownership::evolving::transitions_tests::flow_tests::one_invalid_guard_rejects_the_saved_cfg_instead_of_selecting_a_valid_case ... ok
+test ownership::evolving::transitions_tests::flow_tests::guarded_body_recorder_publishes_ordered_effects_and_saved_operand_resources ... ok
+test ownership::evolving::transitions_tests::initialization_of_a_sequence_field_occurs_inside_the_reserved_owner_phase ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::a_lexical_exit_carries_owned_or_constant_results_without_fictitious_constant_storage ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::an_omitted_stored_constant_output_fails_before_consuming_the_capture ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::assignment_instruction_keeps_independent_source_and_target_facts ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::constant_assignment_materializes_and_finalizes_only_its_explicit_scalar_temporary ... ok
+test ownership::evolving::transitions_tests::flow_tests::a_saved_call_keeps_both_return_origins_in_one_caller_binding_without_scalar_argument_copies ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::invoke_waits_for_the_shared_call_return_then_finishes_original_argument_receipts ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::partial_scope_completion_reports_the_parent_guard_without_resuming_inside_the_child ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::rebinding_an_inherited_slot_keeps_its_original_activation_after_cleanup ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::suspension_requests_require_the_whole_running_guard_to_resume_after_cancellation_analysis ... ok
+test ownership::evolving::transitions_tests::instructions_tests::a_byte_range_instruction_derives_bounds_without_copying_backing_storage ... ok
+test ownership::evolving::transitions_tests::instruction_cursor_tests::stored_constant_and_owned_capture_alternatives_survive_whole_descriptor_transfer ... ok
+test ownership::evolving::transitions_tests::flow_tests::cleanup_during_opening_cannot_release_the_pending_execution_descriptor ... ok
+test ownership::evolving::transitions_tests::instructions_tests::a_write_keeps_target_and_source_facts_separate_instead_of_emitting_four_cases ... ok
+test ownership::evolving::transitions_tests::instructions_tests::an_alias_on_one_guard_rejects_the_whole_write_and_rolls_back_other_guards ... ok
+test ownership::evolving::transitions_tests::instructions_tests::an_effectful_instruction_is_not_claimed_or_executed_by_the_immediate_port ... ok
+test ownership::evolving::transitions_tests::instructions_tests::immediate_scope_entry_keeps_the_permitted_scope_continuation ... ok
+test ownership::evolving::transitions_tests::instructions_tests::computed_scalar_instructions_validate_saved_operand_types_before_publishing_a_result ... ok
+test ownership::evolving::transitions_tests::instructions_tests::opaque_native_effects_invalidate_current_booleans_but_not_immutable_constant_values ... ok
+test ownership::evolving::transitions_tests::instructions_tests::saved_binding_and_boolean_restriction_instructions_update_one_ledger ... ok
+test ownership::evolving::transitions_tests::instructions_tests::finishing_scalar_projection_metadata_preserves_a_live_element_acquisition ... ok
+test ownership::evolving::transitions_tests::instructions_tests::sequence_index_instructions_consume_the_frozen_receiver_and_publish_the_saved_component ... ok
+test ownership::evolving::transitions_tests::literal_projection_creation_records_its_scope_and_waits_for_exact_restitution ... ok
+test ownership::evolving::transitions_tests::moving_a_read_loan_keeps_its_original_predecessor_and_restitution_releases_read ... ok
+test ownership::evolving::transitions_tests::operands_tests::a_constant_slot_has_no_fictitious_owner_or_address ... ok
+test ownership::evolving::transitions_tests::operands_tests::a_lexical_constant_result_keeps_its_guard_and_never_becomes_owned_storage ... ok
+test ownership::evolving::transitions_tests::operands_tests::an_absent_saved_selection_is_rejected_only_where_it_is_reachable ... ok
+test ownership::evolving::transitions_tests::one_receiving_binding_shares_its_owner_across_guards_without_losing_read_restrictions ... ok
+test ownership::evolving::transitions_tests::operands_tests::failing_operand_and_slot_updates_roll_back_their_dirty_keys ... ok
+test ownership::evolving::transitions_tests::operands_tests::an_operand_can_be_owned_or_constant_without_a_product_of_other_variables ... ok
+test ownership::evolving::transitions_tests::operands_tests::new_lexical_operand_coordinates_end_but_inherited_edits_resume_in_the_parent ... ok
+test ownership::evolving::transitions_tests::one_label_can_be_born_on_disjoint_guards_without_redeclaring_an_ended_binding ... ok
+test ownership::evolving::transitions_tests::operands_tests::saved_component_tokens_keep_their_guards_and_call_namespace ... ok
+test ownership::evolving::transitions_tests::operands_tests::scalar_constant_materialization_is_explicit_and_keeps_its_saved_value_origin ... ok
+test ownership::evolving::transitions_tests::operation_tests::scope_entry_uses_the_instruction_continuation_instead_of_an_environment_checkpoint ... ok
+test ownership::evolving::transitions_tests::operation_tests::destroy_cannot_erase_a_loan_while_finalize_restitutes_it ... ok
+test ownership::evolving::transitions_tests::operation_tests::the_operation_cursor_exposes_cleanup_instead_of_exploring_it_in_a_cloned_state ... ok
+test ownership::evolving::transitions_tests::independent_acquisitions_and_restitutions_edit_one_ledger_without_product_states ... ok
+test ownership::evolving::transitions_tests::partial_scope_settlement_ends_creator_validity_only_on_the_settled_guard ... ok
+test ownership::evolving::transitions_tests::partial_acquisition_uses_the_same_field_debts_and_forbids_retention ... ok
+test ownership::evolving::transitions_tests::operation_tests::internal_replacement_moves_an_evaluated_named_loan_without_copying_or_retaining_it ... ok
+test ownership::evolving::transitions_tests::pruning_free_metadata_never_discards_a_live_empty_restitution_link ... ok
+test ownership::evolving::transitions_tests::publication_tests::a_conditional_scope_covers_only_its_live_resources_and_not_unrelated_holds ... ok
+test ownership::evolving::transitions_tests::partial_boundary_copy_retargets_the_holder_without_replaying_its_stale_shadow_children ... ok
+test ownership::evolving::transitions_tests::publication_tests::incremental_link_checks_reject_a_position_retargeted_away_from_its_existing_stack ... ok
+test ownership::evolving::transitions_tests::publication_tests::a_child_loan_invalidates_saved_whole_availability_until_restitution ... ok
+test ownership::evolving::transitions_tests::publication_tests::partial_scope_exit_removes_local_constant_slots_and_preserves_explicit_constant_exports ... ok
+test ownership::evolving::transitions_tests::publication_tests::local_views_do_not_invent_fields_before_their_first_update_or_on_other_positions ... ok
+test ownership::evolving::transitions_tests::publication_tests::saved_callable_source_names_follow_the_original_boundary_after_slot_rebinding ... ok
+test ownership::evolving::transitions_tests::publication_tests::physical_lifetime_reader_keeps_masked_storage_and_conditional_coexistence_exact ... ok
+test ownership::evolving::transitions_tests::publication_tests::dirty_publication_preserves_both_targets_and_restitution_without_environment_rows ... ok
+test ownership::evolving::transitions_tests::publication_tests::saved_place_reader_preserves_field_holes_and_current_read_contract ... ok
+test ownership::evolving::transitions_tests::publication_tests::saved_place_reader_requires_one_shared_witness_for_point_slot_and_selection ... ok
+test ownership::evolving::transitions_tests::publication_tests::saved_receiver_fields_survive_rebinding_and_end_only_on_the_consumed_guard ... ok
+test ownership::evolving::transitions_tests::read_restitution_preserves_an_empty_descendant_until_its_own_loan_ends ... ok
+test ownership::evolving::transitions_tests::rejected_retention_rolls_back_ids_bindings_facts_and_stack_roots ... ok
+test ownership::evolving::transitions_tests::relocation_to_parent_preserves_storage_and_the_loan_after_child_settlement ... ok
+test ownership::evolving::transitions_tests::scalar_copy_and_write_keep_independent_storage_and_no_restitution_link ... ok
+test ownership::evolving::transitions_tests::scope_resumption_keeps_new_owners_of_inherited_bindings_without_an_export_exception ... ok
+test ownership::evolving::transitions_tests::scalar_index_reads_reuse_the_same_projection_without_masking_the_sequence ... ok
+test ownership::evolving::transitions_tests::publication_tests::saved_cfg_events_publish_guarded_slots_and_ended_scopes_directly ... ok
+test ownership::evolving::transitions_tests::sequence_tests::a_narrowed_empty_interval_cannot_acquire_growth_authority_by_push ... ok
+test ownership::evolving::transitions_tests::sequence_tests::insertion_does_not_turn_an_existing_argument_loan_into_retain ... ok
+test ownership::evolving::transitions_tests::sequence_tests::retained_scalar_arguments_are_copied_into_cells_and_finalized_before_attachment ... ok
+test ownership::evolving::transitions_tests::settlement_tests::a_foreign_guard_cannot_be_used_as_an_ending_membership ... ok
+test ownership::evolving::transitions_tests::settlement_tests::a_nonreturning_clean_removes_only_its_guard_from_boundary_resumption ... ok
+test ownership::evolving::transitions_tests::settlement_tests::a_scope_result_gets_a_parent_owner_before_its_creator_scope_is_settled ... ok
+test ownership::evolving::transitions_tests::sequence_tests::retained_aggregate_items_keep_contained_debts_until_element_finalization ... ok
+test ownership::evolving::transitions_tests::settlement_tests::an_ending_parent_waits_for_a_live_empty_loan_even_though_no_bytes_are_masked ... ok
+test ownership::evolving::transitions_tests::settlement_tests::a_surviving_subfield_is_rebased_before_other_ending_fields_are_restituted ... ok
+test ownership::evolving::transitions_tests::settlement_tests::conditional_scope_exits_edit_one_child_until_the_whole_entry_has_settled ... ok
+test ownership::evolving::transitions_tests::settlement_tests::dependency_order_settles_loans_before_their_older_owner_without_trial_state_clones ... ok
+test ownership::evolving::transitions_tests::sequence_tests::independent_conditional_pushes_share_length_and_cell_facts_without_contents_worlds ... ok
+test ownership::evolving::transitions_tests::settlement_tests::guarded_finish_destroys_an_owner_only_where_its_lifetime_ends ... ok
+test ownership::evolving::transitions_tests::settlement_tests::ending_one_guard_does_not_rebase_a_surviving_loans_origin_on_the_other_guard ... ok
+test ownership::evolving::transitions_tests::temporary_origin_traverses_masked_anonymous_holders_but_rejects_fresh_results ... ok
+test ownership::evolving::transitions_tests::settlement_tests::the_same_holder_can_end_on_one_guard_and_survive_its_predecessor_on_another ... ok
+test ownership::evolving::transitions_tests::publication_tests::local_fields_match_the_finite_oracle_across_correlated_loans_and_scope_exits ... ok
+test ownership::evolving::transitions_tests::unknown_interval_preserves_storage_origin_without_inventing_numeric_authority ... ok
+test ownership::evolving::transitions_tests::unpack_tests::consuming_a_wrapper_moves_selected_fields_and_finalizes_only_remaining_ones ... ok
+test ownership::evolving::transitions_tests::values_tests::a_constant_boolean_has_a_saved_value_predicate_without_a_storage_identity ... ok
+test ownership::evolving::transitions_tests::unpack_tests::the_wrapper_clean_is_called_once_before_extraction_and_not_again_for_remaining_fields ... ok
+test ownership::evolving::transitions_tests::unpack_tests::extracted_values_keep_their_existing_external_debts_after_the_wrapper_dies ... ok
+test ownership::evolving::transitions_tests::values_tests::a_known_enum_tag_requires_no_new_unknown_decision ... ok
+test ownership::evolving::transitions_tests::values_tests::a_projected_write_freezes_the_source_value_before_invalidating_may_alias_facts ... ok
+test ownership::evolving::transitions_tests::unpack_tests::unpacking_a_temporary_wrapper_keeps_field_loans_until_they_are_restituted ... ok
+test ownership::evolving::transitions_tests::values_tests::a_three_variant_value_has_exclusive_exhaustive_tag_guards_not_case_index_bits ... ok
+test ownership::evolving::transitions_tests::values_tests::an_opaque_mutation_forgets_only_its_current_contained_boolean_values ... ok
+test ownership::evolving::transitions_tests::values_tests::conditional_writes_update_the_value_expression_without_splitting_an_environment ... ok
+test ownership::evolving::transitions_tests::values_tests::copies_share_boolean_contents_while_storage_and_ownership_remain_independent ... ok
+test ownership::evolving::transitions_tests::values_tests::materializing_a_boolean_constant_preserves_its_contents_correlation_until_a_write ... ok
+test ownership::evolving::transitions_tests::values_tests::rejected_or_rolled_back_mutations_cannot_change_a_saved_value_version ... ok
+test ownership::evolving::transitions_tests::values_tests::mutation_through_a_loan_changes_the_restituted_value_not_a_copy_of_its_flags ... ok
+test ownership::evolving::transitions_tests::values_tests::rollback_discards_unpublished_constant_predicates_and_their_origin_rows ... ok
+test ownership::evolving::transitions_tests::values_tests::dynamic_sequence_writes_invalidate_potential_aliases_but_disjoint_writes_do_not ... ok
+test ownership::evolving::transitions_tests::values_tests::enum_choices_follow_storage_through_acquisition_and_restitution ... ok
+test ownership::evolving::transitions_tests::whole_acquisition_renames_children_without_creating_child_restitution_debts ... ok
+test ownership::evolving::transitions_tests::whole_move_retargets_a_live_empty_acquisitions_predecessor_without_reviving_source ... ok
+test ownership::evolving::transitions_tests::values_tests::twelve_independent_sum_values_finalize_with_twelve_shared_decisions_not_4096_worlds ... ok
+
+test result: ok. 191 passed; 0 failed; 0 ignored; 0 measured; 1341 filtered out; finished in 0.05s
+

@@ -445,14 +445,14 @@ fn primitive_float_overflow_and_integer_width_invariants_are_checked() {
 fn generic_constant_origins_survive_calls_and_scalar_materialization() {
     let p = evaluated(&[
         "#(type:T)struct Item{const N:usize=T::SIZE;}",
-        "fn id(v:usize)usize{return v;}",
+        "fn id(v:usize)usize #(return:v){return v;}",
         "fn a(){let n=id(Item<u8>::N);}",
         "fn b(){let n=id(Item<u64>::N);}",
     ]);
     let mut values = BTreeSet::new();
     for body in p.ownership().unwrap().bodies() {
         for step in &body.proof.steps {
-            for (_, action) in &step.actions {
+            for action in body.proof.actions(step) {
                 if let Some(operand) = action.constant {
                     if matches!(
                         operand.origin,

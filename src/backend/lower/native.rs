@@ -30,37 +30,12 @@ impl Lowerer<'_> {
         for source in sources {
             let mut read_only = false;
             for row in &rows {
-                match row
-                    .before
-                    .operand(source)
-                    .map_err(|e| self.gap(e.to_string()))?
-                {
-                    crate::ownership::Operand::Constant(_) => read_only = true,
-                    crate::ownership::Operand::Owned(region) => {
-                        let owner = row
-                            .before
-                            .path
-                            .lookup(region.label)
-                            .and_then(|v| v.owners)
-                            .and_then(|v| v.stack.active())
-                            .ok_or_else(|| self.gap("missing native operand owner"))?;
-                        for length in 0..=region.path.len() {
-                            let tree = owner
-                                .tree()
-                                .at(&region.path[..length])
-                                .ok_or_else(|| self.gap("missing native operand path"))?;
-                            let ty = self
-                                .program
-                                .ownership()
-                                .unwrap()
-                                .identities()
-                                .address(tree.address())
-                                .ok_or_else(|| self.gap("missing native operand identity"))?
-                                .ty;
-                            read_only |= tree.is_read() || self.program.types().is_read(ty);
-                        }
-                    }
-                }
+                let saved = row
+                    .native_access
+                    .iter()
+                    .find(|(p, _)| p == source)
+                    .ok_or_else(|| self.gap("missing resolved native operand"))?;
+                read_only |= *saved.1.as_ref().map_err(|why| self.gap(why.clone()))?;
             }
             let kind = self.value_kind(self.place_type(source, types)?)?;
             if matches!(

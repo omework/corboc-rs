@@ -1,0 +1,27 @@
+--- before/src/memory/planner.rs
++++ after/src/memory/planner.rs
+@@ -475,9 +475,6 @@
+     fn add_lifetime_point(&mut self, point: StoragePointId) {
+         if !self.body.proof.storage.is_runtime_observation(point) {
+             return;
+-        }
+-        for (address, parent) in self.body.proof.storage.parents(point) {
+-            self.parents.entry(address).or_default().insert(parent);
+         }
+         self.lifetime_points.push(point);
+     }
+@@ -645,6 +642,14 @@
+         // Repeated references to it add no lifetime proof.
+         self.lifetime_points.sort_by_key(|point| point.ordinal());
+         self.lifetime_points.dedup();
++        // Parent queries scan guarded structural columns. Query each immutable
++        // observation only once, after deduplicating boundary/action/exit uses.
++        // Keep the original point and all of its compatible relationships.
++        for &point in &self.lifetime_points {
++            for (address, parent) in self.body.proof.storage.parents(point) {
++                self.parents.entry(address).or_default().insert(parent);
++            }
++        }
+ 
+         let mut call_results = vec![];
+         // A new owned return uses caller-provided storage. Returning an acquisition

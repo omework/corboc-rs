@@ -21,6 +21,10 @@ not yet been ported.
 
 ## Current integration
 
+The byte batch adds ordinary Corbo `std::bytes::content_eq` with actual-source
+check, C++ emission, native build and execution. It covers empty data, equal bytes,
+first/middle/last mismatches, length mismatches and narrowed range capacities.
+
 The initial batch implements `std::num::min_i64`, `std::text::SliceError`,
 `std::text::Utf8Error`, `std::time::Duration`, `std::time::Instant`, the ordinary
 `std::Result`/`std::Option` enums, shared I/O option types and the POSIX clock/pause
@@ -35,6 +39,27 @@ checks/builds/runs them through the normal driver. It checks argument restitutio
 unit enum selection, duration conversions and fatal overflow. There is no
 alternate std parser or source-to-C++ path. The whole constant model remains
 **provisional and to be challenged**.
+
+## Provisional return ownership declarations
+
+The Stage 83 migration declares `#(return: left | right)` on min_i64, exact
+self-field sources on Duration/FileStats/SocketAddr getters, and the retained
+deadline on Timer construction/at. These are visible source contracts, consumed
+by the ordinary signature/type/ownership pipeline. A caller's scalar assignment
+still copies; direct returns preserve their source acquisition. Transporting a
+retain input records identity and creates no restitution obligation.
+
+The notation remains provisional. Element/variant-payload source selectors await
+user decisions. Conditional `when` clauses have been removed from return
+annotations; only source paths, alternatives and joint groups remain.
+Contract-only caller enforcement remains unfinished. Do not broaden a selected
+source to its whole parent or infer an extra public clause by inspecting the
+callee body.
+Nine affected driver integration cases pass, including imported selectors/getters,
+IPv4/I/O metadata, duration overflow and Timer success/error restitution through
+native execution. Two compiler native fixtures still require unselected return
+source forms; this batch does not complete level analysis or std migration.
+See [Stage 83](../docs/stages/83-return-annotations.md).
 
 ## Native implementation and remaining boundaries
 
@@ -80,19 +105,21 @@ It preserves ports including zero and 65535, and retains input acquisitions only
 for each ordinary call. Native conversions operate on scalars through addrof;
 there is no aggregate memcpy or compiler-recognized address type. Source tests
 check/build/run the installed complete module. SocketAddr::parse is not exported
-yet: byte length/index access awaits the common sequence interface, alongside
-Vector/String initialization and growth. `push(self, item: retain T)` is approved;
+yet: its rewrite is still pending. Common sequence length and scalar index access
+are now executable; Vector/String initialization and growth remain in progress. `push(self, item: retain T)` is approved;
 its shared inserted-possession representation and ownership primitive are
 implemented, together with source call selection, typing and ownership lowering.
-Finite prefixes pass check through memory and constants. Source-to-binary append,
-finite repeated insertion and saved incoming-prefix finalization remain pending;
+Finite tracked prefixes now pass check, emission, build and native execution.
+General repeated insertion and saved incoming-prefix finalization remain pending;
 native growth authority now uses the validated ABI 3 bounded-position extension.
 Finite link-cell insertions now retain stable item reservations through returns
 and child scopes, including nested obligations and growing-field capacities.
 Scalar cell initialization now uses the existing copy primitive with a fresh
 checked destination, including raw `[u8]`; its earlier placement blocker is removed.
 See [Stage 73](../docs/stages/73-sequence-item-placement.md).
-The len/capacity queries and pop extraction require separate validation. See
+The user approved read len/capacity queries; they are implemented through native
+execution, with capacity restricted to the narrowed extent of partial ranges.
+Pop extraction still requires a contract decision. See
 STD-001 through STD-006 in [the issue ledger](../docs/ISSUES.md).
 
 SocketError and Datagram are also installed: the Os variant preserves its i64
@@ -108,7 +135,8 @@ only typed scalar outputs cross into Corbo tuples. Handle/origin narrowing is
 checked, negative errno status is preserved, close is not retried, and sync_all
 retains fsync plus F_FULLFSYNC with EINTR retry. The native regression uses a real
 temporary file, verifies byte counts and offsets, and checks invalid/closed
-handles. Path and buffer operations remain pending the shared sequence interface.
+handles. Path and buffer operations remain unported; completion of finite sequence
+access does not implement their native resource contracts.
 This batch is Darwin-only; no Linux or Windows execution is claimed.
 
 Other reference differences must be addressed as they are reached: source
@@ -143,7 +171,7 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 
 | Reference path under src/ | Migration status | Old forms to address |
 | --- | --- | --- |
-| `bytes/content_eq.crb` | Pending | refs |
+| `bytes/content_eq.crb` | Complete — `src/bytes/content_eq.crb`, actual-source native regression | ordinary read contracts and checked scalar indexing |
 | `collections/string_value.crb` | Pending | native C++, refs, fixed arrays |
 | `collections/vector_value.crb` | Pending | native C++, refs |
 | `collections.crb` | Pending | refs, fixed arrays |
@@ -194,10 +222,10 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 | `crypto/x509/extensions.crb` | Pending | refs, fixed arrays, casts |
 | `crypto/x509/identity.crb` | Pending | refs, casts |
 | `encoding/base64/base64.crb` | Pending | refs, fixed arrays |
-| `encoding/binary/binary.crb` | Pending | native asm, refs, casts |
+| `encoding/binary/binary.crb` | Blocked byte/bool candidate in `docs/reproducers/std-binary/` — guarded known-empty indexing loses its length predicate; OWN-011 | wider formats remain pending; full failed client preserved |
 | `encoding/binary/orders.crb` | Pending | refs |
 | `encoding/der/der.crb` | Pending | refs, casts |
-| `encoding/hex/hex.crb` | Pending | refs |
+| `encoding/hex/hex.crb` | Candidate in `docs/reproducers/std-hex/` now passes normal native compilation and the full client returns 42; compiler blockers STD-012/MEM-006 resolved by Stage 80 | full source retained; installation/migration remains separate |
 | `encoding/pem/pem.crb` | Pending | refs, fixed arrays, casts |
 | `env/args.crb` | Pending | refs |
 | `io/asyn/buffered/buffered.crb` | Pending | refs, casts |
@@ -252,7 +280,63 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 | `time/time.crb` | Complete — Duration, Instant, Timer and sleep installed | current contracts, shared repeated-result storage |
 
 Array partial availability now accepts distinguishable element/byte-range loans
-and scalar copies through source check/memory planning. Dynamic stored-composite
-identity and executable element selection remain explicit boundaries; this does
+and scalar copies through the complete native pipeline. Dynamic stored-composite
+identity and uncertain competing runtime regions remain explicit boundaries; this does
 not yet unblock executable Vector/String push. See
 [Stage 74](../docs/stages/74-array-partial-availability.md).
+
+The hex candidate is not a completed installed API. Its full combined client is
+retained for diagnosis; ownership replay expansion and the isolated decoder's
+RepeatedEscape are tracked separately in [the issue ledger](../docs/ISSUES.md).
+No loop cap, native hex replacement or skipped semantic stage resolves them.
+The approved scalar-prefix coverage proof is implemented and tested (Stage 76):
+nibble retains four complete return witnesses and drops 24 redundant prefixes.
+A complete-client retry still grew to about 5 GiB and was stopped. Shared
+append-only histories are now implemented first. The unchanged complete client
+ran 38.20 seconds at 5.98 GiB peak RSS and stopped at the existing ownership-state
+budget; the isolated module still reaches RepeatedEscape in memory planning.
+The subsequently approved compact representation separates current facts, access
+effects and lifetime/requirement witnesses and shares immutable current snapshots
+(Stage 78). A fresh full-client build took 28.63 seconds / 298.05 MiB and still
+hit the unchanged ownership budget. Isolated decode took 11.37 seconds / 103.25 MiB
+and still failed MEM-006. These are single-run observations, not a controlled
+paired benchmark. Hex remains blocked with its complete client preserved. See
+[the measurement](../docs/measurements/78-compact-ownership-hex.json).
+
+After Stage 78's full hex measurement, migration resumed with the binary byte/bool
+API candidate. Its module checks, but calling a guarded byte read with known empty
+input is rejected before emission (OWN-011). The candidate, minimal reproducer and
+full attempted native client are preserved under docs/reproducers/std-binary; no
+incomplete API is installed. Shared guarded length/access requirements are the
+next proof representation gap, not permission to relax bounds or use native code
+to avoid validation.
+
+Stage 79 implements CanBe and shared conditional acquisition relationships,
+including boolean call/copy predicates. All required proofs and the original
+state budget remain. The unchanged full client still fails ownership validation:
+28.57 seconds / 356.70 MiB, compared serially on the same host with the saved
+Stage 78 binary at 27.43 seconds / 298.00 MiB. This run shows no performance gain;
+the kernel still checks each reachable combination. Isolated decode still fails
+MEM-006 (11.42 seconds / 103.23 MiB). See
+[Stage 79](../docs/stages/79-conditional-ownership.md) and
+[the measurement](../docs/measurements/79-canbe-ownership-hex.json).
+Hex and the OWN-011 binary candidate remain outside installed std; this batch
+does not mark either migration complete or bypass its remaining proof obligations.
+
+
+### Stage 80 normal integration
+
+The approved evolving scope state and conditional stacks now drive normal
+ownership flow, callable/cleanup/cancellation execution and proof consumers.
+Canonical case enumeration and instruction ownership snapshots are test-only
+oracles. Recursive input modes and correlated field/prefix equations retain
+complete construction/lifetime/restitution witnesses and require discharged
+simulation certificates. Memory queries consume saved resource fields directly.
+
+The original complete hex client now builds and returns 42 through the normal
+pipeline. Its native package regression is active, and the original isolated
+module build checks success rather than the old RepeatedEscape diagnostic.
+Neither source was shortened or replaced by a native algorithm. The compiler
+blockers above are historical; Stage 80 records the final verification and paired
+measurement. Installing the candidate and finishing other std modules remain
+separate migration work. Binary's numeric-predicate issue OWN-011 remains explicit.

@@ -1,6 +1,57 @@
 use super::*;
 
 impl Lowerer<'_> {
+    pub(super) fn sequence_query(
+        &mut self,
+        call: &ast::CallExpression,
+        kind: crate::types::SequenceQueryKind,
+    ) -> Result<Value, ValidationError> {
+        let node = id(call);
+        let ast::Expression::FieldAccess(field) = &*call.callee else {
+            return Err(gap("query requires saved receiver"));
+        };
+        let mut cleanup = vec![];
+        let source = self.expr(&field.receiver)?;
+        if source.owned {
+            cleanup.push(source.place.slot);
+        }
+        let receiver = self.acquire(
+            node,
+            source,
+            ParameterContract {
+                retain: false,
+                read: true,
+                send: false,
+            },
+        );
+        cleanup.push(receiver.place.slot);
+        let ty = self.ty(node)?;
+        let shape = self.shape(ty)?;
+        let output = self.slot();
+        self.emit(
+            node,
+            FlowInstruction::SequenceQuery {
+                source: receiver.place,
+                kind,
+                output,
+                origin: LabelOrigin::Temporary(node),
+                shape,
+            },
+        );
+        self.emit(
+            node,
+            FlowInstruction::Finish {
+                slots: cleanup,
+                survivors: vec![Place::whole(output)],
+            },
+        );
+        Ok(Value {
+            place: Place::whole(output),
+            ty,
+            owned: true,
+        })
+    }
+
     pub(super) fn sequence_push(
         &mut self,
         call: &ast::CallExpression,

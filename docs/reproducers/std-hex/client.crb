@@ -1,0 +1,31 @@
+
+use std::Result;
+use std::encoding::hex::{encode,decode,Error};
+#(datastack:region_size=1K)
+struct Bytes{data:[u8];new(){}}
+fn four(a:retain u8,b:retain u8,c:retain u8,d:retain u8)Bytes{
+    let value=Bytes::new();value.data.push(a);value.data.push(b);value.data.push(c);value.data.push(d);return value;
+}
+fn main()i64{
+    let input=Bytes::new();input.data.push(171);input.data.push(1);
+    let output=four(90,90,90,90);
+    match encode(input.data,output.data){Result::Ok(size)=>{if size!=4{return 1;}},_=>{return 2;}}
+    if output.data[0]!=97 || output.data[1]!=98 || output.data[2]!=48 || output.data[3]!=49{return 3;}
+    let restored=four(90,90,90,90);
+    match decode(output.data,restored.data){Result::Ok(size)=>{if size!=2{return 4;}},_=>{return 5;}}
+    if restored.data[0]!=171 || restored.data[1]!=1 || restored.data[2]!=90 || restored.data[3]!=90{return 6;}
+    let invalid=four(48,49,71,48);
+    match decode(invalid.data,restored.data){Result::Err(Error::InvalidCharacter)=>{},_=>{return 7;}}
+    if restored.data[0]!=171 || restored.data[1]!=1{return 8;}
+    let odd=Bytes::new();odd.data.push(48);
+    match decode(odd.data,restored.data){Result::Err(Error::InvalidLength)=>{},_=>{return 9;}}
+    let small=Bytes::new();small.data.push(77);
+    match encode(input.data,small.data){Result::Err(Error::BufferTooSmall)=>{},_=>{return 10;}}
+    if small.data[0]!=77{return 11;}
+    match decode(output.data,small.data){Result::Err(Error::BufferTooSmall)=>{},_=>{return 12;}}
+    if small.data[0]!=77{return 13;}
+    let empty=Bytes::new();let also_empty=Bytes::new();
+    match encode(empty.data,also_empty.data){Result::Ok(0)=>{},_=>{return 14;}}
+    match decode(empty.data,also_empty.data){Result::Ok(0)=>{},_=>{return 15;}}
+    return 42;
+}

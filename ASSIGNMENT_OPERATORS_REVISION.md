@@ -1,6 +1,9 @@
 # Corbo — Assignment Operators Revision
 
-**Status:** Ownership specification amendment.
+**Status:** Ownership specification amendment. [CORE-07](RULES_REVISION.md)
+supersedes the former permission to store temporary acquisitions in struct fields.
+The shared ownership primitives enforce it before installation and on restitution.
+See [Stage 92](docs/stages/92-definitive-fields.md).
 
 This revision supersedes the earlier convention under which ordinary
 assignment temporarily transferred ownership by default. It introduces
@@ -114,9 +117,8 @@ Temporary assignment is permitted only if:
   AND the existing type and restitution requirements are satisfied
 ```
 
-This is a state-based precondition, not a restriction on the syntactic
-category of the destination. It applies uniformly to independent
-bindings, structure fields, and indexed elements.
+Accessibility and initialization are necessary for every destination.
+CORE-07 rules out a struct field as a temporary destination even when empty.
 
 An initialized destination must not be temporarily overwritten.
 The purpose of this restriction is to avoid having to maintain and
@@ -164,20 +166,13 @@ ordinary replacement and ownership requirements:
 person.name = name;
 ```
 
-A temporary transfer to that same initialized field is rejected:
+A struct field must be definitively owned on initialization and replacement.
+`self.name := name` is therefore invalid even during construction. A scalar
+copy or an eligible definitive transfer with `=` satisfies this requirement.
+An initialized indexed element still rejects temporary replacement under
+the general initialization precondition.
 
-```corbo
-person.name := name; // Rejected: destination is already initialized.
-```
-
-The same check rejects temporary replacement of an initialized indexed
-element. No separate field or indexed-destination prohibition is needed.
-
-An uninitialized field during construction can receive a temporary
-possession, provided the source and restitution destination are valid
-and the existing contract permits it. The concrete initialization
-syntax is governed by the existing constructor rules; this revision
-does not invent new constructor syntax.
+The following table covers destinations eligible for temporary acquisition.
 
 | Non-copy source | Eligible uninitialized destination | Initialized destination |
 | --- | --- | --- |
@@ -191,29 +186,15 @@ to the existing restrictions on dynamically selected components.
 In particular, = cannot silently consume an outstanding restitution
 obligation from a prior temporary acquisition.
 
-## 5. Constructor and return contracts are preserved
+## 5. Constructors and returned acquisitions
 
-The prohibition on := into an initialized destination does not prevent
-initializing a field with a temporary possession through a valid
-function/constructor contract.
+A local binding can preserve the obligation of a returned acquisition.
+A struct field cannot carry an obligation to an external owner. Check the
+ownership of the value being installed, including obligations carried
+through a call. Neither `=`, `retain` nor a return annotation cancels a debt.
 
-For example, an iterator returned from a method may carry a temporary
-acquisition of its input container.
-
-```corbo
-let data = Vector::new();
-let iter = data.iter();
-```
-
-The returned iterator can be definitively owned by iter while a
-component carries an obligation to restore data.
-
-Definitive ownership of the outer object does not cancel the obligations
-of its components. When the iterator is finalized, the common
-restitution/destruction resolver handles those obligations.
-
-Neither = nor retain may be used to circumvent a restitution obligation
-that is still due under the existing rules.
+A temporary acquisition **from** a field remains valid under section 4.2.
+The receiving label owes restitution to the field.
 
 ## 6. Function contracts are unchanged
 
@@ -301,23 +282,21 @@ unless the test deliberately challenges one of those conditions.
 | `person.name := name` with initialized field | Reject initialized destination. |
 | Temporary assignment to an initialized independent binding | Reject using the same precondition. |
 | Temporary assignment to an initialized array/vector element | Reject using the same precondition. |
-| Temporary acquisition into an eligible uninitialized field during construction | Allow, preserving its obligation. |
+| Temporary acquisition into an uninitialized struct field during construction | Reject under CORE-07. |
 | Temporary assignment to a suspended destination | Reject; suspended is not uninitialized. |
 | Temporary assignment to an ended/inaccessible destination | Reject unless eligible reinitialization is established. |
 | `let name := person.name` for non-copy field | Allow temporary extraction; maintain partial availability. |
 | `let name = person.name` for non-copy field | Reject permanent partial transfer. |
 | `let age = person.age` when age is scalar | Copy; field remains available. |
 | Permanent assignment of a value with an incompatible outstanding obligation | Reject; do not discard obligation. |
-| Returned iterator carrying a permitted external obligation | Preserve the obligation through assignment and finalization. |
+| Returned non-copy acquisition assigned to a struct field with `=` | Reject if the field would owe restitution to an external owner. |
 | Rejected assignment | No partial state mutation. |
 | Ordinary scalar function argument | Continue using the existing temporary acquisition contract. |
 
 ## 9. Scope of the amendment
 
-This revision does not introduce another fundamental ownership invariant.
-It introduces two explicit assignment effects and a uniform
-initialization precondition for temporary assignment, replacing the
-earlier field-specific restriction.
+The two assignment effects and the general initialization precondition
+remain in force alongside CORE-07.
 
 Any older example or specification relying on = as a temporary transfer
 must be migrated to := when that is the intended effect.

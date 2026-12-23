@@ -1,0 +1,64 @@
+{
+  "status": "partial implementation verified; production cutover blocked on general contracts and physical proof substitution",
+  "production_producer": "existing dependency-first analyzer; not switched to LevelDraft",
+  "new_full_hex_profile": null,
+  "blocker": "OWN-064; modified parameter post-state relationship policy awaiting user decision",
+  "checks": [
+    {
+      "scope": "complete library",
+      "command": "cargo test --lib -- --test-threads=4",
+      "result": "test result: ok. 1522 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 137.55s",
+      "log": "docs/measurements/87-tests-1.log"
+    },
+    {
+      "scope": "final level and binding regressions",
+      "command": "cargo test --lib ownership::levels:: -- --nocapture",
+      "result": "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 1500 filtered out; finished in 5.20s",
+      "log": "docs/measurements/87-tests-2.log"
+    },
+    {
+      "scope": "worker timing context",
+      "command": "cargo test --lib timing:: -- --nocapture",
+      "result": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1522 filtered out; finished in 0.01s",
+      "log": "docs/measurements/87-tests-3.log"
+    },
+    {
+      "scope": "native cleanup/restitution",
+      "command": "cargo test --test backend simple_state_functions_execute_retention_forwarding_cleanup_and_restitution -- --nocapture",
+      "result": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 125 filtered out; finished in 6.80s",
+      "log": "docs/measurements/87-tests-4.log"
+    },
+    {
+      "scope": "native async cancellation",
+      "command": "cargo test --test backend suspended_parent_cancels_child_and_cleans_retained_non_send_capture_once -- --nocapture",
+      "result": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 125 filtered out; finished in 6.65s",
+      "log": "docs/measurements/87-tests-5.log"
+    },
+    {
+      "scope": "package timing/native boundaries",
+      "command": "cargo test --test packages pipeline_timings_ -- --nocapture",
+      "result": "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 31 filtered out; finished in 5.51s",
+      "log": "docs/measurements/87-tests-6.log"
+    },
+    {
+      "scope": "parallel/serial timing trace oracle",
+      "command": "python3 docs/measurements/87-test-parallel-timing.py",
+      "result": "5 tests passed",
+      "log": "docs/measurements/87-tests-python-timings.log"
+    }
+  ],
+  "notes": [
+    "The 1522-test complete run precedes the final timing-context unit test. The additional final level/timing runs cover the current changes; their test counts overlap the library suite.",
+    "No tests ignored. Kernel/draft and current production/native coverage are separate claims. No performance/completion claim for the new level producer."
+  ],
+  "source_sha256": {
+    "src/ownership/identities.rs": "eb2d1f741dd631a51274ced01e2b10169b2dfa2181f53c989fd91d57b07b6c73",
+    "src/ownership/levels.rs": "900e48247dcb1de1d04a951d8162fdbb0ff562bc2457c5ccbc39e8c03a0b6c31",
+    "src/ownership/level_workers.rs": "0d2f50737ff19a5afd2109ac284aa1396dfcf450705405ecca07ea29d2c50161",
+    "src/ownership/call_proof_binding.rs": "920caf78caf5fe12b2b40e236f8876e4b039ba4d47bce4929ac0f0ff20c2ce48",
+    "src/ownership/guarded_proof.rs": "47335438a09495587a9dca55746793c555f6a825c454c3a800e6ccba177f247a",
+    "src/ownership/analysis.rs": "f1c012d1fcdace3837584e6c2d96b638444072aab297bb1fe0ab164186fd806f",
+    "src/timing.rs": "8e11898240bded0661f622b72f8304fc615ac265ec3a16e6b584e7c3eb039cbd",
+    "src/ownership/level_tests.rs": "8ae6a22f4382083ea2e13f82d78484f2e031b4f7014cf4525e349e841649f186"
+  }
+}

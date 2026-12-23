@@ -1,0 +1,56 @@
+{
+  "status": "verified_with_preexisting_native_failures",
+  "tests": {
+    "library": {
+      "log": "docs/measurements/93-tests-library.log",
+      "sha256": "c042fb0324141116202d605c2dbad4eee6098931744e7d3f7ae1e8d196750ea3",
+      "result": "ok",
+      "passed": 1533,
+      "failed": 0,
+      "ignored": 0
+    },
+    "local_state": {
+      "log": "docs/measurements/93-tests-local-state.log",
+      "sha256": "df50e330e1f6bd0ec167c788519f98a08c02b2652848397843e17e4156bc3a82",
+      "result": "ok",
+      "passed": 191,
+      "failed": 0,
+      "ignored": 0
+    },
+    "normal_pipeline": {
+      "log": "docs/measurements/93-tests-evolving.log",
+      "sha256": "e8b6429116e284a7fe808daaa9f99c46cc90dbbd8c6e3cfc143d32b7a17a7e4f",
+      "result": "ok",
+      "passed": 26,
+      "failed": 0,
+      "ignored": 0
+    },
+    "driver_and_dumps": {
+      "log": "docs/measurements/93-tests-driver.log",
+      "sha256": "721bb0bb679a7a26f9e7699c0caa2c07dd1176fcd6ade8c6fc3ce0f5d3b480ca",
+      "result": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0
+    },
+    "native_all": {
+      "log": "docs/measurements/93-tests-backend.log",
+      "sha256": "1574d41484c20b0971a416315f0e5a0d9b377e2f70bfa52b055007ec2f5c4c55",
+      "result": "FAILED",
+      "passed": 124,
+      "failed": 2,
+      "ignored": 0
+    }
+  },
+  "preserved_known_failures": [
+    "partials::selected_nested_variant_assignment_checks_tags_before_accessing_payload_cells",
+    "sequences::recursive_index_results_preserve_the_selected_callee_binding"
+  ],
+  "native_baseline": "docs/measurements/89-semantic-boundary-verification.json",
+  "stopped_diagnostics": [
+    "90-local-state-stage-times.json",
+    "91-local-state-stage-times.json",
+    "92-local-state-stage-times.json"
+  ],
+  "scope": "canonical direct current-field journal, sequential production ownership, unchanged guards and full fixture, no legacy publisher fallback; disposable answer-cache eviction drops no proof resource; equal-value coalescing retains distinct-owner correlation"
+}

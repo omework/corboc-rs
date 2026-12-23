@@ -17,6 +17,7 @@ pub struct BoundaryEffect {
     pub actions: Vec<Action>,
 }
 
+#[cfg(test)]
 impl Engine<'_> {
     pub fn exit_scope(
         &mut self,
@@ -24,13 +25,15 @@ impl Engine<'_> {
         survivors: &[Survivor],
     ) -> Result<BoundaryEffect, ValidationError> {
         let checkpoint = self.ids.checkpoint();
-        let mut draft = state.clone();
-        match self.resolve_boundary(&mut draft, survivors) {
+        let transaction = state.begin_transaction();
+        match self.resolve_boundary(state, survivors) {
             Ok(effect) => {
-                *state = draft;
+                state.commit_transaction(transaction);
+                self.ids.commit(checkpoint);
                 Ok(effect)
             }
             Err(error) => {
+                state.rollback_transaction(transaction);
                 self.ids.rollback(checkpoint);
                 Err(error)
             }
@@ -101,9 +104,9 @@ impl Engine<'_> {
             .collect();
         self.settle_positions(state, &ending, &effect.outgoing, &mut effect.actions)?;
 
-        let ended = state.scopes.pop().unwrap();
-        for (address, stack) in ended.ownership.owners {
-            state.current_mut().set_stack(address, stack)?;
+        let ended = state.pop_scope();
+        for (&address, stack) in &ended.ownership.owners {
+            state.current_mut().set_stack(address, stack.clone())?;
         }
         Ok(effect)
     }
@@ -118,19 +121,19 @@ impl Engine<'_> {
         survivors: &[Region],
     ) -> Result<Transition, ValidationError> {
         let checkpoint = self.ids.checkpoint();
-        let mut draft = state.clone();
+        let transaction = state.begin_transaction();
         let attempt = (|| {
             let ending: HashSet<_> = ending.iter().copied().collect();
             let mut outgoing = vec![];
             for region in survivors {
-                let (position, _) = self.resolve(&draft, region, false)?;
+                let (position, _) = self.resolve(state, region, false)?;
                 if ending.contains(&position.owner) {
                     return Err(ValidationError::OverlappingRegions);
                 }
                 outgoing.push(position);
             }
             let mut actions = vec![];
-            self.settle_positions(&mut draft, &ending, &outgoing, &mut actions)?;
+            self.settle_positions(state, &ending, &outgoing, &mut actions)?;
             Ok(Transition {
                 value: outgoing.first().cloned(),
                 actions,
@@ -138,10 +141,12 @@ impl Engine<'_> {
         })();
         match attempt {
             Ok(result) => {
-                *state = draft;
+                state.commit_transaction(transaction);
+                self.ids.commit(checkpoint);
                 Ok(result)
             }
             Err(error) => {
+                state.rollback_transaction(transaction);
                 self.ids.rollback(checkpoint);
                 Err(error)
             }
@@ -283,6 +288,42 @@ impl Engine<'_> {
         Ok(())
     }
 
+    /// Rebase outstanding destinations when an owner ends. This changes only
+    /// ownership positions; storage identities and payload addresses stay fixed.
+    pub(super) fn retarget_restitution_targets(
+        &mut self,
+        state: &mut PathState,
+        from: &OwnershipPosition,
+        to: Option<&OwnershipPosition>,
+    ) -> Result<(), ValidationError> {
+        for owner in effective_owners(state) {
+            let mut edits = vec![];
+            collect_relations(owner.tree(), &mut vec![], &mut edits);
+            for (path, target) in edits {
+                if target.position.owner != from.owner
+                    || target.position.scope != from.scope
+                    || !target.position.path.starts_with(&from.path)
+                {
+                    continue;
+                }
+                let relation = if let Some(parent) = to {
+                    let mut position = parent.clone();
+                    position
+                        .path
+                        .extend_from_slice(&target.position.path[from.path.len()..]);
+                    Possession::Temporary(RestitutionTarget { position })
+                } else if target.position.path == from.path {
+                    Possession::Definitive
+                } else {
+                    return Err(ValidationError::EscapingLocalTarget(target.position));
+                };
+                self.owner_tree_mut(state, &owner.position())?
+                    .set_possession(&path, relation)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Boundary primitive: bypass one ending owner without losing unavailable
     /// regions or outgoing holders. A Partial rebase is not full restitution.
     fn rebase_ending_owner(
@@ -328,39 +369,14 @@ impl Engine<'_> {
             }
         }
 
-        // Rewrite recorded edges, including suspended root obligations. There is
-        // no second mutable obligation table and no AST/name-based rediscovery.
-        for owner in effective_owners(state) {
-            let mut edits = vec![];
-            collect_relations(owner.tree(), &mut vec![], &mut edits);
-            for (path, target) in edits {
-                if target.position.owner != position.owner
-                    || target.position.scope != position.scope
-                    || !target.position.path.starts_with(&position.path)
-                {
-                    continue;
-                }
-                let relation = match &prior {
-                    Possession::Temporary(parent) => {
-                        let mut target_position = parent.position.clone();
-                        target_position
-                            .path
-                            .extend_from_slice(&target.position.path[position.path.len()..]);
-                        Possession::Temporary(RestitutionTarget {
-                            position: target_position,
-                        })
-                    }
-                    Possession::Definitive if target.position.path == position.path => {
-                        Possession::Definitive
-                    }
-                    Possession::Definitive => {
-                        return Err(ValidationError::EscapingLocalTarget(target.position));
-                    }
-                };
-                self.owner_tree_mut(state, &owner.position())?
-                    .set_possession(&path, relation)?;
-            }
-        }
+        self.retarget_restitution_targets(
+            state,
+            position,
+            match &prior {
+                Possession::Temporary(parent) => Some(&parent.position),
+                Possession::Definitive => None,
+            },
+        )?;
         if position.path.is_empty() {
             state
                 .materialize_stack(position.address)?

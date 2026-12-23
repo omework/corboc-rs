@@ -56,33 +56,18 @@ impl Pass<'_> {
             return Ok(());
         }
         let birth = &self.births[&r.witness];
-        let held = |s: &Snapshot, target, addresses: &BTreeMap<AddressId, StoragePlace>| {
-            s.live.iter().any(|a| {
-                addresses.get(a).is_some_and(|p| {
-                    reservation_base(p, addresses, &mut BTreeSet::new()) == Some(target)
-                })
-            })
-        };
-        let mut common = birth.frames.clone();
-        for s in &self.snapshots {
-            if held(s, id, addresses) {
-                let count = common
-                    .iter()
-                    .zip(&s.frames)
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                common.truncate(count);
-            }
-        }
+        let values = self.reservation_values(id, addresses);
+        let common = self.common_live_scopes(&values, &birth.frames);
         let safe_scope = common.last().is_some_and(|scope| {
             common.len() >= 2 && (r.scope == Some(*scope) || self.can_hoist(scope.scope, birth))
         });
         let persistent = self
             .body
             .proof
+            .storage
             .suspensions
             .iter()
-            .any(|s| held(&self.physical_snapshot(&s.state), id, addresses));
+            .any(|s| self.any_live_at(s.point, &values));
         if safe_scope && !persistent {
             active.remove(&id);
             done.insert(id);
@@ -215,8 +200,13 @@ impl Pass<'_> {
             // After its creation, the containing reservation must remain needed
             // everywhere this linked storage is live. Before creation, an early
             // virtual reservation can cover construction, without initialization.
-            if self.snapshots.iter().enumerate().any(|(i, s)| {
-                i >= owner_birth.step * 2 && held(s, id, addresses) && !held(s, owner, addresses)
+            let values = self.reservation_values(id, addresses);
+            let owner_values = self.reservation_values(owner, addresses);
+            let owner_boundary = before_point(&self.body.proof.steps[owner_birth.step]);
+            if self.lifetime_points.iter().any(|&point| {
+                point.ordinal() >= owner_boundary.ordinal()
+                    && self.any_live_at(point, &values)
+                    && !self.any_live_at(point, &owner_values)
             }) {
                 return Err(MemoryErrorKind::UnresolvedEscape(r.witness));
             }
@@ -283,11 +273,8 @@ impl Pass<'_> {
         addresses: &BTreeMap<AddressId, StoragePlace>,
         reservations: &[Reservation],
     ) -> Option<AddressId> {
-        let uses = |a: &AddressId| {
-            addresses
-                .get(a)
-                .is_some_and(|p| reservation_base(p, addresses, &mut BTreeSet::new()) == Some(id))
-        };
+        let values = self.reservation_values(id, addresses);
+        let uses = |address: &AddressId| values.contains(address);
         let candidates: BTreeSet<_> = self
             .parents
             .iter()
@@ -304,30 +291,12 @@ impl Pass<'_> {
                 // aggregate. Retain the old allocation through the outgoing
                 // root, not through an arbitrary interior byte offset.
                 let mut holder = None;
-                let all = self.body.proof.exits.iter().all(|exit| {
-                    let live = self.physical_snapshot(&exit.state).live;
-                    if !live.iter().any(uses) {
+                let all = self.body.proof.storage.exits.iter().all(|exit| {
+                    if !self.any_live_at(exit.point, &values) {
                         return true;
                     }
-                    let Some(slot) = exit.value else {
-                        return false;
-                    };
-                    let Some(label) = exit.state.bindings.get(&slot) else {
-                        return false;
-                    };
-                    let Some(owner) = exit
-                        .state
-                        .path
-                        .lookup(*label)
-                        .and_then(|v| v.owners)
-                        .and_then(|v| v.stack.active())
-                    else {
-                        return false;
-                    };
-                    let root = owner.tree().address();
-                    if !owner.tree().nodes().any(|n| n.address() == parent)
-                        || !owner.tree().nodes().any(|n| uses(&n.address()))
-                    {
+                    let Some(root) = exit.value else { return false };
+                    if !exit.nodes.contains(&parent) || !exit.nodes.iter().any(uses) {
                         return false;
                     }
                     if !addresses
@@ -348,9 +317,9 @@ impl Pass<'_> {
             // remains present throughout every live use of the dependent.
             if matches!(place.base, StorageBase::Input(_) | StorageBase::StateFrame)
                 && self
-                    .snapshots
+                    .lifetime_points
                     .iter()
-                    .all(|s| !s.live.iter().any(uses) || s.live.contains(&parent))
+                    .all(|&point| !self.any_live_at(point, &values) || self.live_at(parent, point))
             {
                 return Some(parent);
             }
@@ -366,15 +335,17 @@ impl Pass<'_> {
             {
                 continue;
             }
-            if self.snapshots.iter().enumerate().all(|(index, s)| {
-                index < birth.step * 2
-                    || !s.live.iter().any(uses)
-                    || s.live.iter().any(|a| {
-                        addresses.get(a).is_some_and(|p| {
-                            reservation_base(p, addresses, &mut BTreeSet::new()) == Some(owner)
-                        })
-                    })
-            }) {
+            let owner_values = self.reservation_values(owner, addresses);
+            let birth_boundary = before_point(&self.body.proof.steps[birth.step]);
+            if self
+                .lifetime_points
+                .iter()
+                .all(|&point| {
+                    point.ordinal() < birth_boundary.ordinal()
+                        || !self.any_live_at(point, &values)
+                        || self.any_live_at(point, &owner_values)
+                })
+            {
                 return Some(parent);
             }
         }

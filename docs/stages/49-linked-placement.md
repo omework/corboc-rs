@@ -87,7 +87,8 @@ the value or execute clean. No ordinary interior-hole allocator is introduced.
 
 FlowStep now records its lexical invocation path as resolved NodeIds. Contract
 replay saves the same explicit invocation outcome rows as ordinary traversal:
-before/after states, existing ordered actions and source context. These additions
+resolved input/output/descriptor identities, resource lifetime points, ordered
+actions and source context. These additions
 are metadata observations, not extra engine executions or altered ownership rules.
 
 Memory planning normalizes source coordinates by matching the saved located
@@ -223,3 +224,14 @@ reservation. No payload relocation or new ownership check follows. Scalar
 initialization instead creates a copied value in its checked component destination;
 this includes raw bytes. Executable append remains a separate boundary. See
 [Stage 73](73-sequence-item-placement.md).
+
+## Direct lifetime evidence queries
+
+Placement searches consume per-address live/initialized/pin memberships, saved
+parent relationships and shared scope contexts. They query the relevant
+reservation members directly; they do not rebuild complete physical observation
+maps for every candidate. PhysicalLifetimes stores memberships in the completed
+plan, and StepPlan before/after fields identify points in that index. Deferred
+routing uses the same saved relationships. Empty scope intersections are
+absorbing; no later observation can authorize a narrower common lifetime again.
+These query changes preserve every earlier reuse, retention and escape condition.

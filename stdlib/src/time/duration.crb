@@ -21,7 +21,8 @@ pub struct Duration {
         return Duration::new(seconds * 1000000000);
     }
 
-    pub fn as_nanos(self: read) u64 {
+    pub fn as_nanos(self: read) u64
+    #(return: self.nanos) {
         return self.nanos;
     }
 }

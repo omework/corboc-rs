@@ -192,5 +192,18 @@ impl Pass {
         if let Some(result) = result {
             self.visit(result.as_component(), scope);
         }
+        let annotation = header
+            .as_any()
+            .downcast_ref::<ast::FunctionHeaderDefinition>()
+            .and_then(|header| header.return_annotation.as_ref())
+            .or_else(|| {
+                header
+                    .as_any()
+                    .downcast_ref::<ast::MethodHeaderDefinition>()
+                    .and_then(|header| header.return_annotation.as_ref())
+            });
+        if let Some(annotation) = annotation {
+            self.return_annotation(annotation, scope);
+        }
     }
 }

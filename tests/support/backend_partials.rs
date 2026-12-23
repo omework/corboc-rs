@@ -5,7 +5,7 @@ fn runtime_index_method_results_keep_the_selected_original_component() {
     for (index, expected) in [(0, 2), (1, 7)] {
         returns_parts(
             &[
-                "struct Data{a:i64;b:i64;new(){self.a=2;self.b=7;}fn index(self,i:usize)i64{if i==0{return self.a;}return self.b;}}",
+                "struct Data{a:i64;b:i64;new(){self.a=2;self.b=7;}fn index(self,i:usize)i64 #(return:self.a|self.b){if i==0{return self.a;}return self.b;}}",
                 &format!(
                     "fn main()i64{{let data=Data::new();let selected=data[{index}];let copied=selected;return copied;}}"
                 ),
@@ -34,7 +34,7 @@ fn nested_partial_descriptors_and_with_blocks_reuse_saved_nested_links() {
 fn selected_scalar_assignments_write_the_actual_component_and_invoke_the_getter_once() {
     for (index, expected) in [(0, 21), (1, 16)] {
         let source = format!(
-            "struct Data{{a:i64;b:i64;calls:i64;new(){{self.a=2;self.b=7;self.calls=0;}}fn index(self,i:usize)i64{{self.calls+=1;if i==0{{return self.a;}}return self.b;}}}}fn main()i64{{let data=Data::new();data[{index}]=4;return data.calls*10+data.a+data.b;}}"
+            "struct Data{{a:i64;b:i64;calls:i64;new(){{self.a=2;self.b=7;self.calls=0;}}fn index(self,i:usize)i64 #(return:self.a|self.b){{self.calls+=1;if i==0{{return self.a;}}return self.b;}}}}fn main()i64{{let data=Data::new();data[{index}]=4;return data.calls*10+data.a+data.b;}}"
         );
         let output = run(&source);
         assert_eq!(output.status.code(), Some(expected), "{source}: {output:?}");
@@ -45,7 +45,7 @@ fn selected_scalar_assignments_write_the_actual_component_and_invoke_the_getter_
 fn selected_composite_assignments_rebind_only_the_actual_component() {
     for (index, expected) in [(0, 11), (1, 10)] {
         let source = format!(
-            "struct Leaf{{n:i64;new(n:i64){{self.n=n;}}}}struct Data{{a:Leaf;b:Leaf;new(){{self.a=Leaf::new(1);self.b=Leaf::new(2);}}fn index(self,i:usize)Leaf{{if i==0{{return self.a;}}return self.b;}}}}fn main()i64{{let data=Data::new();data[{index}]=Leaf::new(9);return data.a.n+data.b.n;}}"
+            "struct Leaf{{n:i64;new(n:i64){{self.n=n;}}}}struct Data{{a:Leaf;b:Leaf;new(){{self.a=Leaf::new(1);self.b=Leaf::new(2);}}fn index(self,i:usize)Leaf #(return:self.a|self.b){{if i==0{{return self.a;}}return self.b;}}}}fn main()i64{{let data=Data::new();data[{index}]=Leaf::new(9);return data.a.n+data.b.n;}}"
         );
         let output = run(&source);
         assert_eq!(output.status.code(), Some(expected), "{source}: {output:?}");
@@ -54,7 +54,7 @@ fn selected_composite_assignments_rebind_only_the_actual_component() {
 
 #[test]
 fn selected_composite_replacement_finalizes_old_and_new_values_once() {
-    let prefix = "struct Counters{a:i64;b:i64;c:i64;new(){self.a=0;self.b=0;self.c=0;}}struct Leaf{n:i64;new(n:i64){self.n:=n;}fn clean(self){self.n+=1;}}struct Data{a:Leaf;b:Leaf;new(c:Counters){let a:=c.a;let b:=c.b;self.a=Leaf::new(a);self.b=Leaf::new(b);}fn index(self,i:usize)Leaf{if i==0{return self.a;}return self.b;}}";
+    let prefix = "struct Counters{a:i64;b:i64;c:i64;new(){self.a=0;self.b=0;self.c=0;}}struct Leaf{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=1;}}struct Data{a:Leaf;b:Leaf;new(c:Counters) #(return:(c.a,c.b)){let a:=c.a;let b:=c.b;self.a=Leaf::new(a);self.b=Leaf::new(b);}fn index(self,i:usize)Leaf #(return:self.a|self.b){if i==0{return self.a;}return self.b;}}";
     for index in [0, 1] {
         let source = format!(
             "{prefix}fn main()i64{{let counters=Counters::new();{{let data=Data::new(counters);let third:=counters.c;data[{index}]=Leaf::new(third);}}return counters.a+counters.b+counters.c;}}"

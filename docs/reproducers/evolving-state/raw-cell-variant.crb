@@ -1,0 +1,16 @@
+#(datastack:region_size=1K)
+struct Bytes {
+    data: [u8];
+    new() { self.data.push(7); }
+}
+enum Wrapped { Present(Bytes), Absent }
+fn main() i64 {
+    let value = Wrapped::Present(Bytes::new());
+    match value {
+        Wrapped::Present(bytes) => {
+            if bytes.data[0] == 7 { return 42; }
+        },
+        _ => {}
+    }
+    return 1;
+}

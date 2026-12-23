@@ -1,7 +1,15 @@
 //! Physical storage planning over saved layouts and validated ownership evidence.
 //! No parser, resolver, inference or ownership validator is invoked by this pass.
+pub(crate) mod ownership_consumers;
+mod ownership_metadata;
+pub use ownership_consumers::MemoryOwnership;
 mod address;
 mod coverage;
+mod guarded_lifetimes;
+mod storage_evidence;
+pub use guarded_lifetimes::GuardedLifetimes;
+pub use storage_evidence::{MemoryPointId, PhysicalLifetimes};
+
 pub use coverage::{
     BoundedRegion, CoverageSide, CoverageTable, PositionCoverage, PositionCoverageTemplate,
     RegionTemplate,
@@ -20,7 +28,9 @@ mod sequence_tests;
 pub use cursor::{CursorModel, InstanceId, MarkId, ModelError};
 mod constants;
 pub use constants::{LayoutConstant, LayoutConstantTable};
-pub use layout::{Abi, EnumLayout, FieldLayout, Layout, LayoutKind, LayoutTable, TypeLayout};
+pub use layout::{
+    Abi, EnumLayout, FieldLayout, Layout, LayoutKind, LayoutTable, SequenceCellLayout, TypeLayout,
+};
 pub use planner::MemoryPlanner;
 pub use regions::{
     AllocationPolicies, BackingRegion, CapacitySetting, GlobalConfiguration, RegionCapacity,
@@ -276,8 +286,8 @@ pub enum MemoryEvent {
 pub struct StepPlan {
     pub proof_step: usize,
     pub events: Vec<MemoryEvent>,
-    pub before: StorageState,
-    pub after: StorageState,
+    pub before: MemoryPointId,
+    pub after: MemoryPointId,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeRange {
@@ -311,7 +321,8 @@ pub struct RepeatReuseProof {
     pub storage: BTreeSet<AddressId>,
     pub constructions: Vec<usize>,
     pub reentries: Vec<usize>,
-    pub convergences: Vec<usize>,
+    /// Indices into GuardedBodyProof::loop_closures, with complete resource equations.
+    pub loop_equations: Vec<usize>,
 }
 
 /// A saved append witness. Scalar initialization copies into a fresh bounded
@@ -319,6 +330,9 @@ pub struct RepeatReuseProof {
 /// contains no second ownership tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SequenceInsertion {
+    /// Original resource conjunction; independent receiver/item alternatives
+    /// remain correlated through later physical and executable consumers.
+    pub condition: crate::ownership::ResourceCondition,
     pub proof_step: usize,
     pub context: BodyKey,
     pub calls: Vec<NodeId>,
@@ -348,7 +362,7 @@ pub struct BodyMemoryPlan {
     /// External result references keep their saved restitution origin/storage.
     pub returned: BTreeMap<AddressId, StoragePlace>,
     pub suspension_live: Vec<BTreeSet<StoragePlace>>,
-    pub suspension_states: Vec<StorageState>,
+    pub suspension_points: Vec<MemoryPointId>,
     pub cancellations: Vec<CancellationPlan>,
     pub regions: Vec<BackingRegion>,
     pub sequence_insertions: Vec<SequenceInsertion>,
@@ -362,7 +376,7 @@ pub struct BodyMemoryPlan {
         BTreeMap<(crate::ownership::BlockId, Option<usize>), AllocationContext>,
     pub deferred_results: Vec<DeferredResult>,
     /// Physical liveness already established from the saved ownership proof.
-    pub storage_states: Vec<StorageState>,
+    pub storage: PhysicalLifetimes,
     pub deferred_invocations: Vec<DeferredInvocation>,
     /// Original call boundaries and storage supplied before execution. These
     /// destinations remain distinct from the actual selected output bindings.
@@ -387,12 +401,6 @@ pub struct DeferredResult {
     pub outputs: BTreeSet<AddressId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StorageState {
-    pub parents: BTreeMap<AddressId, (AddressId, Component)>,
-    pub live: BTreeSet<AddressId>,
-    pub scopes: Vec<ScopeInstance>,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeferredInvocation {
     pub node: NodeId,
     pub context: BodyKey,
@@ -408,7 +416,7 @@ pub struct CallStorage {
     pub point: (crate::ownership::BlockId, usize),
     pub callee: BodyKey,
     pub output: Option<AddressId>,
-    pub inputs: Vec<Option<AddressId>>,
+    pub inputs: Vec<BTreeSet<AddressId>>,
     pub destination: Option<StoragePlace>,
     pub scopes: Vec<ScopeInstance>,
 }
@@ -445,6 +453,7 @@ pub struct CancellationPlan {
 #[derive(Debug)]
 pub struct MemoryInfo {
     pub(crate) ownership: Arc<OwnershipInfo>,
+    pub(crate) prepared: MemoryOwnership,
     pub target: Target,
     pub layouts: LayoutTable,
     pub constants: LayoutConstantTable,
@@ -453,12 +462,31 @@ pub struct MemoryInfo {
     pub(crate) bodies: HashMap<BodyKey, BodyMemoryPlan>,
 }
 impl MemoryInfo {
+    pub(crate) fn inspection(&self) -> impl std::fmt::Debug + '_ {
+        struct View<'a>(&'a MemoryInfo);
+        impl std::fmt::Debug for View<'_> {
+            fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let x = self.0;
+                out.debug_struct("MemoryOutput")
+                    .field("upstream", &"ownership output")
+                    .field("target", &x.target)
+                    .field("layouts", &x.layouts)
+                    .field("constants", &x.constants)
+                    .field("policies", &x.policies)
+                    .field("addresses", &x.addresses)
+                    .field("bodies", &x.bodies)
+                    .finish()
+            }
+        }
+        View(self)
+    }
     pub fn body(&self, key: &BodyKey) -> Option<&BodyMemoryPlan> {
         self.bodies.get(key)
     }
     pub fn bodies(&self) -> impl ExactSizeIterator<Item = &BodyMemoryPlan> {
         self.bodies.values()
     }
+    pub fn prepared_ownership(&self) -> &MemoryOwnership { &self.prepared }
     pub fn ownership(&self) -> &OwnershipInfo {
         &self.ownership
     }
@@ -546,8 +574,6 @@ mod tests;
 
 #[cfg(test)]
 mod constant_tests;
-
-pub(crate) use regions::sequence_cell_layout;
 
 #[cfg(test)]
 mod coverage_tests;

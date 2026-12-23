@@ -135,7 +135,7 @@ pub struct ProductionRef {
     pub optional: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Production {
     pub name: String,
     pub children: Vec<Node>,
@@ -150,7 +150,7 @@ impl Production {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Grammar {
     pub chars: HashMap<String, Production>,
     pub identifiers: HashMap<String, Production>,

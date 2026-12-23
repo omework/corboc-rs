@@ -85,19 +85,9 @@ fn unknown_sum_finalization_forks_and_destroys_only_one_guarded_payload() {
         assert_eq!(payloads.len(), 1);
         assert_eq!(payloads[0].guards.len(), 1);
         tags.insert(payloads[0].guards[0].1);
-        assert!(
-            ending
-                .after
-                .path
-                .lookup(label)
-                .unwrap()
-                .owners
-                .unwrap()
-                .stack
-                .active()
-                .is_none()
-        );
-        assert!(ending.after.path.obligations().is_empty());
+        let after = ending.resources.storage.unwrap().after;
+        assert!(!proof.is_live_at(after, h.state.lookup(label).unwrap().address));
+        assert!(proof.restitutions_at(after).is_empty());
     }
     assert_eq!(tags.len(), 2);
 }
@@ -110,10 +100,17 @@ fn temporary_sum_finalization_restores_without_selecting_or_destroying_payloads(
     let proof = finish(&mut h, temporary);
     assert_eq!(proof.exits.len(), 1);
     let exit = &proof.exits[0].state;
-    assert!(exit.history.iter().any(|a| a.kind == ActionKind::Restore));
     assert!(
-        !exit
-            .history
+        proof.exits[0]
+            .evidence
+            .actions
+            .iter()
+            .any(|a| a.kind == ActionKind::Restore)
+    );
+    assert!(
+        !proof.exits[0]
+            .evidence
+            .actions
             .iter()
             .any(|a| matches!(a.kind, ActionKind::Clean | ActionKind::Destroy))
     );

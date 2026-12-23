@@ -152,7 +152,7 @@ fn source_names_resolve_to_saved_bounded_addresses_in_the_current_state() {
         .iter()
         .find_map(|s| {
             table
-                .resolve_symbol(symbol, &s.after, memory.ownership().identities())
+                .resolve_symbol(symbol, &proof.resources, s.endings[0].1)
                 .ok()
         })
         .unwrap();
@@ -187,10 +187,12 @@ fn region_relationships_use_ordinary_reservations_and_bounded_dependency_edges()
         table.get(reservation.address).unwrap().size.fixed(),
         Some(1024)
     );
-    assert!(table
-        .dependencies()
-        .iter()
-        .any(|(_, target)| *target == reservation.address));
+    assert!(
+        table
+            .dependencies()
+            .iter()
+            .any(|(_, target)| *target == reservation.address)
+    );
     assert_eq!(
         memory
             .layouts
@@ -242,15 +244,17 @@ fn async_owned_regions_are_instantiated_before_the_future_and_use_normal_events(
             .position(|e| *e == MemoryEvent::Reserve(backing.id))
             .unwrap();
         assert!(a < b);
-        assert!(memory
-            .body(&binding.body)
-            .unwrap()
-            .cancellations
-            .iter()
-            .any(|c| c
-                .events
+        assert!(
+            memory
+                .body(&binding.body)
+                .unwrap()
+                .cancellations
                 .iter()
-                .any(|e| matches!(e, MemoryEvent::CancellationAction { .. }))));
+                .any(|c| c
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, MemoryEvent::CancellationAction { .. })))
+        );
     }
     assert!(p.types().iter().any(|(_, t)| matches!(t, Type::Future(_))));
 }
@@ -296,17 +300,12 @@ fn unavailable_source_names_do_not_fall_back_to_an_older_owner() {
         .find(|s| s.name == "value")
         .unwrap()
         .id;
-    assert!(memory
-        .ownership()
-        .body(&body.key)
-        .unwrap()
-        .proof
-        .steps
-        .iter()
-        .any(
-            |s| table.resolve_symbol(symbol, &s.after, memory.ownership().identities())
-                == Err(AddressError::Unavailable)
-        ));
+    let proof = &memory.ownership().body(&body.key).unwrap().proof;
+    assert!(proof.steps.iter().any(|s| table.resolve_symbol(
+        symbol,
+        &proof.resources,
+        s.endings[0].1
+    ) == Err(AddressError::Unavailable)));
 }
 
 #[test]
@@ -415,10 +414,11 @@ fn nested_futures_forward_shared_reservation_requirements_transitively() {
         })
         .unwrap();
     assert!(!run.owned_bindings.is_empty());
-    assert!(run
-        .reservations
-        .iter()
-        .any(|r| r.kind != ReservationKind::Value && r.owner.is_some()));
+    assert!(
+        run.reservations
+            .iter()
+            .any(|r| r.kind != ReservationKind::Value && r.owner.is_some())
+    );
 }
 
 #[test]
@@ -554,15 +554,17 @@ fn compiler_address_resource_is_transactional_and_invalidates_with_upstream_work
     let mut p = super::tests::planned("fn run(){let value=1;}");
     let old = p.clone();
     let ptr = p.addresses().unwrap() as *const _;
-    assert!(MemoryPlanner {
-        abi: Abi {
-            pointer_size: 3,
-            pointer_align: 2
-        },
-        optimize: true
-    }
-    .plan(&mut p)
-    .is_err());
+    assert!(
+        MemoryPlanner {
+            abi: Abi {
+                pointer_size: 3,
+                pointer_align: 2
+            },
+            optimize: true
+        }
+        .plan(&mut p)
+        .is_err()
+    );
     assert_eq!(p.addresses().unwrap() as *const _, ptr);
     crate::resolver::Resolver::new().resolve(&mut p).unwrap();
     assert!(p.addresses().is_none());
@@ -586,11 +588,12 @@ fn owner_creation_context_and_body_local_overrides_configure_ordinary_async_rese
                 .is_some_and(|f| f.header.name.text == "run")
         })
         .unwrap();
-    assert!(run
-        .reservations
-        .iter()
-        .filter(|r| r.kind != ReservationKind::Value)
-        .all(|r| r.size.fixed() == Some(8192)));
+    assert!(
+        run.reservations
+            .iter()
+            .filter(|r| r.kind != ReservationKind::Value)
+            .all(|r| r.size.fixed() == Some(8192))
+    );
     let p = super::tests::planned(
         "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}async fn work(){#(stack_region:max_size=2K){let value=Bytes::new();yield;}}fn run(){#(stack_region:max_size=8K){let task=work();}}",
     );
@@ -606,17 +609,18 @@ fn owner_creation_context_and_body_local_overrides_configure_ordinary_async_rese
                 .is_some_and(|f| f.header.name.text == "run")
         })
         .unwrap();
-    assert!(run
-        .reservations
-        .iter()
-        .filter(|r| r.kind != ReservationKind::Value)
-        .all(|r| r.size.fixed() == Some(2048)));
+    assert!(
+        run.reservations
+            .iter()
+            .filter(|r| r.kind != ReservationKind::Value)
+            .all(|r| r.size.fixed() == Some(2048))
+    );
 }
 
 #[test]
 fn moving_into_a_later_owner_keeps_existing_storage_bounds_and_capacity() {
     let p = super::tests::planned(
-        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}struct Holder{bytes:Bytes;new(value:retain Bytes){self.bytes=value;}}fn run(){let first=Bytes::new();#(stack_region:max_size=8K){let held=Holder::new(first);}}",
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}struct Holder{bytes:Bytes;new(value:retain Bytes) #(return: value) {self.bytes=value;}}fn run(){let first=Bytes::new();#(stack_region:max_size=8K){let held=Holder::new(first);}}",
     );
     let memory = p.memory().unwrap();
     let run = memory

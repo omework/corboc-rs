@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Byte and canonical boolean encodings over caller-owned initialized storage.
+//! Only the first byte is used. Short-buffer errors leave output unchanged.
+//! Wider integer and floating-point formats remain pending in the migration ledger.
+
+use std::Result;
+
+pub enum Error {
+    BufferTooSmall,
+    InvalidBoolean
+}
+
+/// Copies the first initialized byte into an independent result.
+pub fn read_u8(input: read [u8]) Result<u8,Error> {
+    if input.len()<1 { return Result::Err(Error::BufferTooSmall); }
+    let byte=input[0];
+    return Result::Ok(byte);
+}
+
+/// Writes the first initialized byte without growing or changing trailing bytes.
+pub fn write_u8(value: read u8,output: [u8]) Result<usize,Error> {
+    if output.len()<1 { return Result::Err(Error::BufferTooSmall); }
+    output[0]=value;
+    return Result::Ok(1);
+}
+
+/// Accepts exactly zero and one; other byte values are not boolean encodings.
+pub fn read_bool(input: read [u8]) Result<bool,Error> {
+    if input.len()<1 { return Result::Err(Error::BufferTooSmall); }
+    let byte=input[0];
+    if byte==0 { return Result::Ok(false); }
+    if byte==1 { return Result::Ok(true); }
+    return Result::Err(Error::InvalidBoolean);
+}
+
+/// Encodes false as zero and true as one in the first initialized byte.
+pub fn write_bool(value: read bool,output: [u8]) Result<usize,Error> {
+    if output.len()<1 { return Result::Err(Error::BufferTooSmall); }
+    if value { output[0]=1; } else { output[0]=0; }
+    return Result::Ok(1);
+}

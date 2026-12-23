@@ -1,0 +1,96 @@
+    Blocking waiting for file lock on build directory
+warning: unused import: `DeclaredReturnChoice`
+  --> src/ownership/evolving.rs:40:28
+   |
+40 | pub use declared_returns::{DeclaredReturnChoice, DeclaredReturnChoices};
+   |                            ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `merge` is never used
+   --> src/ownership/callback_resources.rs:159:4
+    |
+159 | fn merge(
+    |    ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `resolve_callbacks` is never used
+   --> src/ownership/callback_resources.rs:298:19
+    |
+297 | impl FlowResult {
+    | --------------- method in this implementation
+298 |     pub(super) fn resolve_callbacks(
+    |                   ^^^^^^^^^^^^^^^^^
+
+warning: method `resolve_metadata` is never used
+   --> src/ownership/metadata.rs:139:19
+    |
+136 | impl FlowResult {
+    | --------------- method in this implementation
+...
+139 |     pub(super) fn resolve_metadata(
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: method `resolve_coverage` is never used
+   --> src/ownership/coverage_evidence.rs:302:19
+    |
+301 | impl FlowResult {
+    | --------------- method in this implementation
+302 |     pub(super) fn resolve_coverage(&mut self, _ids: &OwnershipIdentities, _types: &TypeTable) {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: method `seal` is never used
+   --> src/ownership/storage_evidence.rs:279:8
+    |
+134 | impl StorageEvidence {
+    | -------------------- method in this implementation
+...
+279 |     fn seal(&mut self) {
+    |        ^^^^
+
+warning: method `resolve_storage` is never used
+   --> src/ownership/storage_evidence.rs:476:19
+    |
+475 | impl FlowResult {
+    | --------------- method in this implementation
+476 |     pub(super) fn resolve_storage(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: method `requirements` is never used
+  --> src/ownership/recursive.rs:60:8
+   |
+24 | impl EffectTrace {
+   | ---------------- method in this implementation
+...
+60 |     fn requirements(&self) -> std::collections::BTreeSet<String> {
+   |        ^^^^^^^^^^^^
+
+warning: method `absorb_legacy` is never used
+   --> src/ownership/recursive.rs:191:19
+    |
+145 | impl EffectContract {
+    | ------------------- method in this implementation
+...
+191 |     pub(super) fn absorb_legacy(
+    |                   ^^^^^^^^^^^^^
+
+warning: function `prove_legacy` is never used
+   --> src/ownership/scalar_coverage.rs:182:15
+    |
+182 | pub(super) fn prove_legacy(
+    |               ^^^^^^^^^^^^
+
+warning: `corboc-rs` (lib test) generated 10 warnings (run `cargo fix --lib -p corboc-rs --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.05s
+     Running unittests src/lib.rs (target/debug/build/corboc-rs/225f236b5216bd45/out/corboc_rs-225f236b5216bd45)
+
+running 1 test
+
+thread '<unnamed>' (2945515) panicked at src/timing.rs:107:25:
+deliberate worker timing failure
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test timing::tests::worker_parent_context_is_isolated_and_unwound_on_failure ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1522 filtered out; finished in 0.01s
+

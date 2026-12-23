@@ -1,0 +1,280 @@
+   Compiling corboc-rs v0.1.0 (/Users/jabarkarim/sources/corboc-rs)
+warning: unused import: `DeclaredReturnChoice`
+  --> src/ownership/evolving.rs:49:28
+   |
+49 | pub use declared_returns::{DeclaredReturnChoice, DeclaredReturnChoices};
+   |                            ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: trait `ownership::identities::PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_available_when`
+   --> src/ownership/evolving/position_queries.rs:99:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+ 99 | /             pub fn position_available_when(
+100 | |                 &mut self,
+101 | |                 position: &OwnershipPosition,
+102 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+103 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_available_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `ownership::identities::PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_bounds)]` on by default
+
+warning: trait `ownership::identities::PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_unmasked_when`
+   --> src/ownership/evolving/position_queries.rs:108:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+108 | /             pub fn position_unmasked_when(
+109 | |                 &mut self,
+110 | |                 position: &OwnershipPosition,
+111 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+112 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_unmasked_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `ownership::identities::PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: trait `ownership::identities::PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_read_when`
+   --> src/ownership/evolving/position_queries.rs:173:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+173 | /             pub fn position_read_when(
+174 | |                 &mut self,
+175 | |                 position: &OwnershipPosition,
+176 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+177 | |                 types: &impl IntrinsicRead,
+178 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_read_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `ownership::identities::PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: trait `evolving::position_queries::IntrinsicRead` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_read_when`
+   --> src/ownership/evolving/position_queries.rs:173:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+173 | /             pub fn position_read_when(
+174 | |                 &mut self,
+175 | |                 position: &OwnershipPosition,
+176 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+177 | |                 types: &impl IntrinsicRead,
+178 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_read_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `evolving::position_queries::IntrinsicRead` is only usable at visibility `pub(crate)`
+   --> src/ownership/evolving/position_queries.rs:3:1
+    |
+  3 | pub(crate) trait IntrinsicRead {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `position_unmasked_when` is never used
+   --> src/ownership/evolving/position_queries.rs:108:20
+    |
+ 16 | macro_rules! position_queries {
+ 17 |     ($state:ty) => {
+ 18 |         impl $state {
+    |         ----------- method in this implementation
+...
+108 |             pub fn position_unmasked_when(
+    |                    ^^^^^^^^^^^^^^^^^^^^^^
+    |
+   ::: src/ownership/evolving/local_evolution/query.rs:296:1
+    |
+296 | position_queries!(LocalQuery<'_, '_>);
+    | ------------------------------------- in this macro invocation
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: multiple fields are never read
+  --> src/ownership/evolving/publication_oracle.rs:10:9
+   |
+ 8 | pub struct RecordedResourceProof {
+   |            --------------------- fields in this struct
+ 9 |     pub guards: GuardProof,
+10 |     pub points: Vec<GuardedResourcePoint>,
+   |         ^^^^^^
+...
+24 |     pub storage_positions: BTreeMap<AddressId, BTreeSet<OwnershipPosition>>,
+   |         ^^^^^^^^^^^^^^^^^
+25 |     pub sources: BTreeMap<OwnershipPosition, BTreeSet<(ActivationId, SlotId)>>,
+   |         ^^^^^^^
+26 |     pub named_positions: BTreeMap<crate::symbol::SymbolId, BTreeSet<OwnershipPosition>>,
+   |         ^^^^^^^^^^^^^^^
+27 |     pub descendants: BTreeMap<OwnershipPosition, BTreeSet<OwnershipPosition>>,
+   |         ^^^^^^^^^^^
+...
+42 |     pub constant_values: BTreeMap<ConstantValue, GuardId>,
+   |         ^^^^^^^^^^^^^^^
+43 |     pub owner_origins: BTreeMap<OwnerId, ActivationId>,
+   |         ^^^^^^^^^^^^^
+44 |     pub types: BTreeMap<OwnershipPosition, crate::types::TypeId>,
+   |         ^^^^^
+   |
+   = note: `RecordedResourceProof` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: fields `point` and `site` are never read
+  --> src/ownership/evolving/publication_oracle.rs:60:5
+   |
+59 | struct StorageBirth {
+   |        ------------ fields in this struct
+60 |     point: StoragePointId,
+   |     ^^^^^
+61 |     site: StorageBirthSite,
+   |     ^^^^
+   |
+   = note: `StorageBirth` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: methods `last_point` and `change_count` are never used
+   --> src/ownership/evolving/publication_oracle.rs:871:12
+    |
+115 | impl RecordedResourcePublisher {
+    | ------------------------------ methods in this implementation
+...
+871 |     pub fn last_point(&self) -> Option<StoragePointId> {
+    |            ^^^^^^^^^^
+...
+874 |     pub fn change_count(&self) -> usize {
+    |            ^^^^^^^^^^^^
+
+warning: function `merge` is never used
+   --> src/ownership/callback_resources.rs:159:4
+    |
+159 | fn merge(
+    |    ^^^^^
+
+warning: method `resolve_callbacks` is never used
+   --> src/ownership/callback_resources.rs:298:19
+    |
+297 | impl FlowResult {
+    | --------------- method in this implementation
+298 |     pub(super) fn resolve_callbacks(
+    |                   ^^^^^^^^^^^^^^^^^
+
+warning: method `resolve_metadata` is never used
+   --> src/ownership/metadata.rs:139:19
+    |
+136 | impl FlowResult {
+    | --------------- method in this implementation
+...
+139 |     pub(super) fn resolve_metadata(
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: method `resolve_coverage` is never used
+   --> src/ownership/coverage_evidence.rs:302:19
+    |
+301 | impl FlowResult {
+    | --------------- method in this implementation
+302 |     pub(super) fn resolve_coverage(&mut self, _ids: &OwnershipIdentities, _types: &TypeTable) {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: methods `any_value` and `changed_keys_between` are never used
+   --> src/ownership/guarded_resources.rs:147:19
+    |
+ 41 | impl<K: Ord, V: Eq> GuardedResourceColumns<K, V> {
+    | ------------------------------------------------ methods in this implementation
+...
+147 |     pub(crate) fn any_value(&self, predicate: impl Fn(&V) -> bool) -> bool {
+    |                   ^^^^^^^^^
+...
+157 |     pub(crate) fn changed_keys_between(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: method `seal` is never used
+   --> src/ownership/storage_evidence.rs:279:8
+    |
+134 | impl StorageEvidence {
+    | -------------------- method in this implementation
+...
+279 |     fn seal(&mut self) {
+    |        ^^^^
+
+warning: method `resolve_storage` is never used
+   --> src/ownership/storage_evidence.rs:476:19
+    |
+475 | impl FlowResult {
+    | --------------- method in this implementation
+476 |     pub(super) fn resolve_storage(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: method `requirements` is never used
+  --> src/ownership/recursive.rs:60:8
+   |
+24 | impl EffectTrace {
+   | ---------------- method in this implementation
+...
+60 |     fn requirements(&self) -> std::collections::BTreeSet<String> {
+   |        ^^^^^^^^^^^^
+
+warning: method `absorb_legacy` is never used
+   --> src/ownership/recursive.rs:191:19
+    |
+145 | impl EffectContract {
+    | ------------------- method in this implementation
+...
+191 |     pub(super) fn absorb_legacy(
+    |                   ^^^^^^^^^^^^^
+
+warning: function `prove_legacy` is never used
+   --> src/ownership/scalar_coverage.rs:182:15
+    |
+182 | pub(super) fn prove_legacy(
+    |               ^^^^^^^^^^^^
+
+warning: `corboc-rs` (lib test) generated 19 warnings (run `cargo fix --lib -p corboc-rs --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.94s
+     Running unittests src/lib.rs (target/debug/build/corboc-rs/225f236b5216bd45/out/corboc_rs-225f236b5216bd45)
+
+running 15 tests
+test ownership::analysis::state::tests::exact_live_loop_reentry_closes_without_instruction_recording ... ok
+test ownership::analysis::state::tests::scalar_write_authorization_is_left_to_the_permission_pass ... ok
+test ownership::analysis::state::tests::a_loop_cannot_consume_the_same_input_twice ... ok
+test ownership::analysis::state::tests::awaiting_async_execution_cannot_be_substituted_with_an_ordinary_signature_return ... ok
+test ownership::analysis::state::tests::a_false_declared_return_is_rejected_when_the_later_body_is_checked ... ok
+test ownership::analysis::state::tests::source_pipeline_checks_current_state_without_a_published_proof ... ok
+test ownership::analysis::state::tests::joint_return_mapping_never_falls_back_to_the_callee_graph ... ok
+test ownership::analysis::state::tests::parameter_contract_application_and_body_conformance_are_separate_levels ... ok
+test ownership::analysis::state::tests::a_selected_payload_still_contributes_its_actual_input_debt ... ok
+test ownership::analysis::state::tests::recursion_uses_its_signature_without_reentering_the_body ... ok
+test ownership::analysis::state::tests::non_scalar_prefix_cleanup_does_not_inherit_the_scalar_no_debt_proof ... ok
+test ownership::analysis::state::tests::live_return_visits_only_the_selected_enum_payload ... ok
+test ownership::analysis::state::tests::unused_invalid_concrete_bodies_are_still_checked ... ok
+test ownership::analysis::state::tests::unknown_scalar_sequence_prefix_adds_no_contained_ownership_obligations ... ok
+test ownership::analysis::state::tests::broad_return_sources_mask_both_candidates_without_a_flag_mapping ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 1574 filtered out; finished in 1.43s
+

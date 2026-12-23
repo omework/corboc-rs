@@ -67,6 +67,9 @@ pub(crate) fn select(
             generic_parameters: vec![],
             arguments: vec![],
             is_async: false,
+            return_contract: Some(super::ReturnContract {
+                alternatives: vec![vec![super::ReturnSource::input(0)]],
+            }),
         }))
         .unwrap();
     let mut slots: Vec<_> = call

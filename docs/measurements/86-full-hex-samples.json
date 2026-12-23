@@ -1,0 +1,144 @@
+{
+  "method": "Serial full hex diagnostic build. Two requested five-second external stack samples at 1 ms interval: ownership approximately 20 s after entry (earlier than baseline 85 at 70 s), memory approximately 14 s after entry. Sampling perturbation is included. Timing comparison uses the whole stage; windows are not identical source intervals. A stage completing before its planned sample is not delayed.",
+  "samples": [
+    {
+      "phase": "ownership",
+      "started_utc": "2026-12-21T19:43:21.460233+00:00",
+      "active_before": [
+        {
+          "id": 1,
+          "stage": "compilation",
+          "start_ns": 42
+        },
+        {
+          "id": 32,
+          "stage": "ownership",
+          "start_ns": 21080562417
+        },
+        {
+          "id": 37,
+          "stage": "ownership.contracts",
+          "start_ns": 21089731875
+        },
+        {
+          "id": 82,
+          "stage": "ownership.round.9",
+          "start_ns": 22280982750
+        },
+        {
+          "id": 83,
+          "stage": "ownership.body.130.main.[]",
+          "start_ns": 22281007375
+        },
+        {
+          "id": 84,
+          "stage": "ownership.evaluate",
+          "start_ns": 22281020375
+        },
+        {
+          "id": 114,
+          "stage": "ownership.call_graph",
+          "start_ns": 36432577375
+        },
+        {
+          "id": 119,
+          "stage": "ownership.call_graph",
+          "start_ns": 40847254292
+        }
+      ],
+      "command": [
+        "/usr/bin/sample",
+        "48570",
+        "5",
+        "1",
+        "-file",
+        "/Users/jabarkarim/sources/corboc-rs/docs/measurements/86-full-hex-ownership.sample.txt"
+      ],
+      "seconds_from_launch": 41.88985050001065,
+      "elapsed_seconds": 5.223805458008428,
+      "exit_code": 0,
+      "diagnostic": "Sampling process 48570 for 5 seconds with 1 millisecond of run time between samples\nSampling completed, processing symbols...\nSample analysis of process 48570 written to file /Users/jabarkarim/sources/corboc-rs/docs/measurements/86-full-hex-ownership.sample.txt\n",
+      "active_after": [
+        {
+          "id": 1,
+          "stage": "compilation",
+          "start_ns": 42
+        },
+        {
+          "id": 32,
+          "stage": "ownership",
+          "start_ns": 21080562417
+        },
+        {
+          "id": 37,
+          "stage": "ownership.contracts",
+          "start_ns": 21089731875
+        },
+        {
+          "id": 82,
+          "stage": "ownership.round.9",
+          "start_ns": 22280982750
+        },
+        {
+          "id": 83,
+          "stage": "ownership.body.130.main.[]",
+          "start_ns": 22281007375
+        },
+        {
+          "id": 84,
+          "stage": "ownership.evaluate",
+          "start_ns": 22281020375
+        },
+        {
+          "id": 114,
+          "stage": "ownership.call_graph",
+          "start_ns": 36432577375
+        }
+      ]
+    },
+    {
+      "phase": "memory",
+      "started_utc": "2026-12-21T19:44:48.493040+00:00",
+      "active_before": [
+        {
+          "id": 1,
+          "stage": "compilation",
+          "start_ns": 42
+        },
+        {
+          "id": 167,
+          "stage": "memory",
+          "start_ns": 113936218292
+        }
+      ],
+      "command": [
+        "/usr/bin/sample",
+        "48570",
+        "5",
+        "1",
+        "-file",
+        "/Users/jabarkarim/sources/corboc-rs/docs/measurements/86-full-hex-memory.sample.txt"
+      ],
+      "seconds_from_launch": 128.92388758300513,
+      "elapsed_seconds": 5.108437125003547,
+      "exit_code": 0,
+      "diagnostic": "Sampling process 48570 for 5 seconds with 1 millisecond of run time between samples\nSampling completed, processing symbols...\nSample analysis of process 48570 written to file /Users/jabarkarim/sources/corboc-rs/docs/measurements/86-full-hex-memory.sample.txt\n",
+      "active_after": [
+        {
+          "id": 1,
+          "stage": "compilation",
+          "start_ns": 42
+        },
+        {
+          "id": 167,
+          "stage": "memory",
+          "start_ns": 113936218292
+        }
+      ]
+    }
+  ],
+  "completed_samples": [
+    "memory",
+    "ownership"
+  ]
+}

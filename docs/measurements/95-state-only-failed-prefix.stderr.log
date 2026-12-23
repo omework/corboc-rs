@@ -1,0 +1,67 @@
+corboc-timing	begin	1	0	grammar	42
+corboc-timing	end	1	7618625
+corboc-timing	begin	2	0	source_read	7760958
+corboc-timing	end	2	92000
+corboc-timing	begin	3	0	cst	7894042
+corboc-timing	end	3	11189710708
+corboc-timing	begin	4	0	ast	11197665542
+corboc-timing	end	4	797333
+corboc-timing	begin	5	0	source_read	11198792250
+corboc-timing	end	5	95792
+corboc-timing	begin	6	0	cst	11198898458
+corboc-timing	end	6	10815500
+corboc-timing	begin	7	0	ast	11209725167
+corboc-timing	end	7	24583
+corboc-timing	begin	8	0	source_read	11209779875
+corboc-timing	end	8	53250
+corboc-timing	begin	9	0	cst	11209842417
+corboc-timing	end	9	8196321458
+corboc-timing	begin	10	0	ast	19406219500
+corboc-timing	end	10	467333
+corboc-timing	begin	11	0	program	19406836083
+corboc-timing	end	11	1430584
+corboc-timing	begin	12	0	types.program_draft	19412046750
+corboc-timing	end	12	297167
+corboc-timing	begin	13	0	types.declarations	19412354208
+corboc-timing	end	13	1264625
+corboc-timing	begin	14	0	types.generics	19413629000
+corboc-timing	end	14	728958
+corboc-timing	begin	15	0	types.partial fields	19414370625
+corboc-timing	end	15	44500
+corboc-timing	begin	16	0	types.features	19414424083
+corboc-timing	end	16	208042
+corboc-timing	begin	17	0	types.expressions	19414641167
+corboc-timing	end	17	4243791
+corboc-timing	begin	18	0	types.operators	19418895375
+corboc-timing	end	18	3672917
+corboc-timing	begin	19	0	types.members	19422580500
+corboc-timing	end	19	4379833
+corboc-timing	begin	20	0	types.callables	19426972833
+corboc-timing	end	20	5026542
+corboc-timing	begin	21	0	types.calls	19432012667
+corboc-timing	end	21	11409875
+corboc-timing	begin	22	0	types.values	19443435958
+corboc-timing	end	22	20980375
+corboc-timing	begin	23	0	types.numeric values	19464438250
+corboc-timing	end	23	663250
+corboc-timing	begin	24	0	types.generic_bodies	19465111625
+corboc-timing	end	24	114375
+corboc-timing	begin	25	0	types.send	19465235750
+corboc-timing	end	25	342292
+corboc-timing	begin	26	0	types.completion	19465587625
+corboc-timing	end	26	16292
+corboc-timing	begin	27	0	ownership.state	19465692875
+corboc-timing	begin	28	27	ownership.inputs	19465708417
+corboc-timing	end	28	682833
+corboc-timing	begin	29	27	ownership.shapes	19466403333
+corboc-timing	end	29	237792
+corboc-timing	begin	30	27	ownership.lowering	19466650292
+corboc-timing	end	30	6161916
+corboc-timing	begin	31	27	ownership.state.level.0	19472892042
+corboc-timing	begin	32	31	ownership.state.body.130	19472908250
+corboc-timing	end	32	10059958
+corboc-timing	end	31	10089541
+corboc-timing	end	27	17335208
+/private/tmp/corbo-state-hex-profile/client.crb: 12:84: ownership validation: ImplementationGap("inserted sequence items require a saved incoming-prefix finalization range")
+       19.94 real        19.41 user         0.06 sys
+time: sysctl kern.clockrate: Operation not permitted

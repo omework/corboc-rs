@@ -1,0 +1,379 @@
+{
+  "status": "successful full hex checkpoint; general integration still unfinished; later code changes require remeasurement",
+  "build_exit_code": 0,
+  "native_exit_code": 42,
+  "binary_sha256": "af710aeea5d61c516cc3cc99b1d969e438867a8fa14b8d9dc4d9cbd4a5f069b4",
+  "stages": {
+    "package_graph": 0.001089333,
+    "grammar": 0.0099055,
+    "source_read": 0.00018041700000000002,
+    "cst": 20.689503625,
+    "ast": 0.00135875,
+    "program": 0.001618042,
+    "source_loading": 20.704564,
+    "symbols": 0.004139,
+    "types.program_draft": 0.000324083,
+    "types.declarations": 0.001455,
+    "types.generics": 0.000819333,
+    "types.partial fields": 6.4959e-05,
+    "types.features": 0.000224958,
+    "types.expressions": 0.004681,
+    "types.operators": 0.004137667,
+    "types.members": 0.004801041,
+    "types.callables": 0.005583167,
+    "types.calls": 0.012557,
+    "types.values": 0.022902125,
+    "types.numeric values": 0.000732875,
+    "types.generic_bodies": 0.000106625,
+    "types.send": 0.000425667,
+    "types.completion": 2.6792e-05,
+    "types": 0.059140125,
+    "ownership.inputs": 0.000724542,
+    "ownership.shapes": 0.000317583,
+    "ownership.lowering": 0.007011,
+    "ownership.mutations.body.130": 2.525674625,
+    "ownership.mutations.level.0": 2.525739375,
+    "ownership.mutations.body.26": 0.000910916,
+    "ownership.mutations.body.31": 0.017271625,
+    "ownership.mutations.body.937": 0.057321625,
+    "ownership.mutations.body.1104": 0.142576875,
+    "ownership.mutations.level.1": 0.218193292,
+    "ownership.mutations.body.777": 0.001687125,
+    "ownership.mutations.body.783": 0.001925292,
+    "ownership.mutations.body.805": 0.005166833,
+    "ownership.mutations.body.842": 0.0220355,
+    "ownership.mutations.level.2": 0.030898459,
+    "ownership.mutations.body.799": 0.000473,
+    "ownership.mutations.body.801": 0.000406792,
+    "ownership.mutations.body.803": 0.000402125,
+    "ownership.mutations.level.3": 0.001326959,
+    "ownership": 2.834072416,
+    "memory.ownership_consumers": 4.666598458,
+    "memory": 52.626708417,
+    "constants": 0.004203333,
+    "backend_ir": 0.023300667,
+    "cpp_emission": 0.001246041,
+    "native.setup": 0.009642291,
+    "native.program": 1.1511844580000001,
+    "native.runtime.platform": 0.890985751,
+    "native.runtime.memory": 1.8142888350000002,
+    "native.runtime.async": 1.501307292,
+    "native.link": 0.472990874,
+    "native": 5.846212375,
+    "compilation": 82.117481125
+  },
+  "spans": [
+    {
+      "name": "package_graph",
+      "seconds": 0.001089333
+    },
+    {
+      "name": "grammar",
+      "seconds": 0.0099055
+    },
+    {
+      "name": "source_read",
+      "seconds": 5.2542e-05
+    },
+    {
+      "name": "cst",
+      "seconds": 12.044497042
+    },
+    {
+      "name": "ast",
+      "seconds": 0.000851959
+    },
+    {
+      "name": "source_read",
+      "seconds": 8.6e-05
+    },
+    {
+      "name": "cst",
+      "seconds": 0.011477833
+    },
+    {
+      "name": "ast",
+      "seconds": 2.6625e-05
+    },
+    {
+      "name": "source_read",
+      "seconds": 4.1875e-05
+    },
+    {
+      "name": "cst",
+      "seconds": 8.63352875
+    },
+    {
+      "name": "ast",
+      "seconds": 0.000480166
+    },
+    {
+      "name": "program",
+      "seconds": 0.001618042
+    },
+    {
+      "name": "source_loading",
+      "seconds": 20.704564
+    },
+    {
+      "name": "symbols",
+      "seconds": 0.004139
+    },
+    {
+      "name": "types.program_draft",
+      "seconds": 0.000324083
+    },
+    {
+      "name": "types.declarations",
+      "seconds": 0.001455
+    },
+    {
+      "name": "types.generics",
+      "seconds": 0.000819333
+    },
+    {
+      "name": "types.partial fields",
+      "seconds": 6.4959e-05
+    },
+    {
+      "name": "types.features",
+      "seconds": 0.000224958
+    },
+    {
+      "name": "types.expressions",
+      "seconds": 0.004681
+    },
+    {
+      "name": "types.operators",
+      "seconds": 0.004137667
+    },
+    {
+      "name": "types.members",
+      "seconds": 0.004801041
+    },
+    {
+      "name": "types.callables",
+      "seconds": 0.005583167
+    },
+    {
+      "name": "types.calls",
+      "seconds": 0.012557
+    },
+    {
+      "name": "types.values",
+      "seconds": 0.022902125
+    },
+    {
+      "name": "types.numeric values",
+      "seconds": 0.000732875
+    },
+    {
+      "name": "types.generic_bodies",
+      "seconds": 0.000106625
+    },
+    {
+      "name": "types.send",
+      "seconds": 0.000425667
+    },
+    {
+      "name": "types.completion",
+      "seconds": 2.6792e-05
+    },
+    {
+      "name": "types",
+      "seconds": 0.059140125
+    },
+    {
+      "name": "ownership.inputs",
+      "seconds": 0.000724542
+    },
+    {
+      "name": "ownership.shapes",
+      "seconds": 0.000317583
+    },
+    {
+      "name": "ownership.lowering",
+      "seconds": 0.007011
+    },
+    {
+      "name": "ownership.mutations.body.130",
+      "seconds": 2.525674625
+    },
+    {
+      "name": "ownership.mutations.level.0",
+      "seconds": 2.525739375
+    },
+    {
+      "name": "ownership.mutations.body.26",
+      "seconds": 0.000910916
+    },
+    {
+      "name": "ownership.mutations.body.31",
+      "seconds": 0.017271625
+    },
+    {
+      "name": "ownership.mutations.body.937",
+      "seconds": 0.057321625
+    },
+    {
+      "name": "ownership.mutations.body.1104",
+      "seconds": 0.142576875
+    },
+    {
+      "name": "ownership.mutations.level.1",
+      "seconds": 0.218193292
+    },
+    {
+      "name": "ownership.mutations.body.777",
+      "seconds": 0.001687125
+    },
+    {
+      "name": "ownership.mutations.body.783",
+      "seconds": 0.001925292
+    },
+    {
+      "name": "ownership.mutations.body.805",
+      "seconds": 0.005166833
+    },
+    {
+      "name": "ownership.mutations.body.842",
+      "seconds": 0.0220355
+    },
+    {
+      "name": "ownership.mutations.level.2",
+      "seconds": 0.030898459
+    },
+    {
+      "name": "ownership.mutations.body.799",
+      "seconds": 0.000473
+    },
+    {
+      "name": "ownership.mutations.body.801",
+      "seconds": 0.000406792
+    },
+    {
+      "name": "ownership.mutations.body.803",
+      "seconds": 0.000402125
+    },
+    {
+      "name": "ownership.mutations.level.3",
+      "seconds": 0.001326959
+    },
+    {
+      "name": "ownership",
+      "seconds": 2.834072416
+    },
+    {
+      "name": "memory.ownership_consumers",
+      "seconds": 4.666598458
+    },
+    {
+      "name": "memory",
+      "seconds": 52.626708417
+    },
+    {
+      "name": "constants",
+      "seconds": 0.004203333
+    },
+    {
+      "name": "backend_ir",
+      "seconds": 0.023300667
+    },
+    {
+      "name": "cpp_emission",
+      "seconds": 0.001246041
+    },
+    {
+      "name": "native.setup",
+      "seconds": 0.009642291
+    },
+    {
+      "name": "native.program",
+      "seconds": 0.287601625
+    },
+    {
+      "name": "native.runtime.platform",
+      "seconds": 0.227613334
+    },
+    {
+      "name": "native.runtime.memory",
+      "seconds": 0.459215167
+    },
+    {
+      "name": "native.runtime.async",
+      "seconds": 0.378057333
+    },
+    {
+      "name": "native.link",
+      "seconds": 0.01741775
+    },
+    {
+      "name": "native.program",
+      "seconds": 0.287066541
+    },
+    {
+      "name": "native.runtime.platform",
+      "seconds": 0.220879333
+    },
+    {
+      "name": "native.runtime.memory",
+      "seconds": 0.458661709
+    },
+    {
+      "name": "native.runtime.async",
+      "seconds": 0.377558542
+    },
+    {
+      "name": "native.link",
+      "seconds": 0.017470583
+    },
+    {
+      "name": "native.program",
+      "seconds": 0.288038042
+    },
+    {
+      "name": "native.runtime.platform",
+      "seconds": 0.219998834
+    },
+    {
+      "name": "native.runtime.memory",
+      "seconds": 0.457701334
+    },
+    {
+      "name": "native.runtime.async",
+      "seconds": 0.377081
+    },
+    {
+      "name": "native.link",
+      "seconds": 0.017308666
+    },
+    {
+      "name": "native.program",
+      "seconds": 0.28847825
+    },
+    {
+      "name": "native.runtime.platform",
+      "seconds": 0.22249425
+    },
+    {
+      "name": "native.runtime.memory",
+      "seconds": 0.438710625
+    },
+    {
+      "name": "native.runtime.async",
+      "seconds": 0.368610417
+    },
+    {
+      "name": "native.link",
+      "seconds": 0.420793875
+    },
+    {
+      "name": "native",
+      "seconds": 5.846212375
+    },
+    {
+      "name": "compilation",
+      "seconds": 82.117481125
+    }
+  ]
+}

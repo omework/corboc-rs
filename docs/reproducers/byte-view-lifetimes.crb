@@ -1,0 +1,15 @@
+use std::bytes::content_eq;
+#(datastack:region_size=1K)
+struct Bytes{data:[u8];new(){}}
+fn main()i64{
+ let a=Bytes::new();let b=Bytes::new();
+ a.data.push(1);a.data.push(2);a.data.push(3);
+ b.data.push(1);b.data.push(2);b.data.push(3);
+ {let left:=a.data[1..3];let right:=b.data[1..3];
+  if left.len()!=2 || left.capacity()!=2{return 1;}
+  if !content_eq(left,right){return 2;}}
+ {let left:=a.data[1..1];let right:=b.data[2..2];
+  if left.len()!=0 || left.capacity()!=0{return 3;}
+  if !content_eq(left,right){return 4;}}
+ return 42;
+}

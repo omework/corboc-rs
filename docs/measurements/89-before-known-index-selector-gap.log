@@ -1,0 +1,4 @@
+Checking /tmp/corbo-memory-consumer-separation/known-index-selector-gap.crb
+/private/tmp/corbo-memory-consumer-separation/known-index-selector-gap.crb:1:61: ownership: 1:61: ownership validation: choose returns or contains input storage from [data[0]], but its header declares an independent result; add a return annotation before the body
+     1 | #(datastack:region_size=1K)struct Values{data:[i64];new(){}}fn choose(data:[i64],again:bool)i64{if again{return choose(data,false);}return data[0];}fn main()i64{let values=Values::new();values.data.push(42);let copied=choose(values.data,true);return copied;}
+       |                                                             ^

@@ -110,10 +110,10 @@ signature and concrete layout, then emits:
 
 Required fields start uninitialized. Field reads and whole-self use require
 availability; assigning an initialized component uses the existing replacement
-rules. `:=` requires an eligible uninitialized destination and preserves its
-restitution origin. `=` keeps definitive-transfer/scalar-copy behavior. Thus a
-composite temporary input can be stored with `self.field := input`; completion
-does not convert that debt into definitive ownership. The provisional constant
+rules. [CORE-07](../../RULES_REVISION.md) requires definitive field ownership
+from initialization onward. The shared [field check](92-definitive-fields.md)
+rejects `self.field := input` and produced values with external restitution
+obligations before installation. Constructor completion cannot erase a debt. The provisional constant
 policy remains **to be challenged** and is unchanged by construction.
 
 All reachable successful exits are checked. Infinite paths do not manufacture a
@@ -144,7 +144,7 @@ retain independent prior resources.
   and rejection of uninitialized or ended scalar storage.
 - [Integration tests](../../src/ownership/constructor_tests.rs): successful and
   missing initialization, early exits, uninitialized access/escape, external read
-  and retain contracts, temporary fields, nested/generic construction, module
+  and retain contracts, rejected temporary fields, nested/generic construction, module
   visibility, cleanup, async/send integration and resource invalidation.
 
 Full regression: **850 unit tests and 2 doctests pass**, including 177 ownership

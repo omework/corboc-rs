@@ -623,6 +623,7 @@ fn same_head(a: &Type, b: &Type) -> bool {
         (Type::Callable(a), Type::Callable(b)) | (Type::Future(a), Type::Future(b)) => {
             a.declaration == b.declaration
                 && a.contracts == b.contracts
+                && a.return_contract == b.return_contract
                 && a.generic_parameters == b.generic_parameters
                 && a.arguments
                     .iter()

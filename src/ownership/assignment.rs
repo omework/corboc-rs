@@ -17,6 +17,7 @@ pub enum AssignmentTarget {
     Acquired(Region),
 }
 
+#[cfg(test)]
 impl Engine<'_> {
     pub(super) fn check_temporary_source(
         &self,
@@ -329,8 +330,7 @@ impl Engine<'_> {
         state.materialize_stack(staged.address)?.push(owner)?;
         state.scopes[frame]
             .ownership
-            .labels
-            .insert(target.label, staged.address);
+            .replace_label(target.label, staged.address);
         Ok(new)
     }
 }

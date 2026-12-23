@@ -1,13 +1,13 @@
 //! Checked evaluation from saved typed AST, bindings, numeric values and layouts.
 //! This pass neither runs an earlier stage nor manufactures runtime ownership.
 use crate::{
+    Program,
     ast::{self, Identified, NodeId, Span},
     body_typer::{BodyKey, BodyTyping},
     memory::MemoryInfo,
     numeric_validator::NumericLiteralValue,
     symbol::{SymbolId, SymbolKind},
     types::{Type, TypeId},
-    Program,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -87,6 +87,24 @@ pub struct ConstantInfo {
     origins: HashMap<crate::ownership::ConstantOrigin, ConstantKey>,
 }
 impl ConstantInfo {
+    pub(crate) fn inspection(&self) -> impl std::fmt::Debug + '_ {
+        struct View<'a>(&'a ConstantInfo);
+        impl std::fmt::Debug for View<'_> {
+            fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let x = self.0;
+                out.debug_struct("ConstantOutput")
+                    .field("upstream", &"memory output")
+                    .field("entries", &x.entries)
+                    .field("global", &x.global)
+                    .field("bodies", &x.bodies)
+                    .field("usages", &x.usages)
+                    .field("templates", &x.templates)
+                    .field("origins", &x.origins)
+                    .finish()
+            }
+        }
+        View(self)
+    }
     /// Resolve an immutable operand preserved through saved calls/materialization.
     pub fn operand(&self, operand: &crate::ownership::ConstantValue) -> Option<ConstantValue> {
         if let crate::ownership::ConstantOrigin::TypeLayout(query) = operand.origin {

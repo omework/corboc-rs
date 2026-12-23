@@ -1,5 +1,6 @@
 //! Explicit filesystem/CLI orchestration; semantic stages never load predecessors.
 mod cli;
+pub(crate) mod dump;
 mod native;
 pub mod profile;
 pub mod watch;
@@ -133,6 +134,11 @@ pub fn check_target(
         native_target().map_err(|e| vec![e.into()])?,
     )
 }
+/// Shared compilation pipeline entry for a resolved input and compilation target.
+/// Called by CLI `once()` and the library check wrappers above. Runs package/source
+/// loading (CST, AST and Program), symbols, types, ownership, memory planning and
+/// constant evaluation in order. `emit()` continues with backend IR and C++;
+/// `driver::native::build()` performs native compilation and linking for CLI builds.
 pub fn check_target_for(
     target: &package::Target,
     options: &LoadOptions,
@@ -149,98 +155,135 @@ pub fn check_target_for(
         if let Some(file) = &target.file {
             tracker.file(file)?;
         }
-        let graph = if let Some(root) = &target.root {
-            Graph::load(root, options, &mut |path| tracker.root(path))?
-        } else {
-            Graph::standalone(options, &mut |path| tracker.root(path))?
-        };
+        let graph = crate::timing::measure("package_graph", || {
+            if let Some(root) = &target.root {
+                Graph::load(root, options, &mut |path| tracker.root(path))
+            } else {
+                Graph::standalone(options, &mut |path| tracker.root(path))
+            }
+        })?;
         for package in graph.packages.values().filter(|p| !p.mutable) {
             tracker.exclude(&package.root);
         }
-        let loaded = package::load_sources(&target, &graph, compilation)?;
+        let loaded = crate::timing::measure("source_loading", || {
+            package::load_sources(&target, &graph, compilation)
+        })?;
         Ok((target, graph, loaded))
     }
     let (target, graph, mut loaded) =
         prepare(target, options, tracker, compilation).map_err(|e| vec![e.into()])?;
+    let persist = |result: std::io::Result<()>| {
+        result.map_err(|e| {
+            vec![Diagnostic::from(PackageError::new(
+                &target.input,
+                format!("stage output: {e}"),
+            ))]
+        })
+    };
+    persist(dump::write("program", Some(&target.input), &loaded))?;
     let sources = &loaded.sources;
     let program = &mut loaded.program;
     let fallback = &target.input;
-    crate::resolver::Resolver::new()
-        .resolve(program)
-        .map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|e| {
-                    Diagnostic::at(
-                        sources,
-                        e.node_id,
-                        e.span,
-                        "resolution",
-                        e.to_string(),
-                        fallback,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })?;
-    crate::type_analysis::TypeAnalyzer::new()
-        .resolve(program)
-        .map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|e| Diagnostic::at(sources, e.node_id, e.span, e.stage, e.message, fallback))
-                .collect::<Vec<_>>()
-        })?;
-    crate::ownership::OwnershipAnalyzer::new()
-        .resolve(program)
-        .map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|e| {
-                    Diagnostic::at(
-                        sources,
-                        e.node.or(e.declaration).unwrap_or(program.root_node()),
-                        e.span.unwrap_or_default(),
-                        "ownership",
-                        e.to_string(),
-                        fallback,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })?;
-    crate::memory::MemoryPlanner::new()
-        .plan(program)
-        .map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|e| {
-                    Diagnostic::at(
-                        sources,
-                        e.node,
-                        e.span,
-                        "memory planning",
-                        e.to_string(),
-                        fallback,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })?;
-    crate::constant_eval::ConstantEvaluator::new()
-        .evaluate(program)
-        .map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|e| {
-                    Diagnostic::at(
-                        sources,
-                        e.node_id,
-                        e.span,
-                        "constants",
-                        e.to_string(),
-                        fallback,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })?;
+
+    crate::timing::measure("symbols", || {
+        crate::resolver::Resolver::new().resolve(program)
+    })
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| {
+                Diagnostic::at(
+                    sources,
+                    e.node_id,
+                    e.span,
+                    "resolution",
+                    e.to_string(),
+                    fallback,
+                )
+            })
+            .collect::<Vec<_>>()
+    })?;
+    persist(dump::write("symbols", None, &program.symbols_inspection()))?;
+
+    crate::timing::measure("types", || {
+        crate::type_analysis::TypeAnalyzer::new().resolve(program)
+    })
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| Diagnostic::at(sources, e.node_id, e.span, e.stage, e.message, fallback))
+            .collect::<Vec<_>>()
+    })?;
+    persist(dump::write("types", None, program.types_inspection()))?;
+
+    crate::timing::measure("ownership", || {
+        crate::ownership::OwnershipAnalyzer::new().resolve(program)
+    })
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| {
+                Diagnostic::at(
+                    sources,
+                    e.node.or(e.declaration).unwrap_or(program.root_node()),
+                    e.span.unwrap_or_default(),
+                    "ownership",
+                    e.to_string(),
+                    fallback,
+                )
+            })
+            .collect::<Vec<_>>()
+    })?;
+    persist(dump::write("ownership", None, program.ownership().unwrap()))?;
+
+    crate::timing::measure("memory", || {
+        crate::memory::MemoryPlanner::new().plan(program)
+    })
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| {
+                Diagnostic::at(
+                    sources,
+                    e.node,
+                    e.span,
+                    "memory planning",
+                    e.to_string(),
+                    fallback,
+                )
+            })
+            .collect::<Vec<_>>()
+    })?;
+    persist(dump::write(
+        "memory",
+        None,
+        &program.memory().unwrap().inspection(),
+    ))?;
+
+    crate::timing::measure("constants", || {
+        crate::constant_eval::ConstantEvaluator::new().evaluate(program)
+    })
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| {
+                Diagnostic::at(
+                    sources,
+                    e.node_id,
+                    e.span,
+                    "constants",
+                    e.to_string(),
+                    fallback,
+                )
+            })
+            .collect::<Vec<_>>()
+    })?;
+    persist(dump::write(
+        "constants",
+        None,
+        &program.constants().unwrap().inspection(),
+    ))?;
+
     Ok(Checked {
         loaded,
         graph,
@@ -249,24 +292,38 @@ pub fn check_target_for(
 }
 pub fn emit(checked: &mut Checked) -> Result<String, Vec<Diagnostic>> {
     let loaded = &mut checked.loaded;
-    crate::backend::Backend::new()
-        .lower(&mut loaded.program)
-        .map_err(|errors| {
-            errors
-                .into_iter()
-                .map(|e| {
-                    Diagnostic::at(
-                        &loaded.sources,
-                        e.node,
-                        e.span,
-                        "backend limitation",
-                        e.to_string(),
-                        &checked.target.input,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })?;
-    Ok(loaded.program.backend().unwrap().emit_cpp())
+    crate::timing::measure("backend_ir", || {
+        crate::backend::Backend::new().lower(&mut loaded.program)
+    })
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|e| {
+                Diagnostic::at(
+                    &loaded.sources,
+                    e.node,
+                    e.span,
+                    "backend limitation",
+                    e.to_string(),
+                    &checked.target.input,
+                )
+            })
+            .collect::<Vec<_>>()
+    })?;
+    dump::write(
+        "backend_ir",
+        None,
+        &loaded.program.backend().unwrap().inspection(),
+    )
+    .map_err(|e| {
+        vec![Diagnostic::from(PackageError::new(
+            &checked.target.input,
+            format!("stage output: {e}"),
+        ))]
+    })?;
+    Ok(crate::timing::measure("cpp_emission", || {
+        loaded.program.backend().unwrap().emit_cpp()
+    }))
 }
 pub fn default_output(checked: &Checked) -> PathBuf {
     if let Some(root) = &checked.target.root {

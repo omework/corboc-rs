@@ -109,7 +109,7 @@ Construction and destruction remain distinct from reserve/release.
 
 Ownership now retains clean invocation FlowSteps just as it retains explicit
 call witnesses, preserving source context, call paths and nested constructor
-snapshots through ordinary traversal and contract replay. Flattened actions remain
+resource witnesses through ordinary traversal and contract replay. Flattened actions remain
 effect summaries. Speculative suspension-destruction observations do not leak
 into the ordinary execution proof. This evidence addition changes no primitive
 transition or language rule; it lets memory planning preserve cleanup allocation
@@ -138,3 +138,14 @@ Their unsupported operations fail explicitly. Source grammar ambiguities remain
 frontend boundaries; semantic tests may assemble independently parsed components
 rather than changing grammar as part of this backend work. The constant ownership
 policy remains **provisional, to be challenged**.
+
+## Resource-only ownership evidence
+
+[Stage 80](80-evolving-scope-state.md) moves entry modes, sparse metadata updates,
+ordered callback plans, cancellation plans, acquired-assignment predecessors and
+partial descriptor identities into saved ownership resources. Executable lowering
+reads these directly, with no FlowStep ownership environments. Formal entry modes
+are installed once, including cleanup's temporary self acquisition. Ordinary
+calls transport the actual binding metadata. Raw scalar sequence cells have no
+ownership-bit storage and receive no metadata update instructions. The executable
+IR and physical calling convention otherwise preserve their existing contracts.

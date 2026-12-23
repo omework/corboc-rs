@@ -1,0 +1,2654 @@
+{
+  "status": "complete",
+  "timestamp_utc": "2026-12-22T08:52:52.477099+00:00",
+  "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cpp": "Apple clang version 17.0.0 (clang-1700.3.19.1)",
+  "compiler": {
+    "path": "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+    "sha256": "9edaf984b56c6be06bea9ead61290e45875c4cd0ad05b4ebd32528823577577d"
+  },
+  "collector": {
+    "path": "/Users/jabarkarim/sources/corboc-rs/docs/measurements/80-time-hex-stages.py",
+    "sha256": "6f8d1ee18b7e7ce97328d00d2714855e74681c786cb19ef4b5aa2efbc8cd3c0c"
+  },
+  "profile": "debug Rust compiler, default release native profile",
+  "fixture_sha256": {
+    "client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "isolated.crb": "c6bb2101a9a8ca06800ef6445864fed00d85ffb1fae85e41044bbad26bd2fa92",
+    "stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d",
+    "stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915"
+  },
+  "source_sha256": {
+    "src/ast/annotations.rs": "db400cf414309c21401ef08bddd81cf45510a4c5787b140a3c6336e9684ccd8e",
+    "src/ast/builder/annotations.rs": "864316a6194a138e9d30fff829185aa219f0dc1c0f185e7a7daa3fe74abba177",
+    "src/ast/builder/declarations.rs": "fd98b5bd9693987ef390f6fafba3c154148a2006034678f69e9330847aade38c",
+    "src/ast/builder/expressions.rs": "c85224c8317d15bdd4b418d4cadac82605924642d7acf9e875729274b8d23912",
+    "src/ast/builder/mod.rs": "a24adb18dcb126eed446b10da433cebcae1cb67be1a043c28a339d6acd227aff",
+    "src/ast/builder/statements.rs": "d5cd3a5a4545d604e2b9c098c17ca80e2444a3cc2ade9cec34b7424e5579bfb8",
+    "src/ast/builder/tests.rs": "5019f90cb84691e7edc6e11267b19da8be039af567276bed87524463df84ccb7",
+    "src/ast/builder/types.rs": "c7580f5012c5ca81673c707a7de309a2f016c401eaf510d63b3a8574e799723f",
+    "src/ast/children.rs": "a77a771811a32af17822890455429cc54bfad7b35a6db5816be5aedb2d0c9f8d",
+    "src/ast/declarations.rs": "7f0c11660a20e2b8d7c451e049d9534f05c4a5a8cfbe8868f869f0c86d3bd234",
+    "src/ast/expressions.rs": "114141a60b702e94f850dc80feb8bc7d7c51e8ccaed160baa52474b056f4b863",
+    "src/ast/mod.rs": "128139366a63142b97b17482afb82dbe7e5153cef1ed681570224ae9fba8c4b8",
+    "src/ast/patterns.rs": "a2045a07c7f6f7543e4ffb77945c3847246fedc90e57ff6dbe7df503bd88da45",
+    "src/ast/statements.rs": "c28fe96381beb61a691d2baee072d9640d273a3d0a71fa73aef5beafaa3534ce",
+    "src/ast/types.rs": "891f031661883b28ab8973f18675ef14531f54c1b13258bb425f4c3ef86b0336",
+    "src/backend/access.rs": "6ee3761bae4c3ca33c87d316f39ef7c6266c66f275e1a7191f7081fb3ee02ae0",
+    "src/backend/cpp/native.rs": "8dc41859ee0ef8d22879968c8d2ae7402d56f16a59e51ec6e70a93fe56c20e6c",
+    "src/backend/cpp.rs": "f11ce125d5b64a3bf4febe793d7d6aa16937d08c29ada0635db3a4e50a2aaaf2",
+    "src/backend/finalization.rs": "b392899d792c10f06c52c76cf3e21f47a9171d5ddfc46e8500dc6395e42be58f",
+    "src/backend/lower/asynchronous.rs": "39d6c9e6d287665ca32bdfe81ac6fbd082e71fe919b96ff4e27487040d30d32f",
+    "src/backend/lower/callbacks.rs": "0df1e21d5029e355118711ba00f9ed955a136007055296f40a060b59cd5dc66f",
+    "src/backend/lower/enums.rs": "b2d47cb906917e1a6a23e71a3e4f80c004672b82d0248c8d22f74012237ef233",
+    "src/backend/lower/evidence.rs": "959f6d6120786b475758ce74679398a438246de7b084310b0321fe1b5e74d1f2",
+    "src/backend/lower/native.rs": "918973791b2e41ede316269b5e9d446377d863845222131d644598ab9666baa7",
+    "src/backend/lower/ownership.rs": "71c1fd652dcaa33b70ac764daa130cef39379250bd78de75374cc22ae8e58abc",
+    "src/backend/lower/places.rs": "fe70a16803b259c415f4c020a4ce9170be56ffca05641e216b86d2637ce88c1e",
+    "src/backend/lower/sequences.rs": "4639dfcecce334dfb1750f297726506860f5a48b5f3fc6bbb2b10a67c24d8478",
+    "src/backend/lower/views.rs": "9ecdd2eaa40b196bcf0ddb490eb83731fa483c274845067f720c2a3e81da0aa8",
+    "src/backend/lower.rs": "e99bbdf0b5710c2aea7c4f5a1eae8e0c6a7d9f1a73706820b626d357a4391dcc",
+    "src/backend/mod.rs": "3936e75ab441945c8dd7cb234a6f631ff0626e8f1f8a874c5cb8e83de0f9b918",
+    "src/backend/tests.rs": "34407001d9fc9ad056dc53ab54ec9a700daa668ed479f8526ff9431c2b886903",
+    "src/body_typer/tests.rs": "9c9d5b810b01b315d284bb7bcaacf6fc7ce6b7055e48cc3a6328a795da6e2814",
+    "src/body_typer.rs": "e6731cd60c4768549adf75987333cb45b5b020cdce7c3359ea0b9d9d183cb0c1",
+    "src/call_typer/tests.rs": "e740abe067a13da480bffb7ea0b2a489dc82652e5930a9fb77f976894ff7c731",
+    "src/call_typer.rs": "08cc27413240a757e6a6181d890dd2778c06ad5cc7c1ca229fdaa7ef6576df85",
+    "src/callable_resolver/tests.rs": "bc5768422776a72172f7e69de5dec6c8e1e2db9583a528b4226e647b5b917859",
+    "src/callable_resolver.rs": "702362f95b0e8c45d8bdf2cbcbaf20781a38d2857695b957bb558df284f6d00e",
+    "src/constant_eval/arithmetic.rs": "40e68453931fc49b687d4d29297c5596b209663ed75637f5d80dbdbb7ba8bc9e",
+    "src/constant_eval/tests.rs": "4fbab41f2f99135f42157a16fda158c83c940c32358ca03f1b395540b718e3a8",
+    "src/constant_eval.rs": "642357a52ab817dec52bfd2fc2d24a3b098c1bed92ee8ae70369d6bff19580f9",
+    "src/corbo.ebnf": "c7802fb8d30bab8cf8854b3789ee2aba20bd4a4a6e235f08550ef03a1cde24da",
+    "src/corbo.rs": "8e532249c185819e01ef127c3aa536d4be1be9e864b63b591e116378c9a7a064",
+    "src/cst/consumer/clone_tests.rs": "19e95b7ecc16d19a181dba4aa09a543cb39d7f1709d082a7dac08d6ef77d71c3",
+    "src/cst/consumer/construction_tests.rs": "9747553864ac98ea868e56536818d24e1908a0f5247d44d98eb2140299a99617",
+    "src/cst/consumer/continuation_tests.rs": "4f2cd0f503657efbc219a6aba5664ba704ca8a4ee4c556c7c1cc0ec965b02318",
+    "src/cst/consumer/except_tests.rs": "9b4beeeabf4962965626e57896761d19b64ca8954bccfbf55d370175ac0ed18f",
+    "src/cst/consumer/expression_tests.rs": "4c1e4fd3cd78b5c70b59c9c548047a7cdb3c53480ef1bcfd08886cc0f46e176a",
+    "src/cst/consumer/matcher_tests.rs": "f3b91132ff5653b37dd097fa1dd9b39bb6891a3d9492c75dbd487a1c393667e3",
+    "src/cst/consumer/native.rs": "69d55f9591fbda30f912becea8dd492d6be72b025ca0344aaa9c8bd1a5c70115",
+    "src/cst/consumer/node_tests.rs": "ceec9255d89d7e0a9b9a1fd19792c81c20a85321073763fd9c631954ff9dca65",
+    "src/cst/consumer/optional_tests.rs": "d25b0eb881a5c28effb83b406c99ced7718da3eeb6186e2c393de00e8b8ba65e",
+    "src/cst/consumer/parser.rs": "b843d37591b14f91678c45419e589840eb4d6bec0a37fd4b8441bafaf29fed34",
+    "src/cst/consumer/parser_tests.rs": "5dd8bb669df0c19a89ac67087ec7eff4baca60f4e0f0020838717dc55653990e",
+    "src/cst/consumer/repeated_tests.rs": "83d08df55d3c6165d52e99751ae417bd539f3a1abb05abc88db96bbdc8297bcb",
+    "src/cst/consumer/replay_tests.rs": "fd250f022218519228320e1a2b0fa6d6254e89ce55dad2f873ad9e71d2fc502f",
+    "src/cst/consumer/source_tests.rs": "f84e25ab94d69c40d26773dee08901a38d785c6bedbed32eb6e20b2c652226a0",
+    "src/cst/consumer/special_sequence_tests.rs": "eda345099cd9cfd176b6df7a3323dbf18a142b784a277491548b5c012979b7bc",
+    "src/cst/consumer/tree_tests.rs": "8771e7695c6e86822705208ed62e834a129fe2c6f7af81b2a917b34fcc571ee5",
+    "src/cst/consumer/word_tests.rs": "2c533fbeb287ee317d25751e720463573569df563c4f846c6b364da256d69679",
+    "src/cst/consumer.rs": "e42adb49c8bf1f62dd1f1c84ca3751aa17c988b99164b1ea9a2a1c2182aaa8ff",
+    "src/cst/mod.rs": "245ae556befb698b6dfdb78381422cb1af2f68e11d4aea188acca4345ca9b7db",
+    "src/driver/cli.rs": "a4a308d8fca08765efa1d902d559ad966559ce016f0a88ea7b7aa1d243dc530b",
+    "src/driver/dump.rs": "2f52e769daffe6eca9fed6952a3f8eca55bd04cb1d3b657f80bd0596cbd862fe",
+    "src/driver/mod.rs": "b98540d01e48b44ddc611439199bb24dac0d63e1d29c65121687d21eee405fc8",
+    "src/driver/native.rs": "7ac2de395568024fc57dbc948101aed028e97472ba2d0cb46f806a14b867dfe7",
+    "src/driver/profile.rs": "267a64ed8e1cbce1871ea40d5fc559a0d989fadfa8e769c22050a4f1e9632b8a",
+    "src/driver/watch.rs": "8fa5fd325a57e95a5916e525fc795b9e31fecd3edeb82225362c778b6eb63906",
+    "src/error_inference/tests.rs": "b2add709974e0c6048503c2cd14e6a3aff8364e90472323d0b906d4a899c903d",
+    "src/error_inference.rs": "6945532846c033407f73fd04d05bf6416af68b46558abbe8bb39ad6f1f978c80",
+    "src/expression_typer/tests.rs": "63c36a79b15927fe8cf553c6cca72adc706c3f0f4afb049c59c2891b383ae4d3",
+    "src/expression_typer.rs": "98011b6d96cfbdf81529d3d425a07ad25bea6fd7202b3c45090141fd9ced00c6",
+    "src/feature_checker/tests.rs": "e84e045cff26b97722f3ee30272a7e603a811d9dea93753232ece7ad23f5bdb3",
+    "src/feature_checker.rs": "550083ac1b210d9291308dc93e5a14f0d53c42a54451ca002865eca7383e5ce4",
+    "src/generic_resolver/tests.rs": "c3a24ba390d254f5517b70668a0405a884f19ce314a0e318e65bbeb7c7667e8b",
+    "src/generic_resolver.rs": "fc54672ff540aaeea2adb959a4f7381425dc71155483e1230fdadf0d6f51cc7a",
+    "src/grammar.rs": "82768610eefd1984902d8c033ae43ac9464bbde3bd6314adcad57edcd117e3a6",
+    "src/lib.rs": "bdf029392719c2973ce4afddbd9eacbc85b9bb078885a3f31a07472871081404",
+    "src/main.rs": "7abd93571ea060286bcb96f9515b1192807c8d9f84888415ad8303016a26a018",
+    "src/member_resolver/tests.rs": "ee1ff332682c97d983b13c59cfefe87529b8f3c1585e032573e72b4cbe26f632",
+    "src/member_resolver.rs": "52f64ac2501a2a3e24be694f7d6ad75b8f58f68e67b511d6f764aef02fe1b34b",
+    "src/memory/address.rs": "07997ee0889043e608875fd44bd80c3d476d0a5d675e816643abe5dc94271e76",
+    "src/memory/address_tests.rs": "74984c0ff81bd529062a05236777548d0aea68f019139bac8a46ec90320bf474",
+    "src/memory/constant_tests.rs": "2d95ccbb9e499830f4bea5c571faa24918a2cac4f60877245609ff711875b9c3",
+    "src/memory/constants.rs": "7f925797a08c05c9e719c332e47df681ead5e0159b632fdf4a153660fee843da",
+    "src/memory/coverage.rs": "63638c4c83e52a571b8a1a7be34bed4eecf02c569fc2c85000e6ea6b65288d1b",
+    "src/memory/coverage_tests.rs": "523609fa12ded181063f9c7caabd9472dfa722fdc41d53ca53051178e38d08e1",
+    "src/memory/cursor.rs": "8670a2627aa558804f6c5c19be21732b04e72b81cc67a1ee1174dd99684c2c7b",
+    "src/memory/deferred_tests.rs": "add66abe2801b2deaf86daac0d68ff65cb92b9fd443ee24736d424ab72ef75be",
+    "src/memory/error_enum_tests.rs": "df2809d7807f5769e99e0134e24756790ed1d9dff437534af2533f3383a0ce4a",
+    "src/memory/fallback_tests.rs": "681ba3fe7f3eadc845051504fea71706960c72360d3e5092af1bb076a45bc9da",
+    "src/memory/guarded_lifetimes.rs": "228a1efbd847c08e80abda02737a5cb441e458af8462b8d4d4f5145078a7d99b",
+    "src/memory/layout.rs": "1f2b71fbedc1bf22cab8112822479250ee08e28d61ac9617c38feecc216696c8",
+    "src/memory/mod.rs": "31aaa8e4662ee63cb0c6f54ced81aad0658af04b646c48b27968c04ac188374c",
+    "src/memory/ownership_consumers.rs": "bc1e1e007dd564af7f96da333cecccfb4953686326f6e94193c8221fa20db8ee",
+    "src/memory/ownership_metadata.rs": "f95574fac15568fad1053177b6b00a10d6a95bcc97f11d07b2b9a0e7f93b9b6a",
+    "src/memory/page_tests.rs": "a64745296310c21bb1f47887b41b6f7fe536f075f032fb1bab67cc7491b1de57",
+    "src/memory/pages.rs": "c090b28bd6bdb54a2248ad4a7682be4d698ba58e8d7c1634ff3a02b42fc5ca91",
+    "src/memory/planner/backing.rs": "3261d792c40798240adda9a7de0d41f2307fc909cbb34ab76c7c77b1abf21f1e",
+    "src/memory/planner/calls.rs": "569f927fe64717330deb8e0737e7de006413cb40cf7690cfad3cc6ec7a730a8d",
+    "src/memory/planner/deferred.rs": "27045101281dad0492f391a2d6c125200479c3a67e1e796bd85885b6bed8f4cd",
+    "src/memory/planner/fallback.rs": "bbc91133872a54fc3789042ef5e8bfe2f12614153f6c37846191c6054a985c10",
+    "src/memory/planner/lifetime.rs": "84a634a0a0389a8989fb3a1646d0f40a64dd1396ba011e84bdde2c6d0cc40c13",
+    "src/memory/planner/lifetime_query_tests.rs": "2e99ab5870a795d22a821593a8feb13b6ee19ba1f476ae838a045c30f5aaf9f6",
+    "src/memory/planner/owned.rs": "e1d3f2fa5e8084761629b7ea5254bdd459476c5879b9dfc991f0ec9c48759e66",
+    "src/memory/planner/reuse.rs": "ec57ca019b7c7bc3462f2d6555ecab6836a1455ba85c9266bf3c0cb8fa2cb3db",
+    "src/memory/planner/sequences.rs": "4f1faeade1a3944202555517755b72b6bc966421ff1b214fdeb89acd59bd352f",
+    "src/memory/planner.rs": "fd1cd86acca3da750815459f4509e353042b9e00b42bda2ea2d16b88494517d0",
+    "src/memory/regions.rs": "b19a195e8911bee9e5cf00d58eadb893cb6cc5ab10dd74569c203aae29d7894d",
+    "src/memory/result_tests.rs": "8995a11cd55a25630ed22bde5fa7d7fc6eec80f3feb620ad97dafae0de679a03",
+    "src/memory/sequence_tests.rs": "d96dc2e69c5a933def7a9e65691509634d0cb2d2c862495e4e1fa2338ae81048",
+    "src/memory/storage_evidence.rs": "9d97e951a22bbb31e1076f618184e685c072cb2adc4350a0a15dddc5f62f45b2",
+    "src/memory/tests.rs": "58dfd50726262e9c9b1a86d9ebc1811b6d213e92304e39fbcb6eb7cfff919269",
+    "src/numeric_validator/tests.rs": "21e3d86b825e51f5dee568e09a41a1f5563d3d759d04512bce6bd3a957369ea4",
+    "src/numeric_validator.rs": "b6719bb02b234acacf766dbe41b9cd48836c80aa86f10a27e20cc713618af3d7",
+    "src/operator_typer/tests.rs": "a835da6fba72d92209e35a63750c6af6bf5a98d45bbb2ec8d4886a425502047e",
+    "src/operator_typer.rs": "f1424ef475d15f7f83c44289a743ba6e47833f42653a112338c41ee31d4b1f04",
+    "src/ownership/analysis.rs": "eecdf201bedc3e330b3e5dadb99780f25133df4d8c4829814a32cb6ef7bb3ae8",
+    "src/ownership/assignment.rs": "fb3289e6518d440ba5b4948b8a2f0253f6d7e8cb24567f7cbf5c928c160310e2",
+    "src/ownership/async_tests.rs": "316d82e9561d8b900c156b74c6aa82695eca420e622a3331e07da5a12ca660a2",
+    "src/ownership/boolean_snapshots.rs": "63bb78d418cc861fef2fc5fb483b7ea16786c07bc8d2931bce8dbcfad2bf720e",
+    "src/ownership/boundary.rs": "ba579a0e1278b58234560399ccad3ca40eca0bf427dcba31fda35b41793f0a8a",
+    "src/ownership/bounds.rs": "58428817d006f16221c860a7731cff43c4a8ba3bf275f6bc31452e42526c6481",
+    "src/ownership/call_proof_binding.rs": "920caf78caf5fe12b2b40e236f8876e4b039ba4d47bce4929ac0f0ff20c2ce48",
+    "src/ownership/callback_resources.rs": "3e3375a6f87044a751aa7b8b5873ab1dad85b8acfc1e3373e11a00bc4c195218",
+    "src/ownership/can_be.rs": "3f2167d67435803efcd507d853f9431c0c87104f29745610230fb0c7e23ba743",
+    "src/ownership/can_be_source_tests.rs": "0ca3531eaae55f2795d4fdfb5676164357401c6ce6c006d3729591f551f09b16",
+    "src/ownership/canonical.rs": "d4c651c8af6710857c12542c504ecf27ca127c968baf4351d3d05fbb9fe62bc4",
+    "src/ownership/cleanup.rs": "c0063776c282433942a924dc2e8ed0c245cd091f582ce42b936fbc18658fce0c",
+    "src/ownership/compact.rs": "fb7b79b565c1d6d42a8a6e4af3dd3045571dbc7d017a20cd3ed2028153193225",
+    "src/ownership/conditional.rs": "31939a8f620b51513042fe61f9ba75f591f50a4d564f5bf80c20db49ee256ff9",
+    "src/ownership/conditional_stack.rs": "7602a3e1ecfca62c7b18572115a7e93eba6540ed028c3d923f8bafbad99dd666",
+    "src/ownership/constants.rs": "f8de6b78aaeeb36c834ac60f92509a04a4048e5de008ae0896555fe062f33db0",
+    "src/ownership/constructor_tests.rs": "841a859ccf5ca643089d1fed50098d9647350889c9d782042c43492dda33b388",
+    "src/ownership/contract_schedule.rs": "8b08d8caaecc27841617965691073676896129749cf38ac604dcd959486fbd4a",
+    "src/ownership/coverage_evidence.rs": "e5b4411e930e9e73b1a30845fcb3107fd3d5049faecc6822fca3090806a0720d",
+    "src/ownership/deferred.rs": "75d93cb5baf8b8990439d38ff43034466698ae70f51ed36ad57e56c0fe03091e",
+    "src/ownership/effects.rs": "fb443ad7dc0a993ed9d1728631dbcbd7a4621a97f28c802c5ae8dcf6052a0e54",
+    "src/ownership/engine.rs": "8e57e03cb446c0ac4aeedd4cfcaed102e12e87f06f26b4653964169a8b1138e5",
+    "src/ownership/evolving/access.rs": "c76e266ba049d41fde17d1890d3a8100bae596ea65268d7217efdf353cf49321",
+    "src/ownership/evolving/assignment.rs": "63fbfd76290c1f98bc1c3c8cc54075a91c0fe901fefb8d3033df9c32f3db56e5",
+    "src/ownership/evolving/assignment_tests.rs": "ac8cfbafd1ee0d2896382b0902409575b7f56435079c95a74079a12ad2c576cb",
+    "src/ownership/evolving/binding.rs": "2cc51052469482c17f68c60a7157c5348670732c72926b33facdc81f3e863682",
+    "src/ownership/evolving/binding_tests.rs": "b0eb591790fa9f5c40e8c86b3a7073a677d360797fb5e03a6187e798ba9608f4",
+    "src/ownership/evolving/boundary.rs": "692c3cef2f078ba7d9adbaeb794a48e7a6bc8283b626e4e7ae855538f5dac788",
+    "src/ownership/evolving/boundary_equations.rs": "ddc7e4570c07c67d5b41f8535732b61a4f231014e0a236089d25637b16e6b06e",
+    "src/ownership/evolving/boundary_tests.rs": "6f5b037131dd7b04ad27e31bdd872badae1f1c9f800c87842e9320ca5b2237f0",
+    "src/ownership/evolving/callable.rs": "3da6341df3d325c3c47b4d30e0c087f9ea82ddc75b3e932647ddeba38a3a0b17",
+    "src/ownership/evolving/callable_tests.rs": "7a05404e47478e03f16e0ebe4092c1dbfe3821626e12e2236047a0676707b56d",
+    "src/ownership/evolving/cancellation.rs": "817cab7bee759f5fa1bb6fa900f4635488409b25d4575357c431852e19229dad",
+    "src/ownership/evolving/cancellation_tests.rs": "9e690f84b253136e89a14ce5302e919a3b008d442953dd475bfc397972bab733",
+    "src/ownership/evolving/changes_tests.rs": "cfeceec99d49c021c17c023b13bf41348a24b5a94a2efe224bbdf9a831ceb558",
+    "src/ownership/evolving/composition.rs": "7dc986267b3eae9a4dfadad14487961bbc51e9e629016c49b4a11f35b2379e9b",
+    "src/ownership/evolving/creation.rs": "64913e7b4d8b832a20c931b16d3a5abcffb351c4d12b75f83b210a9e3e81e0d0",
+    "src/ownership/evolving/declared_returns.rs": "fd9beb332ce0b1a6d72df66a066213b6aa27922931c4c4600eb172b031003841",
+    "src/ownership/evolving/declared_returns_tests.rs": "045a5769589c25e9502c1164fee528d74561a31f3987f48c2dc0e7f61f9ae614",
+    "src/ownership/evolving/ending_instruction.rs": "f542985bc0e3f90acbba09f6b480aae2b685ce706c25243873325ba3f7b6b2ad",
+    "src/ownership/evolving/ending_instruction_tests.rs": "3c1f79920534af346b87c170fbeb3084ad81db0959d7225fb29d896077ecf225",
+    "src/ownership/evolving/evaluated.rs": "1584c264765aa04659034d2aba5d09aa13c65076785bd4d67e1e36ebbd90fa2a",
+    "src/ownership/evolving/evaluated_tests.rs": "253d1fd3636972fd5731ae6609da8bde9b22188c307ece01ed89485dd4b76d87",
+    "src/ownership/evolving/finalization.rs": "2c2d079742143484b3b1521cbc758fc8fc9e4492a3a606b7f867ec74d40b054c",
+    "src/ownership/evolving/finalization_tests.rs": "5d65302ca6e6a9c38d8e9d76d5eeac4f0f071440872655d4ee9b4898c8a76ab2",
+    "src/ownership/evolving/initialization.rs": "4bb77077d3a3e700d030395d2527ca9be504f8f85530f1789c51628f1b40098f",
+    "src/ownership/evolving/instruction_cursor.rs": "e312fafcae8a4aaa1d4203885ebfcf1ce163395eb5b5f1932f9a1753f311b45f",
+    "src/ownership/evolving/instruction_cursor_tests.rs": "4d2947c97fc6dc79f2c0ed4e1204a1f3417599cc4c7576f288eef798034468d3",
+    "src/ownership/evolving/instructions.rs": "580b2cea054024ab691f24847cefe3963f6c18ef7779d325f295fca8e3f6b031",
+    "src/ownership/evolving/instructions_tests.rs": "bf0b08bf4fc7b3305355cc61ae498a16d69496e75dafff604d54137040098614",
+    "src/ownership/evolving/local_evolution/columns.rs": "f3a1c9d577bc19de529a1c47d5cdfa42fbf2eb98ccdad59f6ce771da5a2b8b75",
+    "src/ownership/evolving/local_evolution/fields.rs": "df4469b6313f6b8509c9e014e6dbd53c560c3cf7cf2d567ba124e69a13ab7ad5",
+    "src/ownership/evolving/local_evolution/publication.rs": "b24b5a89174a7ce4a589f135c18dd5b06db776baf6b7348485ef87c632dc1fd0",
+    "src/ownership/evolving/local_evolution/query.rs": "bd5af7755f5af41772c0e3aa77f4f5c529257ab487759f73c3a19c812a2c04e6",
+    "src/ownership/evolving/local_evolution.rs": "97b7a9c63a646b7dbe3c6ab311e1ee3c5c122a59a744911ed5e65fe8143dd4d8",
+    "src/ownership/evolving/movement.rs": "702a539f6627e5295e7a728a0eeded3ed928e63f724efc52068b3fc0cae8a67e",
+    "src/ownership/evolving/operands.rs": "3c6407ad461641022d4953d96c5b0649d887c7390f6594fdcc105efd5a5ca3b4",
+    "src/ownership/evolving/operands_tests.rs": "9e459c38499bf7954e647c65c43ee98665345b4ae5d62f185887bf82efe03376",
+    "src/ownership/evolving/operation.rs": "59212ab3f626ccc60ef3883f084254d0926326afd2b97710817d55b8e87dc2d3",
+    "src/ownership/evolving/operation_tests.rs": "808f6081ae7e75ea4e9a62f9c12e3fa0a9f53de2e105303730876275e5e0b2b6",
+    "src/ownership/evolving/origins.rs": "f75358dc47134e52ca93f3ef8b2a8a50aba38cd3f5955928f50c17c1a369cc47",
+    "src/ownership/evolving/position_queries.rs": "e4a2ec028b93a4cb9519b3fe632e0547cc45a1bbe08e0b2026634affdeb70bc1",
+    "src/ownership/evolving/projections.rs": "25c8d6cbfa9d663a59380a20313921c43daf4e1c4b147e53351edaed5045da40",
+    "src/ownership/evolving/publication.rs": "b92dfbeffe1176029300d56636131d7ef035f0db5b49db91fd4ed188ae2e3304",
+    "src/ownership/evolving/publication_oracle.rs": "ecd22f6d53e1abbf5212aa99551a67730917ac1e1fb0460316921c672e998761",
+    "src/ownership/evolving/publication_queries.rs": "215cfa7021b1fa041ce2f6b7c7cd4249872570df14842dd3a388d5cb0c52bcec",
+    "src/ownership/evolving/publication_tests.rs": "076bf359e3367b12795ae0b9767d935abd04d3d121e96eed74eb959fc9fc1395",
+    "src/ownership/evolving/regions.rs": "a4651387609431201f4a29d66940a91fdcd3a04ca90500a326f44e6fe7bcd6e4",
+    "src/ownership/evolving/relational_boundary.rs": "f06a6bbca2f067225c7e9a084b4a29189f9962b3563e9e7da375724e85ab6f16",
+    "src/ownership/evolving/restoration.rs": "ac839afa362961bdb0dadfa448872c7cb04805c3336795b613ae591608649360",
+    "src/ownership/evolving/scalar.rs": "cfd7a2df23e66451109e8a6c1e86d41115904503ae4afffc15e357bcc4241815",
+    "src/ownership/evolving/sequence_tests.rs": "6752e258dea211366936ce508699fbd41a1fde76c577b9e69fcae19943624bd4",
+    "src/ownership/evolving/sequences.rs": "b009d348bd57ff00f4399f68d296462635c4d52543b59a12fdd0ada89e18c1a5",
+    "src/ownership/evolving/settlement.rs": "f446b15ea48610eb468121e207052d400cd9e5de85fbee5118d356329deb0d1c",
+    "src/ownership/evolving/settlement_tests.rs": "cc3c98440caed8e5a40193d1c1e1fb85013e6e3c130e0422c931441b5fcd6104",
+    "src/ownership/evolving/structure.rs": "5fbe2b0b2b4cd7a95bcf6911affde2c08dc1691191ae632f1b8825d500b79bf3",
+    "src/ownership/evolving/transitions_tests.rs": "1339ae12c3798d47d8908226f429704063725f8aa26a3a42a03ea53810805332",
+    "src/ownership/evolving/unpack.rs": "eb4413421a14b160b97d1a7a6d23716dfe451c3c7a69f7975ec69af626b67391",
+    "src/ownership/evolving/unpack_tests.rs": "6607c488a5e73486877683d206b1413a8309e75432d1f1817e37cd8d626bc948",
+    "src/ownership/evolving/values.rs": "7a0b0902ac1cb8e7de57bccb63a9add83a88b6b6caeaf28b25f8960c008a2dd3",
+    "src/ownership/evolving/values_tests.rs": "abba4668be39e7334e8d2302297d709b31200bd37c636e563cf451b804dc527c",
+    "src/ownership/evolving.rs": "17cc09c89addee2c450b8c193fff5127f7eebdfbd6471a3fe9db9a047d78c456",
+    "src/ownership/evolving_flow.rs": "425f498bd638b698594570341775c401e32805b9069648ba4faef7c1086e3457",
+    "src/ownership/evolving_flow_tests.rs": "f515d6a6cb04b79514a4ad82ebf4c50a791d43c1bbc63948916d11bc7eebfbe5",
+    "src/ownership/finalizers.rs": "65bc51d080eceab25b6f0f174e0071ebc03eb7aebfe7dd5364b3014d196c277e",
+    "src/ownership/flow.rs": "5387ae75f77380af6842ab790e933cce2c1d434280f00bb469ffe640fd38213d",
+    "src/ownership/flow_schedule.rs": "58e592203cf63f3f06545359a011c2f104dadc747b3775a73b015593921553d9",
+    "src/ownership/guard.rs": "ce685ee0dd02fa34140565f98d433b4870356f6cd750fad35dea33909a363a10",
+    "src/ownership/guard_proof.rs": "3c8ebcb58d97406d772b903138afa9844ba2a61fb31bc20939b8fddc4cc2774d",
+    "src/ownership/guard_query.rs": "bdaab2b8aa6a4868a1804212bc3fec353afbaa936df7feca29f17d13b1cfc873",
+    "src/ownership/guarded_coverage.rs": "69f393de58c69de402e50a081f8416bd342a352a9cf2655dcc8b69dccf7dd88c",
+    "src/ownership/guarded_operands.rs": "da38acc94b2b28a91a927461cd93355e8bd290c680d897531dbf3c79c162cc90",
+    "src/ownership/guarded_proof.rs": "97bf2b095daffbe96c47d4fdbbda5523263bbfe5ca1c28e2145d1a4562093fdb",
+    "src/ownership/guarded_resources.rs": "0b7bdf8a85abbbf591a8e63ce68f370732ba0b0d403be3cb94ce56be08d41b22",
+    "src/ownership/guarded_source_tests.rs": "13454fe76ddc77dfa1e68429a82817f5cf2a040dc0c790d4483ebbf1589aa8bd",
+    "src/ownership/guarded_storage.rs": "7ac409b89e15acdbeb8342ac9c692b4a6021b4440a7c75f4b3adc086c49f12e2",
+    "src/ownership/history.rs": "9f7225141e42bcb26b9d2116db7cc89d957c1291cece13ed282c6a4c41babfa7",
+    "src/ownership/history_tests.rs": "6c491f79e62c49dfba5639fa21a9e8e91d1b0172e955171e19be50d8b9211dc2",
+    "src/ownership/identities.rs": "c22383d9a14668c62315f4713519677074591e434a656e411d3986f3c1c0b2f2",
+    "src/ownership/integration_tests.rs": "6a6312e652683f4eed6c9639771e4622f42f6b287c94004752b7eeaa18262a62",
+    "src/ownership/legacy_flow.rs": "4acbcca3b737fcb360d8b0cb4aa221adf802c0dc51c6ee41167e42676c8b42e9",
+    "src/ownership/level_tests.rs": "d4ac042dd1a1eae17239049369d9341f48ae2f578bb6320297ec9f5ccbb52364",
+    "src/ownership/level_workers.rs": "0d2f50737ff19a5afd2109ac284aa1396dfcf450705405ecca07ea29d2c50161",
+    "src/ownership/levels.rs": "900e48247dcb1de1d04a951d8162fdbb0ff562bc2457c5ccbc39e8c03a0b6c31",
+    "src/ownership/lowering/asynchronous.rs": "c147118e8931e431de40cbb8dd0ffce6e69deda8b3d066be926f4effef0876a1",
+    "src/ownership/lowering/control.rs": "113923bb98208db89d8c432dbc8747b52c1afc5f1376838a3006de61a603d0e5",
+    "src/ownership/lowering/protocols.rs": "8411d3a1fc6fc979879463590a578adf03ec8e5659098b9fbdbed8a7d31d473a",
+    "src/ownership/lowering.rs": "6c15d829babd42748b663eac92c08ed165cf2abab8c1c1b98279ef123e1da24d",
+    "src/ownership/membership_index.rs": "4712dbcaedd8c2b11d665eee3880a390444244b031208f0c40c46d6bc23a5bf4",
+    "src/ownership/metadata.rs": "6705eaf67add1183757eb9b4c4e57d075720c7f5fce829a25c63fd7f1291ebdc",
+    "src/ownership/mod.rs": "ecedc6d14b1e81edb4533b9ec2fdd82e3a4d40276abcadae7e27a24c20d28593",
+    "src/ownership/proof_stream.rs": "e6787c23ada390b37cf4eb66c8888740a1de384496237e9b6066caebf4a090ad",
+    "src/ownership/read_type_tests.rs": "4afce91590d5723523609f9a2bba20678d66e887d8772cb5d7c2d36a26ff38f6",
+    "src/ownership/recursive.rs": "63e8ee3bd3f37a8b789ffd4c23c01a01247300f70e34d33b937e70f72ead5ad3",
+    "src/ownership/recursive_interface.rs": "1ab85302a9649a9e3c8c01a82f71020f9c30c59e494f8c2fc3a0ed6b3d12972f",
+    "src/ownership/recursive_model.rs": "2b0b33889271d5c1fb8ac4434ed780b094219e6d2df0570b06a429672abf4844",
+    "src/ownership/regions.rs": "5219f5dfb28bee7c781ae56b4e19645e077c6ab7f9ac2c7011c3c07fe4039cd8",
+    "src/ownership/resource_tests.rs": "538e8b81b114894e42f8c309c6cc9f7e8276f874d96b301e7c8ab4288293cb8f",
+    "src/ownership/resources.rs": "509403f3c3b864ecb5019fb7331f3c748acf732de2e32b749c745710007a560b",
+    "src/ownership/return_contract.rs": "b46e95860ef4c7239684ae76ec000f71bb0f3961363914f72530d01608a5c2cf",
+    "src/ownership/scalar_coverage.rs": "44137f20ebb9c5b2979d7808fa0f3779bd88eb7d5921a0e42a06654776648eae",
+    "src/ownership/scalar_coverage_tests.rs": "c32dc704af287ae51413c3aa4a829eecf698e8f0ea3b7005cf4bad7f024de920",
+    "src/ownership/sequences.rs": "ae88d2dc9e553f22aff6fd0e7464a1c17ce8f03cfa48ba02bae0c48426049429",
+    "src/ownership/shapes.rs": "89816580d56e911f90d603e80f2cea6b6408c353a07a5772fb6020d81efcd11a",
+    "src/ownership/state.rs": "0911422e3f19d7bde4596b7f95caf32cc26ff6a95f5916216522b041bd31a2dd",
+    "src/ownership/state_function/construction.rs": "6f341cc4ca982b4d2a5cabaad61d79f312d58aa12e2a47cc8ed593c0f5626658",
+    "src/ownership/state_function.rs": "fc75611ce4bcd0dd56a4e20bb84b89b10a5dc435942739f1b09a7df8821a4cba",
+    "src/ownership/storage_evidence.rs": "e3a751c223ae183d25ac646ea3b4413a58f29df8918cc77038d0d341454627d1",
+    "src/ownership/tests.rs": "00c8440885e0086675bf92d9a35ec6ce8c44f44a1a338a51d1055fc33c9a3562",
+    "src/ownership/transactions.rs": "235a8d9d4bcc5202e09f2037430cba921a46aec5a23bb740b7d7850dc4b84c1b",
+    "src/ownership/tree.rs": "e3524991ac013b3b4c757d3ddacf93760960e0799a4ab16dd20c55fb1919f180",
+    "src/ownership/validation_tests/assignment.rs": "52c5e754ae1828b801c66dbc0589b802805763a4879628b6cbb0d02669db5e60",
+    "src/ownership/validation_tests/bounds.rs": "8b14500a724c72f10cbcf9c0c8a16f249f0f724228ad48a5d0e6ecfb17d793e1",
+    "src/ownership/validation_tests/can_be.rs": "caa9655549e68b90c9068af598625e483158c746043eacd3c3c719f9519dbdf3",
+    "src/ownership/validation_tests/compact.rs": "d93066799206155de89d4b2f165ee2cddbbac2d430ef71c5372a8c8a534ba94c",
+    "src/ownership/validation_tests/computation.rs": "1787f1132a76aba0736ae33a19c373930edf2d7e23856ec40858577cd9d1da88",
+    "src/ownership/validation_tests/constants.rs": "9037c70be3f0b3eeb5b7975300cc06ff1b519744e2d7b68010d1bc32285a2355",
+    "src/ownership/validation_tests/construction.rs": "d72bf8464dd98bd52671435b443414ca276238d7831cd638d8388e4fd32ba216",
+    "src/ownership/validation_tests/deferred.rs": "e3d4dbedc9802561599ce2f6434582e50deeac3b76a06b3be6fd43c1707cb8ed",
+    "src/ownership/validation_tests/enum_finalizers.rs": "943524417122b7f2411a7693b199eaa4910fcaae4de5fda94286690e7e9caa3b",
+    "src/ownership/validation_tests/finalizers.rs": "5f0ae8abcab5946346d1c3343718cf328bb88056fca4eff5fa874a6128014046",
+    "src/ownership/validation_tests/read_types.rs": "9d954b23105ecc6d4ade0a07cf8bd23d87bd541d2b7683a2fc94b846e4adc9a6",
+    "src/ownership/validation_tests/regions.rs": "ee3d146905467f1683e24563b918c1a30d97f0099619afcf7ddcb49abe65b98b",
+    "src/ownership/validation_tests/sequences.rs": "fe4de4c923c367428c8c2156842ccfa82a1b3f82d880356e97dd3d7baf339ea4",
+    "src/ownership/validation_tests.rs": "6fd9fa40aa593c057ba72d859f5a0aec9c473c2ddd253bfb7f5779636d8938c5",
+    "src/package/graph.rs": "54448f06b4e21ca5b404033e0edcb46edb1e59410226033f11cc44e8d1045ecc",
+    "src/package/manifest.rs": "21c8fda153d9c403ecd6b455e16a9687d421f784f8b52f0092a2560f9c62a13a",
+    "src/package/mod.rs": "a473341997045cabe05cf1dce446d51bddb4519c5f3cce0c2469bdbbd37ee6c2",
+    "src/package/sources.rs": "3d79ca17c2c194502f4ecaf88240c329ccd84742ea4bfe6dc174bef64add9079",
+    "src/package/tests.rs": "28c3f6f425a295d1c42bc5623bd3380ed9251a05db6926a070f9f0d545e8eeb5",
+    "src/partial_resolver/tests.rs": "1199b1d788882f9cf0b9de97948b9dc17d54cd2b889b6ad863855fc3748d051f",
+    "src/partial_resolver.rs": "c04000a467d33b238353256e70c1c0d2df1885c7ff2c074be583a6444a1b94b5",
+    "src/program/modules.rs": "d621bd8b280eed7fc844fd94ed20d31f71c9b2e6d42d8c2bed962a79681a7e5a",
+    "src/program/target.rs": "0b35f37e3e1875836edad9ea1253ae7ab2e8e8d29ef20f99d843471067dd584b",
+    "src/program/tests/types.rs": "3cd262470a9217de9dcd9fe22b2a0747fbcac7d575673f30daf0cb07ac9d6d9f",
+    "src/program/tests.rs": "1b92c44d8c280e5d0c7d4984d6c3e7319c4368968b3b5aef146f1c2fff433545",
+    "src/program/types.rs": "ecf3eb6e909aeade8a3d5235a85388acfb0773fb077b50cbb94c2235aa5036fa",
+    "src/program.rs": "f0c6a8f305ee8313c48e6633b415d43b4da19e8d3388aa21f2b2da14bb41543b",
+    "src/resolver/conditional.rs": "2e9d5d56f1ed0c59dc9743f3a308e914ceb9fab270e44d5541c1081fa9874926",
+    "src/resolver/declarations.rs": "84f357d21b64c507553e6e0b65bfb4b29672428e0fc3683ccef954bdb92e7918",
+    "src/resolver/generics.rs": "d2de71a6bea93ef32904e48826629c58570eff8a83f290d767e112b070e41fb2",
+    "src/resolver/imports.rs": "a9864a0bebf6786c0e5e9921d206645d0897a1314ce16f81e060d34b52072795",
+    "src/resolver/named_types.rs": "dbaa49fd4eedc545822fe3dd13340f77bd69b1dfac90d642bdf9d89748ab5d4b",
+    "src/resolver/paths.rs": "aac330797858dfc490eb9f788fa912f0e1ca92fa9cc1b0ea77d0e7d88f528f69",
+    "src/resolver/tests/conditional.rs": "ca616ebff0abf7a9a48d1ea1cf1801f23e7e26d0f8731b20f76439cbf1d58726",
+    "src/resolver/tests/constants.rs": "2dbdd83f44b32073050c421792b6cf742203e10da6616cbd0867dbaf3578b06c",
+    "src/resolver/tests/declarations.rs": "78466af566f7d4e9927085874898af5dd7d8aa7c71882a52dba8f6201276880c",
+    "src/resolver/tests/error_interface.rs": "aa643b9549a7f4f00899830587399e8a27dd2f45d96c2b6516b4f82e3f393137",
+    "src/resolver/tests/feature_self.rs": "e056da4ef46870cb0b6e9fd9ea25bf2ba783fe29fc5eefb1ea1ee4304678db18",
+    "src/resolver/tests/generics.rs": "73e34ecafd84aab7514d2747909978344a371c44287a9238370c6ad7713c12dd",
+    "src/resolver/tests/imports.rs": "f8f9783e423778cfbdedd60e54281998202fd6522dd572af1627b3cb81842ed1",
+    "src/resolver/tests/named_types.rs": "9d6068031258e2d732c6cd1b7d66a83aea86fde5b0b47812edf9752c33faed6f",
+    "src/resolver/tests/paths.rs": "9771ab67536e0ac64f70a0d0562d8951bc7e5be56964780651b776115a4f3385",
+    "src/resolver/tests/visibility.rs": "b5203536bf1afcdcab7b55688f05d6ec555fcc76140a7c4e72e45909d780448d",
+    "src/resolver/tests.rs": "55482a99a26dd5cd3ef436f0d3729ea7fa9c0ee0b57e5d942bfb375f16f3c771",
+    "src/resolver/visibility.rs": "8ff78f76434012d3685a2a530cf196ac567a6e068313967b0f937e48a47f2a84",
+    "src/resolver.rs": "26782a07069295f7b38b987ea149c181345816ea48fa37c63b2003050daa655f",
+    "src/runtime.rs": "5c53308264cfaa3cb8d8f76f21c3d8fec230709b7cf1c758cc855afb8a0b3420",
+    "src/send_checker/tests.rs": "6d18749dcf5bf1b6d1c37a0c10b5269e9f2819cc9cbadede602905be005e5f2a",
+    "src/send_checker.rs": "47f98f174e881864a0e713a15b6f45a156328c763df5667e2292a8a3a1e8ec98",
+    "src/source.rs": "a90b94df56ca74c65cb64dbd2bd8ddc51b8aae62bbc23ef7146817638bfc99b0",
+    "src/symbol/mod.rs": "19a8d4fcf11c712eed11647ea8cfcee20cd22fa2737c081561ad3e1f27829efb",
+    "src/symbol/resolution.rs": "24f9d4afe1d0316afce3bacf0a57eefd2ecfb7fe1678abb412bfbb75fdd275a4",
+    "src/symbol/scope.rs": "b3fd2d7adb79807b0bfcafbb5cf2e667e14c9c64747dc61a8f4b76c0399ab39f",
+    "src/symbol/tests.rs": "e64157e1da8d2d1e9d51461bf78adb1b5eaf1238208b8af8a2346abd2e1570a5",
+    "src/timing.rs": "c4fad18682b787ed3c9cb5b49ec3b3a9df64e5e12e91e49c92bd17c076855463",
+    "src/type_analysis/tests.rs": "d5b1ed7b530961b0d9061c53800558aa39cc7ef3077d1ff01985ca01335e6a0e",
+    "src/type_analysis.rs": "315071c7b4052b084fc1da7400ff36e90cbc92d076f89085e6cf63f5fc62f2e8",
+    "src/type_resolver/tests.rs": "d629dbdec247c39b7b09b9586c1378abb31e6f5e1c95efd8f5aa704b51d9311b",
+    "src/type_resolver.rs": "f7a65d1b052debd0965cb44b5d2a49a57abc62922306544a7a8a70b3d669053d",
+    "src/types/asynchronous.rs": "d05d0b318c51929dc7e93b8026aba624403634d6b1dfad77b92a61f5bf8c49ef",
+    "src/types/byte_ops.rs": "f0485dbc68d6ce38c3484afd71574106267845ef3fe70e682e1bdcf5e8943639",
+    "src/types/callables.rs": "cd088ef1308625a0a2da675bd78d6ed85d3be75f442031c659bad8a6b2d9d13d",
+    "src/types/callables_capture.rs": "2caa4cc7790576eefbde5d3f7204faad3160fa0cc0cbb842ffd1644da3f656ae",
+    "src/types/calls.rs": "f7b3d81a3f4d9384b04fa0bef2f8bbe953f610d3e2bf8ae4785255829e99ceef",
+    "src/types/compatibility.rs": "ea1b4a1b7475bd848e85529162937fe15993dfe4b65cbb7bb775af6b730cb08d",
+    "src/types/demands.rs": "e368e3b3669c07c994e4eb7fe2e47cd476aeea9b08455c60c5a677b5d4e1e809",
+    "src/types/error_representation.rs": "a716a96bfb0d79efbddb7f28a56c4bcd32e608f1d4397ab6aabd8dc5abbd765e",
+    "src/types/error_sets/tests.rs": "89d893956ff72cebf9dccfa408b193ebd7519499804b98f2408a11cd6388e4bd",
+    "src/types/error_sets.rs": "7ee5000289397f866d0d48c787c31e5bdf3838a0c78e897ae728efb246b6b81f",
+    "src/types/execution.rs": "0d86d0595d65464003deec558a1fe3255429b7dcb7ee3798d20d85886e55676b",
+    "src/types/expressions.rs": "7bf969b0caa8b859f9ffa4ac3da3a02ab306463ca31702547d54a89bacaccb68",
+    "src/types/feature_ops.rs": "5907cc67c64d95602d50c1c6f0aa18650092615450c9da7220726152c9207441",
+    "src/types/features.rs": "7b26978501bf9c17030b8bc46299025d217f187b41d3906c27d71681fe70f1b0",
+    "src/types/fields.rs": "c00626e717bc206a0a91fd0ed3fdae50ea9381346e464f93d130f3eff3671ac8",
+    "src/types/generics/tests.rs": "a22b86651c1a7c14bb4156ed63fc9f4eebbf4542e6a766f75c016d0b475dbaae",
+    "src/types/generics.rs": "5ca17a993456394cdb7e913b95e76a190f0766c5864e1895feaea97c1e51e907",
+    "src/types/inference/graph.rs": "72ca1d1e65ada18665eed74322b6d2f19a20afbe1fbb256de99936a6547c664a",
+    "src/types/inference.rs": "cf5572560bad1afff7823656e18dd789a1b3551d28601db35fed3b6efde7f960",
+    "src/types/info.rs": "5128e2ce9f9f1ac708070b55d526a2ef1483cf6f6a76b4673cd9d3ddfdf57a52",
+    "src/types/member_ops.rs": "8c2c1987593b3bb4eaf4b276b9b4932f9aa8587600c1589c599b5bcddb3d6c66",
+    "src/types/members.rs": "57f5485d78586d2cbca683a8fad6c96ad923bf3161c882592e4dddefca98d8b8",
+    "src/types/mod.rs": "087f4812a3a3824ab0e720a306e3cebaeda6d92010e19b5bdb44f0cadeddc883",
+    "src/types/operations.rs": "86c151813b4d31e7ce4668cf1cc70e337aa2389360d89fc79ef0d5baac8e99d7",
+    "src/types/operators.rs": "afbd9bf3795623320077ef9079105b83e152cb367c56002ae64dff564ddb80fa",
+    "src/types/selection.rs": "91f50549caf3e3dfc85f4765ec471426df38af5a8a6cef2fafa6febd32377534",
+    "src/types/send.rs": "0c218a0f733591aa913a7862f64b33f0487abbb50e7e1e140ab58f6a70feecca",
+    "src/types/sequence_ops.rs": "7ee16ba15c6bb45e51006011ccd9739e682037ee4eaaef3620feb1479a42a871",
+    "src/types/signatures.rs": "3b40a37b31588bcf07da65dfc3e9c28dcec528b5900fbe8528cfaed6aab3228d",
+    "src/types/static_ops.rs": "0fddab6e5edb35f07e8f8a54a4af115250a266a64d6f90d23f57ea71947f0fed",
+    "src/types/tests.rs": "04483e142ba526fc0f670a22f87d5da426cc1dd6009a7022b0f9d358a0f1ee28",
+    "src/types/values.rs": "11e8b458cbf7bc67472bab62a16ef438a3c5f868f34a3e9b69f2b4b4730d7109",
+    "src/value_typer/tests.rs": "f9e875a7aaf3db580892d2dd790c9693bd4b62975ecea7b9f730bfd0b0af456e",
+    "src/value_typer.rs": "d2f19115aa78e9d445167dd44b27242ce89e361453e765f0a47bee42f9c71286",
+    "stdlib/native/compiler-support.hpp": "256d87be318a0872486138278cc08b2d845b85956208e16555886f3b2d9212c3",
+    "stdlib/native/runtime/include/corbo/runtime.h": "8767ff47c2b7d1366e0fb8e81f174a12e79f96158dfac80d3aaa4a4b0accbdbe",
+    "stdlib/native/runtime/src/async.cpp": "0ede2991b22f88b329aacf01f8128e03c688444bfbada3957e6558b729d7df44",
+    "stdlib/native/runtime/src/internal.hpp": "e5f273bf7fef7692feeb7bce2c1c223d4773b0692b922ddb17d8b37c2635a6a1",
+    "stdlib/native/runtime/src/memory.cpp": "04c5d028362c2f70284d53ef5174d8549bcc76112be796ba2ab2d8a158e25d18",
+    "stdlib/native/runtime/src/platform.cpp": "6788a885ee3815f4985abd8aba29bb783f58fa4e5fdcda6e4aa42de0b1ad11dc",
+    "stdlib/native/runtime/tests/runtime.cpp": "7d30b4bf60335f212cc8264fd4060ae504fe8cd85cd1965a90b9bf52ca5e08bc",
+    "stdlib/src/bytes/content_eq.crb": "fc141a9e5a394613c95dd6ccf18d306c4cf960da000e494a604dffdead05bd8d",
+    "stdlib/src/io/options.crb": "9b495901302c6daf660cefc7e3b114ce62bdd5bce6743348bf8a94cf04839bf6",
+    "stdlib/src/net/ipv4/address.crb": "1daa66314d7d26aa591b3e4a48696ead98294aad0181ac3dcd592dcc9492f4f1",
+    "stdlib/src/net/socket.crb": "7abcb130a77cfd4e564f4cfaaeeadb78713c9e558f5740c760a0940f7ddc2f17",
+    "stdlib/src/num/min.crb": "31ff886d871e2cedc27b317944b2cfdc421db6161cff05d380ccb94bdd27efe6",
+    "stdlib/src/option.crb": "83b5da217e8e402c26ba5fdb173d728c0bc2129c94bcd6b6f250498a506d599a",
+    "stdlib/src/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "stdlib/src/sys/time/time.crb": "569fc671f7ba6251a59f3e9449ec989c69792c6d313068146a5772e99cb5949e",
+    "stdlib/src/sys/unix/native/file.crb": "894959ca47b6721375438632331a2593ebc73fe2010b11ca7d401839baac39e2",
+    "stdlib/src/text/slice_error.crb": "af314f485bcdb1060992b01e81fd3ba882230e63422cf4c2cbf4e15d9cea38cd",
+    "stdlib/src/text/utf8.crb": "ac5bd6360b970e13c812d2530229569ed546cab1021b904c0f97f0221731ef27",
+    "stdlib/src/time/duration.crb": "72fac4148fa969301359b70dac5be81bb5c4c1cdf5395d3fc795238e21c0f343",
+    "stdlib/src/time/instant.crb": "d0d9154fa4688033d6564734c11a1fa0b3b7211f88135b1d198d3c0f4800cb7e",
+    "stdlib/src/time/timer.crb": "7a3ed2f338e3f058f50ef69475793a93766e393ba47c7a782d7b6225079852c5",
+    "Cargo.toml": "d540e977cf9d98b0aad0497fed78080518a7142763e58ba3f5109940191ef235",
+    "Cargo.lock": "b48c3e6bc7502e74cec8abf6c77cf221689e3864e6d2e2af42862baea085d053"
+  },
+  "source_files_changed_since_previous_measurement": [
+    "src/ast/annotations.rs",
+    "src/ast/builder/annotations.rs",
+    "src/ast/builder/declarations.rs",
+    "src/ast/builder/mod.rs",
+    "src/ast/builder/tests.rs",
+    "src/ast/children.rs",
+    "src/ast/declarations.rs",
+    "src/backend/lower.rs",
+    "src/backend/mod.rs",
+    "src/callable_resolver/tests.rs",
+    "src/callable_resolver.rs",
+    "src/constant_eval/tests.rs",
+    "src/constant_eval.rs",
+    "src/corbo.ebnf",
+    "src/cst/consumer.rs",
+    "src/driver/cli.rs",
+    "src/driver/dump.rs",
+    "src/driver/mod.rs",
+    "src/driver/native.rs",
+    "src/driver/watch.rs",
+    "src/grammar.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/memory/address_tests.rs",
+    "src/memory/deferred_tests.rs",
+    "src/memory/mod.rs",
+    "src/memory/ownership_consumers.rs",
+    "src/memory/ownership_metadata.rs",
+    "src/memory/planner/deferred.rs",
+    "src/memory/planner/lifetime_query_tests.rs",
+    "src/memory/planner/owned.rs",
+    "src/memory/planner/reuse.rs",
+    "src/memory/planner.rs",
+    "src/memory/sequence_tests.rs",
+    "src/memory/tests.rs",
+    "src/ownership/analysis.rs",
+    "src/ownership/async_tests.rs",
+    "src/ownership/call_proof_binding.rs",
+    "src/ownership/can_be_source_tests.rs",
+    "src/ownership/conditional_stack.rs",
+    "src/ownership/constructor_tests.rs",
+    "src/ownership/contract_schedule.rs",
+    "src/ownership/effects.rs",
+    "src/ownership/engine.rs",
+    "src/ownership/evolving/boundary_equations.rs",
+    "src/ownership/evolving/callable.rs",
+    "src/ownership/evolving/callable_tests.rs",
+    "src/ownership/evolving/declared_returns.rs",
+    "src/ownership/evolving/declared_returns_tests.rs",
+    "src/ownership/evolving/finalization_tests.rs",
+    "src/ownership/evolving/instruction_cursor_tests.rs",
+    "src/ownership/evolving/local_evolution/columns.rs",
+    "src/ownership/evolving/local_evolution/fields.rs",
+    "src/ownership/evolving/local_evolution/publication.rs",
+    "src/ownership/evolving/local_evolution/query.rs",
+    "src/ownership/evolving/local_evolution.rs",
+    "src/ownership/evolving/position_queries.rs",
+    "src/ownership/evolving/publication.rs",
+    "src/ownership/evolving/publication_oracle.rs",
+    "src/ownership/evolving/publication_queries.rs",
+    "src/ownership/evolving/publication_tests.rs",
+    "src/ownership/evolving/relational_boundary.rs",
+    "src/ownership/evolving/structure.rs",
+    "src/ownership/evolving/transitions_tests.rs",
+    "src/ownership/evolving/values.rs",
+    "src/ownership/evolving.rs",
+    "src/ownership/evolving_flow.rs",
+    "src/ownership/evolving_flow_tests.rs",
+    "src/ownership/guard.rs",
+    "src/ownership/guard_proof.rs",
+    "src/ownership/guard_query.rs",
+    "src/ownership/guarded_operands.rs",
+    "src/ownership/guarded_proof.rs",
+    "src/ownership/guarded_source_tests.rs",
+    "src/ownership/guarded_storage.rs",
+    "src/ownership/identities.rs",
+    "src/ownership/integration_tests.rs",
+    "src/ownership/level_tests.rs",
+    "src/ownership/level_workers.rs",
+    "src/ownership/levels.rs",
+    "src/ownership/lowering.rs",
+    "src/ownership/mod.rs",
+    "src/ownership/read_type_tests.rs",
+    "src/ownership/recursive.rs",
+    "src/ownership/recursive_interface.rs",
+    "src/ownership/regions.rs",
+    "src/ownership/resource_tests.rs",
+    "src/ownership/resources.rs",
+    "src/ownership/return_contract.rs",
+    "src/ownership/scalar_coverage_tests.rs",
+    "src/ownership/state_function/construction.rs",
+    "src/ownership/state_function.rs",
+    "src/ownership/validation_tests/deferred.rs",
+    "src/ownership/validation_tests.rs",
+    "src/package/sources.rs",
+    "src/program.rs",
+    "src/resolver/declarations.rs",
+    "src/resolver/generics.rs",
+    "src/resolver.rs",
+    "src/timing.rs",
+    "src/type_analysis.rs",
+    "src/type_resolver/tests.rs",
+    "src/type_resolver.rs",
+    "src/types/byte_ops.rs",
+    "src/types/callables.rs",
+    "src/types/calls.rs",
+    "src/types/execution.rs",
+    "src/types/feature_ops.rs",
+    "src/types/generics/tests.rs",
+    "src/types/inference/graph.rs",
+    "src/types/member_ops.rs",
+    "src/types/mod.rs",
+    "src/types/selection.rs",
+    "src/types/sequence_ops.rs",
+    "src/types/signatures.rs",
+    "src/types/static_ops.rs",
+    "src/types/tests.rs",
+    "stdlib/src/io/options.crb",
+    "stdlib/src/net/ipv4/address.crb",
+    "stdlib/src/num/min.crb",
+    "stdlib/src/time/duration.crb",
+    "stdlib/src/time/timer.crb"
+  ],
+  "command": [
+    "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+    "build",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-c9bu46bu/client.crb",
+    "--stdlib-dir",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-c9bu46bu/stdlib",
+    "-o",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-c9bu46bu/hex-client"
+  ],
+  "environment": {
+    "CORBO_TIMINGS": "1"
+  },
+  "stderr_log": "/Users/jabarkarim/sources/corboc-rs/docs/measurements/93-local-state-stage-times.stderr.log",
+  "stdout_log": "/Users/jabarkarim/sources/corboc-rs/docs/measurements/93-local-state-stage-times.stdout.log",
+  "method": "Sequential production ownership with direct committed current-field journals and conditional owner stacks. Saved field queries retain canonical equal-value guard coalescing and distinct-value exclusivity. No derived status histories, global case enumeration or instruction snapshots; all guards and proofs retained. Unchanged full hex fixture and normal source-to-native pipeline.",
+  "previous_uninstrumented_measurement": "80-evolving-flow-hex.json",
+  "elapsed_seconds": 827.943992415996,
+  "peak_rss_bytes": 323387392,
+  "exit_code": 0,
+  "artifact_exists": true,
+  "spans": [
+    {
+      "id": 1,
+      "parent": 0,
+      "stage": "compilation",
+      "start_ns": 83,
+      "inclusive_ns": 827495621292,
+      "self_ns": 40076455,
+      "overlap_ns": 0
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "stage": "package_graph",
+      "start_ns": 1564750,
+      "inclusive_ns": 889917,
+      "self_ns": 889917,
+      "overlap_ns": 0
+    },
+    {
+      "id": 3,
+      "parent": 1,
+      "stage": "source_loading",
+      "start_ns": 2806083,
+      "inclusive_ns": 20697974292,
+      "self_ns": 2089166,
+      "overlap_ns": 0
+    },
+    {
+      "id": 4,
+      "parent": 3,
+      "stage": "grammar",
+      "start_ns": 3816708,
+      "inclusive_ns": 9952125,
+      "self_ns": 9952125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 5,
+      "parent": 3,
+      "stage": "source_read",
+      "start_ns": 13980875,
+      "inclusive_ns": 54917,
+      "self_ns": 54917,
+      "overlap_ns": 0
+    },
+    {
+      "id": 6,
+      "parent": 3,
+      "stage": "cst",
+      "start_ns": 14072167,
+      "inclusive_ns": 12034069416,
+      "self_ns": 12034069416,
+      "overlap_ns": 0
+    },
+    {
+      "id": 7,
+      "parent": 3,
+      "stage": "ast",
+      "start_ns": 12048202583,
+      "inclusive_ns": 862417,
+      "self_ns": 862417,
+      "overlap_ns": 0
+    },
+    {
+      "id": 8,
+      "parent": 3,
+      "stage": "source_read",
+      "start_ns": 12049417833,
+      "inclusive_ns": 104959,
+      "self_ns": 104959,
+      "overlap_ns": 0
+    },
+    {
+      "id": 9,
+      "parent": 3,
+      "stage": "cst",
+      "start_ns": 12049534250,
+      "inclusive_ns": 11616000,
+      "self_ns": 11616000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 10,
+      "parent": 3,
+      "stage": "ast",
+      "start_ns": 12061164792,
+      "inclusive_ns": 28750,
+      "self_ns": 28750,
+      "overlap_ns": 0
+    },
+    {
+      "id": 11,
+      "parent": 3,
+      "stage": "source_read",
+      "start_ns": 12061214500,
+      "inclusive_ns": 55125,
+      "self_ns": 55125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 12,
+      "parent": 3,
+      "stage": "cst",
+      "start_ns": 12061279708,
+      "inclusive_ns": 8636967167,
+      "self_ns": 8636967167,
+      "overlap_ns": 0
+    },
+    {
+      "id": 13,
+      "parent": 3,
+      "stage": "ast",
+      "start_ns": 20698315667,
+      "inclusive_ns": 503583,
+      "self_ns": 503583,
+      "overlap_ns": 0
+    },
+    {
+      "id": 14,
+      "parent": 3,
+      "stage": "program",
+      "start_ns": 20698989875,
+      "inclusive_ns": 1670667,
+      "self_ns": 1670667,
+      "overlap_ns": 0
+    },
+    {
+      "id": 15,
+      "parent": 1,
+      "stage": "symbols",
+      "start_ns": 20700793375,
+      "inclusive_ns": 4198792,
+      "self_ns": 4198792,
+      "overlap_ns": 0
+    },
+    {
+      "id": 16,
+      "parent": 1,
+      "stage": "types",
+      "start_ns": 20705005500,
+      "inclusive_ns": 59231917,
+      "self_ns": 274375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 17,
+      "parent": 16,
+      "stage": "types.program_draft",
+      "start_ns": 20705021583,
+      "inclusive_ns": 336917,
+      "self_ns": 336917,
+      "overlap_ns": 0
+    },
+    {
+      "id": 18,
+      "parent": 16,
+      "stage": "types.declarations",
+      "start_ns": 20705369125,
+      "inclusive_ns": 1447625,
+      "self_ns": 1447625,
+      "overlap_ns": 0
+    },
+    {
+      "id": 19,
+      "parent": 16,
+      "stage": "types.generics",
+      "start_ns": 20706827833,
+      "inclusive_ns": 816125,
+      "self_ns": 816125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 20,
+      "parent": 16,
+      "stage": "types.partial fields",
+      "start_ns": 20707655167,
+      "inclusive_ns": 48958,
+      "self_ns": 48958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 21,
+      "parent": 16,
+      "stage": "types.features",
+      "start_ns": 20707714250,
+      "inclusive_ns": 235792,
+      "self_ns": 235792,
+      "overlap_ns": 0
+    },
+    {
+      "id": 22,
+      "parent": 16,
+      "stage": "types.expressions",
+      "start_ns": 20707960167,
+      "inclusive_ns": 4776583,
+      "self_ns": 4776583,
+      "overlap_ns": 0
+    },
+    {
+      "id": 23,
+      "parent": 16,
+      "stage": "types.operators",
+      "start_ns": 20712751667,
+      "inclusive_ns": 4230458,
+      "self_ns": 4230458,
+      "overlap_ns": 0
+    },
+    {
+      "id": 24,
+      "parent": 16,
+      "stage": "types.members",
+      "start_ns": 20716994917,
+      "inclusive_ns": 4885958,
+      "self_ns": 4885958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 25,
+      "parent": 16,
+      "stage": "types.callables",
+      "start_ns": 20721895875,
+      "inclusive_ns": 5501667,
+      "self_ns": 5501667,
+      "overlap_ns": 0
+    },
+    {
+      "id": 26,
+      "parent": 16,
+      "stage": "types.calls",
+      "start_ns": 20727414125,
+      "inclusive_ns": 12514083,
+      "self_ns": 12514083,
+      "overlap_ns": 0
+    },
+    {
+      "id": 27,
+      "parent": 16,
+      "stage": "types.values",
+      "start_ns": 20739940958,
+      "inclusive_ns": 22903834,
+      "self_ns": 22903834,
+      "overlap_ns": 0
+    },
+    {
+      "id": 28,
+      "parent": 16,
+      "stage": "types.numeric values",
+      "start_ns": 20762856833,
+      "inclusive_ns": 727084,
+      "self_ns": 727084,
+      "overlap_ns": 0
+    },
+    {
+      "id": 29,
+      "parent": 16,
+      "stage": "types.generic_bodies",
+      "start_ns": 20763594625,
+      "inclusive_ns": 101000,
+      "self_ns": 101000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 30,
+      "parent": 16,
+      "stage": "types.send",
+      "start_ns": 20763706000,
+      "inclusive_ns": 413958,
+      "self_ns": 413958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 31,
+      "parent": 16,
+      "stage": "types.completion",
+      "start_ns": 20764130708,
+      "inclusive_ns": 17500,
+      "self_ns": 17500,
+      "overlap_ns": 0
+    },
+    {
+      "id": 32,
+      "parent": 1,
+      "stage": "ownership",
+      "start_ns": 20764248000,
+      "inclusive_ns": 23697364417,
+      "self_ns": 105791,
+      "overlap_ns": 0
+    },
+    {
+      "id": 33,
+      "parent": 32,
+      "stage": "ownership.inputs",
+      "start_ns": 20764263458,
+      "inclusive_ns": 749417,
+      "self_ns": 749417,
+      "overlap_ns": 0
+    },
+    {
+      "id": 34,
+      "parent": 32,
+      "stage": "ownership.shapes",
+      "start_ns": 20765023292,
+      "inclusive_ns": 303916,
+      "self_ns": 303916,
+      "overlap_ns": 0
+    },
+    {
+      "id": 35,
+      "parent": 32,
+      "stage": "ownership.lowering",
+      "start_ns": 20765338458,
+      "inclusive_ns": 6784084,
+      "self_ns": 6784084,
+      "overlap_ns": 0
+    },
+    {
+      "id": 36,
+      "parent": 32,
+      "stage": "ownership.contract_setup",
+      "start_ns": 20772140708,
+      "inclusive_ns": 694667,
+      "self_ns": 694667,
+      "overlap_ns": 0
+    },
+    {
+      "id": 37,
+      "parent": 32,
+      "stage": "ownership.contracts",
+      "start_ns": 20772851542,
+      "inclusive_ns": 23635858875,
+      "self_ns": 125208,
+      "overlap_ns": 0
+    },
+    {
+      "id": 38,
+      "parent": 37,
+      "stage": "ownership.round.1",
+      "start_ns": 20772867958,
+      "inclusive_ns": 2527584,
+      "self_ns": 63918,
+      "overlap_ns": 0
+    },
+    {
+      "id": 39,
+      "parent": 38,
+      "stage": "ownership.body.26.new.[]",
+      "start_ns": 20772900292,
+      "inclusive_ns": 2463666,
+      "self_ns": 42375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 40,
+      "parent": 39,
+      "stage": "ownership.evaluate",
+      "start_ns": 20772917625,
+      "inclusive_ns": 2287958,
+      "self_ns": 2287958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 41,
+      "parent": 39,
+      "stage": "ownership.contract_effects",
+      "start_ns": 20775219042,
+      "inclusive_ns": 133333,
+      "self_ns": 133333,
+      "overlap_ns": 0
+    },
+    {
+      "id": 42,
+      "parent": 37,
+      "stage": "ownership.round.2",
+      "start_ns": 20775405833,
+      "inclusive_ns": 19017834,
+      "self_ns": 63376,
+      "overlap_ns": 0
+    },
+    {
+      "id": 43,
+      "parent": 42,
+      "stage": "ownership.body.31.four.[]",
+      "start_ns": 20775426250,
+      "inclusive_ns": 18954458,
+      "self_ns": 55416,
+      "overlap_ns": 0
+    },
+    {
+      "id": 44,
+      "parent": 43,
+      "stage": "ownership.evaluate",
+      "start_ns": 20775445958,
+      "inclusive_ns": 18814084,
+      "self_ns": 17790000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 45,
+      "parent": 44,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 20776290333,
+      "inclusive_ns": 1024084,
+      "self_ns": 1024084,
+      "overlap_ns": 0
+    },
+    {
+      "id": 46,
+      "parent": 43,
+      "stage": "ownership.contract_effects",
+      "start_ns": 20794282750,
+      "inclusive_ns": 84958,
+      "self_ns": 84958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 47,
+      "parent": 37,
+      "stage": "ownership.round.3",
+      "start_ns": 20794435917,
+      "inclusive_ns": 1793958,
+      "self_ns": 57041,
+      "overlap_ns": 0
+    },
+    {
+      "id": 48,
+      "parent": 47,
+      "stage": "ownership.body.777.Ok.[(SymbolId(35), TypeId(8)), (SymbolId(36), TypeId(4))]",
+      "start_ns": 20794466625,
+      "inclusive_ns": 1736917,
+      "self_ns": 40417,
+      "overlap_ns": 0
+    },
+    {
+      "id": 49,
+      "parent": 48,
+      "stage": "ownership.evaluate",
+      "start_ns": 20794488250,
+      "inclusive_ns": 1589792,
+      "self_ns": 1589792,
+      "overlap_ns": 0
+    },
+    {
+      "id": 50,
+      "parent": 48,
+      "stage": "ownership.contract_effects",
+      "start_ns": 20796088417,
+      "inclusive_ns": 106708,
+      "self_ns": 106708,
+      "overlap_ns": 0
+    },
+    {
+      "id": 51,
+      "parent": 37,
+      "stage": "ownership.round.4",
+      "start_ns": 20796238625,
+      "inclusive_ns": 1799833,
+      "self_ns": 44500,
+      "overlap_ns": 0
+    },
+    {
+      "id": 52,
+      "parent": 51,
+      "stage": "ownership.body.783.Err.[(SymbolId(35), TypeId(8)), (SymbolId(36), TypeId(4))]",
+      "start_ns": 20796257750,
+      "inclusive_ns": 1755333,
+      "self_ns": 32457,
+      "overlap_ns": 0
+    },
+    {
+      "id": 53,
+      "parent": 52,
+      "stage": "ownership.evaluate",
+      "start_ns": 20796271833,
+      "inclusive_ns": 1639959,
+      "self_ns": 1639959,
+      "overlap_ns": 0
+    },
+    {
+      "id": 54,
+      "parent": 52,
+      "stage": "ownership.contract_effects",
+      "start_ns": 20797920625,
+      "inclusive_ns": 82917,
+      "self_ns": 82917,
+      "overlap_ns": 0
+    },
+    {
+      "id": 55,
+      "parent": 37,
+      "stage": "ownership.round.5",
+      "start_ns": 20798047042,
+      "inclusive_ns": 5985250,
+      "self_ns": 60209,
+      "overlap_ns": 0
+    },
+    {
+      "id": 56,
+      "parent": 55,
+      "stage": "ownership.body.805.digit.[]",
+      "start_ns": 20798063417,
+      "inclusive_ns": 5925041,
+      "self_ns": 44542,
+      "overlap_ns": 0
+    },
+    {
+      "id": 57,
+      "parent": 56,
+      "stage": "ownership.evaluate",
+      "start_ns": 20798078792,
+      "inclusive_ns": 5526958,
+      "self_ns": 5526958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 58,
+      "parent": 56,
+      "stage": "ownership.contract_effects",
+      "start_ns": 20803623167,
+      "inclusive_ns": 353541,
+      "self_ns": 353541,
+      "overlap_ns": 0
+    },
+    {
+      "id": 59,
+      "parent": 37,
+      "stage": "ownership.round.6",
+      "start_ns": 20804042125,
+      "inclusive_ns": 83848750,
+      "self_ns": 60500,
+      "overlap_ns": 0
+    },
+    {
+      "id": 60,
+      "parent": 59,
+      "stage": "ownership.body.937.encode.[]",
+      "start_ns": 20804065667,
+      "inclusive_ns": 83788250,
+      "self_ns": 32083,
+      "overlap_ns": 0
+    },
+    {
+      "id": 61,
+      "parent": 60,
+      "stage": "ownership.evaluate",
+      "start_ns": 20804079250,
+      "inclusive_ns": 83461375,
+      "self_ns": 50398125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 62,
+      "parent": 61,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 20807846292,
+      "inclusive_ns": 2818833,
+      "self_ns": 2818833,
+      "overlap_ns": 0
+    },
+    {
+      "id": 63,
+      "parent": 61,
+      "stage": "ownership.call_graph",
+      "start_ns": 20818887000,
+      "inclusive_ns": 12753708,
+      "self_ns": 12753708,
+      "overlap_ns": 0
+    },
+    {
+      "id": 64,
+      "parent": 61,
+      "stage": "ownership.call_graph",
+      "start_ns": 20841024750,
+      "inclusive_ns": 13863167,
+      "self_ns": 13863167,
+      "overlap_ns": 0
+    },
+    {
+      "id": 65,
+      "parent": 61,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 20874358250,
+      "inclusive_ns": 3627542,
+      "self_ns": 3627542,
+      "overlap_ns": 0
+    },
+    {
+      "id": 66,
+      "parent": 60,
+      "stage": "ownership.contract_effects",
+      "start_ns": 20887551083,
+      "inclusive_ns": 294792,
+      "self_ns": 294792,
+      "overlap_ns": 0
+    },
+    {
+      "id": 67,
+      "parent": 37,
+      "stage": "ownership.round.7",
+      "start_ns": 20887899000,
+      "inclusive_ns": 22505292,
+      "self_ns": 46750,
+      "overlap_ns": 0
+    },
+    {
+      "id": 68,
+      "parent": 67,
+      "stage": "ownership.body.842.nibble.[]",
+      "start_ns": 20887918958,
+      "inclusive_ns": 22458542,
+      "self_ns": 30375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 69,
+      "parent": 68,
+      "stage": "ownership.evaluate",
+      "start_ns": 20887931000,
+      "inclusive_ns": 21555542,
+      "self_ns": 21555542,
+      "overlap_ns": 0
+    },
+    {
+      "id": 70,
+      "parent": 68,
+      "stage": "ownership.contract_effects",
+      "start_ns": 20909496083,
+      "inclusive_ns": 872625,
+      "self_ns": 872625,
+      "overlap_ns": 0
+    },
+    {
+      "id": 71,
+      "parent": 37,
+      "stage": "ownership.round.8",
+      "start_ns": 20910412208,
+      "inclusive_ns": 333610375,
+      "self_ns": 60333,
+      "overlap_ns": 0
+    },
+    {
+      "id": 72,
+      "parent": 71,
+      "stage": "ownership.body.1104.decode.[]",
+      "start_ns": 20910430833,
+      "inclusive_ns": 333550042,
+      "self_ns": 33958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 73,
+      "parent": 72,
+      "stage": "ownership.evaluate",
+      "start_ns": 20910443083,
+      "inclusive_ns": 332182834,
+      "self_ns": 137485457,
+      "overlap_ns": 0
+    },
+    {
+      "id": 74,
+      "parent": 73,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 20913716833,
+      "inclusive_ns": 2787959,
+      "self_ns": 2787959,
+      "overlap_ns": 0
+    },
+    {
+      "id": 75,
+      "parent": 73,
+      "stage": "ownership.call_graph",
+      "start_ns": 20922433417,
+      "inclusive_ns": 42021833,
+      "self_ns": 42021833,
+      "overlap_ns": 0
+    },
+    {
+      "id": 76,
+      "parent": 73,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 20975832917,
+      "inclusive_ns": 5197875,
+      "self_ns": 5197875,
+      "overlap_ns": 0
+    },
+    {
+      "id": 77,
+      "parent": 73,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21004492708,
+      "inclusive_ns": 5034834,
+      "self_ns": 5034834,
+      "overlap_ns": 0
+    },
+    {
+      "id": 78,
+      "parent": 73,
+      "stage": "ownership.call_graph",
+      "start_ns": 21025331958,
+      "inclusive_ns": 65068125,
+      "self_ns": 65068125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 79,
+      "parent": 73,
+      "stage": "ownership.call_graph",
+      "start_ns": 21103518375,
+      "inclusive_ns": 69052542,
+      "self_ns": 69052542,
+      "overlap_ns": 0
+    },
+    {
+      "id": 80,
+      "parent": 73,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21214053958,
+      "inclusive_ns": 5534209,
+      "self_ns": 5534209,
+      "overlap_ns": 0
+    },
+    {
+      "id": 81,
+      "parent": 72,
+      "stage": "ownership.contract_effects",
+      "start_ns": 21242636875,
+      "inclusive_ns": 1333250,
+      "self_ns": 1333250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 82,
+      "parent": 37,
+      "stage": "ownership.round.9",
+      "start_ns": 21244030917,
+      "inclusive_ns": 23162793500,
+      "self_ns": 76458,
+      "overlap_ns": 0
+    },
+    {
+      "id": 83,
+      "parent": 82,
+      "stage": "ownership.body.130.main.[]",
+      "start_ns": 21244053375,
+      "inclusive_ns": 23162717042,
+      "self_ns": 84542,
+      "overlap_ns": 0
+    },
+    {
+      "id": 84,
+      "parent": 83,
+      "stage": "ownership.evaluate",
+      "start_ns": 21244065333,
+      "inclusive_ns": 23127344125,
+      "self_ns": 3905751377,
+      "overlap_ns": 0
+    },
+    {
+      "id": 85,
+      "parent": 84,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21244398500,
+      "inclusive_ns": 728417,
+      "self_ns": 728417,
+      "overlap_ns": 0
+    },
+    {
+      "id": 86,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 21250051375,
+      "inclusive_ns": 18392417,
+      "self_ns": 17019000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 87,
+      "parent": 86,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21250241708,
+      "inclusive_ns": 1373417,
+      "self_ns": 1373417,
+      "overlap_ns": 0
+    },
+    {
+      "id": 88,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 21273115417,
+      "inclusive_ns": 118391708,
+      "self_ns": 79239875,
+      "overlap_ns": 0
+    },
+    {
+      "id": 89,
+      "parent": 88,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21279777208,
+      "inclusive_ns": 3481375,
+      "self_ns": 3481375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 90,
+      "parent": 88,
+      "stage": "ownership.call_graph",
+      "start_ns": 21294117792,
+      "inclusive_ns": 15245333,
+      "self_ns": 15245333,
+      "overlap_ns": 0
+    },
+    {
+      "id": 91,
+      "parent": 88,
+      "stage": "ownership.call_graph",
+      "start_ns": 21320996667,
+      "inclusive_ns": 16389125,
+      "self_ns": 16389125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 92,
+      "parent": 88,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21372790583,
+      "inclusive_ns": 4036000,
+      "self_ns": 4036000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 93,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 21445816792,
+      "inclusive_ns": 76983291,
+      "self_ns": 69814832,
+      "overlap_ns": 0
+    },
+    {
+      "id": 94,
+      "parent": 93,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21446484083,
+      "inclusive_ns": 7168459,
+      "self_ns": 7168459,
+      "overlap_ns": 0
+    },
+    {
+      "id": 95,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 21541180042,
+      "inclusive_ns": 985521083,
+      "self_ns": 517662166,
+      "overlap_ns": 0
+    },
+    {
+      "id": 96,
+      "parent": 95,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21563214042,
+      "inclusive_ns": 11930125,
+      "self_ns": 11930125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 97,
+      "parent": 95,
+      "stage": "ownership.call_graph",
+      "start_ns": 21605864708,
+      "inclusive_ns": 116414667,
+      "self_ns": 116414667,
+      "overlap_ns": 0
+    },
+    {
+      "id": 98,
+      "parent": 95,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21757785167,
+      "inclusive_ns": 14541625,
+      "self_ns": 14541625,
+      "overlap_ns": 0
+    },
+    {
+      "id": 99,
+      "parent": 95,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 21893511875,
+      "inclusive_ns": 14581583,
+      "self_ns": 14581583,
+      "overlap_ns": 0
+    },
+    {
+      "id": 100,
+      "parent": 95,
+      "stage": "ownership.call_graph",
+      "start_ns": 21963042958,
+      "inclusive_ns": 142462042,
+      "self_ns": 142462042,
+      "overlap_ns": 0
+    },
+    {
+      "id": 101,
+      "parent": 95,
+      "stage": "ownership.call_graph",
+      "start_ns": 22130969875,
+      "inclusive_ns": 153848083,
+      "self_ns": 153848083,
+      "overlap_ns": 0
+    },
+    {
+      "id": 102,
+      "parent": 95,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 22424561708,
+      "inclusive_ns": 14080792,
+      "self_ns": 14080792,
+      "overlap_ns": 0
+    },
+    {
+      "id": 103,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 22740190167,
+      "inclusive_ns": 188983375,
+      "self_ns": 169236750,
+      "overlap_ns": 0
+    },
+    {
+      "id": 104,
+      "parent": 103,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 22741594292,
+      "inclusive_ns": 19746625,
+      "self_ns": 19746625,
+      "overlap_ns": 0
+    },
+    {
+      "id": 105,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 22972959583,
+      "inclusive_ns": 2050022375,
+      "self_ns": 1119083125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 106,
+      "parent": 105,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 23027430625,
+      "inclusive_ns": 26216458,
+      "self_ns": 26216458,
+      "overlap_ns": 0
+    },
+    {
+      "id": 107,
+      "parent": 105,
+      "stage": "ownership.call_graph",
+      "start_ns": 23127591375,
+      "inclusive_ns": 244900208,
+      "self_ns": 244900208,
+      "overlap_ns": 0
+    },
+    {
+      "id": 108,
+      "parent": 105,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 23449081250,
+      "inclusive_ns": 30048750,
+      "self_ns": 30048750,
+      "overlap_ns": 0
+    },
+    {
+      "id": 109,
+      "parent": 105,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 23748646375,
+      "inclusive_ns": 32658917,
+      "self_ns": 32658917,
+      "overlap_ns": 0
+    },
+    {
+      "id": 110,
+      "parent": 105,
+      "stage": "ownership.call_graph",
+      "start_ns": 23898773542,
+      "inclusive_ns": 274807583,
+      "self_ns": 274807583,
+      "overlap_ns": 0
+    },
+    {
+      "id": 111,
+      "parent": 105,
+      "stage": "ownership.call_graph",
+      "start_ns": 24220857375,
+      "inclusive_ns": 293115292,
+      "self_ns": 293115292,
+      "overlap_ns": 0
+    },
+    {
+      "id": 112,
+      "parent": 105,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 24805638250,
+      "inclusive_ns": 29192042,
+      "self_ns": 29192042,
+      "overlap_ns": 0
+    },
+    {
+      "id": 113,
+      "parent": 84,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 25296159375,
+      "inclusive_ns": 29101958,
+      "self_ns": 29101958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 114,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 25407042292,
+      "inclusive_ns": 2896131083,
+      "self_ns": 1588073458,
+      "overlap_ns": 0
+    },
+    {
+      "id": 115,
+      "parent": 114,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 25481479417,
+      "inclusive_ns": 38686541,
+      "self_ns": 38686541,
+      "overlap_ns": 0
+    },
+    {
+      "id": 116,
+      "parent": 114,
+      "stage": "ownership.call_graph",
+      "start_ns": 25639113500,
+      "inclusive_ns": 344276625,
+      "self_ns": 344276625,
+      "overlap_ns": 0
+    },
+    {
+      "id": 117,
+      "parent": 114,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 26096483583,
+      "inclusive_ns": 43530459,
+      "self_ns": 43530459,
+      "overlap_ns": 0
+    },
+    {
+      "id": 118,
+      "parent": 114,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 26525736458,
+      "inclusive_ns": 43500375,
+      "self_ns": 43500375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 119,
+      "parent": 114,
+      "stage": "ownership.call_graph",
+      "start_ns": 26745517833,
+      "inclusive_ns": 388568375,
+      "self_ns": 388568375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 120,
+      "parent": 114,
+      "stage": "ownership.call_graph",
+      "start_ns": 27194402667,
+      "inclusive_ns": 407500416,
+      "self_ns": 407500416,
+      "overlap_ns": 0
+    },
+    {
+      "id": 121,
+      "parent": 114,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 28005993208,
+      "inclusive_ns": 41994834,
+      "self_ns": 41994834,
+      "overlap_ns": 0
+    },
+    {
+      "id": 122,
+      "parent": 84,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 28558435667,
+      "inclusive_ns": 38039750,
+      "self_ns": 38039750,
+      "overlap_ns": 0
+    },
+    {
+      "id": 123,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 28698655375,
+      "inclusive_ns": 1495947458,
+      "self_ns": 1061486125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 124,
+      "parent": 123,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 28826564708,
+      "inclusive_ns": 46991959,
+      "self_ns": 46991959,
+      "overlap_ns": 0
+    },
+    {
+      "id": 125,
+      "parent": 123,
+      "stage": "ownership.call_graph",
+      "start_ns": 29030049167,
+      "inclusive_ns": 168167791,
+      "self_ns": 168167791,
+      "overlap_ns": 0
+    },
+    {
+      "id": 126,
+      "parent": 123,
+      "stage": "ownership.call_graph",
+      "start_ns": 29337246375,
+      "inclusive_ns": 173379333,
+      "self_ns": 173379333,
+      "overlap_ns": 0
+    },
+    {
+      "id": 127,
+      "parent": 123,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 29965352792,
+      "inclusive_ns": 45922250,
+      "self_ns": 45922250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 128,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 30660571792,
+      "inclusive_ns": 3924727708,
+      "self_ns": 2189075166,
+      "overlap_ns": 0
+    },
+    {
+      "id": 129,
+      "parent": 128,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 30773877958,
+      "inclusive_ns": 52534875,
+      "self_ns": 52534875,
+      "overlap_ns": 0
+    },
+    {
+      "id": 130,
+      "parent": 128,
+      "stage": "ownership.call_graph",
+      "start_ns": 30986058667,
+      "inclusive_ns": 462033000,
+      "self_ns": 462033000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 131,
+      "parent": 128,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 31599414167,
+      "inclusive_ns": 57912583,
+      "self_ns": 57912583,
+      "overlap_ns": 0
+    },
+    {
+      "id": 132,
+      "parent": 128,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 32189314708,
+      "inclusive_ns": 57629667,
+      "self_ns": 57629667,
+      "overlap_ns": 0
+    },
+    {
+      "id": 133,
+      "parent": 128,
+      "stage": "ownership.call_graph",
+      "start_ns": 32486349333,
+      "inclusive_ns": 502104292,
+      "self_ns": 502104292,
+      "overlap_ns": 0
+    },
+    {
+      "id": 134,
+      "parent": 128,
+      "stage": "ownership.call_graph",
+      "start_ns": 33075907250,
+      "inclusive_ns": 547970000,
+      "self_ns": 547970000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 135,
+      "parent": 128,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 34175896708,
+      "inclusive_ns": 55468125,
+      "self_ns": 55468125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 136,
+      "parent": 84,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 35178102292,
+      "inclusive_ns": 56321583,
+      "self_ns": 56321583,
+      "overlap_ns": 0
+    },
+    {
+      "id": 137,
+      "parent": 84,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 35291277750,
+      "inclusive_ns": 57729542,
+      "self_ns": 57729542,
+      "overlap_ns": 0
+    },
+    {
+      "id": 138,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 35418937250,
+      "inclusive_ns": 2052317708,
+      "self_ns": 1445014708,
+      "overlap_ns": 0
+    },
+    {
+      "id": 139,
+      "parent": 138,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 35591619250,
+      "inclusive_ns": 65728875,
+      "self_ns": 65728875,
+      "overlap_ns": 0
+    },
+    {
+      "id": 140,
+      "parent": 138,
+      "stage": "ownership.call_graph",
+      "start_ns": 35875458000,
+      "inclusive_ns": 235755833,
+      "self_ns": 235755833,
+      "overlap_ns": 0
+    },
+    {
+      "id": 141,
+      "parent": 138,
+      "stage": "ownership.call_graph",
+      "start_ns": 36302709125,
+      "inclusive_ns": 241398042,
+      "self_ns": 241398042,
+      "overlap_ns": 0
+    },
+    {
+      "id": 142,
+      "parent": 138,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 37165586292,
+      "inclusive_ns": 64420250,
+      "self_ns": 64420250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 143,
+      "parent": 84,
+      "stage": "ownership.call_graph",
+      "start_ns": 37950621583,
+      "inclusive_ns": 5232253292,
+      "self_ns": 2876353292,
+      "overlap_ns": 0
+    },
+    {
+      "id": 144,
+      "parent": 143,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 38090963875,
+      "inclusive_ns": 73016292,
+      "self_ns": 73016292,
+      "overlap_ns": 0
+    },
+    {
+      "id": 145,
+      "parent": 143,
+      "stage": "ownership.call_graph",
+      "start_ns": 38382892250,
+      "inclusive_ns": 628428875,
+      "self_ns": 628428875,
+      "overlap_ns": 0
+    },
+    {
+      "id": 146,
+      "parent": 143,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 39224947292,
+      "inclusive_ns": 83746625,
+      "self_ns": 83746625,
+      "overlap_ns": 0
+    },
+    {
+      "id": 147,
+      "parent": 143,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 40010250458,
+      "inclusive_ns": 80265250,
+      "self_ns": 80265250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 148,
+      "parent": 143,
+      "stage": "ownership.call_graph",
+      "start_ns": 40421645125,
+      "inclusive_ns": 692666083,
+      "self_ns": 692666083,
+      "overlap_ns": 0
+    },
+    {
+      "id": 149,
+      "parent": 143,
+      "stage": "ownership.call_graph",
+      "start_ns": 41217608708,
+      "inclusive_ns": 718960625,
+      "self_ns": 718960625,
+      "overlap_ns": 0
+    },
+    {
+      "id": 150,
+      "parent": 143,
+      "stage": "ownership.apply_state_function",
+      "start_ns": 42663200333,
+      "inclusive_ns": 78816250,
+      "self_ns": 78816250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 151,
+      "parent": 83,
+      "stage": "ownership.contract_effects",
+      "start_ns": 44371455042,
+      "inclusive_ns": 35288375,
+      "self_ns": 35288375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 152,
+      "parent": 37,
+      "stage": "ownership.round.10",
+      "start_ns": 44406837333,
+      "inclusive_ns": 794292,
+      "self_ns": 57000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 153,
+      "parent": 152,
+      "stage": "ownership.body.799.BufferTooSmall.[]",
+      "start_ns": 44406864875,
+      "inclusive_ns": 737292,
+      "self_ns": 30125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 154,
+      "parent": 153,
+      "stage": "ownership.evaluate",
+      "start_ns": 44406877792,
+      "inclusive_ns": 648250,
+      "self_ns": 648250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 155,
+      "parent": 153,
+      "stage": "ownership.contract_effects",
+      "start_ns": 44407535250,
+      "inclusive_ns": 58917,
+      "self_ns": 58917,
+      "overlap_ns": 0
+    },
+    {
+      "id": 156,
+      "parent": 37,
+      "stage": "ownership.round.11",
+      "start_ns": 44407639042,
+      "inclusive_ns": 541958,
+      "self_ns": 45874,
+      "overlap_ns": 0
+    },
+    {
+      "id": 157,
+      "parent": 156,
+      "stage": "ownership.body.801.InvalidLength.[]",
+      "start_ns": 44407657833,
+      "inclusive_ns": 496084,
+      "self_ns": 27584,
+      "overlap_ns": 0
+    },
+    {
+      "id": 158,
+      "parent": 157,
+      "stage": "ownership.evaluate",
+      "start_ns": 44407669792,
+      "inclusive_ns": 439458,
+      "self_ns": 439458,
+      "overlap_ns": 0
+    },
+    {
+      "id": 159,
+      "parent": 157,
+      "stage": "ownership.contract_effects",
+      "start_ns": 44408117583,
+      "inclusive_ns": 29042,
+      "self_ns": 29042,
+      "overlap_ns": 0
+    },
+    {
+      "id": 160,
+      "parent": 37,
+      "stage": "ownership.round.12",
+      "start_ns": 44408188167,
+      "inclusive_ns": 515041,
+      "self_ns": 44333,
+      "overlap_ns": 0
+    },
+    {
+      "id": 161,
+      "parent": 160,
+      "stage": "ownership.body.803.InvalidCharacter.[]",
+      "start_ns": 44408206125,
+      "inclusive_ns": 470708,
+      "self_ns": 27083,
+      "overlap_ns": 0
+    },
+    {
+      "id": 162,
+      "parent": 161,
+      "stage": "ownership.evaluate",
+      "start_ns": 44408218000,
+      "inclusive_ns": 416958,
+      "self_ns": 416958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 163,
+      "parent": 161,
+      "stage": "ownership.contract_effects",
+      "start_ns": 44408642875,
+      "inclusive_ns": 26667,
+      "self_ns": 26667,
+      "overlap_ns": 0
+    },
+    {
+      "id": 164,
+      "parent": 32,
+      "stage": "ownership.return_contracts",
+      "start_ns": 44408716500,
+      "inclusive_ns": 44463917,
+      "self_ns": 44463917,
+      "overlap_ns": 0
+    },
+    {
+      "id": 165,
+      "parent": 32,
+      "stage": "ownership.finalizers",
+      "start_ns": 44453192417,
+      "inclusive_ns": 8368375,
+      "self_ns": 8368375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 166,
+      "parent": 32,
+      "stage": "ownership.publication",
+      "start_ns": 44461568208,
+      "inclusive_ns": 35375,
+      "self_ns": 35375,
+      "overlap_ns": 0
+    },
+    {
+      "id": 167,
+      "parent": 1,
+      "stage": "memory",
+      "start_ns": 44461620833,
+      "inclusive_ns": 777108654917,
+      "self_ns": 686838082750,
+      "overlap_ns": 0
+    },
+    {
+      "id": 168,
+      "parent": 167,
+      "stage": "memory.ownership_consumers",
+      "start_ns": 44462321875,
+      "inclusive_ns": 90270572167,
+      "self_ns": 90270572167,
+      "overlap_ns": 0
+    },
+    {
+      "id": 169,
+      "parent": 1,
+      "stage": "constants",
+      "start_ns": 821570332458,
+      "inclusive_ns": 4225417,
+      "self_ns": 4225417,
+      "overlap_ns": 0
+    },
+    {
+      "id": 170,
+      "parent": 1,
+      "stage": "backend_ir",
+      "start_ns": 821574581958,
+      "inclusive_ns": 26669959,
+      "self_ns": 26669959,
+      "overlap_ns": 0
+    },
+    {
+      "id": 171,
+      "parent": 1,
+      "stage": "cpp_emission",
+      "start_ns": 821601270375,
+      "inclusive_ns": 1147250,
+      "self_ns": 1147250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 172,
+      "parent": 1,
+      "stage": "native",
+      "start_ns": 821602430458,
+      "inclusive_ns": 5855187959,
+      "self_ns": 6696877,
+      "overlap_ns": 0
+    },
+    {
+      "id": 173,
+      "parent": 172,
+      "stage": "native.setup",
+      "start_ns": 821602447792,
+      "inclusive_ns": 12294541,
+      "self_ns": 12294541,
+      "overlap_ns": 0
+    },
+    {
+      "id": 174,
+      "parent": 172,
+      "stage": "native.program",
+      "start_ns": 821614776542,
+      "inclusive_ns": 284140166,
+      "self_ns": 284140166,
+      "overlap_ns": 0
+    },
+    {
+      "id": 175,
+      "parent": 172,
+      "stage": "native.runtime.platform",
+      "start_ns": 821898962917,
+      "inclusive_ns": 231032416,
+      "self_ns": 231032416,
+      "overlap_ns": 0
+    },
+    {
+      "id": 176,
+      "parent": 172,
+      "stage": "native.runtime.memory",
+      "start_ns": 822130035458,
+      "inclusive_ns": 463931250,
+      "self_ns": 463931250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 177,
+      "parent": 172,
+      "stage": "native.runtime.async",
+      "start_ns": 822594017167,
+      "inclusive_ns": 382553250,
+      "self_ns": 382553250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 178,
+      "parent": 172,
+      "stage": "native.link",
+      "start_ns": 822976619292,
+      "inclusive_ns": 20386333,
+      "self_ns": 20386333,
+      "overlap_ns": 0
+    },
+    {
+      "id": 179,
+      "parent": 172,
+      "stage": "native.program",
+      "start_ns": 823001880375,
+      "inclusive_ns": 280172958,
+      "self_ns": 280172958,
+      "overlap_ns": 0
+    },
+    {
+      "id": 180,
+      "parent": 172,
+      "stage": "native.runtime.platform",
+      "start_ns": 823282099167,
+      "inclusive_ns": 223537583,
+      "self_ns": 223537583,
+      "overlap_ns": 0
+    },
+    {
+      "id": 181,
+      "parent": 172,
+      "stage": "native.runtime.memory",
+      "start_ns": 823505687792,
+      "inclusive_ns": 459154125,
+      "self_ns": 459154125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 182,
+      "parent": 172,
+      "stage": "native.runtime.async",
+      "start_ns": 823964883708,
+      "inclusive_ns": 382950917,
+      "self_ns": 382950917,
+      "overlap_ns": 0
+    },
+    {
+      "id": 183,
+      "parent": 172,
+      "stage": "native.link",
+      "start_ns": 824347877375,
+      "inclusive_ns": 18595667,
+      "self_ns": 18595667,
+      "overlap_ns": 0
+    },
+    {
+      "id": 184,
+      "parent": 172,
+      "stage": "native.program",
+      "start_ns": 824366519250,
+      "inclusive_ns": 280371000,
+      "self_ns": 280371000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 185,
+      "parent": 172,
+      "stage": "native.runtime.platform",
+      "start_ns": 824646936667,
+      "inclusive_ns": 222310750,
+      "self_ns": 222310750,
+      "overlap_ns": 0
+    },
+    {
+      "id": 186,
+      "parent": 172,
+      "stage": "native.runtime.memory",
+      "start_ns": 824869296542,
+      "inclusive_ns": 459275500,
+      "self_ns": 459275500,
+      "overlap_ns": 0
+    },
+    {
+      "id": 187,
+      "parent": 172,
+      "stage": "native.runtime.async",
+      "start_ns": 825328621708,
+      "inclusive_ns": 378377667,
+      "self_ns": 378377667,
+      "overlap_ns": 0
+    },
+    {
+      "id": 188,
+      "parent": 172,
+      "stage": "native.link",
+      "start_ns": 825707042833,
+      "inclusive_ns": 18694000,
+      "self_ns": 18694000,
+      "overlap_ns": 0
+    },
+    {
+      "id": 189,
+      "parent": 172,
+      "stage": "native.program",
+      "start_ns": 825725782000,
+      "inclusive_ns": 282755250,
+      "self_ns": 282755250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 190,
+      "parent": 172,
+      "stage": "native.runtime.platform",
+      "start_ns": 826008582292,
+      "inclusive_ns": 225156250,
+      "self_ns": 225156250,
+      "overlap_ns": 0
+    },
+    {
+      "id": 191,
+      "parent": 172,
+      "stage": "native.runtime.memory",
+      "start_ns": 826233786458,
+      "inclusive_ns": 431767125,
+      "self_ns": 431767125,
+      "overlap_ns": 0
+    },
+    {
+      "id": 192,
+      "parent": 172,
+      "stage": "native.runtime.async",
+      "start_ns": 826665589083,
+      "inclusive_ns": 374816334,
+      "self_ns": 374816334,
+      "overlap_ns": 0
+    },
+    {
+      "id": 193,
+      "parent": 172,
+      "stage": "native.link",
+      "start_ns": 827040453250,
+      "inclusive_ns": 416218000,
+      "self_ns": 416218000,
+      "overlap_ns": 0
+    }
+  ],
+  "stages": {
+    "compilation": {
+      "calls": 1,
+      "inclusive_ns": 827495621292,
+      "self_ns": 40076455
+    },
+    "package_graph": {
+      "calls": 1,
+      "inclusive_ns": 889917,
+      "self_ns": 889917
+    },
+    "source_loading": {
+      "calls": 1,
+      "inclusive_ns": 20697974292,
+      "self_ns": 2089166
+    },
+    "grammar": {
+      "calls": 1,
+      "inclusive_ns": 9952125,
+      "self_ns": 9952125
+    },
+    "source_read": {
+      "calls": 3,
+      "inclusive_ns": 215001,
+      "self_ns": 215001
+    },
+    "cst": {
+      "calls": 3,
+      "inclusive_ns": 20682652583,
+      "self_ns": 20682652583
+    },
+    "ast": {
+      "calls": 3,
+      "inclusive_ns": 1394750,
+      "self_ns": 1394750
+    },
+    "program": {
+      "calls": 1,
+      "inclusive_ns": 1670667,
+      "self_ns": 1670667
+    },
+    "symbols": {
+      "calls": 1,
+      "inclusive_ns": 4198792,
+      "self_ns": 4198792
+    },
+    "types": {
+      "calls": 1,
+      "inclusive_ns": 59231917,
+      "self_ns": 274375
+    },
+    "types.program_draft": {
+      "calls": 1,
+      "inclusive_ns": 336917,
+      "self_ns": 336917
+    },
+    "types.declarations": {
+      "calls": 1,
+      "inclusive_ns": 1447625,
+      "self_ns": 1447625
+    },
+    "types.generics": {
+      "calls": 1,
+      "inclusive_ns": 816125,
+      "self_ns": 816125
+    },
+    "types.partial fields": {
+      "calls": 1,
+      "inclusive_ns": 48958,
+      "self_ns": 48958
+    },
+    "types.features": {
+      "calls": 1,
+      "inclusive_ns": 235792,
+      "self_ns": 235792
+    },
+    "types.expressions": {
+      "calls": 1,
+      "inclusive_ns": 4776583,
+      "self_ns": 4776583
+    },
+    "types.operators": {
+      "calls": 1,
+      "inclusive_ns": 4230458,
+      "self_ns": 4230458
+    },
+    "types.members": {
+      "calls": 1,
+      "inclusive_ns": 4885958,
+      "self_ns": 4885958
+    },
+    "types.callables": {
+      "calls": 1,
+      "inclusive_ns": 5501667,
+      "self_ns": 5501667
+    },
+    "types.calls": {
+      "calls": 1,
+      "inclusive_ns": 12514083,
+      "self_ns": 12514083
+    },
+    "types.values": {
+      "calls": 1,
+      "inclusive_ns": 22903834,
+      "self_ns": 22903834
+    },
+    "types.numeric values": {
+      "calls": 1,
+      "inclusive_ns": 727084,
+      "self_ns": 727084
+    },
+    "types.generic_bodies": {
+      "calls": 1,
+      "inclusive_ns": 101000,
+      "self_ns": 101000
+    },
+    "types.send": {
+      "calls": 1,
+      "inclusive_ns": 413958,
+      "self_ns": 413958
+    },
+    "types.completion": {
+      "calls": 1,
+      "inclusive_ns": 17500,
+      "self_ns": 17500
+    },
+    "ownership": {
+      "calls": 1,
+      "inclusive_ns": 23697364417,
+      "self_ns": 105791
+    },
+    "ownership.inputs": {
+      "calls": 1,
+      "inclusive_ns": 749417,
+      "self_ns": 749417
+    },
+    "ownership.shapes": {
+      "calls": 1,
+      "inclusive_ns": 303916,
+      "self_ns": 303916
+    },
+    "ownership.lowering": {
+      "calls": 1,
+      "inclusive_ns": 6784084,
+      "self_ns": 6784084
+    },
+    "ownership.contract_setup": {
+      "calls": 1,
+      "inclusive_ns": 694667,
+      "self_ns": 694667
+    },
+    "ownership.contracts": {
+      "calls": 1,
+      "inclusive_ns": 23635858875,
+      "self_ns": 125208
+    },
+    "ownership.round.1": {
+      "calls": 1,
+      "inclusive_ns": 2527584,
+      "self_ns": 63918
+    },
+    "ownership.body.26.new.[]": {
+      "calls": 1,
+      "inclusive_ns": 2463666,
+      "self_ns": 42375
+    },
+    "ownership.evaluate": {
+      "calls": 12,
+      "inclusive_ns": 23595907293,
+      "self_ns": 4145529834
+    },
+    "ownership.contract_effects": {
+      "calls": 12,
+      "inclusive_ns": 38665125,
+      "self_ns": 38665125
+    },
+    "ownership.round.2": {
+      "calls": 1,
+      "inclusive_ns": 19017834,
+      "self_ns": 63376
+    },
+    "ownership.body.31.four.[]": {
+      "calls": 1,
+      "inclusive_ns": 18954458,
+      "self_ns": 55416
+    },
+    "ownership.apply_state_function": {
+      "calls": 41,
+      "inclusive_ns": 1347167964,
+      "self_ns": 1347167964
+    },
+    "ownership.round.3": {
+      "calls": 1,
+      "inclusive_ns": 1793958,
+      "self_ns": 57041
+    },
+    "ownership.body.777.Ok.[(SymbolId(35), TypeId(8)), (SymbolId(36), TypeId(4))]": {
+      "calls": 1,
+      "inclusive_ns": 1736917,
+      "self_ns": 40417
+    },
+    "ownership.round.4": {
+      "calls": 1,
+      "inclusive_ns": 1799833,
+      "self_ns": 44500
+    },
+    "ownership.body.783.Err.[(SymbolId(35), TypeId(8)), (SymbolId(36), TypeId(4))]": {
+      "calls": 1,
+      "inclusive_ns": 1755333,
+      "self_ns": 32457
+    },
+    "ownership.round.5": {
+      "calls": 1,
+      "inclusive_ns": 5985250,
+      "self_ns": 60209
+    },
+    "ownership.body.805.digit.[]": {
+      "calls": 1,
+      "inclusive_ns": 5925041,
+      "self_ns": 44542
+    },
+    "ownership.round.6": {
+      "calls": 1,
+      "inclusive_ns": 83848750,
+      "self_ns": 60500
+    },
+    "ownership.body.937.encode.[]": {
+      "calls": 1,
+      "inclusive_ns": 83788250,
+      "self_ns": 32083
+    },
+    "ownership.call_graph": {
+      "calls": 37,
+      "inclusive_ns": 26010822496,
+      "self_ns": 18103209495
+    },
+    "ownership.round.7": {
+      "calls": 1,
+      "inclusive_ns": 22505292,
+      "self_ns": 46750
+    },
+    "ownership.body.842.nibble.[]": {
+      "calls": 1,
+      "inclusive_ns": 22458542,
+      "self_ns": 30375
+    },
+    "ownership.round.8": {
+      "calls": 1,
+      "inclusive_ns": 333610375,
+      "self_ns": 60333
+    },
+    "ownership.body.1104.decode.[]": {
+      "calls": 1,
+      "inclusive_ns": 333550042,
+      "self_ns": 33958
+    },
+    "ownership.round.9": {
+      "calls": 1,
+      "inclusive_ns": 23162793500,
+      "self_ns": 76458
+    },
+    "ownership.body.130.main.[]": {
+      "calls": 1,
+      "inclusive_ns": 23162717042,
+      "self_ns": 84542
+    },
+    "ownership.round.10": {
+      "calls": 1,
+      "inclusive_ns": 794292,
+      "self_ns": 57000
+    },
+    "ownership.body.799.BufferTooSmall.[]": {
+      "calls": 1,
+      "inclusive_ns": 737292,
+      "self_ns": 30125
+    },
+    "ownership.round.11": {
+      "calls": 1,
+      "inclusive_ns": 541958,
+      "self_ns": 45874
+    },
+    "ownership.body.801.InvalidLength.[]": {
+      "calls": 1,
+      "inclusive_ns": 496084,
+      "self_ns": 27584
+    },
+    "ownership.round.12": {
+      "calls": 1,
+      "inclusive_ns": 515041,
+      "self_ns": 44333
+    },
+    "ownership.body.803.InvalidCharacter.[]": {
+      "calls": 1,
+      "inclusive_ns": 470708,
+      "self_ns": 27083
+    },
+    "ownership.return_contracts": {
+      "calls": 1,
+      "inclusive_ns": 44463917,
+      "self_ns": 44463917
+    },
+    "ownership.finalizers": {
+      "calls": 1,
+      "inclusive_ns": 8368375,
+      "self_ns": 8368375
+    },
+    "ownership.publication": {
+      "calls": 1,
+      "inclusive_ns": 35375,
+      "self_ns": 35375
+    },
+    "memory": {
+      "calls": 1,
+      "inclusive_ns": 777108654917,
+      "self_ns": 686838082750
+    },
+    "memory.ownership_consumers": {
+      "calls": 1,
+      "inclusive_ns": 90270572167,
+      "self_ns": 90270572167
+    },
+    "constants": {
+      "calls": 1,
+      "inclusive_ns": 4225417,
+      "self_ns": 4225417
+    },
+    "backend_ir": {
+      "calls": 1,
+      "inclusive_ns": 26669959,
+      "self_ns": 26669959
+    },
+    "cpp_emission": {
+      "calls": 1,
+      "inclusive_ns": 1147250,
+      "self_ns": 1147250
+    },
+    "native": {
+      "calls": 1,
+      "inclusive_ns": 5855187959,
+      "self_ns": 6696877
+    },
+    "native.setup": {
+      "calls": 1,
+      "inclusive_ns": 12294541,
+      "self_ns": 12294541
+    },
+    "native.program": {
+      "calls": 4,
+      "inclusive_ns": 1127439374,
+      "self_ns": 1127439374
+    },
+    "native.runtime.platform": {
+      "calls": 4,
+      "inclusive_ns": 902036999,
+      "self_ns": 902036999
+    },
+    "native.runtime.memory": {
+      "calls": 4,
+      "inclusive_ns": 1814128000,
+      "self_ns": 1814128000
+    },
+    "native.runtime.async": {
+      "calls": 4,
+      "inclusive_ns": 1518698168,
+      "self_ns": 1518698168
+    },
+    "native.link": {
+      "calls": 4,
+      "inclusive_ns": 473894000,
+      "self_ns": 473894000
+    }
+  },
+  "outside_compilation_seconds": 0.44837112399602574,
+  "native": {
+    "exit_code": 42,
+    "stdout": "",
+    "stderr": "",
+    "sha256": "5a08fde2e391ad51d16c5bfe8476367f73e2090003dfe850b2061ac0594a39a8"
+  },
+  "additional_diagnostics": {
+    "stack_sample": "93-memory-planning.sample.txt",
+    "duration_seconds": 2,
+    "resource_observation": "One read-only process CPU/RSS observation during memory planning. No concurrent compiler/test jobs; diagnostics add some timing overhead."
+  }
+}

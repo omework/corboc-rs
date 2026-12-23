@@ -1,0 +1,239 @@
+warning: unused import: `DeclaredReturnChoice`
+  --> src/ownership/evolving.rs:40:28
+   |
+40 | pub use declared_returns::{DeclaredReturnChoice, DeclaredReturnChoices};
+   |                            ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `merge` is never used
+   --> src/ownership/callback_resources.rs:159:4
+    |
+159 | fn merge(
+    |    ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `resolve_callbacks` is never used
+   --> src/ownership/callback_resources.rs:298:19
+    |
+297 | impl FlowResult {
+    | --------------- method in this implementation
+298 |     pub(super) fn resolve_callbacks(
+    |                   ^^^^^^^^^^^^^^^^^
+
+warning: method `resolve_metadata` is never used
+   --> src/ownership/metadata.rs:139:19
+    |
+136 | impl FlowResult {
+    | --------------- method in this implementation
+...
+139 |     pub(super) fn resolve_metadata(
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: method `resolve_coverage` is never used
+   --> src/ownership/coverage_evidence.rs:302:19
+    |
+301 | impl FlowResult {
+    | --------------- method in this implementation
+302 |     pub(super) fn resolve_coverage(&mut self, _ids: &OwnershipIdentities, _types: &TypeTable) {
+    |                   ^^^^^^^^^^^^^^^^
+
+warning: method `seal` is never used
+   --> src/ownership/storage_evidence.rs:279:8
+    |
+134 | impl StorageEvidence {
+    | -------------------- method in this implementation
+...
+279 |     fn seal(&mut self) {
+    |        ^^^^
+
+warning: method `resolve_storage` is never used
+   --> src/ownership/storage_evidence.rs:476:19
+    |
+475 | impl FlowResult {
+    | --------------- method in this implementation
+476 |     pub(super) fn resolve_storage(
+    |                   ^^^^^^^^^^^^^^^
+
+warning: method `requirements` is never used
+  --> src/ownership/recursive.rs:60:8
+   |
+24 | impl EffectTrace {
+   | ---------------- method in this implementation
+...
+60 |     fn requirements(&self) -> std::collections::BTreeSet<String> {
+   |        ^^^^^^^^^^^^
+
+warning: method `absorb_legacy` is never used
+   --> src/ownership/recursive.rs:191:19
+    |
+145 | impl EffectContract {
+    | ------------------- method in this implementation
+...
+191 |     pub(super) fn absorb_legacy(
+    |                   ^^^^^^^^^^^^^
+
+warning: function `prove_legacy` is never used
+   --> src/ownership/scalar_coverage.rs:182:15
+    |
+182 | pub(super) fn prove_legacy(
+    |               ^^^^^^^^^^^^
+
+warning: `corboc-rs` (lib test) generated 10 warnings (run `cargo fix --lib -p corboc-rs --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (target/debug/build/corboc-rs/225f236b5216bd45/out/corboc_rs-225f236b5216bd45)
+
+running 149 tests
+test memory::address_tests::async_owned_regions_are_instantiated_before_the_future_and_use_normal_events ... ok
+test memory::address_tests::async_backing_addresses_survive_child_scope_resets_without_reallocation ... ok
+test memory::address_tests::compiler_bounds_narrow_without_overflow_or_widening ... ok
+test memory::address_tests::derived_unknown_bounds_keep_the_runtime_requirement ... ok
+test memory::address_tests::independent_datastacks_and_divergent_snapshots_cannot_reuse_address_tokens ... ok
+test memory::address_tests::inherited_bounds_require_real_bindings_and_cannot_use_another_allocations_tail ... ok
+test memory::address_tests::live_guarded_reservations_block_reset_and_stale_tokens_never_reactivate ... ok
+test memory::address_tests::compiler_address_resource_is_transactional_and_invalidates_with_upstream_work ... ok
+test memory::address_tests::nested_futures_forward_shared_reservation_requirements_transitively ... ok
+test memory::address_tests::moving_into_a_later_owner_keeps_existing_storage_bounds_and_capacity ... ok
+test memory::address_tests::region_relationships_use_ordinary_reservations_and_bounded_dependency_edges ... ok
+test memory::address_tests::result_forwarding_reuses_the_same_ordinary_region_and_rejects_missing_guard ... ok
+test memory::address_tests::source_names_resolve_to_saved_bounded_addresses_in_the_current_state ... ok
+test memory::address_tests::unavailable_source_names_do_not_fall_back_to_an_older_owner ... ok
+test memory::address_tests::virtual_bindings_compute_addresses_and_enforce_derived_bounds ... ok
+test memory::address_tests::weaker_static_alignment_generates_a_runtime_check_instead_of_rejecting_valid_address ... ok
+test memory::address_tests::owner_creation_context_and_body_local_overrides_configure_ordinary_async_reservations ... ok
+test memory::constant_tests::compiler_properties_cannot_be_overridden_by_type_members ... ok
+test memory::constant_tests::builtin_layout_properties_are_typed_constants ... ok
+test memory::constant_tests::constants_require_an_explicit_target_and_failed_plans_preserve_saved_values ... ok
+test memory::constant_tests::futures_closures_partials_tuples_and_unit_share_the_same_constant_api ... ok
+test memory::constant_tests::generic_partial_layout_queries_finish_in_the_concrete_context ... ok
+test memory::constant_tests::generic_queries_are_resolved_separately_for_each_concrete_body ... ok
+test memory::constant_tests::invalid_owners_properties_and_incomplete_type_constructors_are_rejected ... ok
+test memory::constant_tests::layout_constants_use_shared_immutable_operand_rules ... ok
+test memory::constant_tests::layout_publication_preserves_previous_stages_and_invalidates_with_target ... ok
+test memory::constant_tests::nominal_compound_and_const_initializers_use_the_compiler_layout ... ok
+test memory::constant_tests::ordinary_module_constants_named_size_are_preserved ... ok
+test memory::constant_tests::every_builtin_has_target_size_and_alignment ... ok
+test memory::constant_tests::partial_and_specialized_future_spelling_reuse_saved_type_resources ... ok
+test memory::constant_tests::qualified_public_types_and_nested_generic_future_queries_resolve ... ok
+test memory::constant_tests::sizes_exclude_sequence_capacity_and_forbidden_tail_reservations ... ok
+test memory::coverage_tests::element_holes_use_the_saved_padded_cell_stride ... ok
+test memory::coverage_tests::empty_slice_coverage_retains_distinct_positions_and_masks_no_source_bytes ... ok
+test memory::constant_tests::specialized_nominals_self_enums_and_explicit_descriptors_have_fixed_properties ... ok
+test memory::coverage_tests::flat_region_checks_reject_cross_hole_and_sibling_access_even_at_the_same_address ... ok
+test memory::coverage_tests::enum_coverage_keeps_variant_guards_and_excludes_inactive_payload_and_padding ... ok
+test memory::coverage_tests::nested_interval_holes_are_relative_to_the_derived_binding ... ok
+test memory::coverage_tests::sequence_region_holes_preserve_disjoint_backing_and_restore_without_widening ... ok
+test memory::coverage_tests::slice_coverage_resolves_runtime_extents_and_excludes_the_acquired_interval ... ok
+test memory::coverage_tests::struct_coverage_publishes_holes_and_restores_the_original_field_bindings ... ok
+test memory::coverage_tests::nested_structs_tuples_and_zero_sized_components_keep_typed_paths ... ok
+test memory::deferred_tests::activation_binds_frame_and_result_roots_together_and_frame_release_preserves_output ... ok
+test memory::deferred_tests::awaiting_a_factory_future_reuses_the_output_requirement ... ok
+test memory::deferred_tests::awaited_colive_choices_keep_distinct_supplied_result_requirements ... ok
+test memory::deferred_tests::deferred_forwarding_preserves_the_saved_capture_representation ... ok
+test memory::deferred_tests::deferred_activation_forwards_input_rooted_requirements_without_committing_or_relocating ... ok
+test memory::deferred_tests::fresh_awaited_result_uses_the_future_reservation_and_survives_its_descriptor ... ok
+test memory::deferred_tests::physical_component_projection_remaps_its_parent_without_foreign_owner_ids ... ok
+test memory::deferred_tests::returned_future_forwards_its_original_output_reservation_without_commitment ... ok
+test memory::deferred_tests::factory_await_forwards_every_existing_choice_slot_without_allocating_again ... ok
+test memory::deferred_tests::saved_deferred_invocations_distinguish_new_results_from_existing_acquisitions ... ok
+test memory::deferred_tests::unit_completion_does_not_invent_a_stored_output_value ... ok
+test memory::deferred_tests::unstarted_deferred_output_is_an_independent_uninitialized_virtual_reservation ... ok
+test memory::error_enum_tests::an_error_containing_an_error_chain_has_finite_sequence_descriptor_layout ... ok
+test memory::error_enum_tests::declared_error_cases_use_the_largest_inline_variant ... ok
+test memory::error_enum_tests::declaring_a_direct_inline_recursive_type_does_not_create_implicit_indirection ... ok
+test memory::fallback_tests::an_unbounded_repeated_site_is_not_collapsed_into_one_owner_buffer ... ok
+test memory::fallback_tests::composed_values_use_the_same_source_identity_when_contracts_are_replayed ... ok
+test memory::deferred_tests::selected_capture_forwarding_requires_and_preserves_a_recorded_alternative ... ok
+test memory::fallback_tests::concrete_generic_requirements_survive_an_additional_result_boundary ... ok
+test memory::fallback_tests::fallback_result_bindings_are_transactional_and_cannot_reuse_one_buffer_for_two_live_values ... ok
+test memory::fallback_tests::forwarded_failure_uses_a_represented_call_ancestor_after_inner_wrappers_end ... ok
+test memory::fallback_tests::linked_sequence_components_forward_nested_regions_with_original_capacity_and_guards ... ok
+test memory::fallback_tests::repeated_helper_calls_select_their_own_buffers_by_saved_invocation_path ... ok
+test memory::fallback_tests::replacement_through_an_input_uses_the_same_requirement_forwarding ... ok
+test memory::fallback_tests::stored_frames_instantiate_linked_values_and_nested_backing_through_shared_dependencies ... ok
+test memory::fallback_tests::successive_replacements_have_distinct_bounded_buffers_and_preserve_saved_action_order ... ok
+test memory::page_tests::commitment_is_sparse_and_never_materializes_an_unused_prefix_or_whole_guard ... ok
+test memory::page_tests::commitment_rounds_spans_and_coalesces_pages_without_double_charging ... ok
+test memory::page_tests::failed_accesses_leave_cursor_commitment_and_bounds_unchanged ... ok
+test memory::page_tests::model_snapshots_do_not_share_page_commitment_mutations ... ok
+test memory::page_tests::numeric_page_configuration_and_rounding_failures_are_explicit_and_transactional ... ok
+test memory::page_tests::reclaim_does_not_index_or_reuse_ordinary_interior_holes ... ok
+test memory::page_tests::release_reset_and_page_reclamation_are_separate_and_preserve_live_boundary_pages ... ok
+test memory::page_tests::reused_virtual_storage_decommits_complete_forbidden_tail_pages ... ok
+test memory::page_tests::sequence_growth_demands_pages_before_recording_initialized_elements ... ok
+test memory::page_tests::sequence_ranges_preserve_identity_stride_and_sparse_backing ... ok
+test memory::page_tests::subpage_tail_bytes_stay_forbidden_when_neighboring_payload_shares_backing ... ok
+test memory::page_tests::virtual_reservations_bindings_and_derivation_do_not_commit_payload ... ok
+test memory::page_tests::zero_sized_slots_and_final_partial_pages_keep_logical_bounds ... ok
+test memory::planner::lifetime_query_tests::deduplicated_parent_queries_preserve_call_exit_and_cancellation_observations ... ok
+test memory::fallback_tests::linked_fallback_composes_across_results_helpers_scopes_branches_and_frames ... ok
+test memory::planner::lifetime_query_tests::direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_suspension ... ok
+test memory::planner::lifetime_query_tests::deduplicated_parent_queries_preserve_conditional_nested_and_zero_sized_components ... ok
+test memory::planner::reuse::tests::forward_join_cannot_hide_a_retained_generation_at_the_next_construction ... ok
+test memory::planner::reuse::tests::missing_or_incomplete_loop_equation_declines_reuse ... ok
+test memory::planner::reuse::tests::missing_successor_or_construction_evidence_declines_reuse ... ok
+test memory::result_tests::caller_supplies_disjoint_slots_before_call_and_forwarding_preserves_their_addresses ... ok
+test memory::planner::reuse::tests::retry_proof_covers_construction_reentry_and_convergence_without_revalidation ... ok
+test memory::sequence_tests::child_scope_insertions_keep_storage_until_container_cleanup ... ok
+test memory::sequence_tests::caller_bound_item_address_survives_child_reset_without_payload_commitment ... ok
+test memory::sequence_tests::finite_calls_preserve_distinct_items_and_dynamic_cell_witnesses ... ok
+test memory::sequence_tests::inserted_growing_values_keep_their_creation_capacity_and_guarded_backing ... ok
+test memory::sequence_tests::inserted_payload_coverage_keeps_actual_storage_and_typed_paths ... ok
+test memory::sequence_tests::externally_held_insertions_use_the_shared_input_and_frame_lifetimes ... ok
+test memory::sequence_tests::raw_byte_append_copies_into_a_checked_fresh_cell_without_relocating_the_source ... ok
+test memory::sequence_tests::multiple_returned_items_keep_distinct_storage_and_restitution_origins ... ok
+test memory::sequence_tests::returned_insertions_retain_existing_storage_and_nested_restitution ... ok
+test memory::storage_evidence::tests::memberships_preserve_holes_parent_changes_and_ended_lifetimes ... ok
+test memory::storage_evidence::tests::unchanged_resources_extend_columns_without_storing_instruction_maps ... ok
+test memory::tests::active_resource_policies_are_never_silently_ignored ... ok
+test memory::tests::async_called_frames_and_generic_instances_use_saved_concrete_layouts ... ok
+test memory::tests::async_captures_and_new_persistent_regions_use_ordinary_storage_requirements ... ok
+test memory::tests::async_suspensions_keep_locals_and_pending_call_results_in_persistent_frame_slots ... ok
+test memory::tests::backing_region_events_execute_as_whole_exclusive_reservations ... ok
+test memory::tests::baseline_reserves_on_demand_and_resets_only_finalized_scope_ranges ... ok
+test memory::tests::branch_results_share_a_destination_only_without_overlap ... ok
+test memory::tests::cancellation_reuses_saved_actions_and_preserves_persistent_frames ... ok
+test memory::tests::closure_capture_descriptors_are_planned ... ok
+test memory::sequence_tests::sequence_scalar_initialization_reuses_copy_for_all_builtin_scalar_kinds ... ok
+test memory::tests::constructor_components_are_placed_directly_in_one_result_reservation ... ok
+test memory::tests::cursor_instances_alignment_capacity_and_projection_are_checked ... ok
+test memory::tests::cursor_model_never_reuses_live_storage_or_ordinary_interior_holes ... ok
+test memory::tests::emitted_baseline_events_execute_with_finalization_before_storage_release ... ok
+test memory::tests::composite_replacement_uses_distinct_linked_storage_without_live_inline_overlap ... ok
+test memory::tests::finalization_callbacks_save_the_nearest_active_capacity_for_later_emission ... ok
+test memory::tests::explicitly_sized_recursive_storage_keeps_its_declared_representation ... ok
+test memory::tests::input_field_projections_remain_dynamic_links_and_are_not_assumed_inline ... ok
+test memory::tests::initialized_destinations_are_not_overwritten_during_early_construction ... ok
+test memory::tests::internal_materialization_origins_keep_their_saved_construction_location ... ok
+test memory::tests::loops_keep_dynamic_instances_and_temporary_restoration_needs_no_storage_copy ... ok
+test memory::tests::malformed_layouts_overflow_and_missing_prerequisites_fail_without_publication ... ok
+test memory::tests::layouts_use_saved_field_types_alignment_padding_tags_and_links ... ok
+test memory::tests::memory_publication_is_transactional_reusable_and_invalidated_by_upstream_changes ... ok
+test memory::tests::multiple_unsized_fields_get_independent_regions_and_transfers_reuse_them ... ok
+test memory::tests::nested_reset_cannot_reclaim_a_surviving_parent_and_releases_keep_marks_valid ... ok
+test memory::tests::nested_owned_construction_keeps_one_containing_reservation_and_original_effects ... ok
+test memory::tests::nested_sequence_storage_and_generic_regions_keep_one_region_per_actual_field ... ok
+test memory::tests::opened_future_storage_is_pinned_by_the_existing_trace_until_invocation_completes ... ok
+test memory::tests::owned_returns_use_pre_reserved_caller_destinations_and_preserve_actions ... ok
+test memory::tests::pure_temporary_ownership_changes_do_not_create_datastack_reservations ... ok
+test memory::tests::recursive_inline_layouts_are_rejected_in_any_build_order ... ok
+test memory::tests::region_policy_errors_are_transactional_and_capacity_is_not_a_type_argument ... ok
+test memory::tests::repeated_runtime_visits_have_distinct_live_instances_and_restore_padding ... ok
+test memory::tests::saved_cancellation_events_keep_original_destruction_order ... ok
+test memory::tests::sequence_bounds_check_region_overflow_before_construction_and_finalize_only_live_cells ... ok
+test memory::tests::recursive_future_state_cannot_invent_a_link_only_frame_field ... ok
+test memory::tests::sequence_creation_preserves_types_and_saved_resources_across_reruns ... ok
+test memory::tests::sequence_fields_have_saved_types_empty_initialization_and_element_finalizers ... ok
+test memory::tests::sequence_region_output_templates_and_block_creation_preserve_capacity ... ok
+test memory::tests::sequence_region_uses_global_capacity_and_is_reserved_separately ... ok
+test memory::tests::sequence_generic_inference_and_marker_propagation_use_element_types ... ok
+test memory::tests::sequence_type_does_not_accept_fixed_array_spelling ... ok
+test memory::tests::transfers_and_returned_temporary_values_keep_input_storage ... ok
+test memory::tests::sequence_regions_select_nearest_block_and_preserve_inner_callee_policy ... ok
+test memory::tests::uninitialized_binding_placeholders_do_not_allocate_value_storage ... ok
+test memory::tests::unstarted_futures_have_layouts_without_running_their_bodies ... ok
+test memory::tests::unbounded_stored_cycles_fail_without_publishing_a_memory_resource ... ok
+
+test result: ok. 149 passed; 0 failed; 0 ignored; 0 measured; 1361 filtered out; finished in 64.35s
+

@@ -3,8 +3,8 @@
 ## Stage contract
 
 Memory planning publishes `AddressTable::coverage()` through `Program::addresses()`.
-It consumes saved ownership before/after states, concrete types, compiler ABI
-layouts and physical bindings. It performs no parsing, resolution or ownership
+It consumes saved per-resource access geometry and lifetime points, concrete
+types, compiler ABI layouts and physical bindings. It performs no parsing, resolution or ownership
 transition, and introduces no second restitution/initialization validator.
 
 The representation is a flat list of allowed regions:
@@ -34,13 +34,17 @@ Absence from the list represents a hole; it is not allocator free space.
 
 `CoverageTable::at(proof_step, CoverageSide::{Before, After}, slot)` returns the
 saved `PositionCoverageTemplate` for that active binding. Step numbers identify
-proof witnesses, not executable instruction ordinals. Coverage snapshots preserve
-each path independently and intern equal templates. Suspended root labels have no
+proof witnesses, not executable instruction ordinals. Root bindings, individual
+geometry pieces and holes have separate memberships. The physical table interns
+root and region memberships rather than complete per-step templates; a query
+assembles only the requested physical permission from those saved facts. Suspended root labels have no
 active coverage; ending or wholly transferred values have no accessible regions.
 The original owner can retain coverage of available siblings during an acquisition.
 
-Planning flattens available initialized leaves of the authoritative ownership
-mirror. It skips masked/ended components and inactive enum variants, preserving
+Ownership emits the geometry of available initialized leaves at primitive
+boundaries. Planning maps those saved pieces through ABI layouts; it never
+walks a previous ownership environment. Geometry excludes masked/ended
+components and inactive enum variants, preserving
 nested paths. Enum tags get only their actual tag span, not the inactive payload
 or alignment padding. Unknown alternatives remain distinguished by their existing
 Alternative selectors; their access retains a runtime presence requirement.

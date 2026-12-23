@@ -1,0 +1,32 @@
+use std::Result;
+use std::encoding::binary::{read_u8,write_u8,read_bool,write_bool,Error};
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn main()i64 {
+    let bytes=Bytes::new();bytes.data.push(90);bytes.data.push(77);
+    let value:u8=255;
+    match write_u8(value,bytes.data) { Result::Ok(1)=>{}, _=>{return 1;} }
+    if value!=255 || bytes.data[0]!=255 || bytes.data[1]!=77 {return 2;}
+    match read_u8(bytes.data) { Result::Ok(byte)=>{if byte!=255 {return 3;}}, _=>{return 4;} }
+    match write_bool(true,bytes.data) { Result::Ok(1)=>{}, _=>{return 5;} }
+    if bytes.data[0]!=1 || bytes.data[1]!=77 {return 6;}
+    match read_bool(bytes.data) { Result::Ok(value)=>{if !value {return 7;}}, _=>{return 8;} }
+    {
+        let first:=bytes.data[0..1];
+        match write_bool(false,first) {Result::Ok(1)=>{},_=>{return 9;}}
+        match read_bool(first) {Result::Ok(value)=>{if value {return 10;}},_=>{return 11;}}
+    }
+    if bytes.data[0]!=0 || bytes.data[1]!=77 {return 12;}
+    bytes.data[0]=2;
+    match read_bool(bytes.data) {Result::Err(Error::InvalidBoolean)=>{},_=>{return 13;}}
+    if bytes.data[0]!=2 || bytes.data[1]!=77 {return 14;}
+    {
+        let empty:=bytes.data[1..1];
+        match write_u8(value,empty) {Result::Err(Error::BufferTooSmall)=>{},_=>{return 15;}}
+        match write_bool(true,empty) {Result::Err(Error::BufferTooSmall)=>{},_=>{return 16;}}
+        match read_u8(empty) {Result::Err(Error::BufferTooSmall)=>{},_=>{return 17;}}
+        match read_bool(empty) {Result::Err(Error::BufferTooSmall)=>{},_=>{return 18;}}
+    }
+    if bytes.data.len()!=2 || bytes.data[0]!=2 || bytes.data[1]!=77 {return 19;}
+    return 42;
+}

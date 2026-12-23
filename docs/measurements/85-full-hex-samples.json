@@ -1,0 +1,140 @@
+{
+  "method": "Two external five-second stack samples at requested 1 ms interval, matching the diagnostic sampling method of profile 84. Start approximately 70 s into ownership and 14 s into memory. Timings include sampling perturbation; this is a single diagnostic comparison, not a repeated unsampled benchmark.",
+  "samples": [
+    {
+      "phase": "ownership",
+      "started_utc": "2026-12-21T19:27:58.415656+00:00",
+      "active_before": [
+        {
+          "id": 1,
+          "stage": "compilation",
+          "start_ns": 83
+        },
+        {
+          "id": 32,
+          "stage": "ownership",
+          "start_ns": 20507359583
+        },
+        {
+          "id": 37,
+          "stage": "ownership.contracts",
+          "start_ns": 20515707208
+        },
+        {
+          "id": 82,
+          "stage": "ownership.round.9",
+          "start_ns": 21932247500
+        },
+        {
+          "id": 83,
+          "stage": "ownership.body.130.main.[]",
+          "start_ns": 21932276125
+        },
+        {
+          "id": 84,
+          "stage": "ownership.evaluate",
+          "start_ns": 21932289583
+        },
+        {
+          "id": 143,
+          "stage": "ownership.call_graph",
+          "start_ns": 87381135792
+        },
+        {
+          "id": 145,
+          "stage": "ownership.call_graph",
+          "start_ns": 89159494208
+        }
+      ],
+      "command": [
+        "/usr/bin/sample",
+        "44078",
+        "5",
+        "1",
+        "-file",
+        "/Users/jabarkarim/sources/corboc-rs/docs/measurements/85-full-hex-ownership.sample.txt"
+      ],
+      "seconds_from_launch": 91.34503062500153,
+      "elapsed_seconds": 5.242565416003345,
+      "exit_code": 0,
+      "diagnostic": "Sampling process 44078 for 5 seconds with 1 millisecond of run time between samples\nSampling completed, processing symbols...\nSample analysis of process 44078 written to file /Users/jabarkarim/sources/corboc-rs/docs/measurements/85-full-hex-ownership.sample.txt\n",
+      "active_after": [
+        {
+          "id": 1,
+          "stage": "compilation",
+          "start_ns": 83
+        },
+        {
+          "id": 32,
+          "stage": "ownership",
+          "start_ns": 20507359583
+        },
+        {
+          "id": 37,
+          "stage": "ownership.contracts",
+          "start_ns": 20515707208
+        },
+        {
+          "id": 82,
+          "stage": "ownership.round.9",
+          "start_ns": 21932247500
+        },
+        {
+          "id": 83,
+          "stage": "ownership.body.130.main.[]",
+          "start_ns": 21932276125
+        },
+        {
+          "id": 84,
+          "stage": "ownership.evaluate",
+          "start_ns": 21932289583
+        },
+        {
+          "id": 143,
+          "stage": "ownership.call_graph",
+          "start_ns": 87381135792
+        }
+      ]
+    },
+    {
+      "phase": "memory",
+      "started_utc": "2026-12-21T19:28:48.605649+00:00",
+      "active_before": [
+        {
+          "id": 1,
+          "stage": "compilation",
+          "start_ns": 83
+        },
+        {
+          "id": 167,
+          "stage": "memory",
+          "start_ns": 126742837583
+        }
+      ],
+      "command": [
+        "/usr/bin/sample",
+        "44078",
+        "5",
+        "1",
+        "-file",
+        "/Users/jabarkarim/sources/corboc-rs/docs/measurements/85-full-hex-memory.sample.txt"
+      ],
+      "seconds_from_launch": 141.53628566701082,
+      "elapsed_seconds": 5.102836000005482,
+      "exit_code": 0,
+      "diagnostic": "Sampling process 44078 for 5 seconds with 1 millisecond of run time between samples\nSampling completed, processing symbols...\nSample analysis of process 44078 written to file /Users/jabarkarim/sources/corboc-rs/docs/measurements/85-full-hex-memory.sample.txt\n",
+      "active_after": [
+        {
+          "id": 1,
+          "stage": "compilation",
+          "start_ns": 83
+        },
+        {
+          "id": 167,
+          "stage": "memory",
+          "start_ns": 126742837583
+        }
+      ]
+    }
+  ]
+}

@@ -152,6 +152,9 @@ pub(super) fn emit(info: &BackendInfo) -> String {
         for p in &f.parameters {
             writeln!(out, "  v[{}]=a{};", p.0, p.0).unwrap();
         }
+        for instruction in &f.entry_metadata {
+            emit_instruction(&mut out, info, f, instruction);
+        }
         if f.deferred.is_some() {
             out.push_str("  }\n");
             emit_restore_snapshots(&mut out, f);
@@ -232,6 +235,15 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                             .unwrap_or("constant(0)".into())
                     )
                     .unwrap();
+                }
+                Terminator::ReturnScalar { value, kind: scalar, layout } => {
+                    // This is the saved owned/constant operand discriminator,
+                    // not a copy of an ordinary acquired scalar parameter.
+                    writeln!(out, "  if(v[{}].immediate){{Ref owned=view(stack,result,0ULL,{}ULL,{}ULL);store(stack,owned,{},v[{}].bits);v[{}]=owned;}}", value.0, layout.size, layout.align, kind(*scalar), value.0, value.0).unwrap();
+                    if f.deferred.is_some() {
+                        out.push_str("  control->status=CORBO_READY;control->pc=UINT64_MAX;\n");
+                    }
+                    writeln!(out, "  return v[{}];", value.0).unwrap();
                 }
                 Terminator::Variant {
                     source,
@@ -414,6 +426,9 @@ fn allocation(f: &Function, site: SiteId) -> String {
         Storage::Unit => "constant(0)".into(),
         Storage::Resource(id) => format!("resource[{id}]"),
         Storage::EvidenceOnly => panic!("foreign proof site cannot be executed"),
+        Storage::PreparedComponent => {
+            panic!("prepared sequence component is supplied at initialization")
+        }
         Storage::Result { offset } => view("result".into(), offset),
         Storage::Inline { container, offset } => view(allocation(f, container), offset),
         Storage::Attached {
@@ -434,10 +449,28 @@ fn cell_layout(field: &ComponentLayout) -> String {
         field.layout.align
     )
 }
+fn component_parent(parent: &str, field: &ComponentLayout) -> String {
+    if let Some(sequence) = &field.sequence {
+        format!(
+            "sequence_cell(stack,{parent},{}ULL,{}ULL,{}ULL)",
+            sequence.index, sequence.stride, sequence.alignment
+        )
+    } else {
+        parent.to_owned()
+    }
+}
+fn component_value(parent: &str, field: &ComponentLayout) -> String {
+    let parent = component_parent(parent, field);
+    if field.sequence.as_ref().is_some_and(|s| s.raw) {
+        parent
+    } else {
+        format!("component(stack,{parent},{})", cell_layout(field))
+    }
+}
 fn place(p: &Place) -> String {
     let mut s = format!("v[{}]", p.slot.0);
     for field in &p.fields {
-        s = format!("component(stack,{s},{})", cell_layout(field));
+        s = component_value(&s, field);
     }
     s
 }
@@ -446,7 +479,7 @@ fn binding_location(p: &Place) -> String {
     if let Some(field) = parent.fields.pop() {
         format!(
             "reinterpret_cast<uintptr_t>(view(stack,{},{},8,8).data)",
-            place(&parent),
+            component_parent(&place(&parent), &field),
             field.link_offset
         )
     } else {
@@ -462,7 +495,7 @@ fn bind(out: &mut String, target: &Place, source: &str) {
         writeln!(
             out,
             "  bind_cell(stack,{},{},{source});",
-            place(&parent),
+            component_parent(&place(&parent), &field),
             cell_layout(&field)
         )
         .unwrap();
@@ -476,9 +509,7 @@ fn location(p: &Location) -> String {
         LocationBase::Result => "result".into(),
         LocationBase::StateFrame => "frame".into(),
         LocationBase::Attached(i) => format!("attached[{i}]"),
-        LocationBase::Component(parent, c) => {
-            format!("component(stack,{},{})", location(parent), cell_layout(c))
-        }
+        LocationBase::Component(parent, c) => component_value(&location(parent), c),
     };
     match p.extent {
         Extent::Fixed(size) => format!(
@@ -685,6 +716,90 @@ fn emit_instruction(
     instruction: &Instruction,
 ) {
     match instruction {
+        Instruction::SequenceQuery {
+            source,
+            kind: query,
+            target,
+            site,
+            stride,
+        } => {
+            let capacity = matches!(query, crate::types::SequenceQueryKind::Capacity);
+            writeln!(out, "  v[{}]={};store(stack,v[{}],K{{64,0}},sequence_query(stack,{},{}ULL,{capacity}));", target.0, allocation(f, *site), target.0, place(source), stride).unwrap();
+        }
+        Instruction::SequenceElement {
+            source,
+            index,
+            index_kind,
+            target,
+            stride,
+            alignment,
+            cell,
+            layout: _,
+        } => {
+            let raw = cell.is_none();
+            let selected = format!(
+                "sequence_cell(stack,{},byte_index(stack,{},{}),{stride}ULL,{alignment}ULL)",
+                place(source),
+                place(index),
+                kind(*index_kind)
+            );
+            let value = if raw {
+                selected
+            } else {
+                format!(
+                    "component(stack,{selected},{})",
+                    cell_layout(cell.as_ref().unwrap())
+                )
+            };
+            writeln!(out, "  v[{}]={value};", target.0).unwrap();
+        }
+        Instruction::AppendSequence {
+            sequence,
+            item,
+            stored,
+            stride,
+            alignment,
+            cell,
+            layout,
+            copy,
+        } => {
+            writeln!(
+                out,
+                "  {{ Ref descriptor={};Ref input={};",
+                place(sequence),
+                place(item)
+            )
+            .unwrap();
+            writeln!(out, "  auto* home=descriptor.home?descriptor.home:stack;auto prepared=corbo_position_prepare(home,descriptor.address,0,{stride}ULL,{alignment}ULL);Ref cell_ref=binding_ref(prepared);").unwrap();
+            if let Some(k) = copy {
+                let destination = cell
+                    .as_ref()
+                    .map(|c| {
+                        format!(
+                            "view(stack,cell_ref,{}ULL,{}ULL,{}ULL)",
+                            c.inline_offset.unwrap(),
+                            layout.size,
+                            layout.align
+                        )
+                    })
+                    .unwrap_or("cell_ref".into());
+                writeln!(out, "  Ref initialized={destination};store(stack,initialized,{},load(stack,input,{}));initialized.definitive=true;", kind(*k), kind(*k)).unwrap();
+            } else {
+                out.push_str(
+                    "  Ref initialized=input;
+",
+                );
+            }
+            if let Some(c) = cell {
+                writeln!(
+                    out,
+                    "  clear_cell(stack,cell_ref,0);bind_cell(stack,cell_ref,{},initialized);",
+                    cell_layout(c)
+                )
+                .unwrap();
+            }
+            writeln!(out,"  auto count=load(stack,view(stack,descriptor,8,8,8),K{{64,0}});if(count==UINT64_MAX)fail(\"sequence count overflow\");commit_backing(stack,descriptor,prepared,count+1,{stride}ULL);v[{}]=initialized;}}",stored.0).unwrap();
+        }
         Instruction::AddressOf {
             source,
             target,
@@ -838,10 +953,13 @@ fn emit_instruction(
                 } else {
                     let mut parent = target.clone();
                     let field = parent.fields.pop().unwrap();
+                    if field.sequence.as_ref().is_some_and(|s| s.raw) {
+                        continue;
+                    }
                     writeln!(
                         out,
                         "  set_evidence(stack,{},{}ULL,evidence[{index}]);",
-                        place(&parent),
+                        component_parent(&place(&parent), &field),
                         field.link_offset
                     )
                     .unwrap();

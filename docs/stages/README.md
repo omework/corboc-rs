@@ -34,6 +34,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Instantiated body typer | Saved prototypes and concrete substitutions | Contextual types, implementation links and body checks | [29 — Generic bodies](29-instantiated-bodies.md) |
 | Type-analysis orchestrator | Name-resolved Program | Transactional complete type-resolution resources | [30 — Completion](30-type-analysis.md) |
 | Parameter qualifiers and send markers | Completed body types and saved contracts/captures | Send eligibility, contextual marker obligations and immutable capture facts | [38 — Qualifiers and send](38-parameter-qualifiers-send.md) |
+| Compact ownership proof resources | Successful shared primitives and saved identities | Reduced current facts, summarized effects and separate CFG-indexed lifetime/execution evidence | [78 — Compact evidence](78-compact-ownership-evidence.md) |
 | Ownership state primitives | Existing semantic IDs and explicit complete value shapes | Scope-local maps, ownership mirrors, stable links and independent path states | [31 — Ownership state](31-ownership-state.md) |
 | Ownership transition engine | Path state and primitive operations | Validated transactional state edits and ordered actions | [32 — Ownership transitions](32-ownership-transitions.md) |
 | Ownership boundary resolver | Ending positions and outgoing possessions | Restitution, rebased relationships, cleanup/destruction and parent effects | [33 — Ownership boundaries](33-ownership-boundaries.md) |
@@ -229,4 +230,31 @@ defines the validation architecture; state storage alone is not a proof.
 | Stored sequence item ownership | Typed source calls, existing item trees, sequence state and insertion identities | Retained child mirrors and exact-prefix source check; repeated contents and native integration pending | [71 — Stored items](71-stored-sequence-items.md) |
 | Native growing bounds | Saved usable reservations and bounded initialization/range locations | ABI 3 current/optional growth bindings, checked prepare/commit and source-backed transport | [72 — Native growing bounds](72-native-growing-bounds.md) |
 | Sequence item placement | Saved append/copy witnesses, item trajectories, compiler cell layouts and invocation identities | Stable composite reservations, fresh scalar component destinations, caller requirements and flat coverage | [73 — Sequence item placement](73-sequence-item-placement.md) |
-| Array partial availability | Saved index typing, captured coordinates, existing position trees and cell layouts | Shared overlap validation, scalar copy, exact restitution, physical holes; native selection remains pending | [74 — Array partial availability](74-array-partial-availability.md) |
+| Array partial availability | Saved index typing, captured coordinates, existing position trees and cell layouts | Shared overlap validation, scalar copy, exact restitution and physical holes | [74 — Array partial availability](74-array-partial-availability.md) |
+| Sequence execution and queries | Saved primitive calls, cell layouts, selected identities and insertion placement | Finite checked append/index execution, read len/capacity and source-to-native byte comparison | [75 — Sequence execution](75-sequence-execution.md) |
+| Scalar-prefix proof coverage | Successful primitive graph/proof, scalar types and immutable requirements | Saved coverage facts and reduced redundant prefix replay, preserving complete returns | [76 — Scalar prefix coverage](76-scalar-prefix-coverage.md) |
+| Shared proof histories | Saved ordered primitive events and nested trace provenance | Immutable shared-prefix trace/action logs with complete independent path snapshots | [77 — Shared proof histories](77-shared-proof-histories.md) |
+| Compact current ownership/evidence | Saved primitive effects and lifetime witnesses | COW facts/checkpoints, separate effects, exact indexed call/return evidence | [78 — Compact ownership evidence](78-compact-ownership-evidence.md) |
+| Conditional ownership | Shared current facts and reachable branch/call outcomes | CanBe decision graphs, correlated acquisition targets and complete case witnesses | [79 — Conditional ownership](79-conditional-ownership.md) |
+| Evolving scope state | Existing ownership identities, value predicates and validated primitive contracts | Normal evolving flow, conditional stacks, recursive field equations, saved proof consumers and touched-entry rollback; no production case enumeration or instruction snapshots | [80 — Evolving scope state](80-evolving-scope-state.md) |
+| Callable state functions | Saved typed primitive graphs and formal parameter positions | Initial restitution/retain/direct-forwarding maps, separate body proofs, saved call receipts and dependency-first checking; general mappings deferred | [81 — Callable state functions](81-callable-state-functions.md) |
+| Callable level analysis | Saved boundary candidates and typed callable graphs | Main-first frontiers, deferred proof dependencies, fresh invocation-local construction entries and strict no-callee-walk draft; production cutover blocked on general proof composition | [82 — Callable levels](82-callable-levels.md) |
+| Provisional return relationships | Signature/annotation and saved guarded body proof | Resolved input relationships through callable/call types, common conformance certificates and native execution; field and independent-path details pending | [83 — Return annotations](83-return-annotations.md) |
+
+- [84 — Semantic ownership and physical consumer preparation](84-semantic-ownership-boundary.md)
+
+- [85 — Local ownership tracking and conditional owner stacks](85-local-ownership-tracking.md)
+
+- [86 — Field, predicate and return-origin call bindings](86-call-boundary-proof-bindings.md)
+
+- [87 — Context-free AST ownership mutation producers](87-ast-ownership-mutations.md)
+
+- [88 — Local ownership state without recorded instruction proofs](88-state-only-ownership.md)
+
+- [89 — Saved RHS facts connected to ownership mutations](89-rhs-mutation-completion.md)
+
+- [90 — Normal pipeline mutation cutover (in progress)](90-normal-mutation-cutover.md)
+
+- [91 — Recursive proofs and ownership state after a call](91-recursion-and-call-state.md)
+
+- [92 — Definitive ownership of struct fields](92-definitive-fields.md)

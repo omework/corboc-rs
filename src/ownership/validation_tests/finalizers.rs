@@ -64,7 +64,7 @@ fn opaque_finalization_requires_a_contract_and_emits_one_recursive_action() {
     assert_eq!(format!("{:?}", h.ids), ids);
     let table = contracts(&h);
     let proof = finalize(&mut h, &table, label).unwrap();
-    let history = &proof.exits[0].state.history;
+    let history = &proof.exits[0].evidence.actions;
     assert_eq!(
         history
             .iter()
@@ -72,19 +72,23 @@ fn opaque_finalization_requires_a_contract_and_emits_one_recursive_action() {
             .count(),
         1
     );
-    assert!(!history
-        .iter()
-        .any(|a| matches!(a.kind, ActionKind::Clean | ActionKind::Destroy)));
-    assert!(proof.exits[0]
-        .state
-        .path
-        .lookup(label)
-        .unwrap()
-        .owners
-        .unwrap()
-        .stack
-        .active()
-        .is_none());
+    assert!(
+        !history
+            .iter()
+            .any(|a| matches!(a.kind, ActionKind::Clean | ActionKind::Destroy))
+    );
+    assert!(
+        proof.exits[0]
+            .state
+            .path
+            .lookup(label)
+            .unwrap()
+            .owners
+            .unwrap()
+            .stack
+            .active()
+            .is_none()
+    );
 }
 
 #[test]
@@ -98,16 +102,20 @@ fn temporary_opaque_values_restore_without_invoking_a_finalizer_contract() {
     .unwrap();
     let acquired = h.take(Region::whole(label), TEMP);
     let proof = finalize(&mut h, &EffectTable::default(), acquired).unwrap();
-    assert!(proof.exits[0]
-        .state
-        .history
-        .iter()
-        .any(|a| a.kind == ActionKind::Restore));
-    assert!(!proof.exits[0]
-        .state
-        .history
-        .iter()
-        .any(|a| a.kind == ActionKind::FinalizeRecursive));
+    assert!(
+        proof.exits[0]
+            .evidence
+            .actions
+            .iter()
+            .any(|a| a.kind == ActionKind::Restore)
+    );
+    assert!(
+        !proof.exits[0]
+            .evidence
+            .actions
+            .iter()
+            .any(|a| a.kind == ActionKind::FinalizeRecursive)
+    );
     let path = &proof.exits[0].state.path;
     assert_eq!(
         path.lookup(label)
@@ -168,7 +176,7 @@ fn known_loans_are_reified_and_restored_before_opaque_storage_is_released() {
         source
     );
     assert!(state.path.obligations().is_empty());
-    let actions = &state.history;
+    let actions = &proof.exits[0].evidence.actions;
     let clean = actions
         .iter()
         .position(|a| a.kind == ActionKind::Clean && a.ty == h.pair)

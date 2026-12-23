@@ -11,6 +11,9 @@ use std::{
     fmt,
     sync::Arc,
 };
+mod mutations;
+mod state;
+pub use state::StateOwnershipValidation;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipError {
@@ -18,16 +21,94 @@ pub struct OwnershipError {
     pub node: Option<NodeId>,
     pub span: Option<Span>,
     pub error: ValidationError,
+    pub detail: Option<String>,
 }
 impl fmt::Display for OwnershipError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(s) = self.span {
             write!(f, "{}:{}: ", s.line, s.column)?;
         }
-        write!(f, "ownership validation: {:?}", self.error)
+        if let Some(detail) = &self.detail {
+            write!(f, "ownership validation: {detail}")
+        } else {
+            write!(f, "ownership validation: {:?}", self.error)
+        }
     }
 }
 impl std::error::Error for OwnershipError {}
+
+/// Format errors from saved semantic identities. All ownership entry points
+/// use this diagnostic; formatting never runs a compiler pass.
+fn ownership_error(
+    program: &Program,
+    declaration: Option<NodeId>,
+    node: Option<NodeId>,
+    error: ValidationError,
+) -> OwnershipError {
+    let detail = if let ValidationError::ReturnRelationship {
+        declaration,
+        expected,
+        possible_inputs,
+    } = &error
+    {
+        program.signature_of(*declaration).map(|signature| {
+                    let names: Vec<_> = signature.receiver.iter().chain(&signature.parameters)
+                        .map(|parameter| program.symbols().symbol(parameter.symbol).unwrap().name.as_str()).collect();
+                    let input_name = |position: usize| names.get(position).copied().unwrap_or("<capture>").to_string();
+                    let origins = possible_inputs.iter().map(|origin| {
+                        let mut path = input_name(origin.parameter);
+                        for component in &origin.path {
+                            match component {
+                                Component::Field(field) => {
+                                    path.push('.');
+                                    path.push_str(&program.symbols().symbol(*field).unwrap().name);
+                                },
+                                Component::Alternative(variant, payload) => {
+                                    path.push_str(&format!("::{}.{payload}", program.symbols().symbol(*variant).unwrap().name));
+                                },
+                                Component::Index(index) => path.push_str(&format!("[{index}]")),
+                                Component::Interval(bounds, _) => path.push_str(&format!("[{}..{}]", bounds.start, bounds.end)),
+                                other => path.push_str(&format!(".{other:?}")),
+                            }
+                        }
+                        path
+                    }).collect::<Vec<_>>().join(", ");
+                    let name = &program.symbols().symbol(signature.symbol).unwrap().name;
+                    if expected.is_empty() {
+                        format!("{name} returns or contains input storage from [{origins}], but its header declares an independent result; add a return annotation before the body")
+                    } else {
+                        let declared = expected.iter().map(|group| {
+                            let sources = group.iter().map(|source| {
+                                let mut path = input_name(source.parameter);
+                                for field in &source.fields { path.push('.'); path.push_str(&program.symbols().symbol(*field).unwrap().name); }
+                                path
+                            }).collect::<Vec<_>>().join(", ");
+                            if group.len() == 1 { sources } else { format!("({sources})") }
+                        }).collect::<Vec<_>>().join(" | ");
+                        format!("{name} does not satisfy #(return: {declared}); possible input origins: [{origins}]")
+                    }
+                })
+    } else if let ValidationError::UnsettledInput(input) = &error {
+        Some(format!(
+            "a value inside retained argument {} still owes restitution at exit and is not carried by the result",
+            input.parameter + 1
+        ))
+    } else if let ValidationError::FieldRestitution(field) = &error {
+        program.symbols().symbol(*field).map(|symbol| format!(
+            "struct field '{}' must be definitively owned and cannot carry a restitution obligation (CORE-07)",
+            symbol.name
+        ))
+    } else {
+        None
+    };
+    OwnershipError {
+        declaration,
+        node,
+        span: node.and_then(|n| program.node(n)).map(|n| n.span()),
+        error,
+        detail,
+    }
+}
 
 #[derive(Default)]
 pub struct OwnershipAnalyzer;
@@ -35,255 +116,22 @@ impl OwnershipAnalyzer {
     pub fn new() -> Self {
         Self
     }
-    /// Reads existing semantic data only. Failure leaves Program unchanged and
-    /// cannot expose a partial proof or invalidate a prior successful result.
-    pub fn resolve(&self, program: &mut Program) -> Result<(), Vec<OwnershipError>> {
-        let report = |declaration, node, error| OwnershipError {
-            declaration,
-            node,
-            span: node.and_then(|n| program.node(n)).map(|n| n.span()),
-            error,
-        };
-        if !program.has_type_resolution() {
-            return Err(vec![report(
-                None,
-                None,
-                lowering::gap("completed type resolution is required"),
-            )]);
-        }
-        // Unsupported runtime effects must not disappear during body selection
-        // or shape construction. Check their existing AST components once,
-        // including declaration annotations on unused generic templates.
-        let mut unsupported = vec![];
-        for node in program.node_ids() {
-            if program.is_active(node) == Some(false) {
-                continue;
-            }
-            let component = program.node(node).unwrap();
-            if component.as_any().is::<crate::ast::LockAnnotation>()
-                || component.as_any().is::<crate::ast::LockOnAnnotation>()
-            {
-                let mut declaration = program.parent(node);
-                while let Some(parent) = declaration {
-                    let any = program.node(parent).unwrap().as_any();
-                    if any.is::<crate::ast::FunctionDefinition>()
-                        || any.is::<crate::ast::MethodDefinition>()
-                        || any.is::<crate::ast::ConstructorDefinition>()
-                        || any.is::<crate::ast::StructDefinition>()
-                        || any.is::<crate::ast::ClosureExpression>()
-                    {
-                        break;
-                    }
-                    declaration = program.parent(parent);
-                }
-                unsupported.push(report(
-                    declaration,
-                    Some(node),
-                    lowering::gap(
-                        "runtime synchronization annotation requires a validated intrinsic effect contract",
-                    ),
-                ));
-            }
-        }
-        if !unsupported.is_empty() {
-            return Err(unsupported);
-        }
-        let mut types = program.types().clone();
-        let mut shapes = ShapeTable::default();
-        let mut keys = HashSet::new();
-        for signature in program.signatures().functions() {
-            if program.is_active(signature.declaration) == Some(false) {
-                continue;
-            }
-            if signature.generic_parameters.is_empty()
-                && signature
-                    .receiver
-                    .iter()
-                    .chain(&signature.parameters)
-                    .all(|p| p.ty.type_id().is_some_and(|t| !dependent(&types, t)))
-                && !dependent(
-                    &types,
-                    program.function_return_type(signature.symbol).unwrap(),
-                )
-            {
-                keys.insert(BodyKey {
-                    declaration: signature.declaration,
-                    arguments: vec![],
-                });
-            }
-        }
-        for c in program.body_types().contexts() {
-            // Body typing also saves data-declaration contexts for associated
-            // constant initializers. Only callable interfaces have runtime effects.
-            if program.signature_of(c.key.declaration).is_some() {
-                keys.insert(c.key.clone());
-            }
-        }
-        for signature in program.signatures().variants() {
-            if !dependent(&types, signature.enum_type) {
-                keys.insert(BodyKey {
-                    declaration: signature.declaration,
-                    arguments: vec![],
-                });
-            }
-        }
-        for call in program
-            .call_types()
-            .resolved()
-            .filter(|c| !program.call_types().is_primitive(c.node_id))
-            .chain(program.body_types().contexts().flat_map(|c| {
-                c.calls
-                    .resolved()
-                    .filter(|call| !c.calls.is_primitive(call.node_id))
-            }))
-        {
-            if !call
-                .parameters
-                .iter()
-                .chain(std::iter::once(&call.return_type))
-                .any(|&t| dependent(&types, t))
-            {
-                let mut arguments: Vec<_> = call.substitution.iter().collect();
-                arguments.sort_by_key(|x| x.0);
-                keys.insert(super::effects::callable_key(
-                    program,
-                    call.declaration,
-                    arguments,
-                ));
-            }
-        }
-        for (_, t) in program.types().iter() {
-            if let Type::Callable(c) = t {
-                if c.generic_parameters.is_empty()
-                    && c.parameters
-                        .iter()
-                        .chain(std::iter::once(&c.return_type))
-                        .all(|&t| !dependent(&types, t))
-                    && program
-                        .node(c.declaration)
-                        .is_some_and(|n| n.as_any().is::<crate::ast::ClosureExpression>())
-                {
-                    let mut arguments = c.arguments.clone();
-                    arguments.sort_by_key(|x| x.0);
-                    keys.insert(BodyKey {
-                        declaration: c.declaration,
-                        arguments,
-                    });
-                }
-            }
-        }
-        let mut keys: Vec<_> = keys
-            .into_iter()
-            .filter(|key| {
-                super::effects::callable_parameters(program, key.declaration)
-                    .iter()
-                    .all(|symbol| {
-                        key.arguments
-                            .iter()
-                            .find(|(s, _)| s == symbol)
-                            .is_some_and(|(_, ty)| !dependent(&types, *ty))
-                    })
-            })
-            .collect();
-        keys.sort_by(|a, b| {
-            a.declaration
-                .cmp(&b.declaration)
-                .then(a.arguments.cmp(&b.arguments))
-        });
-        // Generate the finite schema equations before validating any body.
-        // In particular an empty retained-parameter body still needs its
-        // complete recursive finalization contract.
-        loop {
-            let pending: Vec<_> = types
-                .iter()
-                .filter_map(|(ty, _)| {
-                    (!dependent(&types, ty) && shapes.get(ty).is_none()).then_some(ty)
-                })
-                .collect();
-            if pending.is_empty() {
-                break;
-            }
-            if shapes.iter().len() + pending.len() > 4096 {
-                return Err(vec![report(
-                    None,
-                    None,
-                    lowering::gap("ownership schema convergence limit exceeded"),
-                )]);
-            }
-            let mut builder =
-                ShapeBuilder::with_table(program, &mut types, std::mem::take(&mut shapes));
-            for ty in pending {
-                builder
-                    .shape(ty)
-                    .map_err(|error| vec![report(None, None, error)])?;
-            }
-            shapes = builder.into_table();
-        }
-        let mut effects = EffectTable::default();
+    /// Historical equation-producer oracle. The production driver cannot call
+    /// this path; source validation now uses the local mutation scheduler.
+    #[cfg(test)]
+    pub(super) fn resolve_equations(
+        &self,
+        program: &mut Program,
+    ) -> Result<(), Vec<OwnershipError>> {
+        let report = |declaration, node, error| ownership_error(program, declaration, node, error);
+        let PreparedOwnership {
+            mut types,
+            mut shapes,
+            mut effects,
+            keys,
+        } = prepare(program, &report)?;
         let mut errors = vec![];
-        let mut queued: HashSet<_> = keys.iter().cloned().collect();
-        let mut cursor = 0;
-        for key in cleanup_keys(program, &types) {
-            if queued.insert(key.clone()) {
-                keys.push(key);
-            }
-        }
-        while cursor < keys.len() {
-            let key = keys[cursor].clone();
-            cursor += 1;
-            if cursor > 4096 {
-                return Err(vec![report(
-                    Some(key.declaration),
-                    Some(key.declaration),
-                    lowering::gap("ownership effect compilation limit exceeded"),
-                )]);
-            }
-            match lowering::Lowerer::compile(program, &mut types, &mut shapes, key.clone()) {
-                Ok(code) => {
-                    for block in &code.graph.blocks {
-                        for instruction in &block.instructions {
-                            if let FlowInstruction::Invoke { callee, .. } = &instruction.instruction
-                            {
-                                if queued.insert(callee.clone()) {
-                                    keys.push(callee.clone());
-                                }
-                            }
-                        }
-                    }
-                    effects.entries.insert(key.clone(), Arc::new(code));
-                }
-                Err(error) => {
-                    errors.push(report(Some(key.declaration), Some(key.declaration), error))
-                }
-            }
-            for key in cleanup_keys(program, &types) {
-                if queued.insert(key.clone()) {
-                    keys.push(key);
-                }
-            }
-        }
-        if !errors.is_empty() {
-            return Err(errors);
-        }
-        for (key, code) in &effects.entries {
-            if let Some(signature) = program.signature_of(key.declaration) {
-                if signature.receiver.is_some()
-                    && program.symbols().symbol(signature.symbol).unwrap().name == "clean"
-                {
-                    if code.parameters.len() != 1
-                        || code.parameters[0].contract.retain
-                        || !matches!(types.get(code.return_type), Some(Type::Unit))
-                    {
-                        errors.push(report(Some(key.declaration),Some(key.declaration),lowering::gap("clean must temporarily acquire self, accept no arguments and return unit")));
-                    } else {
-                        effects.cleanups.insert(code.parameters[0].ty, key.clone());
-                    }
-                }
-            }
-        }
-        if !errors.is_empty() {
-            return Err(errors);
-        }
+        let setup_timing = crate::timing::Span::new("ownership.contract_setup");
         let mut identities = OwnershipIdentities::new();
         let mut bodies = HashMap::new();
         let recursive = super::recursive::recursive_keys(&effects);
@@ -292,44 +140,153 @@ impl OwnershipAnalyzer {
                 key.clone(),
                 EffectContract {
                     recursive: recursive.contains(key),
+                    candidate: SimpleStateFunction::candidate(&effects.entries[key]),
                     ..EffectContract::default()
                 },
             );
         }
         effects.generate_finalizers(&shapes);
-        // These are equations over the saved primitive graphs. Lowering/AST
-        // analysis has already finished; each round propagates contract facts.
-        loop {
-            let assumptions = effects.clone();
-            let mut changed = false;
-            for key in &keys {
-                let code = assumptions.entries[key].clone();
-                let proof = evaluate_equation(
-                    program,
-                    &mut types,
-                    &mut shapes,
-                    &mut identities,
-                    &assumptions,
-                    &code,
-                )
-                .map_err(|error| {
-                    vec![report(Some(key.declaration), Some(key.declaration), error)]
-                })?;
-                changed |= effects
-                    .contracts
-                    .get_mut(key)
-                    .unwrap()
-                    .absorb(&proof, &identities)
+        let mut models = Arc::new(ContractModels::new());
+        let mut equations = super::recursive_interface::ContractEquations::default();
+        let mut relations = HashMap::new();
+        let groups = super::contract_schedule::dependency_groups(&effects, &keys);
+        drop(setup_timing);
+        let contracts_timing = crate::timing::Span::new("ownership.contracts");
+        // Validate components sequentially after their dependencies. Cyclic
+        // components keep the same fixed-point solver and proof requirements.
+        let mut generation = 0usize;
+        for group in groups {
+            let mut round = 0usize;
+            loop {
+                let _round_timing =
+                    crate::timing::Span::new(&format!("ownership.round.{}", generation + 1));
+                let assumptions = effects.clone();
+                generation += 1;
+                round += 1;
+                if round > 4096 {
+                    return Err(vec![report(
+                        None,
+                        None,
+                        lowering::gap(
+                            "recursive contract convergence limit exceeded; no proof published",
+                        ),
+                    )]);
+                }
+                let mut next_models = models.as_ref().clone();
+                let mut changed = false;
+                for key in &group {
+                    let name = program
+                        .declared_symbols(key.declaration)
+                        .and_then(|ids| ids.first())
+                        .and_then(|&id| program.symbols().symbol(id))
+                        .map(|symbol| symbol.name.as_str())
+                        .unwrap_or("callable");
+                    let _body_timing = crate::timing::Span::new(&format!(
+                        "ownership.body.{}.{}.{:?}",
+                        key.declaration.index(),
+                        name,
+                        key.arguments
+                    ));
+                    let code = assumptions.entries[key].clone();
+                    let proof = crate::timing::measure("ownership.evaluate", || {
+                        evaluate_equation(
+                            program,
+                            &mut types,
+                            &mut shapes,
+                            &mut identities,
+                            &assumptions,
+                            &code,
+                            models.clone(),
+                            recursive.contains(key),
+                        )
+                    })
                     .map_err(|error| {
                         vec![report(Some(key.declaration), Some(key.declaration), error)]
                     })?;
-            }
-            changed |= effects.generate_finalizers(&shapes);
-            if !changed {
-                break;
+                    effects.contracts.get_mut(key).unwrap().body_validations += 1;
+                    if recursive.contains(key) {
+                        let _interface_timing =
+                            crate::timing::Span::new("ownership.recursive_interface");
+                        let relation =
+                            equations.relation(&proof, &identities).map_err(|error| {
+                                vec![report(Some(key.declaration), Some(key.declaration), error)]
+                            })?;
+                        let closure = match relations.get(key) {
+                            Some(previous) => equations
+                                .closure(previous, &relation, generation)
+                                .map_err(|error| {
+                                    vec![report(
+                                        Some(key.declaration),
+                                        Some(key.declaration),
+                                        error,
+                                    )]
+                                })?,
+                            None => None,
+                        };
+                        changed |= closure.is_none();
+                        effects.contracts.get_mut(key).unwrap().fixed_point = closure.map(Arc::new);
+                        relations.insert(key.clone(), relation);
+                        let model = Arc::new(GuardedContractModel {
+                            generation,
+                            proof: proof.clone(),
+                            program: code.clone(),
+                            hypotheses: models.clone(),
+                        });
+                        effects.contracts.get_mut(key).unwrap().equation_model =
+                            Some(model.clone());
+                        next_models.insert(key.clone(), model);
+                    }
+                    changed |= crate::timing::measure("ownership.contract_effects", || {
+                        effects.contracts.get_mut(key).unwrap().absorb(
+                            &proof,
+                            &identities,
+                            &code,
+                            &types,
+                            &assumptions,
+                        )
+                    })
+                    .map_err(|error| {
+                        vec![report(Some(key.declaration), Some(key.declaration), error)]
+                    })?;
+                }
+                models = Arc::new(next_models);
+                changed |= effects.generate_finalizers(&shapes);
+                let acyclic = group.len() == 1
+                    && !recursive.contains(&group[0])
+                    && !effects.cleanups.values().any(|key| key == &group[0]);
+                if acyclic || !changed {
+                    break;
+                }
             }
         }
+        drop(contracts_timing);
+        let return_timing = crate::timing::Span::new("ownership.return_contracts");
+        // A declared interface is proved against the exact converged body,
+        // never silently enriched from that body's discovered relationships.
+        for key in &keys {
+            let code = &effects.entries[key];
+            let proof = effects.contracts[key].guarded_model.as_ref().unwrap();
+            let certificate =
+                super::return_contract::verify(proof, code, &identities).map_err(|error| {
+                    vec![report(Some(key.declaration), Some(key.declaration), error)]
+                })?;
+            effects.contracts.get_mut(key).unwrap().return_proof = certificate.map(Arc::new);
+        }
+        drop(return_timing);
+        let finalizers_timing = crate::timing::Span::new("ownership.finalizers");
         for contract in effects.contracts.values_mut() {
+            if contract.recursive
+                && !contract
+                    .fixed_point
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.is_closed())
+            {
+                return Err(vec![report(
+                    None,
+                    None,
+                    lowering::gap("recursive contract lacks its discharged interface certificate"),
+                )]);
+            }
             contract.proved = true;
         }
         // Discharge every generated finalizer hypothesis using the same engine,
@@ -353,80 +310,35 @@ impl OwnershipAnalyzer {
                 )]);
             }
             let shape = shapes.get(ty).unwrap().clone();
-            let mut runner =
-                FlowRunner::new(Engine::new(&mut identities, program.symbols(), &types))
-                    .with_effects(&effects);
-            let state = FlowState::new(PathState::new(program.symbols()));
-            runner
-                .explore(&state, |runner, state| {
-                    let label = runner
-                        .engine
-                        .ids
-                        .fresh_label(LabelOrigin::Temporary(NodeId::new(0)));
-                    runner.engine.apply(
-                        &mut state.path,
-                        &Operation::Create {
-                            destination: label,
-                            shape: shape.clone(),
-                        },
-                    )?;
-                    runner.engine.apply(
-                        &mut state.path,
-                        &Operation::Finalize {
-                            source: Region::whole(label),
-                        },
-                    )
-                })
+            verify_finalizer_evolving(program, &mut types, &mut identities, &effects, shape)
                 .map_err(|error| vec![report(None, None, error)])?;
         }
         for finalizer in effects.finalizers.values_mut() {
             finalizer.proved = true;
         }
+        drop(finalizers_timing);
+        let _publication_timing = crate::timing::Span::new("ownership.publication");
         for key in keys {
             let code = effects.entries[&key].clone();
-            let fault = key.declaration;
-            let proof = evaluate_equation(
-                program,
-                &mut types,
-                &mut shapes,
-                &mut identities,
-                &effects,
-                &code,
+            // The converged round already checked the complete primitive graph
+            // against unchanged hypotheses. Publish that exact successful proof,
+            // including its construction/lifetime identities, rather than
+            // executing the same ownership program once more for publication.
+            let Some(proof) = effects.contracts[&key].guarded_model.clone() else {
+                errors.push(report(
+                    Some(key.declaration),
+                    Some(key.declaration),
+                    lowering::gap("converged callable has no saved ownership proof"),
+                ));
+                continue;
+            };
+            bodies.insert(
+                key,
+                BodyOwnership {
+                    effects: code,
+                    proof,
+                },
             );
-            match proof {
-                Ok(proof) => {
-                    if proof.exits.iter().any(|e| match e.value {
-                        None => !matches!(types.get(code.return_type), Some(Type::Unit)),
-                        Some(slot) if e.state.constants.contains_key(&slot) => {
-                            e.state.constants[&slot].0.ty != code.return_type
-                        }
-                        Some(slot) => e
-                            .state
-                            .bindings
-                            .get(&slot)
-                            .and_then(|label| e.state.path.lookup(*label))
-                            .and_then(|v| v.owners)
-                            .and_then(|v| v.stack.active())
-                            .and_then(|o| identities.address(o.tree().address()))
-                            .is_none_or(|a| a.ty != code.return_type),
-                    }) {
-                        errors.push(report(
-                            Some(key.declaration),
-                            Some(key.declaration),
-                            lowering::gap("reachable exit lacks the declared return value"),
-                        ));
-                    } else {
-                        bodies.insert(
-                            key,
-                            BodyOwnership {
-                                effects: code,
-                                proof,
-                            },
-                        );
-                    }
-                }
-                Err(error) => errors.push(report(Some(key.declaration), Some(fault), error)),
-            }
         }
         if !errors.is_empty() {
             return Err(errors);
@@ -440,10 +352,345 @@ impl OwnershipAnalyzer {
                 effects,
                 bodies,
                 complete: true,
+                declared_calls: None,
             },
         );
         Ok(())
     }
+}
+
+/// Frozen concrete schemas and saved primitive graphs shared by ownership
+/// consumers. Preparation reads successful type resources once, without checking
+/// a callee body or publishing ownership/physical evidence.
+pub(super) struct PreparedOwnership {
+    pub types: TypeTable,
+    pub shapes: ShapeTable,
+    pub effects: EffectTable,
+    pub keys: Vec<BodyKey>,
+}
+
+pub(super) fn prepare(
+    program: &Program,
+    report: &dyn Fn(Option<NodeId>, Option<NodeId>, ValidationError) -> OwnershipError,
+) -> Result<PreparedOwnership, Vec<OwnershipError>> {
+    let inputs_timing = crate::timing::Span::new("ownership.inputs");
+    if !program.has_type_resolution() {
+        return Err(vec![report(
+            None,
+            None,
+            lowering::gap("completed type resolution is required"),
+        )]);
+    }
+    // Unsupported runtime effects must not disappear during body selection
+    // or shape construction. Check their existing AST components once,
+    // including declaration annotations on unused generic templates.
+    let mut unsupported = vec![];
+    for node in program.node_ids() {
+        if program.is_active(node) == Some(false) {
+            continue;
+        }
+        let component = program.node(node).unwrap();
+        if component.as_any().is::<crate::ast::LockAnnotation>()
+            || component.as_any().is::<crate::ast::LockOnAnnotation>()
+        {
+            let mut declaration = program.parent(node);
+            while let Some(parent) = declaration {
+                let any = program.node(parent).unwrap().as_any();
+                if any.is::<crate::ast::FunctionDefinition>()
+                    || any.is::<crate::ast::MethodDefinition>()
+                    || any.is::<crate::ast::ConstructorDefinition>()
+                    || any.is::<crate::ast::StructDefinition>()
+                    || any.is::<crate::ast::ClosureExpression>()
+                {
+                    break;
+                }
+                declaration = program.parent(parent);
+            }
+            unsupported.push(report(
+                    declaration,
+                    Some(node),
+                    lowering::gap(
+                        "runtime synchronization annotation requires a validated intrinsic effect contract",
+                    ),
+                ));
+        }
+    }
+    if !unsupported.is_empty() {
+        return Err(unsupported);
+    }
+    let mut types = program.types().clone();
+    let mut shapes = ShapeTable::default();
+    let mut keys = HashSet::new();
+    for signature in program.signatures().functions() {
+        if program.is_active(signature.declaration) == Some(false) {
+            continue;
+        }
+        if signature.generic_parameters.is_empty()
+            && signature
+                .receiver
+                .iter()
+                .chain(&signature.parameters)
+                .all(|p| p.ty.type_id().is_some_and(|t| !dependent(&types, t)))
+            && !dependent(
+                &types,
+                program.function_return_type(signature.symbol).unwrap(),
+            )
+        {
+            keys.insert(BodyKey {
+                declaration: signature.declaration,
+                arguments: vec![],
+            });
+        }
+    }
+    for c in program.body_types().contexts() {
+        // Body typing also saves data-declaration contexts for associated
+        // constant initializers. Only callable interfaces have runtime effects.
+        if program.signature_of(c.key.declaration).is_some() {
+            keys.insert(c.key.clone());
+        }
+    }
+    for signature in program.signatures().variants() {
+        if !dependent(&types, signature.enum_type) {
+            keys.insert(BodyKey {
+                declaration: signature.declaration,
+                arguments: vec![],
+            });
+        }
+    }
+    for call in program
+        .call_types()
+        .resolved()
+        .filter(|c| !program.call_types().is_primitive(c.node_id))
+        .chain(program.body_types().contexts().flat_map(|c| {
+            c.calls
+                .resolved()
+                .filter(|call| !c.calls.is_primitive(call.node_id))
+        }))
+    {
+        if !call
+            .parameters
+            .iter()
+            .chain(std::iter::once(&call.return_type))
+            .any(|&t| dependent(&types, t))
+        {
+            let mut arguments: Vec<_> = call.substitution.iter().collect();
+            arguments.sort_by_key(|x| x.0);
+            keys.insert(super::effects::callable_key(
+                program,
+                call.declaration,
+                arguments,
+            ));
+        }
+    }
+    for (_, t) in program.types().iter() {
+        if let Type::Callable(c) = t {
+            if c.generic_parameters.is_empty()
+                && c.parameters
+                    .iter()
+                    .chain(std::iter::once(&c.return_type))
+                    .all(|&t| !dependent(&types, t))
+                && program
+                    .node(c.declaration)
+                    .is_some_and(|n| n.as_any().is::<crate::ast::ClosureExpression>())
+            {
+                let mut arguments = c.arguments.clone();
+                arguments.sort_by_key(|x| x.0);
+                keys.insert(BodyKey {
+                    declaration: c.declaration,
+                    arguments,
+                });
+            }
+        }
+    }
+    let mut keys: Vec<_> = keys
+        .into_iter()
+        .filter(|key| {
+            super::effects::callable_parameters(program, key.declaration)
+                .iter()
+                .all(|symbol| {
+                    key.arguments
+                        .iter()
+                        .find(|(s, _)| s == symbol)
+                        .is_some_and(|(_, ty)| !dependent(&types, *ty))
+                })
+        })
+        .collect();
+    keys.sort_by(|a, b| {
+        a.declaration
+            .cmp(&b.declaration)
+            .then(a.arguments.cmp(&b.arguments))
+    });
+    drop(inputs_timing);
+    let shapes_timing = crate::timing::Span::new("ownership.shapes");
+    // Generate the finite schema equations before validating any body.
+    // In particular an empty retained-parameter body still needs its
+    // complete recursive finalization contract.
+    loop {
+        let pending: Vec<_> = types
+            .iter()
+            .filter_map(|(ty, _)| {
+                (!dependent(&types, ty) && shapes.get(ty).is_none()).then_some(ty)
+            })
+            .collect();
+        if pending.is_empty() {
+            break;
+        }
+        if shapes.iter().len() + pending.len() > 4096 {
+            return Err(vec![report(
+                None,
+                None,
+                lowering::gap("ownership schema convergence limit exceeded"),
+            )]);
+        }
+        let mut builder =
+            ShapeBuilder::with_table(program, &mut types, std::mem::take(&mut shapes));
+        for ty in pending {
+            builder
+                .shape(ty)
+                .map_err(|error| vec![report(None, None, error)])?;
+        }
+        shapes = builder.into_table();
+    }
+    drop(shapes_timing);
+    let lowering_timing = crate::timing::Span::new("ownership.lowering");
+    let mut effects = EffectTable::default();
+    let mut errors = vec![];
+    let mut queued: HashSet<_> = keys.iter().cloned().collect();
+    let mut cursor = 0;
+    for key in cleanup_keys(program, &types) {
+        if queued.insert(key.clone()) {
+            keys.push(key);
+        }
+    }
+    while cursor < keys.len() {
+        let key = keys[cursor].clone();
+        cursor += 1;
+        if cursor > 4096 {
+            return Err(vec![report(
+                Some(key.declaration),
+                Some(key.declaration),
+                lowering::gap("ownership effect compilation limit exceeded"),
+            )]);
+        }
+        match lowering::Lowerer::compile_with_mutations(
+            program,
+            &mut types,
+            &mut shapes,
+            key.clone(),
+        ) {
+            Ok((code, mutations)) => {
+                effects.rhs_mutations.insert(key.clone(), mutations);
+                let declaration = program.node(key.declaration).map(|node| node.as_any());
+                let constructor = declaration
+                    .and_then(|node| node.downcast_ref::<crate::ast::ConstructorDefinition>());
+                if constructor.is_some() {
+                    effects.constructed_returns.insert(key.clone());
+                }
+                // With no user instructions the compiler's BeginInitialization
+                // is the complete initializer. Its direct sequences start at
+                // zero regardless of the configured backing capacity. A user
+                // body can populate them, so its result stays opaque here.
+                let default_sequences = constructor.is_some_and(|c| {
+                    c.parameters.is_empty()
+                        && c.return_annotation.is_none()
+                        && c.body.statements.is_empty()
+                        && c.body.tail.is_none()
+                        && shapes.get(code.return_type).is_some_and(|shape| {
+                            shape.children.values().any(|field| {
+                                shapes.sequence_element(field.ty).is_some()
+                            })
+                        })
+                });
+                if (default_sequences
+                    || declaration.is_some_and(|node| node.is::<crate::ast::EnumVariant>()))
+                    && let Some(mapping) = SimpleStateFunction::candidate(&code)
+                {
+                    effects.intrinsic_constructions.insert(key.clone(), mapping);
+                }
+                for block in &code.graph.blocks {
+                    for instruction in &block.instructions {
+                        if let FlowInstruction::Invoke { callee, .. } = &instruction.instruction {
+                            if queued.insert(callee.clone()) {
+                                keys.push(callee.clone());
+                            }
+                        }
+                    }
+                }
+                effects.entries.insert(key.clone(), Arc::new(code));
+            }
+            Err(error) => errors.push(report(Some(key.declaration), Some(key.declaration), error)),
+        }
+        for key in cleanup_keys(program, &types) {
+            if queued.insert(key.clone()) {
+                keys.push(key);
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    for (key, code) in &effects.entries {
+        if let Some(signature) = program.signature_of(key.declaration) {
+            if signature.receiver.is_some()
+                && program.symbols().symbol(signature.symbol).unwrap().name == "clean"
+            {
+                if code.parameters.len() != 1
+                    || code.parameters[0].contract.retain
+                    || !matches!(types.get(code.return_type), Some(Type::Unit))
+                {
+                    errors.push(report(Some(key.declaration),Some(key.declaration),lowering::gap("clean must temporarily acquire self, accept no arguments and return unit")));
+                } else {
+                    effects.cleanups.insert(code.parameters[0].ty, key.clone());
+                }
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    drop(lowering_timing);
+    for (key, code) in &effects.entries {
+        let positions = code
+            .graph
+            .blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .filter_map(|located| match &located.instruction {
+                FlowInstruction::Assign {
+                    target,
+                    acquired: true,
+                    ..
+                } if target.path.is_empty() => Some(target.slot),
+                FlowInstruction::Assign {
+                    source,
+                    effect: AssignmentEffect::Temporary,
+                    ..
+                }
+                | FlowInstruction::CheckTemporarySource(source)
+                    if source.path.is_empty() =>
+                {
+                    Some(source.slot)
+                }
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
+        for (block, code) in code.graph.blocks.iter().enumerate() {
+            for (instruction, located) in code.instructions.iter().enumerate() {
+                if matches!(&located.instruction, FlowInstruction::Invoke { output, .. } if positions.contains(output))
+                {
+                    effects
+                        .position_results
+                        .insert((key.clone(), BlockId(block), instruction));
+                }
+            }
+        }
+    }
+    Ok(PreparedOwnership {
+        types,
+        shapes,
+        effects,
+        keys,
+    })
 }
 
 fn cleanup_keys(program: &Program, types: &TypeTable) -> Vec<BodyKey> {
@@ -492,60 +739,121 @@ fn dependent(types: &TypeTable, t: crate::types::TypeId) -> bool {
     }
 }
 
-fn evaluate_equation(
+pub(super) fn evaluate_equation(
     program: &Program,
     types: &mut TypeTable,
     shapes: &mut ShapeTable,
     identities: &mut OwnershipIdentities,
     effects: &EffectTable,
     code: &CallableEffects,
-) -> Result<FlowResult, ValidationError> {
+    models: Arc<ContractModels>,
+    parametric: bool,
+) -> Result<Arc<GuardedBodyProof>, ValidationError> {
+    let (mut engine, entry) =
+        prepare_body_entry(program, types, shapes, identities, code, parametric)?;
+    GuardedBodyProof::run_equation(&mut engine, effects, code, entry, models)
+        .map(Arc::new)
+        .map_err(|error| error.error)
+}
+
+pub(super) fn evaluate_frontier(
+    program: &Program,
+    types: &mut TypeTable,
+    shapes: &mut ShapeTable,
+    identities: &mut OwnershipIdentities,
+    effects: &EffectTable,
+    code: &CallableEffects,
+) -> Result<Arc<GuardedBodyProof>, ValidationError> {
+    let (mut engine, entry) = prepare_body_entry(program, types, shapes, identities, code, true)?;
+    GuardedBodyProof::run_contract_frontier(&mut engine, effects, code, entry)
+        .map(Arc::new)
+        .map_err(|error| error.error)
+}
+
+pub(super) fn prepare_body_schemas(
+    program: &Program,
+    types: &mut TypeTable,
+    shapes: &mut ShapeTable,
+    code: &CallableEffects,
+) -> Result<(), ValidationError> {
     let mut shape_builder = ShapeBuilder::with_table(program, types, std::mem::take(shapes));
     let schemas = code
         .parameters
         .iter()
-        .map(|p| shape_builder.shape(p.ty))
+        .map(|parameter| shape_builder.shape(parameter.ty))
         .collect::<Result<Vec<_>, _>>();
     *shapes = shape_builder.into_table();
-    let schemas = schemas?;
-    let mut state = FlowState::new(PathState::new(program.symbols()));
+    schemas.map(|_| ())
+}
+
+fn prepare_body_entry<'a>(
+    program: &'a Program,
+    types: &'a mut TypeTable,
+    shapes: &mut ShapeTable,
+    identities: &'a mut OwnershipIdentities,
+    code: &CallableEffects,
+    parametric: bool,
+) -> Result<(Engine<'a>, EvolvingBodyEntry), ValidationError> {
+    prepare_body_schemas(program, types, shapes, code)?;
     let mut engine = Engine::new(identities, program.symbols(), types);
-    let mut sources = vec![];
-    for (p, shape) in code.parameters.iter().zip(schemas) {
-        let label = engine.ids.fresh_label(p.origin);
-        let pos = engine
-            .apply(
-                &mut state.path,
-                &Operation::Create {
-                    destination: label,
-                    shape,
+    let entry = if parametric {
+        engine.body_entry_parametric_evolving(code, shapes)?
+    } else {
+        engine.body_entry_evolving(code, shapes)?
+    };
+    Ok((engine, entry))
+}
+
+fn verify_finalizer_evolving(
+    program: &Program,
+    types: &mut TypeTable,
+    identities: &mut OwnershipIdentities,
+    effects: &EffectTable,
+    shape: ValueShape,
+) -> Result<(), ValidationError> {
+    let unit = types
+        .intern(Type::Unit)
+        .map_err(|_| lowering::gap("missing unit finalizer result"))?;
+    let node = NodeId::new(0);
+    let code = CallableEffects {
+        key: BodyKey {
+            declaration: node,
+            arguments: vec![],
+        },
+        parameter_scope: program.root_scope(),
+        parameters: vec![],
+        return_type: unit,
+        graph: FlowGraph {
+            entry: BlockId(0),
+            blocks: vec![FlowBlock {
+                instructions: vec![
+                    LocatedInstruction {
+                        node,
+                        instruction: FlowInstruction::Bind {
+                            slot: SlotId(0),
+                            origin: LabelOrigin::Temporary(node),
+                            value: ValueInit::Fresh(shape),
+                        },
+                    },
+                    LocatedInstruction {
+                        node,
+                        instruction: FlowInstruction::Finalize(Place::whole(SlotId(0))),
+                    },
+                ],
+                terminator: Terminator::Exit {
+                    unwind: 1,
+                    value: None,
                 },
-            )?
-            .value
-            .unwrap();
-        state.inputs.push(pos.address);
-        sources.push(label);
-    }
-    engine.apply(
-        &mut state.path,
-        &Operation::EnterEffectScope(code.parameter_scope),
-    )?;
-    for (p, label) in code.parameters.iter().zip(sources) {
-        let destination = engine.ids.fresh_label(p.origin);
-        engine.apply(
-            &mut state.path,
-            &Operation::Transfer {
-                source: Region::whole(label),
-                destination,
-                contract: p.contract,
-            },
-        )?;
-        state.bindings.insert(p.slot, destination);
-    }
-    let mut runner = FlowRunner::new(engine).with_effects(effects);
-    runner.call_stack.push(code.key.clone());
-    if code.is_async {
-        runner.suspension_base = Some(1);
-    }
-    runner.run(&code.graph, state).map_err(|e| e.error)
+            }],
+        },
+        origins: HashMap::new(),
+        captures: vec![],
+        is_async: false,
+        return_contract: None,
+    };
+    let mut engine = Engine::new(identities, program.symbols(), types);
+    let entry = engine.body_entry_evolving(&code, &ShapeTable::default())?;
+    GuardedBodyProof::run(&mut engine, effects, &code, entry)
+        .map(|_| ())
+        .map_err(|error| error.error)
 }

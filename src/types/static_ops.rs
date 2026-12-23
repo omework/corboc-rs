@@ -3,7 +3,7 @@ use crate::{
     ast::{self, Identified, NodeId},
     symbol::SymbolKind,
     types::{
-        self, inference::Session, CallableType, ParameterContract, Substitution, Type, TypeId,
+        self, CallableType, ParameterContract, Substitution, Type, TypeId, inference::Session,
     },
 };
 use std::collections::HashMap;
@@ -229,6 +229,7 @@ pub(crate) fn resolve(
                             generic_parameters: vec![],
                             arguments: args,
                             is_async: false,
+                            return_contract: None,
                         }))
                         .map_err(|e| e.to_string())?
                 }

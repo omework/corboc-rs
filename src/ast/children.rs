@@ -1,17 +1,58 @@
+//! Direct-child enumeration used by Component and Program's node-path index.
+//! This module is the authoritative list of which fields are AST children and in
+//! what order. Adding a child-bearing field requires updating its macro invocation;
+//! CST provenance, locations, flags and semantic metadata are never traversed as AST.
+//!
+//! ChildNodes flattens Rust Vec/Option/Box and transparent syntax enums into direct
+//! component slots. It does not recursively flatten the language tree. The SINGLE
+//! fast path avoids repeatedly summing/scanning a Vec whose elements each contribute
+//! one node; mutable and immutable traversal must retain identical slot ordering.
+
 use super::*;
 
+/// Internal adapter for fields that contribute zero, one or multiple direct AST
+/// children. This lets Component implementations enumerate optional/list/boxed
+/// syntax uniformly without copying nodes. count/at/append must describe the same
+/// sequence, since Program records paths with these indexes and revisits them later.
 pub(super) trait ChildNodes {
-    /// True for a component or a transparent enum wrapper containing one node.
+    /// Whether this adapter always contributes exactly one direct component.
+    /// Vec uses this guarantee for direct indexing; Option and the conditional
+    /// QuestionAction payload cannot make that guarantee.
     const SINGLE: bool;
+    /// Return the flattened width this field contributes to its parent's direct
+    /// child sequence. This is not a recursive descendant count: an ordinary concrete
+    /// component contributes one, absent optional syntax zero, and collections sum
+    /// their contained direct-node widths.
     fn count(&self) -> usize;
+    /// Borrow the existing child at a flattened field-relative index, or None.
+    /// SINGLE components allow Vec to index directly; otherwise offsets are reduced
+    /// by each element's width. No syntax, wrapper node or traversal buffer is allocated.
     fn at(&self, index: usize) -> Option<&dyn Component>;
+    /// Borrow the same indexed concrete child mutably without cloning containers.
+    /// Index interpretation matches at()/append order, which Program relies on to
+    /// revisit its saved node paths after initial enumeration.
     fn at_mut(&mut self, index: usize) -> Option<&mut dyn Component>;
+    /// Extend a caller-owned buffer with this field's existing direct children.
+    /// Containers flatten only their structural wrappers; they do not recursively walk
+    /// the children of each concrete AST node or include metadata/CST provenance.
     fn append<'a>(&'a self, nodes: &mut Vec<&'a dyn Component>);
+    /// Append disjoint mutable views in precisely the immutable traversal order.
+    /// This exposes children for indexing/resolution updates without itself changing
+    /// their shape, node identities or containing scopes.
     fn append_mut<'a>(&'a mut self, nodes: &mut Vec<&'a mut dyn Component>);
 }
 
+/// Concatenate element child sequences in source order. SINGLE elements permit
+/// constant-time indexed element selection; non-single wrappers require flattening
+/// by their widths. Neither path adds a Vec node to the language AST.
 impl<T: ChildNodes> ChildNodes for Vec<T> {
+    /// Container/payload width depends on its contents; parent indexing must
+    /// use count() rather than assume this Rust wrapper is one AST component.
     const SINGLE: bool = false;
+    /// Return the flattened width this field contributes to its parent's direct
+    /// child sequence. This is not a recursive descendant count: an ordinary concrete
+    /// component contributes one, absent optional syntax zero, and collections sum
+    /// their contained direct-node widths.
     fn count(&self) -> usize {
         if T::SINGLE {
             self.len()
@@ -19,6 +60,9 @@ impl<T: ChildNodes> ChildNodes for Vec<T> {
             self.iter().map(ChildNodes::count).sum()
         }
     }
+    /// Borrow the existing child at a flattened field-relative index, or None.
+    /// SINGLE components allow Vec to index directly; otherwise offsets are reduced
+    /// by each element's width. No syntax, wrapper node or traversal buffer is allocated.
     fn at(&self, mut index: usize) -> Option<&dyn Component> {
         if T::SINGLE {
             return self.get(index)?.at(0);
@@ -32,6 +76,9 @@ impl<T: ChildNodes> ChildNodes for Vec<T> {
         }
         None
     }
+    /// Borrow the same indexed concrete child mutably without cloning containers.
+    /// Index interpretation matches at()/append order, which Program relies on to
+    /// revisit its saved node paths after initial enumeration.
     fn at_mut(&mut self, mut index: usize) -> Option<&mut dyn Component> {
         if T::SINGLE {
             return self.get_mut(index)?.at_mut(0);
@@ -45,11 +92,17 @@ impl<T: ChildNodes> ChildNodes for Vec<T> {
         }
         None
     }
+    /// Extend a caller-owned buffer with this field's existing direct children.
+    /// Containers flatten only their structural wrappers; they do not recursively walk
+    /// the children of each concrete AST node or include metadata/CST provenance.
     fn append<'a>(&'a self, nodes: &mut Vec<&'a dyn Component>) {
         for node in self {
             node.append(nodes);
         }
     }
+    /// Append disjoint mutable views in precisely the immutable traversal order.
+    /// This exposes children for indexing/resolution updates without itself changing
+    /// their shape, node identities or containing scopes.
     fn append_mut<'a>(&'a mut self, nodes: &mut Vec<&'a mut dyn Component>) {
         for node in self {
             node.append_mut(nodes);
@@ -57,22 +110,43 @@ impl<T: ChildNodes> ChildNodes for Vec<T> {
     }
 }
 
+/// Expose the inner sequence only when optional syntax is present. Absence has
+/// width zero, not a placeholder component, so later child indexes naturally follow
+/// the actual written tree.
 impl<T: ChildNodes> ChildNodes for Option<T> {
+    /// Container/payload width depends on its contents; parent indexing must
+    /// use count() rather than assume this Rust wrapper is one AST component.
     const SINGLE: bool = false;
+    /// Return the flattened width this field contributes to its parent's direct
+    /// child sequence. This is not a recursive descendant count: an ordinary concrete
+    /// component contributes one, absent optional syntax zero, and collections sum
+    /// their contained direct-node widths.
     fn count(&self) -> usize {
         self.as_ref().map_or(0, ChildNodes::count)
     }
+    /// Borrow the existing child at a flattened field-relative index, or None.
+    /// SINGLE components allow Vec to index directly; otherwise offsets are reduced
+    /// by each element's width. No syntax, wrapper node or traversal buffer is allocated.
     fn at(&self, index: usize) -> Option<&dyn Component> {
         self.as_ref()?.at(index)
     }
+    /// Borrow the same indexed concrete child mutably without cloning containers.
+    /// Index interpretation matches at()/append order, which Program relies on to
+    /// revisit its saved node paths after initial enumeration.
     fn at_mut(&mut self, index: usize) -> Option<&mut dyn Component> {
         self.as_mut()?.at_mut(index)
     }
+    /// Extend a caller-owned buffer with this field's existing direct children.
+    /// Containers flatten only their structural wrappers; they do not recursively walk
+    /// the children of each concrete AST node or include metadata/CST provenance.
     fn append<'a>(&'a self, nodes: &mut Vec<&'a dyn Component>) {
         if let Some(node) = self {
             node.append(nodes);
         }
     }
+    /// Append disjoint mutable views in precisely the immutable traversal order.
+    /// This exposes children for indexing/resolution updates without itself changing
+    /// their shape, node identities or containing scopes.
     fn append_mut<'a>(&'a mut self, nodes: &mut Vec<&'a mut dyn Component>) {
         if let Some(node) = self {
             node.append_mut(nodes);
@@ -80,50 +154,92 @@ impl<T: ChildNodes> ChildNodes for Option<T> {
     }
 }
 
+/// Make Rust allocation indirection transparent to AST traversal. Boxing breaks
+/// recursive Rust type size but does not introduce a Corbo reference, additional
+/// language component, lexical scope or occurrence ID.
 impl<T: ChildNodes> ChildNodes for Box<T> {
+    /// Boxing preserves the inner adapter's one-component guarantee.
     const SINGLE: bool = T::SINGLE;
+    /// Return the flattened width this field contributes to its parent's direct
+    /// child sequence. This is not a recursive descendant count: an ordinary concrete
+    /// component contributes one, absent optional syntax zero, and collections sum
+    /// their contained direct-node widths.
     fn count(&self) -> usize {
         self.as_ref().count()
     }
+    /// Borrow the existing child at a flattened field-relative index, or None.
+    /// SINGLE components allow Vec to index directly; otherwise offsets are reduced
+    /// by each element's width. No syntax, wrapper node or traversal buffer is allocated.
     fn at(&self, index: usize) -> Option<&dyn Component> {
         self.as_ref().at(index)
     }
+    /// Borrow the same indexed concrete child mutably without cloning containers.
+    /// Index interpretation matches at()/append order, which Program relies on to
+    /// revisit its saved node paths after initial enumeration.
     fn at_mut(&mut self, index: usize) -> Option<&mut dyn Component> {
         self.as_mut().at_mut(index)
     }
+    /// Extend a caller-owned buffer with this field's existing direct children.
+    /// Containers flatten only their structural wrappers; they do not recursively walk
+    /// the children of each concrete AST node or include metadata/CST provenance.
     fn append<'a>(&'a self, nodes: &mut Vec<&'a dyn Component>) {
         self.as_ref().append(nodes);
     }
+    /// Append disjoint mutable views in precisely the immutable traversal order.
+    /// This exposes children for indexing/resolution updates without itself changing
+    /// their shape, node identities or containing scopes.
     fn append_mut<'a>(&'a mut self, nodes: &mut Vec<&'a mut dyn Component>) {
         self.as_mut().append_mut(nodes);
     }
 }
 
+/// Expose only a conditional return payload as a child of a question suffix.
+/// Propagate/break/continue actions contain no expression nodes, and the helper
+/// enum itself has no independent component metadata. This prevents a return
+/// payload from disappearing from indexing or being treated as an eager operand.
 impl ChildNodes for QuestionAction {
+    /// Container/payload width depends on its contents; parent indexing must
+    /// use count() rather than assume this Rust wrapper is one AST component.
     const SINGLE: bool = false;
+    /// Return the flattened width this field contributes to its parent's direct
+    /// child sequence. This is not a recursive descendant count: an ordinary concrete
+    /// component contributes one, absent optional syntax zero, and collections sum
+    /// their contained direct-node widths.
     fn count(&self) -> usize {
         match self {
             Self::Return { value } => value.count(),
             _ => 0,
         }
     }
+    /// Borrow the existing child at a flattened field-relative index, or None.
+    /// SINGLE components allow Vec to index directly; otherwise offsets are reduced
+    /// by each element's width. No syntax, wrapper node or traversal buffer is allocated.
     fn at(&self, index: usize) -> Option<&dyn Component> {
         match self {
             Self::Return { value } => value.at(index),
             _ => None,
         }
     }
+    /// Borrow the same indexed concrete child mutably without cloning containers.
+    /// Index interpretation matches at()/append order, which Program relies on to
+    /// revisit its saved node paths after initial enumeration.
     fn at_mut(&mut self, index: usize) -> Option<&mut dyn Component> {
         match self {
             Self::Return { value } => value.at_mut(index),
             _ => None,
         }
     }
+    /// Extend a caller-owned buffer with this field's existing direct children.
+    /// Containers flatten only their structural wrappers; they do not recursively walk
+    /// the children of each concrete AST node or include metadata/CST provenance.
     fn append<'a>(&'a self, nodes: &mut Vec<&'a dyn Component>) {
         if let Self::Return { value } = self {
             value.append(nodes);
         }
     }
+    /// Append disjoint mutable views in precisely the immutable traversal order.
+    /// This exposes children for indexing/resolution updates without itself changing
+    /// their shape, node identities or containing scopes.
     fn append_mut<'a>(&'a mut self, nodes: &mut Vec<&'a mut dyn Component>) {
         if let Self::Return { value } = self {
             value.append_mut(nodes);
@@ -131,10 +247,24 @@ impl ChildNodes for QuestionAction {
     }
 }
 
+/// Implement Component from an explicit ordered list of child-bearing fields.
+/// The generated immutable/mutable APIs share the same list, preserving Program
+/// path identity. An empty list describes a leaf; provenance and primitive fields
+/// are omitted deliberately rather than inspected reflectively.
 macro_rules! component_children {
     ($component:ident { $($field:ident),* $(,)? }) => {
+        // Every concrete AST component must provide the inherent API. Keep this
+        // compile-time check outside Component: structural traversal gains no
+        // ownership method and no dynamic ownership-dispatch responsibility.
+        const _: fn(&$component) -> Option<OwnershipScopeMutation> = $component::scope_mutation;
         impl Component for $component {
+            /// Expose the concrete node for downcasting through Component's object-safe API.
+            /// The node stays in its original AST; downcasting performs no semantic type
+            /// resolution and produces no additional occurrence identity.
             fn as_any(&self) -> &dyn std::any::Any { self }
+            /// Locate one direct child by walking the declared fields' flattened widths.
+            /// The field list in this macro invocation defines stable ordering. Indexed access
+            /// avoids allocating the Vec returned by children() and returns None out of range.
             #[allow(unused_mut)]
             fn child(&self, mut index: usize) -> Option<&dyn Component> {
                 $(let count = self.$field.count();
@@ -143,6 +273,9 @@ macro_rules! component_children {
                 let _ = index;
                 None
             }
+            /// Mutably locate the child using the same declared field order and widths.
+            /// Program's stored paths require this to agree with child()/children(); the method
+            /// does not repair indices after an unrelated structural edit.
             #[allow(unused_mut)]
             fn child_mut(&mut self, mut index: usize) -> Option<&mut dyn Component> {
                 $(let count = self.$field.count();
@@ -151,12 +284,18 @@ macro_rules! component_children {
                 let _ = index;
                 None
             }
+            /// Collect the declared child fields as existing concrete components in order.
+            /// Only fields explicitly listed in component_children! participate. Primitive
+            /// flags, raw native text and CST/identity metadata are intentionally not AST children.
             fn children(&self) -> Vec<&dyn Component> {
                 #[allow(unused_mut)]
                 let mut nodes = Vec::new();
                 $(self.$field.append(&mut nodes);)*
                 nodes
             }
+            /// Collect exclusive views of those same direct children in the same order.
+            /// The generated method does not assign IDs/scopes or descend recursively; it lets
+            /// the responsible visitor do that work explicitly.
             fn children_mut(&mut self) -> Vec<&mut dyn Component> {
                 #[allow(unused_mut)]
                 let mut nodes = Vec::new();
@@ -232,12 +371,14 @@ component_children!(FunctionHeaderDefinition {
     name,
     annotations,
     parameters,
-    return_type
+    return_type,
+    return_annotation
 });
 component_children!(ConstructorDefinition {
     name,
     receiver,
     parameters,
+    return_annotation,
     body
 });
 component_children!(MethodDefinition { header, body });
@@ -246,7 +387,8 @@ component_children!(MethodHeaderDefinition {
     annotations,
     receiver,
     parameters,
-    return_type
+    return_type,
+    return_annotation
 });
 component_children!(GenericTypeDeclaration { name, parameters });
 component_children!(ConstantDefinition { header, value });
@@ -368,3 +510,7 @@ component_children!(ValueOfExpression { ty, address });
 
 component_children!(UnitType {});
 component_children!(UnitExpression {});
+
+component_children!(ReturnAnnotation { sources });
+
+component_children!(ReturnSource { path });

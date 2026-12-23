@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
     Program,
-    ownership::{ActionKind, FlowInstruction, Possession},
+    ownership::{ActionKind, FlowInstruction},
 };
 
-const ITEM: &str = "struct Item{counter:i64;new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}";
+const ITEM: &str = "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}";
 const STORE: &str = "struct Store{items:[Item];new(){}}";
 
 fn named<'a>(p: &'a Program, name: &str) -> &'a BodyMemoryPlan {
@@ -22,7 +22,7 @@ fn named<'a>(p: &'a Program, name: &str) -> &'a BodyMemoryPlan {
 
 fn returned_store() -> Program {
     let mut p = super::tests::typed(&format!(
-        "#(datastack:region_size=1K){ITEM}{STORE}fn pack(counter:i64)Store{{let store=Store::new();store.items.push(Item::new(counter));return store;}}fn main(){{let counter=0;{{let store=pack(counter);}}let restored=counter;}}"
+        "#(datastack:region_size=1K){ITEM}{STORE}fn pack(counter:i64)Store #(return:counter){{let store=Store::new();store.items.push(Item::new(counter));return store;}}fn main(){{let counter=0;{{let store=pack(counter);}}let restored=counter;}}"
     ));
     let ownership = p.ownership_resource().unwrap();
     MemoryPlanner::new().plan(&mut p).unwrap();
@@ -63,35 +63,23 @@ fn returned_insertions_retain_existing_storage_and_nested_restitution() {
 
     let proof = &p.ownership().unwrap().body(&plan.key).unwrap().proof;
     let row = &proof.steps[inserted.proof_step];
-    let before = row
-        .before
-        .path
-        .stack(inserted.item)
-        .unwrap()
-        .stack
-        .active()
-        .unwrap()
-        .tree();
-    let after = row.after.path.obligations();
-    let original_debts: Vec<_> = before
-        .nodes()
-        .filter_map(|t| match t.possession() {
-            Possession::Temporary(target) => Some((t.address(), target)),
-            _ => None,
-        })
+    let points = crate::ownership::StorageTransition { before: row.before, after: { assert_eq!(row.endings.len(),1); row.endings[0].1 } };
+    let original_debts: Vec<_> = proof
+        .owner_restitutions_at(points.before)
+        .into_iter()
+        .filter(|debt| debt.holder.address == inserted.item)
         .collect();
     assert_eq!(original_debts.len(), 1);
-    assert!(after.iter().any(|debt| {
-        row.after
-            .path
-            .position(&debt.holder)
-            .is_some_and(|tree| tree.address() == original_debts[0].0)
-            && debt.target == original_debts[0].1
-    }));
+    let after = proof.owner_restitutions_at(points.after);
     assert!(
-        row.actions
+        after
             .iter()
-            .all(|(_, action)| action.kind != ActionKind::Copy)
+            .any(|debt| debt.storage == original_debts[0].storage
+                && debt.target == original_debts[0].target)
+    );
+    assert!(
+        proof.actions(row)
+            .all(|action| action.kind != ActionKind::Copy)
     );
 
     let caller = named(&p, "main");
@@ -110,7 +98,7 @@ fn returned_insertions_retain_existing_storage_and_nested_restitution() {
             .steps
             .iter()
             .filter(|r| r.calls.is_empty())
-            .flat_map(|r| &r.actions)
+            .flat_map(|r| main_proof.regional_actions(r))
             .filter(
                 |(_, a)| a.kind == ActionKind::Clean && a.ty == inserted.field.as_ref().unwrap().ty
             )
@@ -121,7 +109,7 @@ fn returned_insertions_retain_existing_storage_and_nested_restitution() {
         main_proof
             .steps
             .iter()
-            .flat_map(|r| &r.actions)
+            .flat_map(|r| main_proof.regional_actions(r))
             .any(|(_, a)| a.kind == ActionKind::Restore)
     );
 }
@@ -246,7 +234,7 @@ fn child_scope_insertions_keep_storage_until_container_cleanup() {
     );
     let proof = &p.ownership().unwrap().body(&plan.key).unwrap().proof;
     for step in &plan.steps {
-        if step.after.live.contains(&insertion.item) {
+        if plan.storage.is_live(step.after, insertion.item) {
             assert!(!step.events.contains(&MemoryEvent::Release(reservation.id)));
             assert!(!step.events.iter().any(
                 |e| matches!(e, MemoryEvent::Reset { dead, .. } if dead.contains(&reservation.id))
@@ -254,10 +242,7 @@ fn child_scope_insertions_keep_storage_until_container_cleanup() {
         }
         if step.events.contains(&MemoryEvent::Release(reservation.id)) {
             assert!(
-                proof.steps[step.proof_step]
-                    .actions
-                    .iter()
-                    .any(|(_, a)| a.kind == ActionKind::Clean && a.region == insertion.item)
+                proof.regional_actions(&proof.steps[step.proof_step]).iter().any(|(_, a)| a.kind == ActionKind::Clean && a.region == insertion.item)
             );
         }
     }
@@ -284,12 +269,25 @@ fn finite_calls_preserve_distinct_items_and_dynamic_cell_witnesses() {
         StorageBase::Projection(insertion.sequence, insertion.component)
     );
     assert_eq!(insertion.cell, Layout { size: 16, align: 8 });
+    let element = p
+        .ownership()
+        .unwrap()
+        .identities()
+        .address(insertion.item)
+        .unwrap()
+        .ty;
+    let saved = p.memory().unwrap().layouts.sequence_cell(element).unwrap();
+    assert_eq!(saved.cell, insertion.cell);
+    assert_eq!(saved.field, insertion.field);
+    let field = saved.field.as_ref().unwrap();
+    assert_eq!(field.inline_offset, Some(8));
+    assert_eq!(field.inline_layout.unwrap().size, 8);
 }
 
 #[test]
 fn multiple_returned_items_keep_distinct_storage_and_restitution_origins() {
     let p = super::tests::planned(&format!(
-        "#(datastack:region_size=1K){ITEM}{STORE}fn pack(a:i64,b:i64)Store{{let store=Store::new();store.items.push(Item::new(a));store.items.push(Item::new(b));return store;}}fn run(){{let a=0;let b=0;{{let store=pack(a,b);}}let restored=(a,b);}}"
+        "#(datastack:region_size=1K){ITEM}{STORE}fn pack(a:i64,b:i64)Store #(return:(a,b)){{let store=Store::new();store.items.push(Item::new(a));store.items.push(Item::new(b));return store;}}fn run(){{let a=0;let b=0;{{let store=pack(a,b);}}let restored=(a,b);}}"
     ));
     let plan = named(&p, "pack");
     let insertions: Vec<_> = plan
@@ -307,21 +305,12 @@ fn multiple_returned_items_keep_distinct_storage_and_restitution_origins() {
         .iter()
         .map(|insertion| {
             let row = &proof.steps[insertion.proof_step];
-            let tree = row
-                .before
-                .path
-                .stack(insertion.item)
+            proof
+                .owner_restitutions_at(row.before)
+                .into_iter()
+                .find(|debt| debt.holder.address == insertion.item)
                 .unwrap()
-                .stack
-                .active()
-                .unwrap()
-                .tree();
-            tree.nodes()
-                .find_map(|t| match t.possession() {
-                    Possession::Temporary(target) => Some(target.clone()),
-                    _ => None,
-                })
-                .unwrap()
+                .target
         })
         .collect();
     assert_ne!(targets[0], targets[1]);
@@ -347,7 +336,7 @@ fn multiple_returned_items_keep_distinct_storage_and_restitution_origins() {
             .steps
             .iter()
             .filter(|r| r.calls.is_empty())
-            .flat_map(|r| &r.actions)
+            .flat_map(|r| caller_proof.regional_actions(r))
             .filter(|(_, action)| action.kind == ActionKind::Clean
                 && action.ty == insertions[0].field.as_ref().unwrap().ty)
             .count(),
@@ -364,8 +353,8 @@ fn inserted_payload_coverage_keeps_actual_storage_and_typed_paths() {
     let table = p.addresses().unwrap().body(&plan.key).unwrap();
     let proof = &p.ownership().unwrap().body(&plan.key).unwrap().proof;
     let last = plan.sequence_insertions.last().unwrap();
-    let Some(crate::ownership::TraceStep::Instruction(loc)) =
-        proof.steps[last.proof_step].after.trace.steps.last()
+    let Some(crate::ownership::ProofOperation::Instruction(loc)) =
+        proof.steps[last.proof_step].operation.as_ref()
     else {
         panic!()
     };
@@ -402,6 +391,16 @@ fn raw_byte_append_copies_into_a_checked_fresh_cell_without_relocating_the_sourc
     assert_ne!(insertion.source, insertion.item);
     assert_eq!(insertion.field, None);
     assert_eq!(insertion.cell, Layout { size: 1, align: 1 });
+    let element = p
+        .ownership()
+        .unwrap()
+        .identities()
+        .address(insertion.item)
+        .unwrap()
+        .ty;
+    let saved = p.memory().unwrap().layouts.sequence_cell(element).unwrap();
+    assert_eq!(saved.cell, insertion.cell);
+    assert!(saved.field.is_none());
     let target = plan.place(insertion.item).unwrap();
     assert_eq!(
         target.base,

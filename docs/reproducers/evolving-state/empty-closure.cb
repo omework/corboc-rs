@@ -1,0 +1,5 @@
+fn run()i64 {
+    let base = 41;
+    let f = || { return base + 1; };
+    return f();
+}

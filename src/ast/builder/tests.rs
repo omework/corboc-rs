@@ -1,5 +1,14 @@
+//! Regression coverage for CST-to-AST structure and stage self-containment.
+//! Successful fixtures use the normal grammar/parser before the builder; malformed
+//! CST tests deliberately challenge strict structural checks. These tests establish
+//! AST values, identities-before-indexing, child structure and source provenance,
+//! not type/ownership validity or source-to-native execution.
+
 use super::*;
 
+/// Recognize a test source under the requested grammar root before invoking the
+/// builder. This isolates CST-to-AST behavior while still exercising the ordinary
+/// grammar/parser path rather than inventing the successful input tree by hand.
 fn cst(root: &str, input: &str) -> cst::Node {
     let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
     grammar.parse().unwrap();
@@ -9,12 +18,18 @@ fn cst(root: &str, input: &str) -> cst::Node {
         .unwrap_or_else(|error| panic!("{root}: {input}: {error}"))
 }
 
+/// Build a source-driven expression fixture through the normal CST recognizer.
+/// Tests below inspect its meaningful AST nesting and locations independently of
+/// the parser's forwarding-node representation.
 fn expression(input: &str) -> Expression {
     Builder::new()
         .expression(&cst("expression", input))
         .unwrap()
 }
 
+/// Extract preserved digits from a literal-only fixture and fail loudly on the
+/// wrong expression category. The helper deliberately does not convert the digits,
+/// so assertions test AST preservation rather than numeric evaluation.
 fn integer(value: &Expression) -> &str {
     let Expression::Literal(Literal::Integer(value)) = value else {
         panic!("expected integer: {value:?}")
@@ -22,6 +37,9 @@ fn integer(value: &Expression) -> &str {
     &value.digits
 }
 
+/// Read a fixture's named path for assertions about qualification/postfix shape.
+/// This helper is test inspection only; it does not select symbols or establish that
+/// a similarly spelled name denotes the same declaration.
 fn name(value: &Expression) -> String {
     let Expression::Name(value) = value else {
         panic!("expected name: {value:?}")
@@ -35,6 +53,9 @@ fn name(value: &Expression) -> String {
         .join("::")
 }
 
+/// Prove grammar-only expression wrappers disappear without moving the literal's
+/// source range. Later passes should see one meaningful component rather than
+/// reconstructing values through a stack of lexical/precedence aliases.
 #[test]
 fn collapses_forwarding_layers_and_reuses_literal_location() {
     let cst = cst("expression", "123456789012345678901234567890");
@@ -43,6 +64,9 @@ fn collapses_forwarding_layers_and_reuses_literal_location() {
     assert_eq!(value.span(), cst.span());
 }
 
+/// Check both the semantic operator tree and each operator occurrence's span.
+/// Correct expression values alone would miss a builder that gives every nested
+/// operator the enclosing expression's diagnostic location.
 #[test]
 fn preserves_precedence_and_exact_operator_positions() {
     let Expression::Binary(add) = expression("1 + 2 * 3") else {
@@ -76,6 +100,9 @@ fn preserves_precedence_and_exact_operator_positions() {
     assert_eq!(integer(&multiply.right), "3");
 }
 
+/// Check the association of repeated operators at one grammar precedence level.
+/// A builder must preserve the language's left-to-right nesting instead of building
+/// a right-associated tree that changes subtraction/division behavior.
 #[test]
 fn folds_flat_operator_sequences_left_to_right() {
     let Expression::Binary(last) = expression("8-3-1") else {
@@ -90,6 +117,9 @@ fn folds_flat_operator_sequences_left_to_right() {
     assert_eq!(integer(&first.right), "3");
 }
 
+/// Verify explicit parentheses affect the tree while the enclosing binary node
+/// covers its full source range. Removing forwarding syntax must not erase grouping
+/// or truncate the range of a folded parent expression.
 #[test]
 fn preserves_parenthesized_precedence_and_outer_binary_range() {
     let Expression::Binary(multiply) = expression("(1+2)*3") else {
@@ -109,6 +139,9 @@ fn preserves_parenthesized_precedence_and_outer_binary_range() {
     ));
 }
 
+/// Exercise prefix and Boolean operators as distinct located components.
+/// The resulting kinds must retain the distinctions needed by later type checks
+/// and short-circuit control lowering without re-reading punctuation.
 #[test]
 fn builds_unary_and_boolean_operator_nodes() {
     assert!(matches!(
@@ -161,6 +194,9 @@ fn builds_unary_and_boolean_operator_nodes() {
     ));
 }
 
+/// Check decoded string/character/Boolean values and preserved numeric spelling.
+/// This guards against treating all literals as undifferentiated source text or
+/// performing premature host numeric conversion in the builder.
 #[test]
 fn normalizes_literals_from_cst_values() {
     assert!(
@@ -181,6 +217,9 @@ fn normalizes_literals_from_cst_values() {
     }
 }
 
+/// Verify callable qualification and each argument survive as ordinary child
+/// components. Call typing must later be able to bind argument occurrences without
+/// reconstructing a target path or searching the original source.
 #[test]
 fn builds_qualified_calls_and_argument_values() {
     let Expression::Call(call) = expression("pkg::foo(1,2)") else {
@@ -192,6 +231,9 @@ fn builds_qualified_calls_and_argument_values() {
     assert_eq!(integer(&call.arguments[1].value), "2");
 }
 
+/// Check chained calls/members keep their intermediate receiver/callee structure.
+/// Flattening the chain into a name would lose evaluation order and prevent later
+/// analysis from distinguishing stored fields, methods and returned callables.
 #[test]
 fn builds_intermediate_calls_and_field_access() {
     let Expression::FieldAccess(field) = expression("make().field") else {
@@ -205,6 +247,9 @@ fn builds_intermediate_calls_and_field_access() {
     assert!(call.arguments.is_empty());
 }
 
+/// Verify index expressions and subsequent member selections remain ordered
+/// subtrees. The saved structure is needed to evaluate/freeze a receiver and index
+/// once before later effects, rather than recomputing a destination by spelling.
 #[test]
 fn builds_index_and_member_chains() {
     let Expression::Index(last) = expression("obj.items[1].field[2]") else {
@@ -226,6 +271,9 @@ fn builds_index_and_member_chains() {
     assert_eq!(name(&items.receiver), "obj");
 }
 
+/// Check ? suffixes preserve propagation versus loop/return control and any
+/// conditional payload expression. That expression must remain attached to its
+/// triggering action so lowering cannot evaluate it on the ordinary success path.
 #[test]
 fn keeps_question_control_and_return_payloads_explicit() {
     for (input, expected) in [
@@ -260,6 +308,9 @@ fn keeps_question_control_and_return_payloads_explicit() {
     assert!(matches!(*outer.operand, Expression::Question(_)));
 }
 
+/// Exercise aggregate values and nested callable/block boundaries together.
+/// A closure body and a block tail must remain explicit rather than collapsing
+/// into argument lists or terminated expression statements.
 #[test]
 fn builds_tuples_closures_and_block_tail_expressions() {
     let Expression::Tuple(tuple) = expression("(1,2)") else {
@@ -278,6 +329,9 @@ fn builds_tuples_closures_and_block_tail_expressions() {
     assert!(matches!(block.tail.as_deref(), Some(Expression::Binary(_))));
 }
 
+/// Exercise the file entry point across declared signatures and instruction bodies.
+/// This checks that the builder preserves interface data before later resolution
+/// and does not require semantic tables to construct a complete AST.
 #[test]
 fn builds_complete_files_with_headers_contracts_and_statements() {
     let input = "// comment\nuse foo;\npub async fn main(value: retain read u8) u16 { let x = 1; value += x; return x; }";
@@ -327,6 +381,9 @@ fn builds_complete_files_with_headers_contracts_and_statements() {
     ));
 }
 
+/// Check nominal/compound types and whole/partial receiver/input distinctions.
+/// The resulting syntax must retain exact field selections and qualifier locations
+/// without granting whole-object or retain semantics to a partial contract.
 #[test]
 fn builds_types_partial_parameters_and_self_contracts() {
     assert!(matches!(
@@ -369,6 +426,9 @@ fn builds_types_partial_parameters_and_self_contracts() {
     ));
 }
 
+/// Verify each pattern category, nested payload position and arm body remains
+/// structurally available. Later binding/exhaustiveness analysis depends on these
+/// distinctions rather than searching an opaque match source string.
 #[test]
 fn builds_patterns_and_match_arms() {
     let builder = Builder::new();
@@ -399,6 +459,9 @@ fn builds_patterns_and_match_arms() {
     assert!(matches!(statement, Statement::Match(node) if node.arms.len() == 2));
 }
 
+/// Exercise instruction forms that combine conditional binding, iteration and
+/// explicit acquisition scopes. Each keeps its own source structure so subsequent
+/// shared flow lowering can assign the correct binding lifetime and exits.
 #[test]
 fn builds_let_conditions_loops_ranges_and_with_contracts() {
     let builder = Builder::new();
@@ -441,6 +504,9 @@ fn builds_let_conditions_loops_ranges_and_with_contracts() {
     assert!(matches!(&node.bindings[1], WithBinding::Partial(binding) if binding.contract.read));
 }
 
+/// Check declaration members, ordered variants and their attached configuration
+/// syntax. Parsing an annotation into the AST must preserve its payload without
+/// claiming that its later runtime/memory policy has already been implemented.
 #[test]
 fn builds_structs_enums_and_annotations() {
     let builder = Builder::new();
@@ -467,6 +533,9 @@ fn builds_structs_enums_and_annotations() {
     }
 }
 
+/// Verify construction can use already owned CST values and locations rather
+/// than an original source/parser session. This is the stage self-containment
+/// contract that later AST users rely on.
 #[test]
 fn takes_values_and_locations_from_a_self_contained_cst() {
     let span = Span {
@@ -486,6 +555,9 @@ fn takes_values_and_locations_from_a_self_contained_cst() {
     assert_eq!(value.span(), span);
 }
 
+/// Pass malformed/unsupported recognized shapes and require located BuildErrors.
+/// A valid-looking prefix or production name must not suppress trailing children
+/// or cause a diagnostic to lose the offending CST's original location.
 #[test]
 fn reports_unknown_or_malformed_cst_with_its_existing_location() {
     let span = Span {
@@ -502,6 +574,9 @@ fn reports_unknown_or_malformed_cst_with_its_existing_location() {
     assert!(Builder::new().statement(&malformed).is_err());
 }
 
+/// Check that trivia decisions come from recognized CST metadata.
+/// Whitespace-like content that is actual token data must not be discarded by an
+/// independent character-class guess inside AST construction.
 #[test]
 fn cst_marks_trivia_and_builder_uses_that_classification() {
     let node = cst(
@@ -517,6 +592,9 @@ fn cst_marks_trivia_and_builder_uses_that_classification() {
     assert!(matches!(literal, Literal::Integer(IntegerLiteral { digits, .. }) if digits == "123"));
 }
 
+/// Verify grouped imports keep relative path hierarchy and constants keep their
+/// initializer trees. Neither import flattening nor constant evaluation belongs to
+/// the builder, because those later tasks need these identities and locations.
 #[test]
 fn imports_keep_nested_groups_and_constants_keep_expression_structure() {
     let builder = Builder::new();
@@ -545,6 +623,9 @@ fn imports_keep_nested_groups_and_constants_keep_expression_structure() {
     ));
 }
 
+/// Check that generic arguments stay on the correct qualified path segment.
+/// Joining names or moving all arguments to the last segment would give later
+/// resolution the wrong owner/member specialization.
 #[test]
 fn named_types_keep_qualified_paths_and_generic_arguments() {
     let builder = Builder::new();
@@ -566,6 +647,9 @@ fn named_types_keep_qualified_paths_and_generic_arguments() {
     ));
 }
 
+/// Exercise closure signature syntax and tuple declaration destinations together.
+/// The builder must preserve explicitly typed versus inferred input forms and each
+/// new binding name for later scoping and positional type checking.
 #[test]
 fn builds_typed_closure_parameters_and_tuple_bindings() {
     let Expression::Closure(closure) = expression("|value: read u8|{value}") else {
@@ -589,6 +673,9 @@ fn builds_typed_closure_parameters_and_tuple_bindings() {
     assert!(matches!(variable.initializer, Expression::Call(_)));
 }
 
+/// Verify else-if remains another conditional node and non-range for inputs
+/// remain expressions. Those source distinctions are required for later guard and
+/// iter/next protocol lowering, not guessed from a flattened block list.
 #[test]
 fn builder_handles_if_else_if_and_expression_for_iterators() {
     let builder = Builder::new();
@@ -610,9 +697,15 @@ fn builder_handles_if_else_if_and_expression_for_iterators() {
     ));
 }
 
+/// Check locations survive Unicode and line boundaries exactly as recorded by
+/// CST children. Recomputing positions from accumulated string lengths would mix
+/// byte offsets, character columns and folded expression ranges.
 #[test]
 fn copies_unicode_and_multiline_locations_from_cst_children() {
     let node = cst("source_file", "fn main() {\n  return \"é🦀\";\n}");
+    /// Locate a recognized CST production inside the test fixture without parsing
+    /// or constructing another tree. Nested helpers use this only to select existing
+    /// provenance nodes for location/ownership-of-syntax assertions.
     fn find<'a>(node: &'a cst::Node, production: &str) -> Option<&'a cst::Node> {
         if node.production_name() == production {
             return Some(node);
@@ -638,6 +731,9 @@ fn copies_unicode_and_multiline_locations_from_cst_children() {
     );
 }
 
+/// Verify typed configuration payloads are read from recognized annotation children.
+/// Counts, sizes and targets must remain available for later checked policy handling,
+/// with no builder-side allocation or runtime configuration execution.
 #[test]
 fn reads_configuration_annotations_from_cst_components() {
     let builder = Builder::new();
@@ -669,6 +765,9 @@ fn reads_configuration_annotations_from_cst_components() {
     }
 }
 
+/// Check bodyless feature requirements reuse ordinary signature components and
+/// configuration overrides retain target/value expressions. Both forms need normal
+/// later resolution rather than a second annotation-specific type system.
 #[test]
 fn builds_feature_type_signatures_and_overrides() {
     let builder = Builder::new();
@@ -689,6 +788,9 @@ fn builds_feature_type_signatures_and_overrides() {
     );
 }
 
+/// Ensure partial syntax cannot acquire retain semantics by dropping an unexpected
+/// qualifier. The builder must reject the unsupported contract/type combination
+/// before downstream ownership sees an apparently valid partial parameter.
 #[test]
 fn does_not_construct_a_retaining_partial_parameter() {
     let partial = cst("METHOD_IDENTIFIER_PARAM", "value: read Foo{data}");
@@ -707,6 +809,9 @@ fn does_not_construct_a_retaining_partial_parameter() {
     assert!(Builder::new().parameter(&malformed).is_err());
 }
 
+/// Challenge strict consumption and literal normalization with malformed CST input.
+/// Recognized outer names alone must not justify accepting extra children, invalid
+/// truth spellings or invalid decoded character/string contents.
 #[test]
 fn rejects_unknown_trailing_children_and_invalid_literal_values() {
     let span = Span {
@@ -732,12 +837,17 @@ fn rejects_unknown_trailing_children_and_invalid_literal_values() {
         ("LITERAL_CHAR", "'ab'"),
         ("LITERAL_STR", r#""\x""#),
     ] {
-        assert!(Builder::new()
-            .literal(&cst::Node::from_word(production, value, span))
-            .is_err());
+        assert!(
+            Builder::new()
+                .literal(&cst::Node::from_word(production, value, span))
+                .is_err()
+        );
     }
 }
 
+/// Check target predicates and nested guarded syntax remain explicit AST data.
+/// The builder preserves configuration structure without choosing the host target
+/// or deleting inactive branches before resolution records their identities.
 #[test]
 fn builds_conditional_sections_from_already_built_system_values() {
     let span = Span {
@@ -833,6 +943,9 @@ fn builds_conditional_sections_from_already_built_system_values() {
     );
 }
 
+/// Check typed entry points reject a wrong production even when child shapes look
+/// plausible. This prevents accidental category coercion from hiding malformed CSTs
+/// and keeps deliberate forwarding conversions visible in builder code.
 #[test]
 fn typed_entrypoints_require_their_cst_component_names() {
     let node = cst::Node::from_tree(
@@ -853,6 +966,9 @@ fn typed_entrypoints_require_their_cst_component_names() {
     assert!(builder.partial_type(&node).is_err());
 }
 
+/// Flatten a retained CST into a diagnostic test string without invoking a source
+/// lexer or AST builder. Assertions use it to inspect exactly the provenance owned
+/// by a constructed/detached AST component.
 fn raw_syntax(node: &cst::Node) -> String {
     match node.token_value() {
         Some(cst::TokenValue::Char(value)) => value.to_string(),
@@ -861,7 +977,13 @@ fn raw_syntax(node: &cst::Node) -> String {
     }
 }
 
+/// Select an expected existing descendant from retained syntax and fail the
+/// fixture if it is absent. This checks provenance identity/shape rather than
+/// rebuilding a replacement CST for the assertion.
 fn find_syntax<'a>(node: &'a cst::Node, production: &str) -> &'a cst::Node {
+    /// Locate a recognized CST production inside the test fixture without parsing
+    /// or constructing another tree. Nested helpers use this only to select existing
+    /// provenance nodes for location/ownership-of-syntax assertions.
     fn find<'a>(node: &'a cst::Node, production: &str) -> Option<&'a cst::Node> {
         if node.production_name() == production {
             return Some(node);
@@ -873,6 +995,9 @@ fn find_syntax<'a>(node: &'a cst::Node, production: &str) -> &'a cst::Node {
     find(node, production).unwrap_or_else(|| panic!("missing CST production {production}"))
 }
 
+/// Drop input/parser/builder ownership and inspect the resulting AST plus detached
+/// components. Their values, spans and original CSTs must remain self-contained;
+/// borrowing a temporary input tree would fail this lifetime boundary.
 #[test]
 fn ast_and_detached_components_keep_syntax_after_inputs_are_dropped() {
     let input = "// top\nfn main() { // body\n return 42; }\n";
@@ -907,6 +1032,9 @@ fn ast_and_detached_components_keep_syntax_after_inputs_are_dropped() {
     assert_eq!(raw_syntax(value.syntax()), "42");
 }
 
+/// Check nested nodes keep the relevant original CST component rather than every
+/// node receiving only the file root. Precise provenance is necessary for later
+/// diagnostics and tools even when source input is no longer available.
 #[test]
 fn nested_components_retain_their_own_existing_cst_productions() {
     let original = cst(
@@ -953,6 +1081,9 @@ fn nested_components_retain_their_own_existing_cst_productions() {
     assert_eq!(raw_syntax(&parameter.name.syntax), "value");
 }
 
+/// Verify left-folded nodes may share an enclosing CST while retaining distinct
+/// covered spans. A builder must not invent CST productions to imitate the binary
+/// AST or assign every intermediate result the complete enclosing source range.
 #[test]
 fn folded_binary_nodes_keep_enclosing_syntax_and_their_precise_range() {
     let original = cst("expression", "8 - 3 - 1");
@@ -976,6 +1107,9 @@ fn folded_binary_nodes_keep_enclosing_syntax_and_their_precise_range() {
     assert_eq!(raw_syntax(first.right.syntax()), "3");
 }
 
+/// Check intermediate call/member/index wrappers retain existing recognized syntax.
+/// The test prevents a later stage from needing to reconstruct source nodes merely
+/// to inspect the meaningfully nested postfix expression.
 #[test]
 fn postfix_components_keep_existing_syntax_without_reconstructing_nodes() {
     let original = cst("expression", "make().field");
@@ -1004,6 +1138,9 @@ fn postfix_components_keep_existing_syntax_without_reconstructing_nodes() {
     assert_eq!(raw_syntax(&field.field.syntax), "field");
 }
 
+/// Check components without dedicated token subtrees still own valid original
+/// provenance and precise locations. Synthetic wrapper structure must not depend
+/// on manufacturing grammar nodes for tuple parts or absent qualifier text.
 #[test]
 fn tuple_parts_and_empty_contracts_retain_existing_enclosing_syntax() {
     let original = cst("var_declaration", "let (x,y):(u8,u16)=foo();");
@@ -1033,6 +1170,9 @@ fn tuple_parts_and_empty_contracts_retain_existing_enclosing_syntax() {
     assert!(!parameter.contract.retain && !parameter.contract.read);
 }
 
+/// Exercise nested real calls while many grammar forwarding levels are present.
+/// Recursion should follow meaningful argument nesting; forwarding aliases are
+/// unwrapped iteratively rather than multiplying stack depth for each expression.
 #[test]
 fn builds_nested_call_arguments_without_recursing_through_each_forwarding_layer() {
     let node = cst("source_file", "fn main() {return outer(inner(deep(42)));}");
@@ -1056,6 +1196,9 @@ fn builds_nested_call_arguments_without_recursing_through_each_forwarding_layer(
     assert_eq!(value.span(), value.syntax().span());
 }
 
+/// Verify =, := and compound updates remain explicitly distinguishable even on
+/// let declarations. The shared ownership stage must receive the selected operation
+/// without trying to infer it from destination initialization or token text.
 #[test]
 fn assignment_revision_preserves_declaration_and_assignment_operator_nodes() {
     for (source, kind) in [
@@ -1107,6 +1250,9 @@ fn assignment_revision_preserves_declaration_and_assignment_operator_nodes() {
     );
 }
 
+/// Check retain/read/send stay in the supported order after the colon and each
+/// contract keeps its actual syntax range. Whole, self and inferred closure inputs
+/// must retain that spelling consistently before semantic contract registration.
 #[test]
 fn builds_post_colon_qualifiers_with_exact_contract_source() {
     for (qualifiers, retain, read, send) in [
@@ -1145,6 +1291,9 @@ fn builds_post_colon_qualifiers_with_exact_contract_source() {
     assert!(parameter.contract.read && parameter.contract.send);
 }
 
+/// Reject old prefix spelling and invalid qualifier sequences through the normal
+/// parser/builder path. No conversion should silently normalize duplicate or
+/// misordered modifiers into a different accepted source contract.
 #[test]
 fn rejects_legacy_duplicate_and_misordered_parameter_qualifiers() {
     for (production, source) in [
@@ -1188,6 +1337,9 @@ fn rejects_legacy_duplicate_and_misordered_parameter_qualifiers() {
     );
 }
 
+/// Check struct/enum !send markers retain dedicated source components and ranges.
+/// This records only the written opt-out; semantic propagation through outer stored
+/// types must not be faked by editing their AST qualifier fields.
 #[test]
 fn builds_inline_non_send_qualifiers_with_their_original_syntax_and_spans() {
     for (production, source) in [
@@ -1214,18 +1366,25 @@ fn builds_inline_non_send_qualifiers_with_their_original_syntax_and_spans() {
     let value = Builder::new().structure(&source).unwrap();
     assert!(value.not_send.is_some());
     assert!(matches!(value.annotations[0], Annotation::Type(_)));
-    assert!(Builder::new()
-        .structure(&cst("struct_definition", "struct Plain{}"))
-        .unwrap()
-        .not_send
-        .is_none());
-    assert!(Builder::new()
-        .enumeration(&cst("enum_definition", "enum Plain{Value}"))
-        .unwrap()
-        .not_send
-        .is_none());
+    assert!(
+        Builder::new()
+            .structure(&cst("struct_definition", "struct Plain{}"))
+            .unwrap()
+            .not_send
+            .is_none()
+    );
+    assert!(
+        Builder::new()
+            .enumeration(&cst("enum_definition", "enum Plain{Value}"))
+            .unwrap()
+            .not_send
+            .is_none()
+    );
 }
 
+/// Ensure the replaced thread-transfer annotation and invalid nominal qualifier
+/// forms do not survive as accepted generic annotations. The grammar/AST boundary
+/// must expose the current explicit !send declaration model.
 #[test]
 fn rejects_old_send_annotations_and_malformed_definition_qualifiers() {
     for source in [
@@ -1251,6 +1410,9 @@ fn rejects_old_send_annotations_and_malformed_definition_qualifiers() {
     }
 }
 
+/// Verify removed branch/join syntax cannot be reconstructed as active AST hints.
+/// Thread contracts use ordinary qualifiers; retaining obsolete annotation nodes
+/// would allow a later stage to accidentally revive the previous model.
 #[test]
 fn rejects_removed_branch_and_join_annotations() {
     for annotation in [
@@ -1273,6 +1435,9 @@ fn rejects_removed_branch_and_join_annotations() {
     }
 }
 
+/// Check async headers, yield and consuming await preserve their original syntax
+/// and postfix nesting. Later state-machine/ownership analysis must see the actual
+/// order and boundaries, not infer them from an enclosing call string.
 #[test]
 fn async_components_retain_cst_spans_and_postfix_order() {
     let Expression::Question(question) = expression("work(1).await?") else {
@@ -1308,6 +1473,9 @@ fn async_components_retain_cst_spans_and_postfix_order() {
     assert_eq!(ty.path.segments[0].type_arguments.len(), 1);
 }
 
+/// Check new syntax creates its dedicated declaration and implicit destination
+/// using the original NEW token as provenance. No fn keyword, explicit receiver or
+/// source return type should be invented while constructing the AST.
 #[test]
 fn dedicated_constructor_keeps_source_and_implicit_self() {
     let source = cst(
@@ -1330,6 +1498,9 @@ fn dedicated_constructor_keeps_source_and_implicit_self() {
     assert_eq!(constructor.parameters.len(), 1);
 }
 
+/// Reject attempts to reuse reserved new as an ordinary identifier or old method
+/// constructor form. The dedicated source representation must be the one consumed
+/// by normal declaration/type/ownership stages.
 #[test]
 fn new_is_reserved_for_dedicated_constructor_syntax() {
     for input in [
@@ -1360,6 +1531,9 @@ fn new_is_reserved_for_dedicated_constructor_syntax() {
     Builder::new().source_file(&source).unwrap();
 }
 
+/// Verify intrinsic read and !send remain separate located type qualifiers in
+/// the supported order. Completed-value restriction semantics are left to later
+/// stages; the AST must preserve exactly the declaration the user wrote.
 #[test]
 fn type_read_qualifiers_preserve_source_and_combine_with_non_send() {
     for input in [
@@ -1384,6 +1558,9 @@ fn type_read_qualifiers_preserve_source_and_combine_with_non_send() {
     }
 }
 
+/// Check `[T]` retains a concrete element type node and its independent provenance.
+/// The builder must not replace unsized syntax by a host array, capacity argument
+/// or name-based growing-storage annotation.
 #[test]
 fn unsized_sequence_type_keeps_its_element_cst_and_source_location() {
     let tree = cst("TYPE", "[[u8]]");
@@ -1406,6 +1583,9 @@ fn unsized_sequence_type_keeps_its_element_cst_and_source_location() {
     assert!(inner.span.end < outer.span.end);
 }
 
+/// Check is alternatives, with requirements and enum generic annotations share
+/// ordinary located type/header components. Their allowed-type and method constraints
+/// must survive construction for normal resolved signature checking.
 #[test]
 fn builds_allowed_type_constraints_and_annotated_enums_from_saved_cst() {
     let input = "#(type:I is i8 | i16 | i32 | i64 | isize | u8 | u16 | u32 | u64 | usize)enum Bound{Unbounded,Included(I),Excluded(I)}";
@@ -1437,6 +1617,9 @@ fn builds_allowed_type_constraints_and_annotated_enums_from_saved_cst() {
     assert!(plain.restriction.is_none());
 }
 
+/// Reject malformed is lists and an is/with sequence outside the selected syntax.
+/// The builder must not silently reinterpret an empty restriction as unconstrained
+/// or reorder source clauses while discarding diagnostic locations.
 #[test]
 fn rejects_empty_or_misordered_type_restrictions() {
     for input in [
@@ -1457,6 +1640,9 @@ fn rejects_empty_or_misordered_type_restrictions() {
     }
 }
 
+/// Verify bracket intervals own exactly one ordinary range call, with receiver and
+/// endpoints appearing once. Index access remains its own form; duplicate expression
+/// children would duplicate IDs and could later duplicate acquisition/evaluation.
 #[test]
 fn bracket_ranges_build_one_located_ordinary_call_and_keep_indexing_distinct() {
     let syntax = cst("expression", "data[1..5]");
@@ -1494,6 +1680,9 @@ fn bracket_ranges_build_one_located_ordinary_call_and_keep_indexing_distinct() {
     ));
 }
 
+/// Reject open-ended/inclusive or otherwise unselected bracket-range spellings.
+/// For-range syntax must not accidentally broaden the separately validated
+/// receiver.range(start, end) bracket API.
 #[test]
 fn rejects_unselected_bracket_range_forms() {
     for input in [
@@ -1516,6 +1705,9 @@ fn rejects_unselected_bracket_range_forms() {
     }
 }
 
+/// Check explicit generic arguments on lowercase callable path segments survive
+/// qualification with their own ranges. Specialization must not depend on assuming
+/// only uppercase type-owner names can carry angle-bracket arguments.
 #[test]
 fn lowercase_callable_type_arguments_reuse_located_path_segments() {
     for source in ["f<u8>(3)", "module::identity<u8>(3)"] {
@@ -1535,6 +1727,9 @@ fn lowercase_callable_type_arguments_reuse_located_path_segments() {
     assert!(matches!(expression("Box<u8>::new()"), Expression::Call(_)));
 }
 
+/// Verify true/false have their unique literal interpretation while longer
+/// identifiers with those prefixes remain intact. Reservation must remove the
+/// literal/name ambiguity without truncating valid identifier text.
 #[test]
 fn boolean_literal_words_are_reserved_and_longer_names_keep_their_spelling() {
     for (spelling, expected) in [("true", true), ("false", false)] {
@@ -1568,6 +1763,9 @@ fn boolean_literal_words_are_reserved_and_longer_names_keep_their_spelling() {
     Builder::new().source_file(&source).unwrap();
 }
 
+/// Check native fragments preserve opaque text, separately typed operand syntax,
+/// header literals and original locations. The AST builder must consume CST native
+/// recognition rather than implementing a second native/source scanner.
 #[test]
 fn native_components_reuse_recognized_text_operands_headers_and_locations() {
     let input = "@c++(includes={\"stdint.h\"}) {\n/* ${ignored} */ ${value} = 42;\n}";
@@ -1589,12 +1787,17 @@ fn native_components_reuse_recognized_text_operands_headers_and_locations() {
     assert_eq!(name(operands[0]), "value");
     assert_eq!(operands[0].span().line, 2);
     assert_eq!(native.syntax, syntax);
-    assert!(native
-        .parts
-        .iter()
-        .any(|p| matches!(p, NativePart::Text(t) if t.text.contains("${ignored}"))));
+    assert!(
+        native
+            .parts
+            .iter()
+            .any(|p| matches!(p, NativePart::Text(t) if t.text.contains("${ignored}")))
+    );
 }
 
+/// Verify addrof and valueof retain their normal source/type expression children.
+/// Unchecked eligibility and actual storage validity remain semantic responsibilities;
+/// the AST should not invent references, owners or backing allocations.
 #[test]
 fn native_address_expressions_keep_existing_place_and_type_nodes() {
     let Expression::AddressOf(pointer) = expression("addrof(value.field)") else {
@@ -1614,6 +1817,9 @@ fn native_address_expressions_keep_existing_place_and_type_nodes() {
     assert_eq!(name(&value.address), "address");
 }
 
+/// Check explicit () in value and type positions yields distinct unit components
+/// with their own original syntax. It must not be conflated with an empty generic
+/// argument list, a missing return expression or an ordinary tuple.
 #[test]
 fn explicit_unit_components_keep_their_cst_and_source_locations() {
     let source = "fn unit() () { return (); }";
@@ -1635,4 +1841,161 @@ fn explicit_unit_components_keep_their_cst_and_source_locations() {
     assert!(matches!(value, Expression::Unit(_)));
     assert_eq!(value.syntax().production_name(), "unit_expression");
     assert_eq!(value.span().column, 23);
+}
+
+/// Verify callable return relationships occupy their suffix position and keep
+/// each input source/range. The builder records the declaration without executing
+/// the body or interpreting a source name as a resolved parameter identity.
+#[test]
+fn provisional_return_annotation_preserves_suffix_syntax_and_locations() {
+    let source =
+        "fn choose(flag:bool,a:Data,b:Data) Data\n#(return: a | b) {if flag{return a;}return b;}";
+    let Item::Function(function) = Builder::new()
+        .item(&cst("function_definition", source))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let annotation = function.header.return_annotation.as_ref().unwrap();
+    assert_eq!(annotation.relationship, ReturnRelationship::OneOf);
+    assert_eq!(
+        annotation
+            .sources
+            .iter()
+            .map(|source| source.path.segments[0].text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a", "b"]
+    );
+    assert_eq!(annotation.span.line, 2);
+    assert_eq!(annotation.syntax.production_name(), "return_annotation");
+    let method = cst(
+        "method_definition",
+        "fn pair(self,b:Data)(Data,Data) #(return: (self,b)){return (self,b);}",
+    );
+    let mut cursor = Cursor::new(&method);
+    let header = Builder::new()
+        .method_header(cursor.expect("method_header_definition").unwrap())
+        .unwrap();
+    assert_eq!(
+        header.return_annotation.as_ref().unwrap().relationship,
+        ReturnRelationship::Together
+    );
+    assert_eq!(
+        header.return_annotation.as_ref().unwrap().sources[0]
+            .path
+            .segments[0]
+            .text,
+        "self"
+    );
+}
+
+/// Check self return-source syntax reaches the same unambiguous production in
+/// methods/requirements. Duplicate CST interpretations would make the shared
+/// annotation interface unreliable before any ownership conformance check.
+#[test]
+fn provisional_return_self_has_unique_shared_productions() {
+    for (root, source) in [
+        ("TYPE", "Self"),
+        ("source_file", "struct Item{const VALUE:usize=Self::SIZE;}"),
+        ("return_source", "self"),
+        ("return_annotation", "#(return:self)"),
+        ("expression", "self"),
+        (
+            "method_header_definition",
+            "fn keep(self)Self #(return:self)",
+        ),
+        (
+            "method_definition",
+            "fn keep(self)Self #(return:self){return self;}",
+        ),
+    ] {
+        cst(root, source);
+    }
+}
+
+/// Verify nested return-source field paths retain individual identifiers and the
+/// whole source range. Later conformance must distinguish a field from its parent
+/// and siblings using saved resolution, not parse a joined path string again.
+#[test]
+fn provisional_return_field_paths_keep_segment_and_source_locations() {
+    let source = "fn pair(a:Left,b:Right)(Item,Item)\n#(return:(a.left,b.right.deep)){return (a.left,b.right.deep);}";
+    let Item::Function(function) = Builder::new()
+        .item(&cst("function_definition", source))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let annotation = function.header.return_annotation.as_ref().unwrap();
+    assert_eq!(annotation.relationship, ReturnRelationship::Together);
+    for (path, expected) in annotation.sources.iter().zip(["a.left", "b.right.deep"]) {
+        assert_eq!(&source[path.span.start..path.span.end], expected);
+        assert_eq!(path.span.line, 2);
+        assert_eq!(path.syntax.production_name(), "return_source");
+        assert_eq!(
+            path.path
+                .segments
+                .iter()
+                .map(|name| name.text.as_str())
+                .collect::<Vec<_>>()
+                .join("."),
+            expected
+        );
+        for name in &path.path.segments {
+            assert_eq!(&source[name.span.start..name.span.end], name.text);
+        }
+    }
+}
+
+/// Reject the removed conditional syntax at the shared parser boundary, including
+/// fields, joint groups and callable headers. It must not survive as ignored AST
+/// metadata or be accepted only by one declaration form.
+#[test]
+fn return_annotations_reject_removed_when_clauses() {
+    let mut grammar = crate::grammar::Parser::new(include_str!("../../corbo.ebnf"));
+    grammar.parse().unwrap();
+    for (root, input) in [
+        ("return_annotation", "#(return:a when flag)"),
+        ("return_annotation", "#(return:a when flag|b when !flag)"),
+        ("return_annotation", "#(return:self.left when self.flag)"),
+        ("return_annotation", "#(return:(a when flag,b))"),
+        (
+            "function_header_definition",
+            "fn choose(flag:bool,a:Data)Data #(return:a when flag)",
+        ),
+        (
+            "method_header_definition",
+            "fn choose(self)Self #(return:self when self.flag)",
+        ),
+        (
+            "source_file",
+            "struct Item{new(flag:bool,value:i64) #(return:value when flag){}}",
+        ),
+    ] {
+        let mut source = crate::cst::consumer::Source::new(input);
+        assert!(
+            crate::cst::consumer::Parser::new(grammar.grammar.clone(), &mut source)
+                .parse_production(root)
+                .is_err(),
+            "{root} accepted the removed clause: {input}"
+        );
+    }
+}
+
+/// Removing the guard spelling must leave ordinary input names intact, with the
+/// same source provenance and path representation as any other return source.
+#[test]
+fn return_annotations_accept_when_as_an_ordinary_source_name() {
+    let source = "fn identity(when:Data)Data\n#(return:when){return when;}";
+    let Item::Function(function) = Builder::new()
+        .item(&cst("function_definition", source))
+        .unwrap()
+    else {
+        panic!()
+    };
+    let annotation = function.header.return_annotation.as_ref().unwrap();
+    assert_eq!(annotation.sources.len(), 1);
+    let input = &annotation.sources[0].path;
+    assert_eq!(input.segments[0].text, "when");
+    assert_eq!(input.span.line, 2);
+    assert_eq!(&source[input.span.start..input.span.end], "when");
 }

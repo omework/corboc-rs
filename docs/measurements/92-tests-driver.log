@@ -1,0 +1,534 @@
+    Blocking waiting for file lock on build directory
+warning: unused imports: `DeclaredReturnChoice` and `DeclaredReturnChoices`
+  --> src/ownership/evolving.rs:44:28
+   |
+44 | pub use declared_returns::{DeclaredReturnChoice, DeclaredReturnChoices};
+   |                            ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `TypeTable` and `Type`
+ --> src/ownership/callback_resources.rs:7:13
+  |
+7 |     types::{Type, TypeTable},
+  |             ^^^^  ^^^^^^^^^
+
+warning: unused imports: `BTreeMap`, `BTreeSet`, and `HashSet`
+ --> src/ownership/callback_resources.rs:9:24
+  |
+9 | use std::collections::{BTreeMap, BTreeSet, HashSet};
+  |                        ^^^^^^^^  ^^^^^^^^  ^^^^^^^
+
+warning: unused import: `std::collections::BTreeMap`
+ --> src/ownership/metadata.rs:4:5
+  |
+4 | use std::collections::BTreeMap;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `TypeTable` and `Type`
+ --> src/ownership/coverage_evidence.rs:7:13
+  |
+7 |     types::{Type, TypeTable},
+  |             ^^^^  ^^^^^^^^^
+
+warning: unused import: `BTreeMap`
+ --> src/ownership/coverage_evidence.rs:9:24
+  |
+9 | use std::collections::{BTreeMap, HashMap};
+  |                        ^^^^^^^^
+
+warning: unused import: `crate::ast::NodeId`
+ --> src/ownership/recursive.rs:5:5
+  |
+5 | use crate::ast::NodeId;
+  |     ^^^^^^^^^^^^^^^^^^
+
+warning: trait `PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_available_when`
+   --> src/ownership/evolving/position_queries.rs:99:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+ 99 | /             pub fn position_available_when(
+100 | |                 &mut self,
+101 | |                 position: &OwnershipPosition,
+102 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+103 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_available_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: `#[warn(private_bounds)]` on by default
+
+warning: trait `PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_unmasked_when`
+   --> src/ownership/evolving/position_queries.rs:108:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+108 | /             pub fn position_unmasked_when(
+109 | |                 &mut self,
+110 | |                 position: &OwnershipPosition,
+111 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+112 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_unmasked_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: trait `PositionIdentities` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_read_when`
+   --> src/ownership/evolving/position_queries.rs:173:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+173 | /             pub fn position_read_when(
+174 | |                 &mut self,
+175 | |                 position: &OwnershipPosition,
+176 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+177 | |                 types: &impl IntrinsicRead,
+178 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_read_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `PositionIdentities` is only usable at visibility `pub(crate)`
+   --> src/ownership/identities.rs:869:1
+    |
+869 | pub(crate) trait PositionIdentities {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: trait `evolving::position_queries::IntrinsicRead` is more private than the item `structure::<impl evolving::EvolvingScopeState>::position_read_when`
+   --> src/ownership/evolving/position_queries.rs:173:13
+    |
+ 16 |   macro_rules! position_queries {
+...
+173 | /             pub fn position_read_when(
+174 | |                 &mut self,
+175 | |                 position: &OwnershipPosition,
+176 | |                 ids: &impl crate::ownership::identities::PositionIdentities,
+177 | |                 types: &impl IntrinsicRead,
+178 | |             ) -> Result<GuardId, EvolvingError> {
+    | |_______________________________________________^ method `structure::<impl evolving::EvolvingScopeState>::position_read_when` is reachable at visibility `pub`
+    |
+   ::: src/ownership/evolving/structure.rs:122:1
+    |
+122 |   position_queries!(EvolvingScopeState);
+    |   ------------------------------------- in this macro invocation
+    |
+note: but trait `evolving::position_queries::IntrinsicRead` is only usable at visibility `pub(crate)`
+   --> src/ownership/evolving/position_queries.rs:3:1
+    |
+  3 | pub(crate) trait IntrinsicRead {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `position_unmasked_when` is never used
+   --> src/ownership/evolving/position_queries.rs:108:20
+    |
+ 16 | macro_rules! position_queries {
+ 17 |     ($state:ty) => {
+ 18 |         impl $state {
+    |         ----------- method in this implementation
+...
+108 |             pub fn position_unmasked_when(
+    |                    ^^^^^^^^^^^^^^^^^^^^^^
+    |
+   ::: src/ownership/evolving/local_evolution/query.rs:296:1
+    |
+296 | position_queries!(LocalQuery<'_, '_>);
+    | ------------------------------------- in this macro invocation
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Member` is never constructed
+  --> src/ownership/coverage_evidence.rs:49:8
+   |
+49 | struct Member<T> {
+   |        ^^^^^^
+
+warning: struct `Column` is never constructed
+  --> src/ownership/coverage_evidence.rs:54:8
+   |
+54 | struct Column<T: Eq + std::hash::Hash> {
+   |        ^^^^^^
+
+warning: methods `record` and `at` are never used
+  --> src/ownership/coverage_evidence.rs:67:8
+   |
+66 | impl<T: Clone + Eq + std::hash::Hash> Column<T> {
+   | ----------------------------------------------- methods in this implementation
+67 |     fn record(&mut self, value: T, point: StoragePointId) {
+   |        ^^^^^^
+...
+78 |     fn at(&self, point: StoragePointId) -> impl Iterator<Item = &T> {
+   |        ^^
+
+warning: associated function `run_contract_frontier` is never used
+   --> src/ownership/guarded_proof.rs:558:19
+    |
+537 | impl GuardedBodyProof {
+    | --------------------- associated function in this implementation
+...
+558 |     pub(super) fn run_contract_frontier(
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `any_value` and `changed_keys_between` are never used
+   --> src/ownership/guarded_resources.rs:147:19
+    |
+ 41 | impl<K: Ord, V: Eq> GuardedResourceColumns<K, V> {
+    | ------------------------------------------------ methods in this implementation
+...
+147 |     pub(crate) fn any_value(&self, predicate: impl Fn(&V) -> bool) -> bool {
+    |                   ^^^^^^^^^
+...
+157 |     pub(crate) fn changed_keys_between(
+    |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: associated function `new` is never used
+  --> src/ownership/membership_index.rs:22:12
+   |
+21 | impl<V: Copy + Ord> MembershipIndex<V> {
+   | -------------------------------------- associated function in this implementation
+22 |     pub fn new(entries: impl IntoIterator<Item = (std::ops::Range<usize>, V)>) -> Self {
+   |            ^^^
+
+warning: methods `assert_point` and `seal` are never used
+   --> src/ownership/storage_evidence.rs:183:19
+    |
+134 | impl StorageEvidence {
+    | -------------------- methods in this implementation
+...
+183 |     pub(super) fn assert_point(&self, point: StoragePointId) {
+    |                   ^^^^^^^^^^^^
+...
+279 |     fn seal(&mut self) {
+    |        ^^^^
+
+warning: function `evaluate_frontier` is never used
+   --> src/ownership/analysis.rs:648:15
+    |
+648 | pub(super) fn evaluate_frontier(
+    |               ^^^^^^^^^^^^^^^^^
+
+warning: associated function `error` is never used
+   --> src/ownership/levels.rs:182:19
+    |
+ 53 | impl CallableLevels {
+    | ------------------- associated function in this implementation
+...
+182 |     pub(super) fn error(error: LevelError) -> ValidationError {
+    |                   ^^^^^
+
+warning: struct `LevelDraft` is never constructed
+   --> src/ownership/levels.rs:190:19
+    |
+190 | pub(super) struct LevelDraft {
+    |                   ^^^^^^^^^^
+
+warning: struct `LevelFailure` is never constructed
+   --> src/ownership/levels.rs:196:19
+    |
+196 | pub(super) struct LevelFailure {
+    |                   ^^^^^^^^^^^^
+
+warning: associated items `roots`, `check`, `check_with_workers`, `discharge_call_bindings`, and `discharge_calls` are never used
+   --> src/ownership/levels.rs:202:12
+    |
+201 | impl LevelDraft {
+    | --------------- associated items in this implementation
+202 |     pub fn roots(program: &Program, keys: &[BodyKey]) -> Vec<BodyKey> {
+    |            ^^^^^
+...
+221 |     pub fn check(
+    |            ^^^^^
+...
+240 |     pub fn check_with_workers(
+    |            ^^^^^^^^^^^^^^^^^^
+...
+391 |     pub fn discharge_call_bindings(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^
+...
+429 |     pub fn discharge_calls(&self, effects: &EffectTable) -> Result<(), ValidationError> {
+    |            ^^^^^^^^^^^^^^^
+
+warning: struct `IsolatedBodyProof` is never constructed
+  --> src/ownership/level_workers.rs:12:19
+   |
+12 | pub(super) struct IsolatedBodyProof {
+   |                   ^^^^^^^^^^^^^^^^^
+
+warning: function `run_batch` is never used
+  --> src/ownership/level_workers.rs:21:15
+   |
+21 | pub(super) fn run_batch<T: Sync, R: Send>(
+   |               ^^^^^^^^^
+
+warning: function `check_level` is never used
+  --> src/ownership/level_workers.rs:70:15
+   |
+70 | pub(super) fn check_level(
+   |               ^^^^^^^^^^^
+
+warning: function `gap` is never used
+  --> src/ownership/call_proof_binding.rs:40:4
+   |
+40 | fn gap(message: &str) -> ValidationError {
+   |    ^^^
+
+warning: associated items `record` and `resolve` are never used
+   --> src/ownership/call_proof_binding.rs:44:19
+    |
+ 43 | impl CallProofBinding {
+    | --------------------- associated items in this implementation
+ 44 |     pub(super) fn record(
+    |                   ^^^^^^
+...
+135 |     pub(super) fn resolve(
+    |                   ^^^^^^^
+
+warning: function `effective_owners` is never used
+   --> src/ownership/boundary.rs:407:15
+    |
+407 | pub(super) fn effective_owners(state: &PathState) -> Vec<Owner> {
+    |               ^^^^^^^^^^^^^^^^
+
+warning: function `collect_relations` is never used
+   --> src/ownership/boundary.rs:420:4
+    |
+420 | fn collect_relations(
+    |    ^^^^^^^^^^^^^^^^^
+
+warning: method `prefixes` is never used
+  --> src/ownership/history.rs:51:19
+   |
+27 | impl<T> ProofLog<T> {
+   | ------------------- method in this implementation
+...
+51 |     pub(super) fn prefixes(&self) -> Vec<Self> {
+   |                   ^^^^^^^^
+
+warning: associated function `fresh` is never used
+  --> src/ownership/identities.rs:21:19
+   |
+20 | impl IdentityNamespace {
+   | ---------------------- associated function in this implementation
+21 |     pub(super) fn fresh() -> Self {
+   |                   ^^^^^
+
+warning: associated items `attach_component`, `in_namespace`, `freeze_lookup`, `read_dependencies`, `finish_body`, and `import_body` are never used
+   --> src/ownership/identities.rs:181:19
+    |
+178 | impl OwnershipIdentities {
+    | ------------------------ associated items in this implementation
+...
+181 |     pub(super) fn attach_component(
+    |                   ^^^^^^^^^^^^^^^^
+...
+287 |     pub(super) fn in_namespace(namespace: IdentityNamespace) -> Self {
+    |                   ^^^^^^^^^^^^
+...
+299 |     pub(super) fn freeze_lookup(&self) -> Arc<IdentityLookup> {
+    |                   ^^^^^^^^^^^^^
+...
+324 |     pub(super) fn read_dependencies(&mut self, lookup: Arc<IdentityLookup>) {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+330 |     pub(super) fn finish_body(mut self) -> Self {
+    |                   ^^^^^^^^^^^
+...
+338 |     pub(super) fn import_body(
+    |                   ^^^^^^^^^^^
+
+warning: method `prepend` is never used
+   --> src/ownership/state.rs:116:19
+    |
+ 74 | impl OwnerStack {
+    | --------------- method in this implementation
+...
+116 |     pub(super) fn prepend(&mut self, owner: Owner) -> Result<(), StateError> {
+    |                   ^^^^^^^
+
+warning: method `enter_effect_scope` is never used
+   --> src/ownership/state.rs:280:19
+    |
+227 | impl PathState {
+    | -------------- method in this implementation
+...
+280 |     pub(super) fn enter_effect_scope(
+    |                   ^^^^^^^^^^^^^^^^^^
+
+warning: field `2` is never read
+  --> src/ownership/transactions.rs:27:34
+   |
+27 |     Label(ActivationId, LabelId, Option<AddressId>),
+   |     ----- field in this variant  ^^^^^^^^^^^^^^^^^
+   |
+   = note: `Edit` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+27 -     Label(ActivationId, LabelId, Option<AddressId>),
+27 +     Label(ActivationId, LabelId, ()),
+   |
+
+warning: field `2` is never read
+  --> src/ownership/transactions.rs:28:36
+   |
+28 |     Stack(ActivationId, AddressId, Option<OwnerStack>),
+   |     ----- field in this variant    ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `Edit` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+28 -     Stack(ActivationId, AddressId, Option<OwnerStack>),
+28 +     Stack(ActivationId, AddressId, ()),
+   |
+
+warning: field `0` is never read
+  --> src/ownership/transactions.rs:29:10
+   |
+29 |     Push(ActivationId),
+   |     ---- ^^^^^^^^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `Edit` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+29 -     Push(ActivationId),
+29 +     Push(()),
+   |
+
+warning: variant `Pop` is never constructed
+  --> src/ownership/transactions.rs:30:5
+   |
+26 | enum Edit {
+   |      ---- variant in this enum
+...
+30 |     Pop(ScopeFrame),
+   |     ^^^
+   |
+   = note: `Edit` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: struct `PathTransaction` is never constructed
+  --> src/ownership/transactions.rs:50:19
+   |
+50 | pub(super) struct PathTransaction {
+   |                   ^^^^^^^^^^^^^^^
+
+warning: methods `replace_label` and `remove_label` are never used
+  --> src/ownership/transactions.rs:89:19
+   |
+56 | impl ScopeOwnership {
+   | ------------------- methods in this implementation
+...
+89 |     pub(super) fn replace_label(&mut self, label: LabelId, address: AddressId) {
+   |                   ^^^^^^^^^^^^^
+...
+93 |     pub(super) fn remove_label(&mut self, label: LabelId) {
+   |                   ^^^^^^^^^^^^
+
+warning: multiple methods are never used
+   --> src/ownership/transactions.rs:122:8
+    |
+110 | impl PathState {
+    | -------------- methods in this implementation
+...
+122 |     fn attach_journal(&mut self) {
+    |        ^^^^^^^^^^^^^^
+...
+131 |     pub(super) fn begin_transaction(&mut self) -> PathTransaction {
+    |                   ^^^^^^^^^^^^^^^^^
+...
+146 |     fn close_transaction(&mut self, token: &PathTransaction) {
+    |        ^^^^^^^^^^^^^^^^^
+...
+163 |     pub(super) fn commit_transaction(&mut self, token: PathTransaction) {
+    |                   ^^^^^^^^^^^^^^^^^^
+...
+166 |     pub(super) fn rollback_transaction(&mut self, token: PathTransaction) {
+    |                   ^^^^^^^^^^^^^^^^^^^^
+...
+225 |     pub(super) fn pop_scope(&mut self) -> ScopeFrame {
+    |                   ^^^^^^^^^
+...
+246 |     pub(super) fn settle_context(&mut self, incoming: PathState) -> Result<(), ValidationError> {
+    |                   ^^^^^^^^^^^^^^
+
+warning: multiple methods are never used
+   --> src/ownership/tree.rs:195:19
+    |
+154 | impl OwnershipTree {
+    | ------------------ methods in this implementation
+...
+195 |     pub(super) fn set_bounds(
+    |                   ^^^^^^^^^^
+...
+218 |     pub(super) fn set_initializing(
+    |                   ^^^^^^^^^^^^^^^^
+...
+233 |     pub(super) fn record_insertion(
+    |                   ^^^^^^^^^^^^^^^^
+...
+258 |     pub(super) fn set_initialized_elements(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+287 |     pub(super) fn set_initialization(
+    |                   ^^^^^^^^^^^^^^^^^^
+...
+421 |     pub(super) fn replace(
+    |                   ^^^^^^^
+...
+429 |     pub(super) fn insert(
+    |                   ^^^^^^
+...
+440 |     pub(super) fn remove_component(
+    |                   ^^^^^^^^^^^^^^^^
+...
+490 |     pub(super) fn is_free_view(&self) -> bool {
+    |                   ^^^^^^^^^^^^
+
+warning: struct `ParentContext` is never constructed
+  --> src/timing.rs:23:19
+   |
+23 | pub(crate) struct ParentContext(Option<u64>);
+   |                   ^^^^^^^^^^^^^
+
+warning: function `parent_context` is never used
+  --> src/timing.rs:24:15
+   |
+24 | pub(crate) fn parent_context() -> ParentContext {
+   |               ^^^^^^^^^^^^^^
+
+warning: function `with_parent` is never used
+  --> src/timing.rs:27:15
+   |
+27 | pub(crate) fn with_parent<T>(parent: ParentContext, run: impl FnOnce() -> T) -> T {
+   |               ^^^^^^^^^^^
+
+warning: `corboc-rs` (lib) generated 47 warnings (run `cargo fix --lib -p corboc-rs` to apply 7 suggestions)
+   Compiling corboc-rs v0.1.0 (/Users/jabarkarim/sources/corboc-rs)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.01s
+     Running tests/packages.rs (target/debug/build/corboc-rs/b8d74b41de0b5d01/out/packages-b8d74b41de0b5d01)
+
+running 2 tests
+test pipeline_timings_are_opt_in_and_preserve_emitted_cpp_and_failure_boundaries ... ok
+test pipeline_timings_cover_native_units_and_linking_without_changing_execution ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 31 filtered out; finished in 7.87s
+

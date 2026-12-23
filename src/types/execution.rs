@@ -19,6 +19,7 @@ struct Invocation {
     partials: Vec<(usize, types::PartialTypeSignature)>,
     explicit: Substitution,
     contracts: Vec<ParameterContract>,
+    return_contract: Option<types::ReturnContract>,
 }
 
 pub(crate) struct Draft {
@@ -74,6 +75,7 @@ pub(crate) fn analyze_context(
     // from saved member identities rather than reusing another graph's slots.
     members.byte_ranges.retain(|&n, _| !s.includes(n));
     members.sequence_pushes.retain(|&n, _| !s.includes(n));
+    members.sequence_queries.retain(|&n, _| !s.includes(n));
     if s.context_root.is_some() {
         members.resolved.retain(|&n, _| !s.includes(n));
         members.deferred.retain(|&n, _| !s.includes(n));
@@ -305,6 +307,7 @@ pub(crate) fn analyze_context(
                 return_type: unit,
                 generic_parameters: vec![],
                 is_async: false,
+                return_contract: None,
             }))
             .unwrap();
         params.push(result);
@@ -328,7 +331,7 @@ pub(crate) fn analyze_context(
                 .as_any()
                 .downcast_ref::<ast::FieldAccessExpression>()
             {
-                if members.byte_range(node).is_some() || members.sequence_push(node).is_some() {
+                if members.is_primitive(node) {
                     continue;
                 }
                 if members.get(node).is_some()
@@ -419,9 +422,7 @@ pub(crate) fn analyze_context(
                     members.deferred.remove(&node);
                     members.resolved.insert(node, member);
                     changed = true;
-                } else if members.byte_range(node).is_some()
-                    || members.sequence_push(node).is_some()
-                {
+                } else if members.is_primitive(node) {
                     changed = true;
                 }
             }
@@ -564,6 +565,7 @@ pub(crate) fn analyze_context(
                     variables,
                     partials: c.partial_parameters.clone(),
                     contracts: c.contracts.clone(),
+                    return_contract: c.return_contract.clone(),
                     explicit: {
                         let mut sub = Substitution::default();
                         for &(symbol, ty) in &c.arguments {
@@ -760,6 +762,9 @@ pub(crate) fn analyze_context(
             if let Some(primitive) = members.sequence_push(id(&*call.callee)) {
                 output.sequence_pushes.insert(node, primitive.clone());
             }
+            if let Some(primitive) = members.sequence_query(id(&*call.callee)) {
+                output.sequence_queries.insert(node, primitive.clone());
+            }
             output.resolved.insert(
                 node,
                 CallTyping {
@@ -768,6 +773,7 @@ pub(crate) fn analyze_context(
                     declaration: invocation.declaration,
                     parameters: parameters.clone(),
                     contracts: invocation.contracts.clone(),
+                    return_contract: invocation.return_contract.clone(),
                     return_type,
                     substitution,
                 },
@@ -849,6 +855,7 @@ pub(crate) fn analyze_context(
         members.resolved.retain(|&n, _| s.includes(n));
         members.byte_ranges.retain(|&n, _| s.includes(n));
         members.sequence_pushes.retain(|&n, _| s.includes(n));
+        members.sequence_queries.retain(|&n, _| s.includes(n));
         members.deferred.retain(|&n, _| s.includes(n));
         callables.resolved.retain(|&n, _| s.includes(n));
         callables.deferred.retain(|&n, _| s.includes(n));

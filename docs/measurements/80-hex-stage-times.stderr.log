@@ -1,0 +1,138 @@
+corboc-timing	begin	1	0	compilation	83
+Checking /var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-909x0_1w/client.crb
+corboc-timing	begin	2	1	package_graph	1383417
+corboc-timing	end	2	1248916
+corboc-timing	begin	3	1	source_loading	2947333
+corboc-timing	begin	4	3	grammar	3849333
+corboc-timing	end	4	9732667
+corboc-timing	begin	5	3	source_read	13747000
+corboc-timing	end	5	64333
+corboc-timing	begin	6	3	cst	13846458
+corboc-timing	end	6	11505193375
+corboc-timing	begin	7	3	ast	11519104792
+corboc-timing	end	7	752916
+corboc-timing	begin	8	3	source_read	11520212500
+corboc-timing	end	8	94750
+corboc-timing	begin	9	3	cst	11520317625
+corboc-timing	end	9	11050292
+corboc-timing	begin	10	3	ast	11531383375
+corboc-timing	end	10	27042
+corboc-timing	begin	11	3	source_read	11531440250
+corboc-timing	end	11	52583
+corboc-timing	begin	12	3	cst	11531501917
+corboc-timing	end	12	8303071625
+corboc-timing	begin	13	3	ast	19834635042
+corboc-timing	end	13	525291
+corboc-timing	begin	14	3	program	19835332583
+corboc-timing	end	14	1488292
+corboc-timing	end	3	19833996500
+corboc-timing	begin	15	1	symbols	19836958125
+corboc-timing	end	15	3949333
+corboc-timing	begin	16	1	types	19840922500
+corboc-timing	begin	17	16	types.program_draft	19840938500
+corboc-timing	end	17	309542
+corboc-timing	begin	18	16	types.declarations	19841258958
+corboc-timing	end	18	1394709
+corboc-timing	begin	19	16	types.generics	19842663500
+corboc-timing	end	19	759583
+corboc-timing	begin	20	16	types.partial fields	19843434417
+corboc-timing	end	20	48541
+corboc-timing	begin	21	16	types.features	19843493083
+corboc-timing	end	21	236709
+corboc-timing	begin	22	16	types.expressions	19843739375
+corboc-timing	end	22	4652667
+corboc-timing	begin	23	16	types.operators	19848403625
+corboc-timing	end	23	3776792
+corboc-timing	begin	24	16	types.members	19852200542
+corboc-timing	end	24	4338666
+corboc-timing	begin	25	16	types.callables	19856551000
+corboc-timing	end	25	5051500
+corboc-timing	begin	26	16	types.calls	19861615917
+corboc-timing	end	26	11654666
+corboc-timing	begin	27	16	types.values	19873281083
+corboc-timing	end	27	21767250
+corboc-timing	begin	28	16	types.numeric values	19895062333
+corboc-timing	end	28	705542
+corboc-timing	begin	29	16	types.generic_bodies	19895780750
+corboc-timing	end	29	94750
+corboc-timing	begin	30	16	types.send	19895885875
+corboc-timing	end	30	420417
+corboc-timing	begin	31	16	types.completion	19896319750
+corboc-timing	end	31	16917
+corboc-timing	end	16	55512042
+corboc-timing	begin	32	1	ownership	19896444958
+corboc-timing	end	32	206506864709
+corboc-timing	begin	33	1	memory	226403378542
+corboc-timing	end	33	200994562291
+corboc-timing	begin	34	1	constants	427397984042
+corboc-timing	end	34	4157541
+corboc-timing	begin	35	1	backend_ir	427402160792
+corboc-timing	end	35	27493541
+corboc-timing	begin	36	1	cpp_emission	427429668917
+corboc-timing	end	36	1159000
+corboc-timing	begin	37	1	native	427430840083
+corboc-timing	begin	38	37	native.setup	427430857375
+corboc-timing	end	38	11035458
+corboc-timing	begin	39	37	native.program	427441919125
+corboc-timing	end	39	306380375
+corboc-timing	begin	40	37	native.runtime.platform	427748345250
+corboc-timing	end	40	277272708
+corboc-timing	begin	41	37	native.runtime.memory	428025660583
+corboc-timing	end	41	452623292
+corboc-timing	begin	42	37	native.runtime.async	428478333583
+corboc-timing	end	42	375024834
+corboc-timing	begin	43	37	native.link	428853399000
+corboc-timing	end	43	18656250
+corboc-timing	begin	44	37	native.program	428876841958
+corboc-timing	end	44	277454084
+corboc-timing	begin	45	37	native.runtime.platform	429154339792
+corboc-timing	end	45	219784916
+corboc-timing	begin	46	37	native.runtime.memory	429374168458
+corboc-timing	end	46	451920709
+corboc-timing	begin	47	37	native.runtime.async	429826135000
+corboc-timing	end	47	374428375
+corboc-timing	begin	48	37	native.link	430200602208
+corboc-timing	end	48	18397292
+corboc-timing	begin	49	37	native.program	430219047750
+corboc-timing	end	49	279548125
+corboc-timing	begin	50	37	native.runtime.platform	430498633917
+corboc-timing	end	50	218109583
+corboc-timing	begin	51	37	native.runtime.memory	430716790875
+corboc-timing	end	51	452433875
+corboc-timing	begin	52	37	native.runtime.async	431169266167
+corboc-timing	end	52	374233083
+corboc-timing	begin	53	37	native.link	431543534458
+corboc-timing	end	53	18259709
+corboc-timing	begin	54	37	native.program	431561832792
+corboc-timing	end	54	298556125
+corboc-timing	begin	55	37	native.runtime.platform	431860427917
+corboc-timing	end	55	283224250
+corboc-timing	begin	56	37	native.runtime.memory	432143689792
+corboc-timing	end	56	424987291
+corboc-timing	begin	57	37	native.runtime.async	432568715125
+corboc-timing	end	57	368006250
+corboc-timing	begin	58	37	native.link	432936756083
+corboc-timing	end	58	413966209
+corboc-timing	end	37	5920747584
+Built /var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-909x0_1w/hex-client
+corboc-timing	end	1	433368274459
+real 433.65
+user 431.88
+sys 1.20
+           312328192  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              171006  page reclaims
+                3812  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                1720  voluntary context switches
+               10667  involuntary context switches
+       5900318966308  instructions retired
+       1758333713000  cycles elapsed
+           177291840  peak memory footprint

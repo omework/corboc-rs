@@ -9,6 +9,7 @@ The implemented APIs are:
 
 | Module | API | Behavior |
 | --- | --- | --- |
+| `std::bytes` | `content_eq(left: read [u8], right: read [u8])` | Equal initialized lengths and bytes, including empty ranges |
 | `std::num` | `min_i64(left, right)` | Minimum of two signed 64-bit inputs |
 | `std::text` | `SliceError` | OutOfBounds / NotCharBoundary variants |
 | `std::text` | `Utf8Error` | InvalidEncoding variant |
@@ -46,6 +47,10 @@ overflow is a fatal checked-arithmetic failure. Clock native execution is tested
 on the development macOS target; its source selects Linux/macOS, without claiming
 Windows execution. Timer/sleep use the shared finite repeated-result placement
 proof, with native success and injected clock-failure coverage.
+Primitive `[T]` queries `len(self: read) usize` and `capacity(self: read) usize`
+are available. Derived ranges report only their narrowed capacity; finite push
+and scalar indexing/writes execute natively. General repeated insertion and
+incoming-prefix finalization are still unfinished.
 Executor source bindings,
 String and collection APIs remain pending.
 

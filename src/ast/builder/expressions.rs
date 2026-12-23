@@ -1,6 +1,18 @@
+//! Construct precedence-resolved expression trees from recognized CST structure.
+//! Forwarding grammar levels are unwrapped iteratively; meaningful operands and
+//! postfix operations remain separate located components. Numeric values are not
+//! eagerly rounded/parsed, and desugared range calls are built exactly once so later
+//! passes can consume the normal saved call rather than reconstruct syntax.
+
 use super::*;
 
+/// Normalize meaningful expression nesting once while preserving original token values and source
+/// provenance.
 impl Builder {
+    /// Remove CST-only forwarding layers, then construct the selected expression form.
+    /// Calls/postfix chains, native address operations and layout queries retain normal
+    /// subexpressions and locations. This is structural conversion, not a type/callee
+    /// resolver, numeric evaluator or native safety check.
     pub fn expression(&self, node: &cst::Node) -> Result<Expression> {
         let node = expression_component(node)?;
         match node.production_name() {
@@ -277,6 +289,10 @@ impl Builder {
         }
     }
 
+    /// Left-fold one recognized precedence level while keeping each operator token's
+    /// own span. Nested grammar levels provide precedence; forwarding nodes are handled
+    /// separately. Intermediate folded nodes retain the enclosing CST but a progressively
+    /// larger precise span, rather than inventing CSTs or reassociating the operation.
     fn binary(&self, node: &cst::Node) -> Result<Expression> {
         let mut cursor = Cursor::new(node);
         let first = cursor.next()?;
@@ -326,6 +342,10 @@ impl Builder {
         Ok(left)
     }
 
+    /// Reuse recognized literal values, decoding text escapes once and retaining
+    /// numeric spelling until typing chooses a range/precision. Boolean words must be
+    /// valid and a character must decode to one scalar; malformed hand-built CST values
+    /// fail even if their outer production name resembles a valid literal.
     pub fn literal(&self, node: &cst::Node) -> Result<Literal> {
         let span = node.span();
         Ok(match node.production_name() {
@@ -391,6 +411,9 @@ impl Builder {
         })
     }
 
+    /// Retain an integer magnitude's existing token spelling and location without
+    /// parsing through a host integer. Contextual signedness, minimum signed values,
+    /// width and overflow are handled by the later numeric semantic pass.
     pub(super) fn integer(&self, node: &cst::Node) -> IntegerLiteral {
         IntegerLiteral {
             digits: text(node),
@@ -401,6 +424,9 @@ impl Builder {
         }
     }
 
+    /// Extract a size annotation's recognized integer magnitude and K/M/G suffix.
+    /// Missing/unknown parts are structural errors. Applying the scale and checking
+    /// configuration capacity/overflow remain the later policy consumer's job.
     pub(super) fn size(&self, node: &cst::Node) -> Result<SizeLiteral> {
         let number = node
             .children()
@@ -428,6 +454,10 @@ impl Builder {
         })
     }
 
+    /// Build each recognized argument occurrence once in source order.
+    /// The argument wrapper keeps its own location/identity separately from its value;
+    /// formal correspondence, generic inference and immediate acquisition are saved
+    /// by the later call and ownership stages.
     pub(super) fn call_arguments(&self, node: &cst::Node) -> Result<Vec<CallArgument>> {
         let mut cursor = Cursor::new(node);
         cursor.expect("LEFT_PARENT")?;
@@ -450,6 +480,9 @@ impl Builder {
         Ok(arguments)
     }
 
+    /// Retain default propagation versus continue/break/return actions after ?.
+    /// An optional return payload stays an expression child of that action so later
+    /// control lowering evaluates it only on the triggering variant's path.
     pub(super) fn question_suffix(&self, node: &cst::Node) -> Result<QuestionSuffix> {
         let mut cursor = Cursor::new(node);
         cursor.expect("QUESTION")?;
@@ -483,6 +516,9 @@ impl Builder {
         })
     }
 
+    /// Wrap an already-built identifier as an ordinary one-segment value path.
+    /// Reuse its CST/range for the intermediate path components; do not resolve the
+    /// name, clone its declaration or reconstruct a lexical token from its text.
     pub(super) fn name_value(&self, name: Identifier) -> Expression {
         let span = name.span;
         let syntax = name.syntax.clone();
@@ -508,6 +544,10 @@ impl Builder {
         })
     }
 
+    /// Normalize `receiver[start..end]` once into the ordinary `range(start, end)` call.
+    /// Receiver and endpoint expressions occur only under that call, retaining original
+    /// source ranges and the range token as the selected method name's provenance.
+    /// No type-name-based storage rule or interval unit is decided here.
     pub(super) fn range_access(
         &self,
         receiver: Expression,
@@ -567,6 +607,10 @@ impl Builder {
         }))
     }
 
+    /// Build the historical reference_expression production as a name/self and
+    /// ordered call/member/question/range postfix chain. Despite the production name,
+    /// this creates no Corbo source reference or borrowing type. Each intermediate node
+    /// reuses existing CST provenance and extends only its covered source range.
     fn reference(&self, node: &cst::Node) -> Result<Expression> {
         let mut cursor = Cursor::new(node);
         let base = cursor.next()?;
@@ -666,8 +710,10 @@ impl Builder {
     }
 }
 
-/// Forwarding precedence layers carry no AST construction of their own. Walk
-/// them without growing the stack; recurse only for actual expression children.
+/// Iteratively remove precedence/forwarding nodes that carry only one expression.
+/// Parentheses are validated but need no extra AST node. Real operators/postfix
+/// structure stop unwrapping, so recursion depth follows meaningful expression
+/// nesting instead of every grammar forwarding layer.
 fn expression_component(mut node: &cst::Node) -> Result<&cst::Node> {
     loop {
         match node.production_name() {
@@ -727,6 +773,10 @@ fn expression_component(mut node: &cst::Node) -> Result<&cst::Node> {
     }
 }
 
+/// Decode supported escapes from the recognized CST's character/word values.
+/// Validate the delimiters and reject invalid escape sequences without loading or
+/// lexing source again. The original CST remains owned by the resulting literal
+/// for spelling-sensitive diagnostics and tools.
 fn decoded(node: &cst::Node, delimiter: char) -> Result<String> {
     // These are the already-recognized CST character values. Decoding escapes
     // converts their literal representation; it does not read or lex source.

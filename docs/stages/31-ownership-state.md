@@ -155,7 +155,10 @@ materialized and marked by the transition engine, so aggregate lookup sees the
 effective restriction. The state model does not infer a transfer from an AST
 field expression.
 
-`PathState::clone()` independently clones all maps, stacks and mirrors.
+`PathState::clone()` preserves an independent logical state while sharing immutable
+scope/map/stack/PositionFacts subresources. Existing primitive mutation accessors
+copy only edited branches; a saved predecessor cannot change. See
+[Stage 78](78-compact-ownership-evidence.md).
 `ScopeFrame` records only the lexical scope identity, not a copied scope tree.
 The allocator remains shared by the analysis driver so different live events in
 different branches/iterations cannot accidentally reuse IDs. Loop convergence
@@ -254,3 +257,20 @@ availability. `PositionState` additionally reports partial construction,
 suspension and inaccessibility. `Reserve` establishes eligible empty storage;
 missing or consumed positions never become empty by fallback. These states are
 included in convergence keys. See [Stage 36](36-assignment-operators.md).
+
+## Conditional current facts
+
+Stage 79's indexed conditional environments are now only a finite test oracle.
+[Stage 80](80-evolving-scope-state.md) defines the validated replacement: one
+evolving scope ledger, per-field predicate graphs, and conditional owner stacks
+whose selected tops derive masking. Ended and consumed bindings remain distinct
+from eligible uninitialized positions. Structural child presence and storage
+bindings are independent guarded fields, not complete conditional object trees.
+The state container and its queries have direct tests; normal flow still uses a
+concrete path worklist and has not completed this replacement.
+
+Normal instruction proofs already use streamed resource columns instead of
+before/after environments. Later stages consume those saved resources directly;
+none may request ownership replay or reconstruct an ownership checkpoint. Kernel
+rollback journals edited entries and scope changes. Conditional sharing never
+authorizes merging distinct physical results or dropping a reachable proof.

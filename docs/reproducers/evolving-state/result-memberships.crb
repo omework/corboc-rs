@@ -1,0 +1,23 @@
+struct Item {
+    value: i64;
+    new() { self.value = 1; }
+    fn clean(self) { self.value += 10; }
+}
+struct Pair {
+    left: Item;
+    right: Item;
+    new(item: Item)
+    #(return: item) {
+        self.left := item;
+        self.right = Item::new();
+    }
+}
+fn main() i64 {
+    let item = Item::new();
+    {
+        let pair = Pair::new(item);
+        pair.left.value = 42;
+    }
+    let answer = item.value;
+    return answer;
+}

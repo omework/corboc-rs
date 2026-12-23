@@ -63,6 +63,12 @@ Le retour emporte les valeurs possédées par son résultat. Les valeurs locales
 
 Une affectation scalaire au site d'appel peut ensuite copier le contenu du résultat retourné. Cette copie est une opération de l'affectation, non du return ; l'acquisition temporaire du résultat est restituée après la copie et la nouvelle valeur ne reçoit pas ses attaches.
 
+Précision validée pour les constantes scalaires : retourner une constante
+matérialise une nouvelle valeur scalaire possédée. Cette règle ne transforme
+pas le retour d'un paramètre scalaire déjà possédé en copie ; ses obligations
+restent conservées. Le modèle général des constantes reste provisoire,
+à remettre en question, notamment pour les valeurs non scalaires.
+
 ### Retour conditionnel et destination de restitution
 
 Dans cet exemple, Item est un type composite :
@@ -84,68 +90,59 @@ Le résultat conserve sa provenance de restitution effective. Au site d'appel, l
 
 Cette destination est résolue statiquement lorsque c'est possible. Sinon, le choix effectif est transporté à l'exécution avec l'acquisition, afin de restituer à la destination exacte. Le propriétaire choisi reste indisponible pendant l'acquisition ; l'autre est réactivé à la fin de l'appel. La destination effective ne peut être détruite ni invalidée avant la restitution. Les contrôles de disponibilité et de durée de vie suivent la politique générale de vérification.
 
-### Constructeur
+### Champs de structure (CORE-07)
 
 ```corbo
-fn create() -> Container {
-    let data = Vector::new();
-    return Container { data: data };
+struct Package {
+    item: Item;
+    count: u32;
+
+    new(item: retain Item, count: u32) {
+        self.item = item;
+        self.count = count;
+    }
 }
 ```
 
-Le résultat emporte la valeur locale data. Le label local disparaît ; la responsabilité définitive appartient au résultat. Les champs ne sont plus implicitement retain : leur acquisition suit les règles ordinaires.
+Le constructeur reçoit définitivement `item`. L’affectation le transfère à
+`self.item`. L’affectation de `count` crée une copie scalaire indépendante.
+La structure possède les deux valeurs dès leur installation.
 
-### Résultat composite et obligations par composant
-
-Un résultat peut réunir des valeurs définitivement possédées et plusieurs acquisitions temporaires. Dans cet exemple, Item est un type composite :
-
-```corbo
-fn pack(a: Item, b: Item) Package {
-    let local = Item::new();
-    return Package {
-        first: a,
-        second: b,
-        own: local
-    };
-}
-
-let package = pack(left, right);
-```
-
-Après le retour, le suivi distingue les composants suivants :
-
-| Composant | Propriété et restitution |
+| Opération | Conséquence |
 | --- | --- |
-| package.first | Acquisition temporaire ; restitution à left |
-| package.second | Acquisition temporaire ; restitution à right |
-| package.own | Propriété définitive ; local est automatiquement retain lors du retour |
+| `self.item := item` dans `new` | Interdit même si le champ est encore vide. Le champ devrait restituer la valeur à un propriétaire extérieur. |
+| `self.item = identity(item)` si le résultat reste acquis temporairement | Interdit. Le passage par un retour de fonction conserve l’obligation. |
+| `let current := package.item` | Autorisé si le champ est disponible. À la fin de l’acquisition, `current` restitue la valeur à `package.item`. |
 
-Le statut de propriété et la provenance de restitution sont conservés par composant. Les labels de paramètres et de variables locales qui disparaissent sont contournés selon les règles de retour. Un unique statut temporaire ou définitif pour l'ensemble du résultat ne suffit pas à décrire ses composants.
+La règle vaut aussi pour les champs des structures imbriquées. Une acquisition
+temporaire de la structure entière oblige le receveur à restituer la structure
+entière. Ses champs restent sa propriété définitive.
 
-Lors de la destruction finale de package, ses composants temporairement acquis sont restitués à leurs destinations respectives ; ses composants définitivement possédés sont nettoyés et détruits. Les dépendances de restitution et l'intégrité requise restent applicables. La simple fin d'une acquisition temporaire de package restitue le composite entier, sans détruire ses composants définitivement possédés.
+### Résultats composites et itérateurs
 
-Ce suivi se compose récursivement dans les structures et les tuples imbriqués. Chaque composant conserve ses obligations et sa destination effective, y compris lorsque celle-ci dépend d'un chemin conditionnel. Cette sémantique ne fixe pas l'encodage physique des informations de suivi.
+Une annotation `#(return: ...)` décrit les origines permises du résultat.
+Elle ne permet pas à un constructeur de stocker dans un champ une valeur
+à restituer à l’appelant.
 
-### Itérateur
+Le suivi par composant reste nécessaire pour un résultat comme ce tuple.
 
 ```corbo
-fn iter(self) -> Iterator<T> {
-    return Iterator { data: self, cursor: 0 };
+fn pack(a: Item, b: Item) (Item, Item, Item)
+#(return: (a, b)) {
+    return (a, b, Item::new());
 }
+
+let result = pack(left, right);
 ```
 
-Au site d'appel, `Iterator.data → self → data` se résout en `Iterator.data → data`. La disparition du paramètre intermédiaire ne supprime pas l'obligation envers l'appelant. Le résultat possède définitivement son curseur, mais temporairement la collection.
+Les deux premières valeurs doivent être restituées respectivement à `left`
+et à `right`. Le résultat possède définitivement la troisième. Une structure
+`Package` qui devrait restituer ses champs `first` et `second` à ces mêmes
+propriétaires enfreindrait CORE-07.
 
-```corbo
-{
-    let iter = data.iter();
-    while let Some(value) = iter.next() {
-        process(value);
-    } // restitution de chaque élément avant l'itération suivante
-} // restitution de data
-```
-
-L'itérateur ne peut pas survivre à sa destination de restitution. La provenance du résultat doit être connue ou transportée par le compilateur ; le site d'appel résout les paramètres vers les emplacements effectifs.
+De même, un itérateur représenté par une structure ne peut pas conserver
+dans un champ `data` une collection acquise temporairement auprès de l’appelant.
+La représentation de cet itérateur reste à définir.
 
 ## 3. Sous-valeurs et collections (CORE-01, CORE-03, CORE-05)
 

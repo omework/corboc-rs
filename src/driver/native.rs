@@ -44,6 +44,7 @@ pub(super) fn build(
     optimization: &super::profile::OptimizationOptions,
     target: crate::program::Target,
 ) -> Result<(), PackageError> {
+    let setup_timing = crate::timing::Span::new("native.setup");
     let work = workspace(parent(path))?;
     let src = work.0.join("src");
     let include = work.0.join("include/corbo");
@@ -116,6 +117,7 @@ pub(super) fn build(
     let flags = optimization
         .flags(family, target, host)
         .map_err(|e| PackageError::new(path, e))?;
+    drop(setup_timing);
     let compile = |sdk: Option<&Path>| -> Result<std::process::Output, PackageError> {
         let mut objects = vec![];
         for (index, source) in [
@@ -141,7 +143,13 @@ pub(super) fn build(
             if let Some(sdk) = sdk {
                 command.arg("-isysroot").arg(sdk);
             }
-            let output = command.output().map_err(|e| {
+            let stage = [
+                "native.program",
+                "native.runtime.platform",
+                "native.runtime.memory",
+                "native.runtime.async",
+            ][index];
+            let output = crate::timing::measure(stage, || command.output()).map_err(|e| {
                 PackageError::new(path, format!("C++ compiler {:?}: {e}", compiler))
             })?;
             if !output.status.success() {
@@ -158,8 +166,7 @@ pub(super) fn build(
         if let Some(sdk) = sdk {
             command.arg("-isysroot").arg(sdk);
         }
-        command
-            .output()
+        crate::timing::measure("native.link", || command.output())
             .map_err(|e| PackageError::new(path, format!("C++ linker {:?}: {e}", compiler)))
     };
     let output = compile(None)?;

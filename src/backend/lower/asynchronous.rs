@@ -50,14 +50,13 @@ impl Lowerer<'_> {
                     .suspensions
                     .iter()
                     .enumerate()
-                    .filter(|(_, s)| s.node == loc.node)
+                    .filter(|(_, s)| s.source.node == loc.node)
                     .collect();
-                let rows = suspensions.iter().flat_map(|(_, s)| {
-                    s.destruction
-                        .iter()
-                        .map(|(_, actions)| (&s.state, actions.iter().collect()))
-                });
-                let mut instructions = self.cleanup_boundaries(point, types, rows)?;
+                let mut instructions = self.callback_resources(
+                    point,
+                    types,
+                    self.body.proof.cancellation_callbacks.get(&loc.node),
+                )?;
                 for (suspension, _) in &suspensions {
                     for cancellation in self
                         .plan

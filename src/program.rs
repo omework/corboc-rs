@@ -122,6 +122,26 @@ struct IndexedNode {
 }
 
 impl Program {
+    pub(crate) fn symbols_inspection(&self) -> impl fmt::Debug + '_ {
+        struct View<'a>(&'a Program);
+        impl fmt::Debug for View<'_> {
+            fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                let p = self.0;
+                out.debug_struct("SymbolResolutionOutput")
+                    .field("symbols", &p.symbols)
+                    .field("resolutions", &p.resolutions)
+                    .field("node_scopes", &p.node_scopes)
+                    .field("introduced_scopes", &p.introduced_scopes)
+                    .field("inactive_nodes", &p.inactive_nodes)
+                    .field("complete", &p.resolution_complete)
+                    .finish()
+            }
+        }
+        View(self)
+    }
+    pub(crate) fn types_inspection(&self) -> &TypeInfo {
+        &self.typing
+    }
     /// Starts a fresh compilation. Any old node/scope assignments on the AST
     /// are replaced because their IDs belonged to a different compilation.
     pub fn new(mut ast: ast::SourceFile) -> Self {
@@ -195,15 +215,18 @@ impl Program {
     pub fn addresses(&self) -> Option<&crate::memory::AddressResource> {
         self.memory().map(|m| &m.addresses)
     }
+    
     pub fn has_memory_plan(&self) -> bool {
         self.memory().is_some()
     }
+    
     pub(crate) fn ownership_resource(
         &self,
     ) -> Option<std::sync::Arc<crate::ownership::OwnershipInfo>> {
         self.ownership()?;
         self.ownership.clone()
     }
+    
     pub(crate) fn install_memory(&mut self, memory: crate::memory::MemoryInfo) {
         self.constants = None;
         self.memory = Some(std::sync::Arc::new(memory));
@@ -215,13 +238,16 @@ impl Program {
                 .is_some_and(|memory| std::ptr::eq(memory, info.memory.as_ref()))
         })
     }
+    
     pub fn has_constant_evaluation(&self) -> bool {
         self.constants().is_some()
     }
+    
     pub(crate) fn memory_resource(&self) -> Option<std::sync::Arc<crate::memory::MemoryInfo>> {
         self.memory()?;
         self.memory.clone()
     }
+    
     pub(crate) fn install_constants(&mut self, constants: crate::constant_eval::ConstantInfo) {
         self.backend = None;
         self.constants = Some(std::sync::Arc::new(constants));
@@ -233,36 +259,46 @@ impl Program {
                 .is_some_and(|constants| std::ptr::eq(constants, info.constants.as_ref()))
         })
     }
+    
     pub(crate) fn constant_resource(
         &self,
     ) -> Option<std::sync::Arc<crate::constant_eval::ConstantInfo>> {
         self.constants()?;
         self.constants.clone()
     }
+    
     pub(crate) fn install_backend(&mut self, info: crate::backend::BackendInfo) {
         self.backend = Some(std::sync::Arc::new(info));
     }
+    
     pub fn symbols(&self) -> &SymbolTable {
         &self.symbols
     }
+    
     pub fn resolutions(&self) -> &ResolutionTable {
         &self.resolutions
     }
+    
     pub fn symbol_of(&self, usage: NodeId) -> Option<SymbolId> {
         self.resolutions.get(usage)
     }
+    
     pub fn resolved_declaration(&self, usage: NodeId) -> Option<&dyn Component> {
         self.declaration(self.symbol_of(usage)?)
     }
+    
     pub fn node_scopes(&self) -> &HashMap<NodeId, ScopeId> {
         &self.node_scopes
     }
+    
     pub fn root_node(&self) -> NodeId {
         NodeId::new(0)
     }
+    
     pub fn root_scope(&self) -> ScopeId {
         self.symbols.root_scope()
     }
+    
     pub fn node_ids(&self) -> impl ExactSizeIterator<Item = NodeId> {
         (0..self.nodes.len()).map(NodeId::new)
     }
@@ -281,9 +317,11 @@ impl Program {
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.nodes.get(id.index())?.parent
     }
+    
     pub fn children(&self, id: NodeId) -> Option<&[NodeId]> {
         Some(&self.nodes.get(id.index())?.children)
     }
+    
     pub fn scope_of(&self, node: NodeId) -> Option<ScopeId> {
         self.node_scopes.get(&node).copied()
     }
@@ -304,6 +342,7 @@ impl Program {
     pub fn declared_symbols(&self, node: NodeId) -> Option<&[SymbolId]> {
         Some(&self.nodes.get(node.index())?.declared_symbols)
     }
+    
     pub fn create_scope(&mut self, parent: ScopeId) -> Result<ScopeId, ProgramError> {
         let scope = self.symbols.create_scope(parent)?;
         self.resolution_complete = false;

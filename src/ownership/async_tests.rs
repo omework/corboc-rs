@@ -10,7 +10,7 @@ fn two_inputs(again: &str) -> Program {
     // Compose parsed components to isolate ownership from the parser's expensive
     // two-name argument alternatives. Every semantic pass still runs normally.
     let mut file = parsed(&format!(
-        "async fn first(a:str)str{{yield;return a;}}async fn run(a:str){{let result=first(a).await;let again:={again};}}"
+        "async fn first(a:str)str #(return: a) {{yield;return a;}}async fn run(a:str){{let result=first(a).await;let again:={again};}}"
     ));
     for item in &mut file.items {
         let ast::Item::Function(function) = item else {
@@ -44,7 +44,7 @@ fn two_inputs(again: &str) -> Program {
 #[test]
 fn async_calls_have_generated_future_types_and_awaited_outputs() {
     let p = validate(
-        "async fn work(value:i64)i64{yield;return value;}async fn run(){let result=work(1).await;}",
+        "async fn work(value:i64)i64 #(return: value) {yield;return value;}async fn run(){let result=work(1).await;}",
     );
     let call = p
         .call_types()
@@ -86,7 +86,7 @@ fn creation_acquires_immediately_but_does_not_execute_mutation() {
         proof
             .steps
             .iter()
-            .flat_map(|s| &s.actions)
+            .flat_map(|s| proof.regional_actions(s))
             .all(|(_, a)| a.kind != ActionKind::Mutate)
     );
     let mut p = typed(
@@ -117,19 +117,29 @@ fn suspended_acquisitions_resume_and_have_shared_destruction_proofs() {
     let p = validate("async fn work(value:str){let acquired:=value;yield;}");
     let proof = &p.ownership().unwrap().bodies().next().unwrap().proof;
     let suspension = &proof.suspensions[0];
-    assert!(suspension.state.path.scopes().len() > 1);
+    assert!(proof.storage.frames(suspension.point).len() > 1);
     assert!(!suspension.destruction.is_empty());
-    assert!(
-        suspension
-            .destruction
-            .iter()
-            .all(|(s, _)| s.path.scopes().len() == 1)
+    assert_eq!(
+        proof
+            .storage
+            .frames(*suspension.endings.last().unwrap())
+            .len(),
+        1
     );
     assert!(
         suspension
             .destruction
             .iter()
-            .flat_map(|(_, a)| a)
+            .all(|&index| matches!(proof.events[index].witness, GuardedWitness::Action(_)))
+    );
+    assert!(
+        suspension
+            .destruction
+            .iter()
+            .filter_map(|&index| match &proof.events[index].witness {
+                GuardedWitness::Action(action) => Some(action),
+                _ => None,
+            })
             .any(|a| a.kind == ActionKind::Restore)
     );
 }
@@ -161,14 +171,15 @@ fn awaiting_generic_future_arguments_and_question_results_preserves_boundaries()
         "async fn child(){yield;}#(type:F)async fn drive(task:retain F){task.await;}async fn run(){drive(child()).await;}",
     );
     validate(
-        "enum Maybe{Some(str),#(?)None}async fn work(value:str)Maybe{return Maybe::Some(value);}async fn run(value:str)Maybe{let result=work(value).await?;return Maybe::Some(result);}",
+        "enum Maybe{Some(str),#(?)None}async fn work(value:str)Maybe #(return:value){return Maybe::Some(value);}async fn run(value:str)Maybe #(return:value){let result=work(value).await?;return Maybe::Some(result);}",
     );
 }
 
 #[test]
 fn type_and_ownership_publication_keep_async_data_self_contained() {
-    let mut p =
-        typed("async fn work(value:str){yield;}fn prepare(value:str)work{return work(value);}");
+    let mut p = typed(
+        "async fn work(value:str){yield;}fn prepare(value:str)work #(return:value){return work(value);}",
+    );
     let ast = p.ast().clone();
     OwnershipAnalyzer::new().resolve(&mut p).unwrap();
     let before = p.clone();
@@ -227,7 +238,7 @@ fn awaited_results_keep_only_the_obligations_they_actually_carry() {
     let mut p = two_inputs("a");
     assert!(OwnershipAnalyzer::new().resolve(&mut p).is_err());
     validate(
-        "async fn first(value:i64)i64{yield;return value;}async fn run(value:i64){let result=first(value).await;value=42;result=3;}",
+        "async fn first(value:i64)i64 #(return: value) {yield;return value;}async fn run(value:i64){let result=first(value).await;value=42;result=3;}",
     );
 }
 
@@ -245,7 +256,7 @@ fn future_moves_preserve_capture_debt_and_unstarted_cleanup() {
 #[test]
 fn constants_remain_owner_free_through_deferred_capture_and_await() {
     let mut p = typed_constant_fixture(
-        "const TEXT:str=\"value\";async fn identity(value:read str)str{yield;return value;}async fn run(){let result=identity(TEXT).await;}",
+        "const TEXT:str=\"value\";async fn identity(value:read str)str #(return: value) {yield;return value;}async fn run(){let result=identity(TEXT).await;}",
     );
     assert!(
         OwnershipAnalyzer::new()
@@ -263,20 +274,20 @@ fn constants_remain_owner_free_through_deferred_capture_and_await() {
 #[test]
 fn concrete_generic_async_bodies_keep_saved_future_and_await_types() {
     validate(
-        "#(type:T)async fn identity(value:T)T{yield;return value;}async fn run(value:str){let result=identity(value).await;}",
+        "#(type:T)async fn identity(value:T)T #(return: value) {yield;return value;}async fn run(value:str){let result=identity(value).await;}",
     );
 }
 
 #[test]
 fn synchronous_factories_can_name_and_return_generated_futures() {
     validate(
-        "async fn work(value:str)str{yield;return value;}fn prepare(value:str)work{return work(value);}async fn run(value:str){let result=prepare(value).await;}",
+        "async fn work(value:str)str #(return: value) {yield;return value;}fn prepare(value:str)work #(return:value){return work(value);}async fn run(value:str){let result=prepare(value).await;}",
     );
     validate(
-        "#(type:T)async fn work(value:T)T{yield;return value;}#(type:U)fn prepare(value:U)work<U>{return work(value);}async fn run(value:str){let result=prepare(value).await;}",
+        "#(type:T)async fn work(value:T)T #(return: value) {yield;return value;}#(type:U)fn prepare(value:U)work<U> #(return:value){return work(value);}async fn run(value:str){let result=prepare(value).await;}",
     );
     validate(
-        "struct Counter{async fn read(self)i64{yield;return 1;}}fn prepare(value:Counter)Counter::read{return value.read();}async fn run(value:Counter){let result=prepare(value).await;}",
+        "struct Counter{async fn read(self)i64{yield;return 1;}}fn prepare(value:Counter)Counter::read #(return:value){return value.read();}async fn run(value:Counter){let result=prepare(value).await;}",
     );
 }
 
@@ -295,7 +306,7 @@ fn partial_captures_keep_field_selection_and_restitution_across_suspension() {
     );
 
     validate(
-        "struct Item{first:str;second:i64;}async fn work(value:Item{first}){yield;}fn prepare(value:Item)work{return work(value);}async fn run(value:Item){prepare(value).await;let again:=value;}",
+        "struct Item{first:str;second:i64;}async fn work(value:Item{first}){yield;}fn prepare(value:Item)work #(return:value.first){return work(value);}async fn run(value:Item){prepare(value).await;let again:=value;}",
     );
     validate(
         "struct Item{first:str;second:i64;}async fn work(value:Item{first}){yield;}async fn run(value:Item){work(value).await;let again:=value;}",
@@ -306,7 +317,7 @@ fn partial_captures_keep_field_selection_and_restitution_across_suspension() {
 fn recursive_async_effects_use_the_shared_contract_fixed_point() {
     let p = validate("async fn cycle(value:i64){yield;cycle(value).await;}");
     let info = p.ownership().unwrap();
-    assert!(info.bodies().all(|b| b.proof.exits.is_empty()));
+    assert!(info.bodies().all(|b| b.proof.root_returns.is_empty()));
     assert!(
         info.effects()
             .iter()
@@ -355,7 +366,7 @@ fn send_follows_captures_and_locals_retained_at_suspension() {
 #[test]
 fn bracket_range_calls_share_lazy_async_acquisition_and_await_restitution() {
     let mut source = parsed(
-        "struct Data{value:i64;async fn range(self,start:i64,end:i64)i64{yield;return self.value;}}",
+        "struct Data{value:i64;async fn range(self,start:i64,end:i64)i64 #(return:self.value){yield;return self.value;}}",
     );
     source.items.extend(
         parsed("async fn read(data:Data)i64{let result=data[0..1].await;return result;}").items,

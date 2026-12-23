@@ -1,0 +1,29 @@
+{
+  "checks": [
+    {
+      "scope": "focused parent/lifetime regressions",
+      "command": "cargo test --lib memory::planner::lifetime_query_tests -- --nocapture",
+      "result": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 1507 filtered out; finished in 2.97s",
+      "log": "docs/measurements/85-tests-1.log"
+    },
+    {
+      "scope": "memory suite",
+      "command": "cargo test --lib memory:: -- --test-threads=2",
+      "result": "test result: ok. 149 passed; 0 failed; 0 ignored; 0 measured; 1361 filtered out; finished in 64.35s",
+      "log": "docs/measurements/85-tests-2.log"
+    },
+    {
+      "scope": "native cleanup/restitution",
+      "command": "cargo test --test backend simple_state_functions_execute_retention_forwarding_cleanup_and_restitution -- --nocapture",
+      "result": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 125 filtered out; finished in 7.42s",
+      "log": "docs/measurements/85-tests-3.log"
+    },
+    {
+      "scope": "native async cancellation",
+      "command": "cargo test --test backend suspended_parent_cancels_child_and_cleans_retained_non_send_capture_once -- --nocapture",
+      "result": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 125 filtered out; finished in 7.20s",
+      "log": "docs/measurements/85-tests-4.log"
+    }
+  ],
+  "note": "The 149-test memory suite includes all three focused lifetime tests; counts must not be added as independent coverage. Native source tests use the shared pipeline. No tests ignored or analysis budgets changed."
+}

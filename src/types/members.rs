@@ -37,11 +37,21 @@ pub struct MemberTable {
     pub(crate) inference: Option<Box<super::inference::InferencePlan>>,
     pub(crate) resolved: HashMap<NodeId, ResolvedMember>,
     pub(crate) byte_ranges: HashMap<NodeId, super::ByteRangeMember>,
+    pub(crate) sequence_queries: std::collections::HashMap<NodeId, super::SequenceQueryMember>,
     pub(crate) sequence_pushes: HashMap<NodeId, super::SequencePushMember>,
     pub(crate) deferred: HashMap<NodeId, DeferredMember>,
     pub(crate) selections: FieldResolutionTable,
 }
 impl MemberTable {
+    pub fn is_primitive(&self, node: NodeId) -> bool {
+        self.byte_ranges.contains_key(&node)
+            || self.sequence_pushes.contains_key(&node)
+            || self.sequence_queries.contains_key(&node)
+    }
+
+    pub fn sequence_query(&self, node: NodeId) -> Option<&super::SequenceQueryMember> {
+        self.sequence_queries.get(&node)
+    }
     pub fn sequence_push(&self, node: NodeId) -> Option<&super::SequencePushMember> {
         self.sequence_pushes.get(&node)
     }
@@ -69,5 +79,6 @@ impl MemberTable {
             && self.deferred.is_empty()
             && self.byte_ranges.is_empty()
             && self.sequence_pushes.is_empty()
+            && self.sequence_queries.is_empty()
     }
 }

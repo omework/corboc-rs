@@ -74,20 +74,47 @@ pub struct CallableEffects {
     pub parameter_scope: ScopeId,
     pub parameters: Vec<EffectParameter>,
     pub return_type: TypeId,
+    pub return_contract: Option<crate::types::ReturnContract>,
     pub graph: FlowGraph,
     pub origins: HashMap<BlockId, NodeId>,
     pub captures: Vec<SymbolId>,
     pub is_async: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct EffectTable {
     pub(super) entries: HashMap<BodyKey, Arc<CallableEffects>>,
+    /// Dedicated source constructors promise a freshly initialized root.
+    /// Contained input resources still keep their own existing obligations.
+    pub(super) constructed_returns: std::collections::HashSet<BodyKey>,
     pub(super) cleanups: HashMap<TypeId, BodyKey>,
     pub(super) contracts: HashMap<BodyKey, EffectContract>,
     pub(super) finalizers: HashMap<TypeId, FinalizationContract>,
+    /// Complete RHS batches selected once from saved concrete typing, indexed
+    /// by their actual instruction coordinate. Never inferred by the live state.
+    pub(super) rhs_mutations: HashMap<BodyKey, BodyRhsMutations>,
+    /// Compiler-only construction (variants and default sequence initialization).
+    /// The caller applies the prepared primitives without entering user code.
+    pub(super) intrinsic_constructions: HashMap<BodyKey, Arc<SimpleStateFunction>>,
+    /// Internal callable interfaces established during upper preparation.
+    /// Absence is never interpreted as an independent public return contract.
+    pub(super) inferred_returns: HashMap<BodyKey, crate::types::ReturnContract>,
+    /// Existing primitive preconditions on a call result used as an acquired
+    /// assignment destination or explicit temporary source. Later local return
+    /// proofs must discharge each occurrence before publication.
+    pub(super) position_results: std::collections::HashSet<(BodyKey, BlockId, usize)>,
 }
 impl EffectTable {
+    /// Saved typed RHS update for one source instruction; this getter performs
+    /// no type query, AST traversal or callee analysis.
+    pub fn rhs_mutation(
+        &self,
+        body: &BodyKey,
+        block: BlockId,
+        instruction: usize,
+    ) -> Option<&PreparedRhsMutation> {
+        self.rhs_mutations.get(body)?.get(&(block, instruction))
+    }
     pub fn get(&self, key: &BodyKey) -> Option<&CallableEffects> {
         self.entries.get(key).map(Arc::as_ref)
     }
@@ -105,10 +132,10 @@ impl EffectTable {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct BodyOwnership {
     pub effects: Arc<CallableEffects>,
-    pub proof: FlowResult,
+    pub proof: Arc<GuardedBodyProof>,
 }
 
 /// Immutable, self-contained publication resource owned by Program.
@@ -120,10 +147,127 @@ pub struct OwnershipInfo {
     pub(super) effects: EffectTable,
     pub(super) bodies: HashMap<BodyKey, BodyOwnership>,
     pub(super) complete: bool,
+    /// Exact invocation links for the declaration-first producer. None denotes
+    /// the historical equation producer, never permission to mix both paths.
+    pub(super) declared_calls: Option<Vec<ResolvedCallProofBinding>>,
 }
+impl EffectContract {
+    /// Publication binds the simulation to the very local proof and frozen
+    /// assumptions it checked. A certificate from a different round is stale.
+    fn recursion_closed_for(&self, body: &BodyOwnership) -> bool {
+        if !self.recursive {
+            return true;
+        }
+        let (Some(fixed), Some(model)) = (&self.fixed_point, &self.equation_model) else {
+            return false;
+        };
+        fixed.is_closed()
+            && model.generation == fixed.generation
+            && self.body_validations >= fixed.generation
+            && Arc::ptr_eq(&model.proof, &body.proof)
+            && Arc::ptr_eq(&model.program, &body.effects)
+            && model.hypotheses.get(&body.proof.key)
+                .is_some_and(|prior| prior.generation + 1 == model.generation)
+            && body.proof.models.iter().all(|applied| {
+                model.hypotheses.get(&applied.proof.key)
+                    .is_some_and(|prior| Arc::ptr_eq(prior, applied))
+            })
+    }
+}
+
 impl OwnershipInfo {
+    /// Exact invocation dependencies between the independently checked bodies.
+    /// Local observation coordinates stay local; traversal follows these saved
+    /// links instead of expecting expanded callee instructions in a caller.
+    pub fn call_bindings(&self) -> impl Iterator<Item = &ResolvedCallProofBinding> {
+        self.declared_calls.iter().flatten()
+    }
     pub fn is_complete(&self) -> bool {
+        if let Some(bindings) = &self.declared_calls {
+            return self.complete
+                && self.bodies.len() == self.effects.entries.len()
+                && self.effects.finalizers.values().all(|finalizer| finalizer.proved)
+                && self.bodies.values().all(|body| {
+                    body.proof.contract_frontier
+                        && self.effects.contract(&body.effects.key).is_some_and(|contract| {
+                            contract.proved && contract.body_validations > 0
+                                && contract.recursion_closed_for(body)
+                                && contract.guarded_model.as_ref().is_some_and(|saved| Arc::ptr_eq(saved, &body.proof))
+                                && body.effects.return_contract.as_ref().is_none_or(|declared| {
+                                    contract.return_proof.as_ref().is_some_and(|certificate| {
+                                        certificate.contract == *declared && Arc::ptr_eq(certificate.proof(), &body.proof)
+                                    })
+                                })
+                        })
+                        && body.proof.calls.iter().enumerate().all(|(invocation, call)| {
+                            call.declared_signature && call.end.is_some()
+                                && self.bodies.contains_key(&call.key)
+                                && bindings.iter().filter(|binding| {
+                                    binding.call.caller == body.effects.key && binding.call.invocation == invocation
+                                        && binding.call.callee == call.key && binding.call.source == call.source
+                                        && binding.call.caller_namespace == body.proof.identity_namespace
+                                        && binding.callee_namespace == self.bodies[&call.key].proof.identity_namespace
+                                }).count() == 1
+                        })
+                })
+                && bindings.len() == self.bodies.values().map(|body| body.proof.calls.len()).sum::<usize>();
+        }
         self.complete
+            && self.effects.contracts.values().all(|contract| {
+                contract.proved
+                    && contract.state_function.as_ref().is_none_or(|function| {
+                        contract.candidate.as_ref().is_some_and(|candidate| {
+                            std::ptr::eq(candidate.as_ref(), function.function())
+                        }) && contract
+                            .guarded_model
+                            .as_ref()
+                            .is_some_and(|proof| Arc::ptr_eq(proof, function.proof()))
+                    })
+                    && (!contract.recursive
+                        || contract.fixed_point.as_ref().is_some_and(|p| p.is_closed()))
+            })
+            && self.bodies.values().all(|body| {
+                let declared = body
+                    .effects
+                    .return_contract
+                    .as_ref()
+                    .is_none_or(|declared| {
+                        self.effects
+                            .contract(&body.effects.key)
+                            .and_then(|contract| contract.return_proof.as_ref())
+                            .is_some_and(|certificate| {
+                                certificate.contract == *declared
+                                    && Arc::ptr_eq(certificate.proof(), &body.proof)
+                            })
+                    });
+                declared
+                    && body.proof.calls.iter().all(|call| {
+                        call.state_function_assumption
+                            .as_ref()
+                            .is_none_or(|assumption| {
+                                self.assumed_call_contract(call).is_some_and(|proved| {
+                                    std::ptr::eq(proved.function(), assumption.as_ref())
+                                })
+                            })
+                    })
+            })
+    }
+    /// Resolve a deferred call receipt using already saved successful resources.
+    /// This does not check/rebuild a callee or mutate the caller's proof.
+    pub fn assumed_call_contract(
+        &self,
+        call: &GuardedCallResource,
+    ) -> Option<&ValidatedStateFunction> {
+        let candidate = call.state_function_assumption.as_ref()?;
+        let contract = self.effects.contract(&call.key)?;
+        let proved = contract.state_function.as_deref()?;
+        (contract.proved
+            && std::ptr::eq(proved.function(), candidate.as_ref())
+            && self
+                .bodies
+                .get(&call.key)
+                .is_some_and(|body| Arc::ptr_eq(&body.proof, proved.proof())))
+        .then_some(proved)
     }
     pub fn identities(&self) -> &OwnershipIdentities {
         &self.identities
@@ -142,13 +286,15 @@ impl OwnershipInfo {
     }
 }
 
+#[cfg(test)]
 pub(super) struct Invocation {
     pub outcomes: Vec<(FlowState, Vec<Action>)>,
     pub steps: Vec<FlowStep>,
-    pub prefixes: Vec<FlowState>,
+    pub prefixes: Vec<EffectPrefix>,
     pub suspensions: Vec<SuspensionProof>,
 }
 
+#[cfg(test)]
 impl FlowRunner<'_> {
     pub(super) fn invoke(
         &mut self,
@@ -167,7 +313,12 @@ impl FlowRunner<'_> {
                 prefixes: vec![],
                 suspensions: vec![],
             };
-            for trace in contract.returns.values().chain(contract.prefixes.values()) {
+            for trace in contract
+                .returns
+                .values()
+                .map(|outcome| &outcome.requirements)
+                .chain(contract.prefixes.values())
+            {
                 let part = self.invoke_trace(
                     caller,
                     node,
@@ -284,11 +435,12 @@ impl FlowRunner<'_> {
                 "extra actual ownership arguments".into(),
             ));
         }
-        state.bindings = bindings;
-        state.constants = constants;
+        state.bindings = bindings.into();
+        state.constants = constants.into();
         state.selections.clear();
-        state.history.clear();
-        state.trace = EffectTrace::default();
+        state.open_captures.clear();
+        state.evidence.actions.clear();
+        state.evidence.trace = EffectTrace::default();
         let mut stack = self.call_stack.clone();
         stack.push(key.clone());
         let mut runner = FlowRunner::new(Engine::new(
@@ -296,6 +448,7 @@ impl FlowRunner<'_> {
             self.engine.symbols,
             self.engine.types,
         ));
+        runner.stream = self.stream.clone();
         runner.effects = self.effects;
         runner.call_stack = stack;
         runner.max_states = self.max_states;
@@ -327,15 +480,16 @@ impl FlowRunner<'_> {
             .prefixes
             .into_iter()
             .map(|prefix| {
-                let mut next = caller.clone();
-                next.reads = prefix.reads;
-                next.writes = prefix.writes;
-                next.trace.steps.push(TraceStep::Call {
+                let mut trace = caller.evidence.trace.clone();
+                trace.steps.push(TraceStep::Call {
                     node,
                     instruction: call.clone(),
                     body: Arc::new(prefix.trace),
                 });
-                next
+                EffectPrefix {
+                    effects: prefix.effects,
+                    trace,
+                }
             })
             .collect();
         for exit in proof.exits {
@@ -347,19 +501,20 @@ impl FlowRunner<'_> {
                 ));
             }
             let mut next = caller.clone();
-            next.path = exit.state.path;
-            next.reads = exit.state.reads;
-            next.writes = exit.state.writes;
-            next.booleans = exit.state.booleans;
-            next.constant_fields = exit.state.constant_fields;
-            next.trace.steps.push(TraceStep::Call {
+            next.path = exit.state.path.clone();
+            next.effects.reads = exit.state.effects.reads.clone();
+            next.effects.writes = exit.state.effects.writes.clone();
+            next.booleans = exit.state.booleans.clone();
+            next.boolean_snapshots = exit.state.boolean_snapshots.clone();
+            next.constant_fields = exit.state.constant_fields.clone();
+            next.record_trace(TraceStep::Call {
                 node,
                 instruction: call.clone(),
-                body: Arc::new(exit.state.trace.clone()),
+                body: Arc::new(exit.evidence.trace.clone()),
             });
             let label = self.engine.ids.fresh_label(LabelOrigin::Temporary(node));
             let mut actions = entry_actions.clone();
-            actions.extend(exit.state.history);
+            actions.extend(exit.evidence.actions.iter().cloned());
             if let Some(value) = exit.value {
                 if let Some((constant, _)) = exit.state.constants.get(&value) {
                     if constant.ty != code.return_type {
@@ -439,9 +594,9 @@ impl FlowRunner<'_> {
         }
         Ok(Invocation {
             outcomes,
-            steps: proof.steps,
+            steps: proof.lifetimes.steps,
             prefixes,
-            suspensions: proof.suspensions,
+            suspensions: proof.lifetimes.suspensions,
         })
     }
 }

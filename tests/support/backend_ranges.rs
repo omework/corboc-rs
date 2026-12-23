@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn source_initialization_preserves_growth_authority_and_ranges_drop_it() {
     let p = ready(
-        "#(datastack:region_size=4K)struct Bytes{data:[u8];new(){}}fn relay(data:[u8])[u8]{return data;}fn main()i64{let bytes=Bytes::new();{let owner:=relay(bytes.data);{let first:=owner[0..0];let second:=owner[0..0];}}return 42;}",
+        "#(datastack:region_size=4K)struct Bytes{data:[u8];new(){}}fn relay(data:[u8])[u8] #(return: data) {return data;}fn main()i64{let bytes=Bytes::new();{let owner:=relay(bytes.data);{let first:=owner[0..0];let second:=owner[0..0];}}return 42;}",
     );
     let sequence = p
         .types()
@@ -118,7 +118,7 @@ fn range_results_preserve_existing_component_storage_and_restitution() {
     returns_parts(
         &[
             "struct Part{value:i64;new(value:i64){self.value=value;}}",
-            "struct Data{part:Part;new(){self.part=Part::new(4);}fn range(self,start:i64,end:i64)Part{return self.part;}}",
+            "struct Data{part:Part;new(){self.part=Part::new(4);}fn range(self,start:i64,end:i64)Part #(return:self.part){return self.part;}}",
             "fn main()i64{let data=Data::new();{let part:=data[0..1];part.value=9;}let result=data.part.value;return result;}",
         ],
         9,
@@ -150,7 +150,7 @@ fn range_calls_work_with_let_conditions_and_question_propagation() {
 fn chained_range_calls_keep_one_source_owner_and_restitution_destination() {
     returns_parts(
         &[
-            "struct Data{value:i64;new(){self.value=1;}fn range(self,start:i64,end:i64)Data{return self;}}",
+            "struct Data{value:i64;new(){self.value=1;}fn range(self,start:i64,end:i64)Data #(return: self) {return self;}}",
             "fn main()i64{let data=Data::new();{let part:=data[0..1][0..1];part.value=8;}let n=data.value;return n;}",
         ],
         8,
@@ -160,7 +160,7 @@ fn chained_range_calls_keep_one_source_owner_and_restitution_destination() {
 #[test]
 fn byte_ranges_execute_over_shared_empty_sequence_backing() {
     let output = run(
-        "#(datastack:region_size=4K)struct Bytes{data:[u8];new(){}fn part(self)[u8]{return self.data[0..0];}}fn main()i64{let bytes=Bytes::new();{let empty:=bytes.part();}{let first:=bytes.data[0..0];let second:=bytes.data[0..0];}return 7;}",
+        "#(datastack:region_size=4K)struct Bytes{data:[u8];new(){}fn part(self)[u8] #(return:self.data){return self.data[0..0];}}fn main()i64{let bytes=Bytes::new();{let empty:=bytes.part();}{let first:=bytes.data[0..0];let second:=bytes.data[0..0];}return 7;}",
     );
     assert_eq!(output.status.code(), Some(7), "{output:?}");
 }
@@ -169,7 +169,7 @@ fn byte_ranges_execute_over_shared_empty_sequence_backing() {
 fn generated_byte_ranges_preserve_payload_addresses_and_check_runtime_bounds() {
     let p = ready_parts(&[
         "struct Bytes{data:[u8];new(){}}",
-        "fn slice(bytes:[u8],start:i64,end:u8)[u8]{return bytes[start..end];}",
+        "fn slice(bytes:[u8],start:i64,end:u8)[u8] #(return:bytes){return bytes[start..end];}",
         "fn main(){#(stack_region:max_size=4K){let b=Bytes::new();let bytes:=b.data;let lo=0;let hi:u8=0;{let part:=slice(bytes,lo,hi);}}}",
     ]);
     let declaration = p

@@ -27,6 +27,7 @@ pub enum ResolutionErrorKind {
     PrivateSymbol { name: String, declaration: NodeId },
     MissingTarget,
     NativeOutsideUnchecked,
+    InvalidReturnSource { name: String },
     ReservedTypeProperty { name: String },
     NotType { name: String },
     UseBeforeDeclaration { name: String, declaration: NodeId },
@@ -59,6 +60,10 @@ impl fmt::Display for ResolutionError {
             ResolutionErrorKind::ReservedTypeProperty { name } => {
                 write!(out, "{name} is a compiler-provided type property")
             }
+            ResolutionErrorKind::InvalidReturnSource { name } => write!(
+                out,
+                "return source {name:?} must name a formal input of this callable"
+            ),
             ResolutionErrorKind::NativeOutsideUnchecked => write!(
                 out,
                 "native operations require an enclosing unchecked block"
@@ -474,7 +479,47 @@ impl Pass {
         if let Some(ty) = &function.header.return_type {
             self.visit(ty.as_component(), function_scope);
         }
+        if let Some(annotation) = &function.header.return_annotation {
+            self.return_annotation(annotation, function_scope);
+        }
         self.visit(&function.body, function_scope);
+    }
+
+    pub(super) fn return_annotation(&mut self, annotation: &ast::ReturnAnnotation, scope: ScopeId) {
+        self.mark(annotation, scope);
+        for source in &annotation.sources {
+            self.mark_only(source, scope);
+            self.return_input_path(&source.path, scope);
+            if let Some(symbol) = self.resolutions.get(id(&source.path)) {
+                self.resolutions.bind(id(source), symbol);
+            }
+        }
+    }
+
+    fn return_input_path(&mut self, source: &ast::FieldPath, scope: ScopeId) {
+        self.mark_only(source, scope);
+        for segment in &source.segments {
+            self.mark_only(segment, scope);
+        }
+        let anchor = &source.segments[0];
+        let symbol = self.symbols.lookup(scope, &anchor.text).filter(|&id| {
+            self.symbols.symbol(id).is_some_and(|symbol| {
+                symbol.kind == SymbolKind::Parameter && symbol.scope_id == scope
+            })
+        });
+        match symbol {
+            Some(symbol) => {
+                self.resolutions.bind(id(source), symbol);
+                self.resolutions.bind(id(anchor), symbol);
+            }
+            None => self.errors.push(ResolutionError {
+                node_id: id(source),
+                span: source.span,
+                kind: ResolutionErrorKind::InvalidReturnSource {
+                    name: anchor.text.clone(),
+                },
+            }),
+        }
     }
 
     fn parameter(&mut self, parameter: &ast::Parameter, scope: ScopeId) {

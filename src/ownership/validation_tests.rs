@@ -1,4 +1,6 @@
 mod assignment;
+mod can_be;
+mod compact;
 mod computation;
 mod constants;
 mod construction;
@@ -985,7 +987,7 @@ mod flow {
         let mut targets = vec![];
         for exit in result.exits {
             let region = exit.state.region(&Place::whole(SlotId(2))).unwrap();
-            let mut state = exit.state.path;
+            let mut state = exit.state.facts.path;
             let p = Engine::new(&mut h.ids, &h.symbols, &h.types)
                 .apply(
                     &mut state,
@@ -1188,9 +1190,9 @@ mod flow {
         assert_eq!(result.visited_states, 2);
         assert!(
             result
-                .steps
+                .prefixes
                 .iter()
-                .any(|s| s.after.writes.contains(&InputRegion {
+                .any(|s| s.effects.writes.contains(&InputRegion {
                     parameter: 0,
                     path: vec![]
                 }))
@@ -1281,6 +1283,7 @@ mod flow {
             },
             origins: HashMap::new(),
             captures: vec![],
+            return_contract: None,
         };
         let mut table = EffectTable::default();
         table.entries.insert(key.clone(), Arc::new(code));
@@ -1324,7 +1327,18 @@ mod flow {
         table.contracts.insert(
             key.clone(),
             EffectContract {
-                returns: BTreeMap::from([("return".into(), Arc::new(trace))]),
+                returns: BTreeMap::from([(
+                    "return".into(),
+                    ReturningEffect {
+                        postcondition_key: super::canonical::key(
+                            &seed(&h, &[]).checkpoint(),
+                            &h.ids,
+                        )
+                        .unwrap(),
+                        value: Some(SlotId(2)),
+                        requirements: Arc::new(trace),
+                    },
+                )]),
                 recursive: true,
                 proved: true,
                 ..EffectContract::default()
@@ -1376,7 +1390,9 @@ mod flow {
         );
         assert!(exit.path.obligations().is_empty());
         assert!(
-            exit.history
+            proof.exits[0]
+                .evidence
+                .actions
                 .iter()
                 .any(|a| a.kind == ActionKind::Restore && a.ty == h.text)
         );
@@ -1543,17 +1559,12 @@ mod flow {
         assert!(path.obligations().is_empty());
         assert!(result.steps.iter().any(|s| {
             s.context.is_none()
-                && s.after
-                    .path
-                    .lookup(a)
-                    .unwrap()
-                    .owners
-                    .unwrap()
-                    .stack
-                    .active()
-                    .unwrap()
-                    .label()
-                    != a
+                && s.actions.iter().any(|(_, action)| {
+                    action.kind == ActionKind::Acquire
+                        && action.related.as_ref().is_some_and(|source| {
+                            source.address == h.state.lookup(a).unwrap().address
+                        })
+                })
         }));
     }
     #[test]

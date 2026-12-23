@@ -1,0 +1,177 @@
+{
+  "producer": "Current production dependency-frontier body checking; not main-first contract-only.",
+  "one_worker": "88-full-hex-workers-1.json",
+  "four_workers": "88-full-hex-workers-4.json",
+  "method": "Sequential unsampled full native builds of identical frozen fixtures/compiler/source/collector. Single diagnostic pair, not a repeatability study.",
+  "equivalent_stage_call_counts": true,
+  "body_checks_each": 12,
+  "span_count_each": 183,
+  "maximum_observed_body_concurrency": {
+    "one_worker": 1,
+    "four_workers": 4
+  },
+  "native_sha256_each": "5a08fde2e391ad51d16c5bfe8476367f73e2090003dfe850b2061ac0594a39a8",
+  "native_exit_each": 42,
+  "stages": {
+    "source_loading": {
+      "one_worker_seconds": 20.988486334,
+      "four_worker_seconds": 20.939306208,
+      "observed_decrease_seconds": 0.04918012599999955,
+      "observed_decrease_percent": 0.23431954652361422
+    },
+    "symbols": {
+      "one_worker_seconds": 0.004145584,
+      "four_worker_seconds": 0.004020792,
+      "observed_decrease_seconds": 0.0001247920000000003,
+      "observed_decrease_percent": 3.0102393293683183
+    },
+    "types": {
+      "one_worker_seconds": 0.059395625,
+      "four_worker_seconds": 0.058739541,
+      "observed_decrease_seconds": 0.0006560840000000012,
+      "observed_decrease_percent": 1.1045998758326077
+    },
+    "ownership": {
+      "one_worker_seconds": 96.324117792,
+      "four_worker_seconds": 94.658001625,
+      "observed_decrease_seconds": 1.6661161669999984,
+      "observed_decrease_percent": 1.729697821471638
+    },
+    "memory": {
+      "one_worker_seconds": 206.43849775,
+      "four_worker_seconds": 206.919315916,
+      "observed_decrease_seconds": -0.4808181659999775,
+      "observed_decrease_percent": -0.23291109518838643
+    },
+    "constants": {
+      "one_worker_seconds": 0.004122958,
+      "four_worker_seconds": 0.004139292,
+      "observed_decrease_seconds": -1.6333999999999793e-05,
+      "observed_decrease_percent": -0.396171874658917
+    },
+    "backend_ir": {
+      "one_worker_seconds": 0.02714875,
+      "four_worker_seconds": 0.0271925,
+      "observed_decrease_seconds": -4.375000000000212e-05,
+      "observed_decrease_percent": -0.16114922418159996
+    },
+    "cpp_emission": {
+      "one_worker_seconds": 0.001141667,
+      "four_worker_seconds": 0.001159708,
+      "observed_decrease_seconds": -1.804099999999989e-05,
+      "observed_decrease_percent": -1.5802331152603946
+    },
+    "native": {
+      "one_worker_seconds": 5.952970083,
+      "four_worker_seconds": 6.13327475,
+      "observed_decrease_seconds": -0.1803046669999997,
+      "observed_decrease_percent": -3.028818631474377
+    },
+    "compilation": {
+      "one_worker_seconds": 329.823186417,
+      "four_worker_seconds": 328.764765708,
+      "observed_decrease_seconds": 1.0584207089999609,
+      "observed_decrease_percent": 0.3209054889372711
+    }
+  },
+  "one_worker_summary": {
+    "source": "docs/measurements/88-full-hex-workers-1.json",
+    "requested_workers": 1,
+    "compiler": {
+      "path": "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+      "sha256": "76fdbe959a4840da4d47279dfb7d5ab00de9bbb058c82deb2d115eb597272662"
+    },
+    "collector": {
+      "path": "/Users/jabarkarim/sources/corboc-rs/docs/measurements/80-time-hex-stages.py",
+      "sha256": "6f8d1ee18b7e7ce97328d00d2714855e74681c786cb19ef4b5aa2efbc8cd3c0c"
+    },
+    "ownership_seconds": 96.324117792,
+    "maximum_body_concurrency": 1,
+    "body_checks": 12,
+    "frontiers": [
+      {
+        "stage": "ownership.dependency_frontier.0.workers.1",
+        "bodies": 8,
+        "wall_seconds": 0.069542083,
+        "maximum_body_concurrency": 1,
+        "body_interval_union_seconds": 0.068518499,
+        "sum_body_elapsed_seconds": 0.068518499,
+        "largest_body_seconds": 0.049727333
+      },
+      {
+        "stage": "ownership.dependency_frontier.1.workers.1",
+        "bodies": 3,
+        "wall_seconds": 1.190017375,
+        "maximum_body_concurrency": 1,
+        "body_interval_union_seconds": 1.188020458,
+        "sum_body_elapsed_seconds": 1.188020458,
+        "largest_body_seconds": 0.952216791
+      },
+      {
+        "stage": "ownership.dependency_frontier.2.workers.1",
+        "bodies": 1,
+        "wall_seconds": 95.043914542,
+        "maximum_body_concurrency": 1,
+        "body_interval_union_seconds": 95.008534666,
+        "sum_body_elapsed_seconds": 95.008534666,
+        "largest_body_seconds": 95.008534666
+      }
+    ],
+    "largest_body": {
+      "stage": "ownership.parallel_body.130.[]",
+      "seconds": 95.008534666,
+      "ownership_share_percent": 98.63421212033228
+    },
+    "note": "Body durations include nested graph application and proof production. Worker elapsed sums overlap and are not root wall time or CPU time."
+  },
+  "four_worker_summary": {
+    "source": "docs/measurements/88-full-hex-workers-4.json",
+    "requested_workers": 4,
+    "compiler": {
+      "path": "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+      "sha256": "76fdbe959a4840da4d47279dfb7d5ab00de9bbb058c82deb2d115eb597272662"
+    },
+    "collector": {
+      "path": "/Users/jabarkarim/sources/corboc-rs/docs/measurements/80-time-hex-stages.py",
+      "sha256": "6f8d1ee18b7e7ce97328d00d2714855e74681c786cb19ef4b5aa2efbc8cd3c0c"
+    },
+    "ownership_seconds": 94.658001625,
+    "maximum_body_concurrency": 4,
+    "body_checks": 12,
+    "frontiers": [
+      {
+        "stage": "ownership.dependency_frontier.0.workers.4",
+        "bodies": 8,
+        "wall_seconds": 0.053149875,
+        "maximum_body_concurrency": 4,
+        "body_interval_union_seconds": 0.052319375,
+        "sum_body_elapsed_seconds": 0.070024916,
+        "largest_body_seconds": 0.049887167
+      },
+      {
+        "stage": "ownership.dependency_frontier.1.workers.4",
+        "bodies": 3,
+        "wall_seconds": 0.943887625,
+        "maximum_body_concurrency": 3,
+        "body_interval_union_seconds": 0.942050125,
+        "sum_body_elapsed_seconds": 1.181673875,
+        "largest_body_seconds": 0.942038791
+      },
+      {
+        "stage": "ownership.dependency_frontier.2.workers.4",
+        "bodies": 1,
+        "wall_seconds": 93.640871792,
+        "maximum_body_concurrency": 1,
+        "body_interval_union_seconds": 93.605953167,
+        "sum_body_elapsed_seconds": 93.605953167,
+        "largest_body_seconds": 93.605953167
+      }
+    ],
+    "largest_body": {
+      "stage": "ownership.parallel_body.130.[]",
+      "seconds": 93.605953167,
+      "ownership_share_percent": 98.8885794756498
+    },
+    "note": "Body durations include nested graph application and proof production. Worker elapsed sums overlap and are not root wall time or CPU time."
+  }
+}

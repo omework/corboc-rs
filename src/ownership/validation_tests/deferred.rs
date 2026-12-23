@@ -11,6 +11,7 @@ fn future(h: &mut Harness) -> TypeId {
             generic_parameters: vec![],
             arguments: vec![],
             is_async: true,
+            return_contract: None,
         }))
         .unwrap()
 }
@@ -155,7 +156,7 @@ fn a_suspension_checks_destruction_without_changing_the_resumption_state() {
     runner.suspension_base = Some(1);
     let proof = runner.check_suspension(&state, NodeId::new(3)).unwrap();
     assert_eq!(state, before);
-    assert_eq!(proof.state, before);
+    assert_eq!(proof.state, before.checkpoint());
     assert_eq!(proof.destruction.len(), 1);
     let (destroyed, actions) = &proof.destruction[0];
     assert_eq!(destroyed.path.scopes().len(), 1);

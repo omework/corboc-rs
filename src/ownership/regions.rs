@@ -11,6 +11,21 @@ enum Coordinates {
     Other,
 }
 
+/// Empty interval selections have a live identity/restitution link but cover
+/// no bytes of their parent. Shared by overlap and current-availability queries.
+pub(crate) fn component_is_empty(
+    ids: &impl identities::PositionIdentities,
+    component: Component,
+) -> bool {
+    match component {
+        Component::Interval(range, _) => range.is_empty(),
+        Component::Selected(selection) | Component::Element(selection) => {
+            matches!(ids.selection_region(selection), Some(SelectionRegion::Bytes(Some(range))) if range.is_empty())
+        }
+        _ => false,
+    }
+}
+
 impl Engine<'_> {
     fn coordinates(&self, component: Component) -> Coordinates {
         match component {
@@ -27,17 +42,27 @@ impl Engine<'_> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn check_region_pair(
         &self,
         tree: &OwnershipTree,
         left: Component,
         right: Component,
     ) -> Result<(), ValidationError> {
+        self.check_region_pair_type(self.type_of(tree)?, left, right)
+    }
+
+    /// The region relationship is independent of the current-state container.
+    /// Both concrete and guarded primitive queries use this exact rule.
+    pub(super) fn check_region_pair_type(
+        &self,
+        parent_type: crate::types::TypeId,
+        left: Component,
+        right: Component,
+    ) -> Result<(), ValidationError> {
         let a = self.coordinates(left);
         let b = self.coordinates(right);
-        if matches!(a, Coordinates::Bytes(Some(r)) if r.is_empty())
-            || matches!(b, Coordinates::Bytes(Some(r)) if r.is_empty())
-        {
+        if component_is_empty(self.ids, left) || component_is_empty(self.ids, right) {
             return Ok(());
         }
         if left == right {
@@ -49,7 +74,7 @@ impl Engine<'_> {
             (Coordinates::Bytes(Some(a)), Coordinates::Bytes(Some(b))) => Some(a.overlaps(b)),
             (Coordinates::Element(Some(index)), Coordinates::Bytes(Some(range)))
             | (Coordinates::Bytes(Some(range)), Coordinates::Element(Some(index))) => {
-                let byte_storage = matches!(self.types.get(self.type_of(tree)?),
+                let byte_storage = matches!(self.types.get(parent_type),
                     Some(Type::Sequence(element)) if matches!(self.types.get(*element), Some(Type::Builtin(crate::ast::BuiltinTypeKind::U8))));
                 byte_storage.then_some(range.start <= index && index < range.end)
             }
@@ -64,6 +89,7 @@ impl Engine<'_> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn check_sibling_regions(
         &self,
         tree: &OwnershipTree,
@@ -77,6 +103,7 @@ impl Engine<'_> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn selection_parent<'s>(
         &self,
         state: &'s PathState,
@@ -107,6 +134,85 @@ impl Engine<'_> {
         Ok((position, tree))
     }
 
+    /// A read acquisition cannot change stored ownership facts. Drop only free
+    /// metadata introduced by that ending acquisition, preserving predecessor
+    /// selections still used by a surrounding expression/assignment.
+    #[cfg(test)]
+    pub(super) fn prune_read_projections(
+        tree: &mut OwnershipTree,
+        predecessor: &OwnershipTree,
+    ) -> Result<(), StateError> {
+        fn collect(
+            tree: &OwnershipTree,
+            old: Option<&OwnershipTree>,
+            path: &mut Vec<Component>,
+            remove: &mut Vec<Vec<Component>>,
+        ) {
+            for (&component, child) in tree.children() {
+                let prior = old.and_then(|node| node.children().get(&component));
+                path.push(component);
+                if prior.is_none()
+                    && matches!(component, Component::Selected(_) | Component::Interval(..))
+                    && child.is_free_view()
+                {
+                    remove.push(path.clone());
+                } else {
+                    collect(child, prior, path, remove);
+                }
+                path.pop();
+            }
+        }
+        let mut remove = vec![];
+        collect(tree, Some(predecessor), &mut vec![], &mut remove);
+        for mut path in remove {
+            let component = path.pop().unwrap();
+            tree.remove_component(&path, component)?;
+        }
+        Ok(())
+    }
+
+    /// Finish an evaluated scalar lvalue after its write. This drops only an
+    /// unused projection record, never a stored element, value or acquisition.
+    /// Predecessor receipts can still belong to an enclosing expression.
+    #[cfg(test)]
+    pub(super) fn finish_scalar_projection(
+        &self,
+        state: &mut PathState,
+        position: &OwnershipPosition,
+    ) -> Result<(), ValidationError> {
+        let Some(Component::Selected(_)) = position.path.last() else {
+            return Ok(());
+        };
+        let Some(tree) = state.position(position) else {
+            return Ok(());
+        };
+        if !self.is_scalar(self.type_of(tree)?) || !tree.is_free_view() {
+            return Ok(());
+        }
+        let mut root = position.clone();
+        root.path.clear();
+        let root_tree = state
+            .position(&root)
+            .ok_or_else(|| ValidationError::DanglingTarget(root.clone()))?;
+        for depth in 0..position.path.len() {
+            if let Some(node) = root_tree.at(&position.path[..depth])
+                && let Possession::Temporary(origin) = node.possession()
+            {
+                let mut prior = origin.position.clone();
+                prior.path.extend_from_slice(&position.path[depth..]);
+                if state.position(&prior).is_some() {
+                    return Ok(());
+                }
+            }
+        }
+        let mut parent = position.path.clone();
+        let component = parent.pop().unwrap();
+        self.owner_tree_mut(state, position)?
+            .remove_component(&parent, component)?;
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(super) fn select_element(
         &mut self,
         state: &mut PathState,
@@ -132,18 +238,20 @@ impl Engine<'_> {
         // Until conditional identities are represented, never substitute a
         // default shape for an ambiguously selected stored composite.
         if !scalar
-            && tree.children().keys().any(|component| {
-                matches!(component, Component::Element(_))
-                    || (index.is_none() && matches!(component, Component::Index(_)))
-            })
+            && (index.is_none()
+                || tree
+                    .children()
+                    .keys()
+                    .any(|component| matches!(component, Component::Element(_))))
         {
             return Err(ValidationError::ImplementationGap(
                 "dynamic sequence selection requires the exact stored item identity".into(),
             ));
         }
-        if tree.initialized_elements() == Some(0) {
-            return Err(ValidationError::Bounds(BoundsError::OutOfBounds));
-        }
+        // Dynamic coordinates require the saved checked-address operation even
+        // when this abstract path has a known empty extent. A surrounding
+        // runtime guard may make the access unreachable. Known literal indices
+        // are checked below; never invent numeric bounds for a runtime index.
         let byte_storage = matches!(
             self.types.get(*element),
             Some(Type::Builtin(crate::ast::BuiltinTypeKind::U8))

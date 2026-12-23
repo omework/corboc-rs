@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) fn instantiate(
     program: &Program,
+    ownership: &MemoryOwnership,
     policies: &AllocationPolicies,
     pointer_size: u64,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
@@ -17,8 +18,8 @@ pub(super) fn instantiate(
     // Propagate requirements along finite stored-future schemas. Recursive schemas
     // must converge; an incomplete dependency expansion is never published.
     for round in 0..=keys.len() {
-        super::deferred::resolve_transferred(program, pointer_size, bodies)?;
-        super::deferred::route_outputs(bodies)?;
+        super::deferred::resolve_transferred(program, ownership, pointer_size, bodies)?;
+        super::deferred::route_outputs(ownership, bodies)?;
         let snapshot = bodies.clone();
         let mut changed = false;
         let mut requirement_count: usize = bodies.values().map(|b| b.owned_bindings.len()).sum();
@@ -105,13 +106,7 @@ pub(super) fn instantiate(
                     .copied()
                     .chain(std::iter::once(plan.sites[holder.site.0].key.node))
                     .collect();
-                jobs.push((
-                    holder,
-                    output.body.clone(),
-                    mapped,
-                    lifetime_roots,
-                    prefix,
-                ));
+                jobs.push((holder, output.body.clone(), mapped, lifetime_roots, prefix));
             }
             changed |= super::calls::prepare(program, plan, &snapshot)?;
             let mut points = BTreeSet::new();
@@ -256,6 +251,38 @@ pub(super) fn instantiate(
                                 continue;
                             }
                         }
+                        // This draft connection is keyed by the callee's saved
+                        // requirement identity. Propagating a more precise nested
+                        // origin must update that same virtual reservation, not
+                        // allocate a second connection for the same requirement.
+                        if let Some(binding) = plan.owned_bindings.iter().find(|binding|
+                            binding.owner == holder.witness && binding.body == target
+                            && binding.requirement == requirement.id) {
+                            let id = binding.reservation;
+                            if matches!(plan.reservations[id.0].kind, ReservationKind::Linked { .. }) {
+                                let source = match &requirement.kind {
+                                    ReservationKind::Linked { source } | ReservationKind::Returned { source } => Some(source.clone()),
+                                    ReservationKind::Value => Some(Box::new(callee.sites[requirement.site.0].key.clone())),
+                                    _ => None,
+                                };
+                                if let Some(source) = source {
+                                    let saved = &mut plan.reservations[id.0];
+                                    if saved.size.fixed() != requirement.size.fixed()
+                                        || saved.alignment != requirement.alignment
+                                        || saved.forbidden_tail != requirement.forbidden_tail {
+                                        return Err(MemoryErrorKind::IncompatiblePlacement(
+                                            "a saved reservation requirement changed its physical contract".into()));
+                                    }
+                                    let kind = ReservationKind::Linked { source };
+                                    let calls = prefix.iter().chain(&requirement.calls).copied().collect::<Vec<_>>();
+                                    if saved.kind != kind || saved.calls != calls {
+                                        saved.kind = kind;
+                                        saved.calls = calls;
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
                         let deferred = matches!(
                             requirement.kind,
                             ReservationKind::DeferredResult { .. }
@@ -330,12 +357,18 @@ pub(super) fn instantiate(
                                 .allocation_contexts
                                 .get(&holder.witness)
                                 .copied()
-                                .or_else(|| policies.at(program, node))
-                                .or(*fallback);
+                                .or_else(|| policies.block_at(program, node));
                             size = if let Some(setting) = selected {
                                 AddressSize::Capacity(RegionCapacity::Fixed(setting))
                             } else if anchor.is_none() {
-                                AddressSize::Capacity(RegionCapacity::Inherited { fallback: None })
+                                // A reusable state/result schema has no
+                                // physical creation scope yet. Preserve its
+                                // fallback until its owner is instantiated;
+                                // otherwise an intermediate global default
+                                // hides the actual caller's block policy.
+                                AddressSize::Capacity(RegionCapacity::Inherited { fallback: *fallback })
+                            } else if let Some(setting) = policies.at(program, node).or(*fallback) {
+                                AddressSize::Capacity(RegionCapacity::Fixed(setting))
                             } else {
                                 return Err(MemoryErrorKind::RegionCapacityRequired(node));
                             };

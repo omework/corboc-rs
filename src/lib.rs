@@ -2,8 +2,8 @@ pub mod ast;
 pub mod callable_resolver;
 pub mod corbo;
 pub mod cst;
-pub mod expression_typer;
 pub mod error_inference;
+pub mod expression_typer;
 pub mod feature_checker;
 pub mod generic_resolver;
 pub mod grammar;
@@ -40,5 +40,6 @@ pub mod constant_eval;
 pub mod runtime;
 
 pub mod backend;
-pub mod package;
 pub mod driver;
+pub mod package;
+pub(crate) mod timing;

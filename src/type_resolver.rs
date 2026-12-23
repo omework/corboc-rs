@@ -15,6 +15,8 @@ use std::fmt;
 pub enum TypeResolutionErrorKind {
     NameResolutionRequired,
     MissingNameBinding,
+    InvalidReturnRelationship,
+    ReturnField(crate::types::selection::PartialFieldErrorKind),
     MissingDeclaration,
     NotTypeSymbol(SymbolId),
     MissingSelfOwner,
@@ -36,6 +38,13 @@ impl fmt::Display for TypeResolutionError {
         match &self.kind {
             TypeResolutionErrorKind::NameResolutionRequired => {
                 write!(out, "declaration types require completed name resolution")
+            }
+            TypeResolutionErrorKind::InvalidReturnRelationship => write!(
+                out,
+                "return relationship must name distinct formal input paths compatible with the result"
+            ),
+            TypeResolutionErrorKind::ReturnField(error) => {
+                write!(out, "invalid return field: {error:?}")
             }
             TypeResolutionErrorKind::MissingNameBinding => {
                 write!(out, "missing saved type-name binding")
@@ -292,6 +301,7 @@ impl<'a> Pass<'a> {
                 generic_parameters: vec![],
                 arguments: bindings,
                 is_async: true,
+                return_contract: Some(sig.return_contract.clone()),
             }),
         )?;
         match env.apply(&mut self.types, future) {
@@ -735,6 +745,24 @@ impl<'a> Pass<'a> {
             None => None,
         };
         let semantic_return = return_type.unwrap_or_else(|| self.types.intern(Type::Unit).unwrap());
+        let annotation = header
+            .as_any()
+            .downcast_ref::<ast::FunctionHeaderDefinition>()
+            .and_then(|header| header.return_annotation.as_ref())
+            .or_else(|| {
+                header
+                    .as_any()
+                    .downcast_ref::<ast::MethodHeaderDefinition>()
+                    .and_then(|header| header.return_annotation.as_ref())
+            });
+        let return_contract = match self.return_contract(
+            annotation,
+            receiver.iter().chain(&parameters),
+            semantic_return,
+        ) {
+            Some(contract) => contract,
+            None => return,
+        };
         self.signatures.insert_function(
             FunctionSignature {
                 declaration,
@@ -745,10 +773,174 @@ impl<'a> Pass<'a> {
                 parameters,
                 return_type,
                 is_async,
+                return_annotation: annotation.map(id),
+                return_contract,
             },
             semantic_return,
         );
     }
+    fn return_contract<'b>(
+        &mut self,
+        annotation: Option<&ast::ReturnAnnotation>,
+        parameters: impl Iterator<Item = &'b ParameterSignature>,
+        result: TypeId,
+    ) -> Option<crate::types::ReturnContract> {
+        let Some(annotation) = annotation else {
+            return Some(crate::types::ReturnContract::default());
+        };
+        let parameters: Vec<_> = parameters.collect();
+        let mut sources = vec![];
+        let mut seen = HashSet::new();
+        for source in &annotation.sources {
+            let (selected, ty) = self.return_input(&source.path, &parameters)?;
+            self.nodes.insert(id(source), ty);
+            if matches!(self.types.get(result), Some(Type::Unit))
+                && !matches!(
+                    self.types.get(ty),
+                    Some(Type::Unit | Type::Parameter { .. })
+                )
+            {
+                self.error(source, TypeResolutionErrorKind::InvalidReturnRelationship);
+                return None;
+            }
+            if !seen.insert(selected.clone()) {
+                self.error(source, TypeResolutionErrorKind::InvalidReturnRelationship);
+                return None;
+            }
+            sources.push(selected);
+        }
+        let mut alternatives = match annotation.relationship {
+            ast::ReturnRelationship::OneOf => {
+                sources.into_iter().map(|position| vec![position]).collect()
+            }
+            ast::ReturnRelationship::Together => {
+                sources.sort_unstable();
+                vec![sources]
+            }
+        };
+        alternatives.sort();
+        Some(crate::types::ReturnContract { alternatives })
+    }
+
+    fn return_input(
+        &mut self,
+        source: &ast::FieldPath,
+        parameters: &[&ParameterSignature],
+    ) -> Option<(crate::types::ReturnSource, TypeId)> {
+        let Some(symbol) = self.program.resolutions().get(id(source)) else {
+            self.error(source, TypeResolutionErrorKind::MissingNameBinding);
+            return None;
+        };
+        let Some(position) = parameters
+            .iter()
+            .position(|parameter| parameter.symbol == symbol)
+        else {
+            self.error(source, TypeResolutionErrorKind::InvalidReturnRelationship);
+            return None;
+        };
+        let mut selected = match &parameters[position].ty {
+            SignatureType::Resolved(ty) => *ty,
+            SignatureType::Partial(partial) => partial.base,
+        };
+        if let SignatureType::Resolved(ty) = parameters[position].ty {
+            self.nodes.insert(id(&source.segments[0]), ty);
+        }
+        let mut fields = vec![];
+        for name in source.segments.iter().skip(1) {
+            // A singleton allowed type is already an exact type fact. It
+            // can name that type's fields without inventing fields on an
+            // unconstrained parameter or joining different declarations.
+            let mut field_owner = selected;
+            let mut owners = HashSet::new();
+            while owners.insert(field_owner) {
+                match self.types.get(field_owner) {
+                    Some(Type::Partial { base, .. }) => field_owner = *base,
+                    Some(Type::Parameter { symbol, arguments }) if arguments.is_empty() => {
+                        let Some(restriction) = self.signatures.restriction(*symbol) else {
+                            break;
+                        };
+                        let [owner] = restriction.alternatives.as_slice() else {
+                            break;
+                        };
+                        field_owner = *owner;
+                    }
+                    _ => break,
+                }
+            }
+            let (owner, arguments) = match self.types.get(field_owner).cloned() {
+                Some(Type::Struct { symbol, arguments }) => (symbol, arguments),
+                Some(Type::Partial { base, .. }) => match self.types.get(base).cloned() {
+                    Some(Type::Struct { symbol, arguments }) => (symbol, arguments),
+                    other => {
+                        self.error(
+                            name,
+                            TypeResolutionErrorKind::ReturnField(
+                                crate::types::selection::PartialFieldErrorKind::NotStruct {
+                                    type_name: format!("{other:?}"),
+                                },
+                            ),
+                        );
+                        return None;
+                    }
+                },
+                other => {
+                    self.error(
+                        name,
+                        TypeResolutionErrorKind::ReturnField(
+                            crate::types::selection::PartialFieldErrorKind::NotStruct {
+                                type_name: format!("{other:?}"),
+                            },
+                        ),
+                    );
+                    return None;
+                }
+            };
+            let field = match crate::types::selection::field_declaration(self.program, owner, name)
+            {
+                Ok(field) => field,
+                Err(error) => {
+                    self.error(name, TypeResolutionErrorKind::ReturnField(error));
+                    return None;
+                }
+            };
+            let node = self
+                .program
+                .node(self.program.symbols().symbol(field).unwrap().declaration)
+                .unwrap();
+            let definition = node
+                .as_any()
+                .downcast_ref::<ast::StructFieldDefinition>()
+                .unwrap();
+            let base = self.lower(definition.ty.as_component())?;
+            selected = match crate::types::selection::specialize_field(
+                self.program,
+                &mut self.types,
+                owner,
+                &arguments,
+                base,
+            ) {
+                Ok(ty) => ty,
+                Err(error) => {
+                    self.error(name, TypeResolutionErrorKind::ReturnField(error));
+                    return None;
+                }
+            };
+            self.nodes.insert(id(name), selected);
+            fields.push(field);
+        }
+        if !fields.is_empty() || matches!(parameters[position].ty, SignatureType::Resolved(_)) {
+            self.nodes.insert(id(source), selected);
+        }
+
+        Some((
+            crate::types::ReturnSource {
+                parameter: position,
+                fields,
+            },
+            selected,
+        ))
+    }
+
     fn constructor(&mut self, constructor: &ast::ConstructorDefinition) {
         let Some(symbol) = self.declared_symbol(constructor, SymbolKind::Constructor) else {
             return;
@@ -767,6 +959,14 @@ impl<'a> Pass<'a> {
         else {
             return;
         };
+        let return_contract = match self.return_contract(
+            constructor.return_annotation.as_ref(),
+            parameters.iter(),
+            constructed_type,
+        ) {
+            Some(contract) => contract,
+            None => return,
+        };
         self.signatures.insert_function(
             FunctionSignature {
                 declaration: id(constructor),
@@ -777,6 +977,8 @@ impl<'a> Pass<'a> {
                 parameters,
                 return_type: Some(constructed_type),
                 is_async: false,
+                return_annotation: constructor.return_annotation.as_ref().map(id),
+                return_contract,
             },
             constructed_type,
         );

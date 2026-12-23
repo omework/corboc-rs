@@ -57,10 +57,11 @@ fn explicit_materialization_creates_independent_definitive_values() {
             })
             .unwrap();
         let position = made.value.unwrap();
-        assert!(made
-            .actions
-            .iter()
-            .any(|a| a.kind == ActionKind::Materialize && a.constant == Some(constant)));
+        assert!(
+            made.actions
+                .iter()
+                .any(|a| a.kind == ActionKind::Materialize && a.constant == Some(constant))
+        );
         let tree = h.state.position(&position).unwrap();
         addresses.push(tree.address());
         assert_eq!(*tree.possession(), Possession::Definitive);
@@ -158,10 +159,13 @@ fn scalar_constant_assignment_uses_the_recorded_index_destination() {
         .unwrap();
     assert_eq!(owner.label(), original);
     assert!(state.path.obligations().is_empty());
-    assert!(state
-        .history
-        .iter()
-        .any(|a| a.kind == ActionKind::Mutate && a.position == owner.position()));
+    assert!(
+        proof.exits[0]
+            .evidence
+            .actions
+            .iter()
+            .any(|a| a.kind == ActionKind::Mutate && a.position == owner.position())
+    );
     assert_eq!(state.constants[&SlotId(1)].0, value);
 }
 
@@ -242,14 +246,15 @@ fn compiler_layout_constants_share_read_materialization_and_rollback_primitives(
         ty,
     };
     let before = h.state.clone();
-    assert!(h
-        .apply(Operation::AccessOperand {
+    assert!(
+        h.apply(Operation::AccessOperand {
             source: Operand::Constant(value),
             write: false
         })
         .unwrap()
         .actions
-        .is_empty());
+        .is_empty()
+    );
     assert_eq!(h.state, before);
     assert_eq!(
         h.assert_rollback(Operation::AccessOperand {
@@ -266,10 +271,11 @@ fn compiler_layout_constants_share_read_materialization_and_rollback_primitives(
             shape: ValueShape::leaf(ty),
         })
         .unwrap();
-    assert!(made
-        .actions
-        .iter()
-        .any(|a| a.kind == ActionKind::Materialize && a.constant == Some(value)));
+    assert!(
+        made.actions
+            .iter()
+            .any(|a| a.kind == ActionKind::Materialize && a.constant == Some(value))
+    );
     assert!(h.state.obligations().is_empty());
     for invalid in [
         ConstantValue {

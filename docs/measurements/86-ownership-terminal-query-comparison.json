@@ -1,0 +1,178 @@
+{
+  "baseline": "85-full-hex-deduplicated-stage-times.json",
+  "after": "86-full-hex-terminal-query-stage-times.json",
+  "changed_source_files": [
+    "src/ownership/guard.rs"
+  ],
+  "stage_timer_call_counts_unchanged": true,
+  "balanced_span_count": 192,
+  "native_sha256_unchanged": "5a08fde2e391ad51d16c5bfe8476367f73e2090003dfe850b2061ac0594a39a8",
+  "native_exit_codes": [
+    42,
+    42
+  ],
+  "method": "Single serial diagnostic pair with two five-second external samples per build. Ownership sample is earlier in the after run (20 s into stage vs 70 s); window percentages are not whole-stage shares. Same debug compiler/native profile, host, toolchain and fixtures; no other compilation/test jobs during profiling.",
+  "stages": {
+    "source_loading": {
+      "before_seconds": 20.44137325,
+      "after_seconds": 21.013290416,
+      "saved_seconds": -0.5719171659999986,
+      "decrease_percent": -2.7978412164652324,
+      "calls": 1,
+      "before_self_seconds": 0.002121332,
+      "after_self_seconds": 0.002175249
+    },
+    "symbols": {
+      "before_seconds": 0.004211709,
+      "after_seconds": 0.004142625,
+      "saved_seconds": 6.90840000000005e-05,
+      "decrease_percent": 1.6402842646536242,
+      "calls": 1,
+      "before_self_seconds": 0.004211709,
+      "after_self_seconds": 0.004142625
+    },
+    "types": {
+      "before_seconds": 0.058938708,
+      "after_seconds": 0.060362958,
+      "saved_seconds": -0.001424250000000002,
+      "decrease_percent": -2.4164934188920495,
+      "calls": 1,
+      "before_self_seconds": 0.000334499,
+      "after_self_seconds": 0.000641083
+    },
+    "ownership": {
+      "before_seconds": 106.235464709,
+      "after_seconds": 92.855644083,
+      "saved_seconds": 13.379820625999997,
+      "decrease_percent": 12.594495315335589,
+      "calls": 1,
+      "before_self_seconds": 0.000123333,
+      "after_self_seconds": 0.00022954
+    },
+    "ownership.contracts": {
+      "before_seconds": 106.2127675,
+      "after_seconds": 92.835116625,
+      "saved_seconds": 13.377650875,
+      "decrease_percent": 12.595143870062515,
+      "calls": 1,
+      "before_self_seconds": 0.00013425,
+      "after_self_seconds": 0.000130042
+    },
+    "ownership.evaluate": {
+      "before_seconds": 106.174471122,
+      "after_seconds": 92.79709221,
+      "saved_seconds": 13.377378911999998,
+      "decrease_percent": 12.599430701782063,
+      "calls": 12,
+      "before_self_seconds": 30.308896578,
+      "after_self_seconds": 27.347044626
+    },
+    "ownership.call_graph": {
+      "before_seconds": 113.855661501,
+      "after_seconds": 98.383294707,
+      "saved_seconds": 15.472366793999996,
+      "decrease_percent": 13.589457555313663,
+      "calls": 37,
+      "before_self_seconds": 70.024506873,
+      "after_self_seconds": 60.4810325
+    },
+    "ownership.apply_state_function": {
+      "before_seconds": 5.841067671,
+      "after_seconds": 4.969015084,
+      "saved_seconds": 0.8720525870000007,
+      "decrease_percent": 14.929677862312865,
+      "calls": 41,
+      "before_self_seconds": 5.841067671,
+      "after_self_seconds": 4.969015084
+    },
+    "ownership.return_contracts": {
+      "before_seconds": 0.002392625,
+      "after_seconds": 0.0023915,
+      "saved_seconds": 1.124999999999824e-06,
+      "decrease_percent": 0.04701948696514598,
+      "calls": 1,
+      "before_self_seconds": 0.002392625,
+      "after_self_seconds": 0.0023915
+    },
+    "ownership.finalizers": {
+      "before_seconds": 0.011866834,
+      "after_seconds": 0.008880417,
+      "saved_seconds": 0.002986417,
+      "decrease_percent": 25.166080523246553,
+      "calls": 1,
+      "before_self_seconds": 0.011866834,
+      "after_self_seconds": 0.008880417
+    },
+    "ownership.publication": {
+      "before_seconds": 4.1333e-05,
+      "after_seconds": 3.9125e-05,
+      "saved_seconds": 2.2079999999999965e-06,
+      "decrease_percent": 5.341978564343252,
+      "calls": 1,
+      "before_self_seconds": 4.1333e-05,
+      "after_self_seconds": 3.9125e-05
+    },
+    "memory": {
+      "before_seconds": 198.519205542,
+      "after_seconds": 200.143779666,
+      "saved_seconds": -1.6245741239999916,
+      "decrease_percent": -0.8183460736529525,
+      "calls": 1,
+      "before_self_seconds": 198.519205542,
+      "after_self_seconds": 200.143779666
+    },
+    "constants": {
+      "before_seconds": 0.004177833,
+      "after_seconds": 0.004155583,
+      "saved_seconds": 2.22499999999997e-05,
+      "decrease_percent": 0.5325727476421317,
+      "calls": 1,
+      "before_self_seconds": 0.004177833,
+      "after_self_seconds": 0.004155583
+    },
+    "backend_ir": {
+      "before_seconds": 0.027085042,
+      "after_seconds": 0.029222125,
+      "saved_seconds": -0.0021370830000000014,
+      "decrease_percent": -7.8902702089219625,
+      "calls": 1,
+      "before_self_seconds": 0.027085042,
+      "after_self_seconds": 0.029222125
+    },
+    "cpp_emission": {
+      "before_seconds": 0.001162916,
+      "after_seconds": 0.001872667,
+      "saved_seconds": -0.000709751,
+      "decrease_percent": -61.03200919068962,
+      "calls": 1,
+      "before_self_seconds": 0.001162916,
+      "after_self_seconds": 0.001872667
+    },
+    "native": {
+      "before_seconds": 6.101708958,
+      "after_seconds": 6.121196208,
+      "saved_seconds": -0.019487250000000067,
+      "decrease_percent": -0.31937363997753737,
+      "calls": 1,
+      "before_self_seconds": 0.006900749,
+      "after_self_seconds": 0.006833874
+    },
+    "compilation": {
+      "before_seconds": 331.4128915,
+      "after_seconds": 320.253108291,
+      "saved_seconds": 11.159783209000011,
+      "decrease_percent": 3.3673352773001626,
+      "calls": 1,
+      "before_self_seconds": 0.018581083,
+      "after_self_seconds": 0.018458085
+    }
+  },
+  "command_elapsed_seconds": {
+    "before": 331.8243188750057,
+    "after": 320.7264869579958
+  },
+  "peak_rss_bytes": {
+    "before": 269467648,
+    "after": 275759104
+  }
+}

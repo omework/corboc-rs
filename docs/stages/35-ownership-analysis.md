@@ -132,11 +132,22 @@ are not evaluated by the ownership pass.
 
 ## Callable effect programs
 
+Current cutover status is in [Stage 90](90-normal-mutation-cutover.md).
+OwnershipAnalyzer::resolve now uses the main-first mutation scheduler. The
+dependency-first orchestration described by the earlier state-function and
+recursive-equation sections below is retained as a test-only oracle; it is not
+a rescue path for an unsupported normal call. Full general mapping/proof-consumer
+integration and the complete regression boundary remain unfinished.
+
 `CallableEffects` stores a `BodyKey`, the existing parameter scope, typed parameter
 slots/contracts, return type, graph, source origins and captured symbol IDs.
-Graphs are compiled once, then interpreted against actual ownership metadata.
-This preserves operation order, field replacement, exact return destinations and
-path-dependent behavior that a set of read/write names alone cannot represent.
+Graphs are compiled once. [Stage 81](81-callable-state-functions.md) derives
+initial empty-body/direct-forwarding state-function candidates before checking
+bodies. A private validated pair retains the successful local proof; qualified
+calls apply its mapping through shared boundary primitives without walking the
+callee graph. Other calls still interpret their saved graphs against actual
+ownership metadata. Both preserve operation order, field replacement, exact
+return destinations and conditional behavior beyond read/write name sets.
 
 Arguments are evaluated and acquired immediately from left to right. The receiver
 or callable descriptor is acquired before later arguments. Arguments and returns
@@ -145,7 +156,8 @@ already acquired receipts into a fresh callee activation. It does not recopy the
 or consult the callee AST. Actual inherited `read` restrictions are therefore
 checked through every nested operation, including an unannotated helper.
 
-All reachable returned states are instantiated separately. Header/body
+Return fields retain their correlated guards without enumerating complete
+ownership environments. Header/body
 intermediates disappear through common boundary rebasing. Non-returned parameters
 are restored or cleaned according to their existing contract. Outgoing debt keeps
 its exact caller destination. The receiving scalar assignment may subsequently
@@ -177,15 +189,13 @@ its components. A replaced old field and its replacement are finalized exactly
 once at their respective lifetimes. Clean never implicitly discards an external
 debt, bypasses `read`, or runs on a temporary possession being restituted.
 
-Clean may branch. A choice tape explores its returned metadata outcomes inside
-the same primitive/boundary transaction. Each alternative replays from the original
-state, including preceding dependency restorations and survivor relocation.
-Only a complete successful transaction is published. This prevents committing a
-half-ended boundary or resuming from an already relocated survivor. A cleanup
-with no reachable return contributes no continuation. Each outcome's ordered
-history is retained; mutually exclusive cleanup paths are not flattened into one
-unconditional destruction list. Histories are evidence and do not participate in
-loop convergence.
+Clean may branch. Normal flow uses the one evolving ledger and conditional owner
+stacks, with touched-field primitive transactions. Ordered actions retain their
+guards, actual source coordinates, invocation boundaries and exact predecessors;
+there is no production choice-tape replay or instruction snapshot. A cleanup with
+no reachable return contributes no continuation. Mutually exclusive cleanup paths
+cannot become an unconditional destruction list. Cyclic component equations and
+generated finalizers must discharge before publication. See Stages 34, 80 and 81.
 
 ## Invalidation
 

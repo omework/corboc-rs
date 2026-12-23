@@ -66,10 +66,22 @@ pub enum Storage {
     Unit,
     Resource(usize),
     EvidenceOnly,
-    Result { offset: u64 },
-    Inline { container: SiteId, offset: u64 },
-    Attached { requirement: usize, offset: u64 },
-    StateFrame { offset: u64 },
+    /// Supplied by a checked sequence-cell initialization at its saved CFG point.
+    PreparedComponent,
+    Result {
+        offset: u64,
+    },
+    Inline {
+        container: SiteId,
+        offset: u64,
+    },
+    Attached {
+        requirement: usize,
+        offset: u64,
+    },
+    StateFrame {
+        offset: u64,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Allocation {
@@ -80,7 +92,15 @@ pub struct Allocation {
 }
 /// A saved bounded component path; no names or type resolution at emission.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceComponent {
+    pub index: u64,
+    pub stride: u64,
+    pub alignment: u64,
+    pub raw: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComponentLayout {
+    pub sequence: Option<SequenceComponent>,
     pub ty: crate::types::TypeId,
     pub link_offset: u64,
     pub inline_offset: Option<u64>,
@@ -211,6 +231,33 @@ pub enum NativePart {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instruction {
+    SequenceQuery {
+        source: Place,
+        kind: crate::types::SequenceQueryKind,
+        target: SlotId,
+        site: SiteId,
+        stride: u64,
+    },
+    SequenceElement {
+        source: Place,
+        index: Place,
+        index_kind: ValueKind,
+        target: SlotId,
+        stride: u64,
+        alignment: u64,
+        cell: Option<ComponentLayout>,
+        layout: Layout,
+    },
+    AppendSequence {
+        sequence: Place,
+        item: Place,
+        stored: SlotId,
+        stride: u64,
+        alignment: u64,
+        cell: Option<ComponentLayout>,
+        layout: Layout,
+        copy: Option<ValueKind>,
+    },
     AddressOf {
         source: Place,
         target: SlotId,
@@ -388,6 +435,9 @@ pub enum Terminator {
         no: BlockId,
     },
     Return(Option<SlotId>),
+    /// A constant scalar operand materializes in the caller's reserved output.
+    /// Ordinary owned/acquired operands keep their existing storage binding.
+    ReturnScalar { value: SlotId, kind: ValueKind, layout: Layout },
     Unreachable,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -412,6 +462,7 @@ pub struct DeferredFunction {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
+    pub entry_metadata: Vec<Instruction>,
     pub deferred: Option<DeferredFunction>,
     pub access: AccessContract,
     pub key: BodyKey,
@@ -478,6 +529,23 @@ pub struct BackendInfo {
     pub finalizers: Vec<Finalizer>,
 }
 impl BackendInfo {
+    pub(crate) fn inspection(&self) -> impl std::fmt::Debug + '_ {
+        struct View<'a>(&'a BackendInfo);
+        impl std::fmt::Debug for View<'_> {
+            fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let x = self.0;
+                out.debug_struct("ExecutableIrOutput")
+                    .field("upstream", &"constants output")
+                    .field("target", &x.target)
+                    .field("runtime", &x.runtime)
+                    .field("entry", &x.entry)
+                    .field("functions", &x.functions)
+                    .field("finalizers", &x.finalizers)
+                    .finish()
+            }
+        }
+        View(self)
+    }
     /// Self-contained emission from saved IR, without requesting AST/type/memory work.
     pub fn emit_cpp(&self) -> String {
         cpp::emit(self)

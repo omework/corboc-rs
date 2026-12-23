@@ -32,7 +32,7 @@ impl ValueShape {
 
 /// A stable logical position, independent of vector offsets or source names.
 /// `scope` is the owner's origin scope, even when its state is overlaid locally.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OwnershipPosition {
     pub scope: ScopeId,
     pub owner: OwnerId,
@@ -59,6 +59,12 @@ pub enum Availability {
     Available,
     Partial,
     Transferred,
+}
+
+impl PartialEq<Availability> for super::CanBe<Availability> {
+    fn eq(&self, other: &Availability) -> bool {
+        self.as_known() == Some(other)
+    }
 }
 
 /// Value lifetime state, separate from active/suspended ownership access.
@@ -112,9 +118,15 @@ impl SequenceContents {
 /// State edits below record facts, not permission to perform language operations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnershipTree {
+    facts: super::Shared<PositionFacts>,
+}
+/// Reduced facts for one structural position. No declaration/type events or
+/// acquisition history: only current state and outstanding relationships.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PositionFacts {
     address: AddressId,
     bounds: super::PositionBounds,
-    state: Availability,
+    state: super::CanBe<Availability>,
     initialization: Initialization,
     initializing: bool,
     initialized_elements: Option<u64>,
@@ -125,9 +137,20 @@ pub struct OwnershipTree {
     read: bool,
     opaque: bool,
     alternatives: Option<BTreeSet<SymbolId>>,
-    children: BTreeMap<Component, OwnershipTree>,
+    children: super::Shared<BTreeMap<Component, OwnershipTree>>,
 }
 
+impl std::ops::Deref for OwnershipTree {
+    type Target = PositionFacts;
+    fn deref(&self) -> &PositionFacts {
+        &self.facts
+    }
+}
+impl std::ops::DerefMut for OwnershipTree {
+    fn deref_mut(&mut self) -> &mut PositionFacts {
+        &mut self.facts
+    }
+}
 impl OwnershipTree {
     pub(super) fn new(address: AddressId, children: BTreeMap<Component, Self>) -> Self {
         let state = if children
@@ -139,23 +162,30 @@ impl OwnershipTree {
             Availability::Available
         };
         Self {
-            address,
-            bounds: super::PositionBounds::unknown(address),
-            state,
-            initialization: Initialization::Initialized,
-            initializing: false,
-            initialized_elements: None,
-            sequence_contents: None,
-            unavailable: false,
-            transfer: None,
-            possession: Possession::Definitive,
-            read: false,
-            opaque: false,
-            alternatives: None,
-            children,
+            facts: PositionFacts {
+                address,
+                bounds: super::PositionBounds::unknown(address),
+                state: super::CanBe::known(state),
+                initialization: Initialization::Initialized,
+                initializing: false,
+                initialized_elements: None,
+                sequence_contents: None,
+                unavailable: false,
+                transfer: None,
+                possession: Possession::Definitive,
+                read: false,
+                opaque: false,
+                alternatives: None,
+                children: children.into(),
+            }
+            .into(),
         }
     }
 
+    /// Sharing identity of compiler facts only; never a source alias test.
+    pub fn shares_facts_with(&self, other: &Self) -> bool {
+        self.facts.shares_with(&other.facts)
+    }
     pub fn address(&self) -> AddressId {
         self.address
     }
@@ -170,8 +200,17 @@ impl OwnershipTree {
         self.edit(path, |node| node.bounds = bounds)
     }
     pub fn availability(&self) -> Availability {
-        self.state
+        // The concrete kernel receives one exact cofactor. Mixed summaries live
+        // in ConditionalPositionFacts and cannot be installed in this private cell.
+        *self
+            .state
+            .as_known()
+            .expect("a concrete ownership cofactor has one availability")
     }
+    pub fn availability_cases(&self) -> &super::CanBe<Availability> {
+        &self.state
+    }
+
     /// Reserved storage is being initialized and cannot be published yet.
     pub fn is_initializing(&self) -> bool {
         self.initializing
@@ -199,10 +238,11 @@ impl OwnershipTree {
         initialized_elements: Option<u64>,
     ) -> Result<(), StateError> {
         self.edit(path, |node| {
+            let incoming_elements = node.initialized_elements;
             let contents = node
                 .sequence_contents
                 .get_or_insert_with(|| SequenceContents {
-                    incoming_elements: node.initialized_elements,
+                    incoming_elements,
                     inserted: vec![],
                 });
             contents.inserted.push(StoredElement {
@@ -317,7 +357,7 @@ impl OwnershipTree {
         Ok(if blocked {
             Availability::Transferred
         } else {
-            node.state
+            node.availability()
         })
     }
 
@@ -425,21 +465,34 @@ impl OwnershipTree {
         {
             self.initialization = Initialization::Initialized;
         }
-        self.state = if self.unavailable
-            || self.initialization == Initialization::Ended
-            || (self.initialization == Initialization::Uninitialized && self.children.is_empty())
-        {
-            Availability::Transferred
-        } else if self.initialization == Initialization::Uninitialized {
-            Availability::Partial
-        } else if self.children.iter().any(|(component, child)| {
-            !matches!(component,Component::Interval(r, _) if r.is_empty())
-                && child.state != Availability::Available
-        }) {
-            Availability::Partial
-        } else {
-            Availability::Available
-        };
+        self.state = super::CanBe::known(
+            if self.unavailable
+                || self.initialization == Initialization::Ended
+                || (self.initialization == Initialization::Uninitialized
+                    && self.children.is_empty())
+            {
+                Availability::Transferred
+            } else if self.initialization == Initialization::Uninitialized {
+                Availability::Partial
+            } else if self.children.iter().any(|(component, child)| {
+                !matches!(component,Component::Interval(r, _) if r.is_empty())
+                    && child.state != Availability::Available
+            }) {
+                Availability::Partial
+            } else {
+                Availability::Available
+            },
+        );
+    }
+
+    /// Metadata can disappear only when it contains no live acquisition or pin,
+    /// including an empty descendant that masks no bytes.
+    pub(super) fn is_free_view(&self) -> bool {
+        self.nodes().all(|node| {
+            node.availability() == Availability::Available
+                && node.transfer().is_none()
+                && matches!(node.possession(), Possession::Definitive)
+        })
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &Self> {

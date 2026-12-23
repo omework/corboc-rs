@@ -58,7 +58,8 @@ pub use generics::{
 pub use send::{SendCheck, SendStatus, SendTable};
 pub use signatures::{
     ConstructorSignature, FunctionSignature, ParameterContract, ParameterSignature,
-    PartialTypeSignature, SignatureTable, SignatureType, TypeRestriction, VariantSignature,
+    PartialTypeSignature, ReturnContract, ReturnSource, SignatureTable, SignatureType,
+    TypeRestriction, VariantSignature,
 };
 
 /// An index in one owning type table. Stable until that table is cleared/replaced.
@@ -343,4 +344,4 @@ pub(crate) mod callables_capture;
 pub(crate) mod byte_ops;
 pub use byte_ops::ByteRangeMember;
 pub(crate) mod sequence_ops;
-pub use sequence_ops::SequencePushMember;
+pub use sequence_ops::{SequencePushMember, SequenceQueryKind, SequenceQueryMember};

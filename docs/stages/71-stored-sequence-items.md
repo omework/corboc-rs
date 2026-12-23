@@ -5,7 +5,7 @@
 This implements the validated relationship: a sequence acquires an inserted item
 under retain, initializes scalar cells by copying, and preserves composite
 ownership trees and contained restitution obligations. It extends the shared ownership representation, engine and typed
-source-call integration. Native execution is still unsupported. No grammar,
+source-call integration. Finite native execution is now covered in Stage 75. No grammar,
 parser or AST shortcut is added.
 
 The primitive consumes an existing PathState, resolved semantic types, stable
@@ -114,8 +114,8 @@ distinct finite helper calls and a statically terminating one-shot loop have
 source regressions. General repeated insertion needs a parametric contents effect;
 origins and obligations must never be erased to force convergence.
 
-Incoming-prefix finalization and executable append operations remain
-subsequent work. [Stage 73](73-sequence-item-placement.md) now saves finite
+Incoming-prefix finalization remains subsequent work. Finite executable append
+is now covered in [Stage 75](75-sequence-execution.md). [Stage 73](73-sequence-item-placement.md) now saves finite
 composite insertion placements using stable retained reservations and scalar
 copies using checked component destinations, including raw bytes. Native ABI 3 preserves original growth authority separately
 from the empty initialized view; see [native growing bounds](72-native-growing-bounds.md).
@@ -123,14 +123,12 @@ Placement must cover all stored values' lifetimes
 and preserve stable addresses. No relocation, hidden allocator, alternate pipeline
 or native byte-writing shortcut is introduced.
 
-Build and emit-cpp explicitly stop with unsupported append lowering. The driver
-regression in [packages.rs](../../tests/packages.rs) runs check successfully on
-[the source reproducer](../reproducers/sequence-push.crb), then verifies the
-backend diagnostics and absence of binary/C++ output. This is not a native append
-execution claim.
-
-The unrelated len/capacity query contracts and pop extraction remain pending.
-The existing constant policy remains provisional and to be challenged.
+Build and emit-cpp now consume saved finite insertion witnesses, including raw
+bytes and retained composite cleanup. The driver regression runs the complete
+source-to-native pipeline on [the reproducer](../reproducers/sequence-push.crb).
+The approved len/capacity queries also execute through the same pipeline.
+Pop extraction remains pending. The constant policy remains provisional and to
+be challenged.
 
 ## Verification
 
@@ -153,7 +151,7 @@ Run the focused tests with cargo test --lib ownership::validation_tests::sequenc
 See STD-002 through STD-005 in [the issue ledger](../ISSUES.md) for the causes, fixes
 and deliberately unsupported integration boundaries.
 
-Validation: the full suite passed 1,148 library, 106 backend, 21 package,
+Historical stored-item ownership validation: the full suite passed 1,148 library, 106 backend, 21 package,
 3 native-runtime and 2 documentation tests: 1,280 total. The package source
 reproducer also passed a focused follow-up run after extracting it into its
 documented file. Native regressions ran on macOS ARM64; no new native append

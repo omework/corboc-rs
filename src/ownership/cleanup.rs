@@ -5,6 +5,7 @@ use super::*;
 use crate::body_typer::BodyKey;
 
 pub(super) struct CleanupChoice<'a> {
+    pub stream: super::proof_stream::ProofStream,
     pub effects: &'a EffectTable,
     pub choices: Vec<usize>,
     pub cursor: usize,
@@ -86,6 +87,7 @@ impl Engine<'_> {
             input.bindings.insert(SlotId(0), label);
             let mut runner = FlowRunner::new(Engine::new(self.ids, self.symbols, self.types))
                 .with_effects(choice.effects);
+            runner.stream = choice.stream.clone();
             runner.call_stack = choice.stack.clone();
             let result = runner.invoke(
                 &input,
@@ -106,7 +108,7 @@ impl Engine<'_> {
             let finalized = runner
                 .engine
                 .apply(&mut output.path, &Operation::Finalize { source: region })?;
-            *state = output.path;
+            state.settle_context(output.facts.path)?;
             // These are effect facts for validation/reporting. The Clean action
             // itself is the code-generation call site; its compiled body is saved.
             actions.extend(acquired.actions);
@@ -134,6 +136,7 @@ impl FlowRunner<'_> {
                 ));
             }
             self.engine.cleanup = self.effects.map(|effects| CleanupChoice {
+                stream: self.stream.clone(),
                 effects,
                 choices,
                 cursor: 0,
@@ -146,6 +149,7 @@ impl FlowRunner<'_> {
             if let Some(choice) = self.engine.cleanup.take() {
                 if choice.cursor > 0 {
                     next.booleans.clear();
+                    next.boolean_snapshots.clear();
                 }
                 pending.extend(choice.forks);
                 if result.is_ok() {

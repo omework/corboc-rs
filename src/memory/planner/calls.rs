@@ -56,7 +56,18 @@ pub(super) fn prepare(
             continue;
         };
         let prefix = [call.node];
-        let existing = plan
+        let declared_binding = program.ownership().and_then(|info| info.body(&plan.key))
+            .is_some_and(|body| body.proof.calls.iter().any(|saved| {
+                saved.declared_signature && saved.key == call.callee
+                    && saved.source.body == plan.key && saved.source.calls.is_empty()
+                    && saved.source.block == call.point.0
+                    && saved.source.instruction == Some(call.point.1)
+            }));
+        // A declaration-first call already has an explicit caller result
+        // binding. It names the supplied ABI slot, not a purported inlined
+        // callee construction. Keep that destination; the callee's additional
+        // co-live requirements are still instantiated separately below.
+        let existing = declared_binding.then(|| call.destination.clone()).flatten().or_else(|| plan
             .reservations
             .iter()
             .find(|r| {
@@ -65,7 +76,7 @@ pub(super) fn prepare(
                     ReservationKind::Value | ReservationKind::Returned { .. }
                 ) && origin_matches(plan, r, callee, default, &prefix)
             })
-            .map(|r| r.place.clone())
+            .map(|r| r.place.clone()))
             .or_else(|| {
                 plan.reservations
                     .iter()
@@ -165,11 +176,9 @@ pub(super) fn separate(
     }
     loop {
         let count = family.len();
-        for state in &plan.storage_states {
-            for (&a, (parent, _)) in &state.parents {
-                if family.contains(parent) {
-                    family.insert(a);
-                }
+        for (a, parent, _) in plan.storage.parent_relations() {
+            if family.contains(&parent) {
+                family.insert(a);
             }
         }
         if count == family.len() {

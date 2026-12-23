@@ -297,7 +297,8 @@ fn generic_member(
                 &mut HashMap::new(),
             )
             .map_err(|e| MemberErrorKind::TypeData(e.to_string()))?;
-        if first.return_type.unwrap_or(unit) != ret
+        if first.return_contract != other.return_contract
+            || first.return_type.unwrap_or(unit) != ret
             || first
                 .receiver
                 .iter()

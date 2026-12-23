@@ -2,7 +2,7 @@
 //! numerical virtual bases are supplied only by runtime reservation bindings.
 use super::*;
 use crate::{
-    ownership::{Availability, FlowState},
+    ownership::{EvolvingResourceProof, StoragePointId},
     symbol::SymbolId,
 };
 
@@ -204,27 +204,26 @@ impl AddressTable {
     pub fn resolve_symbol(
         &self,
         symbol: SymbolId,
-        state: &FlowState,
-        ids: &crate::ownership::OwnershipIdentities,
+        evidence: &EvolvingResourceProof,
+        point: StoragePointId,
     ) -> Result<&BoundedAddress, AddressError> {
-        for &label in state.bindings.values().rev() {
-            if ids.label_origin(label) != Some(LabelOrigin::Binding(symbol)) {
-                continue;
+        let when = evidence.guards.truth();
+        let context = evidence.point_condition(point, when).map_err(|_| AddressError::UnknownAddress)?;
+        let positions = evidence.named_positions.get(&symbol).ok_or(AddressError::UnknownAddress)?;
+        let mut selected = None;
+        for position in positions {
+            for (under, &address) in evidence.storage.at(&evidence.guards, position, point, when).map_err(|_| AddressError::UnknownAddress)? {
+                let Some(condition) = context.and(&evidence.guards, under).map_err(|_| AddressError::UnknownAddress)? else { continue; };
+                let available = evidence.available.at(&evidence.guards, position, point, when).map_err(|_| AddressError::UnknownAddress)?.into_iter().map(|(g,_)| g).collect::<Vec<_>>();
+                if !condition.covered_by(&evidence.guards, &available).map_err(|_| AddressError::UnknownAddress)? { return Err(AddressError::Unavailable); }
+                let actual = self.value(address).ok_or(AddressError::UnknownAddress)?;
+                if selected.is_some_and(|prior: &BoundedAddress| prior.id != actual.id) { return Err(AddressError::Unbound); }
+                selected = Some(actual);
             }
-            let view = state.path.lookup(label).ok_or(AddressError::Unavailable)?;
-            let owner = view
-                .owners
-                .and_then(|v| v.stack.active())
-                .ok_or(AddressError::Unavailable)?;
-            if owner.label() != label || owner.tree().availability() == Availability::Transferred {
-                return Err(AddressError::Unavailable);
-            }
-            return self
-                .value(owner.tree().address())
-                .ok_or(AddressError::UnknownAddress);
         }
-        Err(AddressError::UnknownAddress)
+        selected.ok_or(AddressError::UnknownAddress)
     }
+
     pub(super) fn build(
         info: &crate::ownership::OwnershipInfo,
         layouts: &LayoutTable,

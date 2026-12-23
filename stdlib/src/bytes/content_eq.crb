@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Equality over initialized byte storage. No copy of the sequence backing.
+
+/// Compares lengths, then bytes in order, returning at the first difference.
+/// Both ordinary read acquisitions are restituted when the call ends.
+pub fn content_eq(left: read [u8], right: read [u8]) bool {
+    if left.len() != right.len() { return false; }
+    let index: usize = 0;
+    while index < left.len() {
+        if left[index] != right[index] { return false; }
+        index += 1;
+    }
+    return true;
+}

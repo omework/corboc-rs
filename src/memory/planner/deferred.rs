@@ -1,14 +1,16 @@
 //! Physical output reservations for deferred activations. These are compiler
 //! resources: reserving output bytes never creates an initialized value/owner.
 use super::*;
+use crate::ownership::BoundValue;
 
 pub(super) fn reserve_results(
     program: &Program,
+    ownership: &MemoryOwnership,
     layouts: &LayoutTable,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
     for plan in bodies.values_mut() {
-        let captures = capture_inventory(program, plan);
+        let captures = capture_inventory(ownership, plan);
         let values: Vec<_> = plan
             .reservations
             .iter()
@@ -178,11 +180,9 @@ pub(super) fn reserve_results(
 fn extend_children(plan: &BodyMemoryPlan, family: &mut BTreeSet<AddressId>) {
     loop {
         let before = family.len();
-        for state in &plan.storage_states {
-            for (&child, &(parent, _)) in &state.parents {
-                if family.contains(&parent) {
-                    family.insert(child);
-                }
+        for (child, parent, _) in plan.storage.parent_relations() {
+            if family.contains(&parent) {
+                family.insert(child);
             }
         }
         if before == family.len() {
@@ -204,8 +204,11 @@ fn origin_family(plan: &BodyMemoryPlan, root: AddressId) -> BTreeSet<AddressId> 
 }
 
 pub(super) fn route_outputs(
+    ownership: &MemoryOwnership,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
+    let returned: HashMap<_, _> = bodies.iter().map(|(key, plan)|
+        (key.clone(), plan.returned.clone())).collect();
     let schemas: HashMap<_, Vec<_>> = bodies
         .iter()
         .map(|(key, plan)| {
@@ -311,17 +314,23 @@ pub(super) fn route_outputs(
                 .filter_map(|a| plan.returned.get(a))
                 .find(|p| p.base == StorageBase::Result)
                 .cloned();
-            let held = |s: &StorageState| {
-                s.live
+            let held = |point| {
+                deferred
+                    .descriptors
                     .iter()
-                    .any(|a| deferred.descriptors.contains(a) || family.contains(a))
+                    .chain(&family)
+                    .any(|&a| plan.storage.is_live(point, a))
             };
-            let scopes: Vec<_> = plan.storage_states.iter().filter(|s| held(s)).collect();
-            let mut common = scopes.first().map(|s| s.scopes.clone()).unwrap_or_default();
-            for s in scopes {
+            let mut scopes = plan
+                .storage
+                .points()
+                .filter(|&p| held(p))
+                .map(|p| plan.storage.scopes(p));
+            let mut common = scopes.next().unwrap_or_default();
+            for scopes in scopes {
                 let n = common
                     .iter()
-                    .zip(&s.scopes)
+                    .zip(&scopes)
                     .take_while(|(a, b)| a == b)
                     .count();
                 common.truncate(n);
@@ -338,9 +347,12 @@ pub(super) fn route_outputs(
                 };
                 reservation.point = ReservationPoint::CallerResult;
             } else if plan.reservation_dependencies.contains_key(&id)
-                && plan.storage_states.iter().any(|s| {
-                    family.iter().any(|a| s.live.contains(a))
-                        && !deferred.descriptors.iter().any(|a| s.live.contains(a))
+                && plan.storage.points().any(|point| {
+                    family.iter().any(|&a| plan.storage.is_live(point, a))
+                        && !deferred
+                            .descriptors
+                            .iter()
+                            .any(|&a| plan.storage.is_live(point, a))
                 })
             {
                 let scope = common
@@ -370,7 +382,9 @@ pub(super) fn route_outputs(
                 insert(&mut plan.entry);
                 for step in &mut plan.steps {
                     insert(&mut step.events);
-                    if step.before.scopes.contains(&scope) && !step.after.scopes.contains(&scope) {
+                    if plan.storage.has_scope(step.before, scope)
+                        && !plan.storage.has_scope(step.after, scope)
+                    {
                         let at = step
                             .events
                             .iter()
@@ -415,7 +429,27 @@ pub(super) fn route_outputs(
                     .copied()
                     .chain(std::iter::once(invocation.node))
                     .collect();
-                let expected = schemas
+                // A main-first proof records this invocation explicitly; its
+                // logical result birth is not the callee's construction site.
+                // Consult all saved root return bindings instead of comparing
+                // those different coordinates as if the callee were inlined.
+                // Only an identical place on every candidate is a static route.
+                let declared_places = ownership.call_bindings().filter(|binding| {
+                    binding.call.caller == plan.key
+                        && binding.call.callee == deferred.body
+                        && binding.call.source.node == invocation.node
+                        && binding.call.source.calls == invocation.calls
+                }).flat_map(|binding| &binding.output_regions).filter(|region| {
+                    region.path.is_empty() && !region.resource_membership
+                        && region.logical_components.iter().any(|(_, value)|
+                            matches!(value.value, BoundValue::Owned { storage, .. } if storage == output))
+                }).filter_map(|region| {
+                    let BoundValue::Owned { storage, .. } = region.formal.value else { return None; };
+                    returned.get(&deferred.body)?.get(&storage).cloned()
+                }).collect::<BTreeSet<_>>();
+                let declared_place = (declared_places.len() == 1)
+                    .then(|| declared_places.into_iter().next().unwrap());
+                let expected = declared_place.as_ref().or_else(|| schemas
                     .get(&deferred.body)
                     .into_iter()
                     .flatten()
@@ -427,7 +461,7 @@ pub(super) fn route_outputs(
                                 .copied()
                                 .eq(output_prefix.iter().chain(&candidate.calls).copied())
                     })
-                    .map(|(_, place)| place);
+                    .map(|(_, place)| place));
                 let target = match expected {
                     Some(StoragePlace {
                         base: StorageBase::Result,
@@ -592,11 +626,12 @@ pub(super) fn route_outputs(
 /// publishes a binding; it never creates another output reservation.
 pub(super) fn resolve_transferred(
     program: &Program,
+    ownership: &MemoryOwnership,
     pointer_size: u64,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
     for plan in bodies.values_mut() {
-        let captures = capture_inventory(program, plan);
+        let captures = capture_inventory(ownership, plan);
         for holder in plan.reservations.iter().filter(|r| {
             matches!(
                 r.kind,
@@ -667,39 +702,10 @@ pub(super) fn resolve_transferred(
 }
 
 fn capture_inventory(
-    program: &Program,
+    ownership: &MemoryOwnership,
     plan: &BodyMemoryPlan,
 ) -> BTreeMap<AddressId, BTreeMap<usize, BTreeSet<AddressId>>> {
-    fn visit(
-        tree: &crate::ownership::OwnershipTree,
-        inventory: &mut BTreeMap<AddressId, BTreeMap<usize, BTreeSet<AddressId>>>,
-    ) {
-        for (&component, child) in tree.children() {
-            if let Component::Index(index) = component {
-                inventory
-                    .entry(tree.address())
-                    .or_default()
-                    .entry(index as usize)
-                    .or_default()
-                    .insert(child.address());
-            }
-            visit(child, inventory);
-        }
-    }
-    let mut inventory = BTreeMap::new();
-    if let Some(body) = program.ownership().unwrap().body(&plan.key) {
-        // A physical snapshot has one placement parent per address and can omit
-        // a descriptor edge when the predecessor retains a suspended mirror.
-        // Read each descriptor's saved ownership tree once per body inventory.
-        for step in &body.proof.steps {
-            for frame in step.after.path.scopes() {
-                for stack in frame.ownership().owners().values() {
-                    if let Some(owner) = stack.active() {
-                        visit(owner.tree(), &mut inventory);
-                    }
-                }
-            }
-        }
-    }
-    inventory
+    ownership.body(&plan.key)
+        .map(|body| body.proof.storage.indexed_children.clone())
+        .unwrap_or_default()
 }

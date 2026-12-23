@@ -1,6 +1,6 @@
 # Corbo — Zero Ref : règles fondamentales
 
-Révision du 14 décembre 2026. Ce document remplace le précédent référentiel de propriété. Les exemples et mécanismes d'application sont séparés dans `IMPLICATIONS.md`.
+Révision du 14 décembre 2026. Ce document remplace le précédent référentiel de propriété. Les exemples et mécanismes d'application sont séparés dans [les implications](RULES_REVISION_IMPLICATIONS.md).
 
 Les effets des opérateurs d’affectation sont amendés par
 `ASSIGNMENT_OPERATORS_REVISION.md` : `=` est définitif pour les valeurs non
@@ -54,11 +54,21 @@ Une valeur doit être complète et valide avant toute utilisation exigeant son i
 
 La fin de vie d'un propriétaire définitif entraîne la destruction de la valeur, sauf transfert de cette responsabilité. La fin de vie d'un propriétaire temporaire entraîne une restitution, non une destruction de la valeur restituée.
 
+## CORE-07 — Propriété définitive des champs de structure
+
+Une structure doit posséder définitivement chacun de ses champs. Aucun champ
+ne peut porter une obligation de restitution envers un propriétaire extérieur
+à la structure.
+
+Cette règle s’applique dès l’initialisation du champ et à chaque remplacement.
+Lorsqu’un autre label acquiert temporairement un champ, c’est ce label qui
+doit restituer la valeur à la structure (CORE-03 et CORE-05).
+
 ## Sémantique générale du retour
 
 Lors d'un `return`, toutes les valeurs locales définitivement possédées, directement ou indirectement, par la valeur retournée sont automatiquement `retain`. Les obligations de restitution envers des propriétaires extérieurs à la fonction sont conservées. Les labels intermédiaires qui disparaissent ne constituent pas des destinations de restitution.
 
-Cette formulation précise l'application des règles de transfert et de restitution au retour ; elle n'introduit pas un septième invariant.
+Le retour ne permet pas de déroger à CORE-07.
 
 ## Politique de vérification
 

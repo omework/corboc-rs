@@ -174,32 +174,39 @@ fn parse(
     grammar: &crate::grammar::Grammar,
 ) -> Result<ast::SourceFile, PackageError> {
     let mut input = cst::consumer::Source::new(text);
-    let tree = cst::consumer::Parser::new(grammar.clone(), &mut input)
-        .parse()
-        .map_err(|e| {
-            let start = match &e {
-                cst::consumer::ParseError::UnexpectedInput { start, .. }
-                | cst::consumer::ParseError::Ambiguous { start, .. } => *start,
-                _ => 0,
-            };
-            let prefix = text.chars().take(start).collect::<Vec<_>>();
-            let line = prefix.iter().filter(|c| **c == '\n').count() + 1;
-            let column = prefix.iter().rev().take_while(|c| **c != '\n').count() + 1;
+    let tree = crate::timing::measure("cst", || {
+        cst::consumer::Parser::new(grammar.clone(), &mut input).parse()
+    })
+    .map_err(|e| {
+        let start = match &e {
+            cst::consumer::ParseError::UnexpectedInput { start, .. }
+            | cst::consumer::ParseError::Ambiguous { start, .. } => *start,
+            _ => 0,
+        };
+        let prefix = text.chars().take(start).collect::<Vec<_>>();
+        let line = prefix.iter().filter(|c| **c == '\n').count() + 1;
+        let column = prefix.iter().rev().take_while(|c| **c != '\n').count() + 1;
+        PackageError {
+            path: path.to_owned(),
+            line,
+            column,
+            message: format!("syntax: {e}"),
+        }
+    })?;
+    crate::driver::dump::write("cst", Some(path), &tree)
+        .map_err(|e| PackageError::new(path, format!("stage output: {e}")))?;
+    let built =
+        crate::timing::measure("ast", || ast::Builder::new().source_file(&tree)).map_err(|e| {
             PackageError {
                 path: path.to_owned(),
-                line,
-                column,
-                message: format!("syntax: {e}"),
+                line: e.span.line,
+                column: e.span.column,
+                message: format!("AST: {e}"),
             }
         })?;
-    ast::Builder::new()
-        .source_file(&tree)
-        .map_err(|e| PackageError {
-            path: path.to_owned(),
-            line: e.span.line,
-            column: e.span.column,
-            message: format!("AST: {e}"),
-        })
+    crate::driver::dump::write("ast", Some(path), &built)
+        .map_err(|e| PackageError::new(path, format!("stage output: {e}")))?;
+    Ok(built)
 }
 /// Build ASTs explicitly, merge companion items without source rewriting, then
 /// register the complete chosen namespace forest before semantic passes run.
@@ -248,12 +255,16 @@ pub fn load_sources(
     if queue.is_empty() {
         queue.push_back(String::new());
     }
-    let mut parser = crate::grammar::Parser::new(include_str!("../corbo.ebnf"));
-    parser
-        .parse()
-        .map_err(|e| PackageError::new(&target.input, format!("compiler grammar: {e:?}")))?;
-    let grammar = parser.grammar;
+    let grammar = crate::timing::measure("grammar", || {
+        let mut parser = crate::grammar::Parser::new(include_str!("../corbo.ebnf"));
+        parser
+            .parse()
+            .map_err(|e| PackageError::new(&target.input, format!("compiler grammar: {e:?}")))?;
+        Ok::<_, PackageError>(parser.grammar)
+    })?;
     let mut source_map = SourceMap::default();
+    crate::driver::dump::write("grammar", None, &grammar)
+        .map_err(|e| PackageError::new(&target.input, format!("stage output: {e}")))?;
     let mut loaded: BTreeMap<String, Content> = BTreeMap::new();
     let mut references = vec![];
     let mut imports = vec![];
@@ -273,9 +284,11 @@ pub fn load_sources(
             let mut ast = empty();
             let mut origins = vec![];
             for path in files {
-                let text =
-                    std::fs::read_to_string(&path).map_err(|e| PackageError::io(&path, e))?;
+                let text = crate::timing::measure("source_read", || std::fs::read_to_string(&path))
+                    .map_err(|e| PackageError::io(&path, e))?;
                 let parsed = parse(&path, &text, &grammar)?;
+                crate::driver::dump::text("source", Some(&path), &text)
+                    .map_err(|e| PackageError::new(&path, format!("stage output: {e}")))?;
                 let mut local_refs = vec![];
                 let mut local_imports = vec![];
                 collect(&parsed, compilation, &mut local_refs, &mut local_imports);
@@ -348,6 +361,7 @@ pub fn load_sources(
                 });
         }
     }
+    let _program_timing = crate::timing::Span::new("program");
     let root = loaded.remove("").unwrap_or(Content {
         ast: empty(),
         origins: vec![],

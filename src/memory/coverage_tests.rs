@@ -17,10 +17,19 @@ fn named<'a>(
     table: &'a AddressTable,
     body: &crate::ownership::BodyOwnership,
     name: &str,
-) -> Vec<(usize, SlotId, &'a PositionCoverageTemplate)> {
+) -> Vec<(usize, SlotId, PositionCoverageTemplate)> {
     let mut result = vec![];
     for (i, row) in body.proof.steps.iter().enumerate() {
-        for (&slot, &label) in &row.after.bindings {
+        for &(_, point) in &row.endings {
+        for operand in body.proof.coverage_at(point, p.ownership().unwrap().identities(),p.types()).unwrap() {
+            let slot = operand.slot;
+            let root = operand.root.value;
+            let label = p
+                .ownership()
+                .unwrap()
+                .identities()
+                .owner_label(root.position.owner)
+                .unwrap();
             if let Some(LabelOrigin::Binding(s)) = p
                 .memory()
                 .unwrap()
@@ -34,6 +43,7 @@ fn named<'a>(
                     }
                 }
             }
+        }
         }
     }
     result
@@ -233,7 +243,7 @@ fn slice_coverage_resolves_runtime_extents_and_excludes_the_acquired_interval() 
         .enumerate()
         .find_map(|(i, row)| {
             let index = row.instruction?;
-            if row.context.as_ref().is_some_and(|k| k != &plan.key) {
+            if row.source.body != plan.key {
                 return None;
             }
             match &body.effects.graph.blocks[row.block.0].instructions[index].instruction {
@@ -388,12 +398,12 @@ fn empty_slice_coverage_retains_distinct_positions_and_masks_no_source_bytes() {
     let table = p.addresses().unwrap().body(&plan.key).unwrap();
     let first = named(&p, table, body, "first");
     let second = named(&p, table, body, "second");
-    let first = first
+    let first = &first
         .iter()
         .find(|(_, _, c)| !c.regions.is_empty())
         .unwrap()
         .2;
-    let second = second
+    let second = &second
         .iter()
         .find(|(_, _, c)| !c.regions.is_empty())
         .unwrap()

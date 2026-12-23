@@ -1,6 +1,17 @@
+//! Convert file/member declarations while preserving their interface boundaries.
+//! The resulting AST names have no NodeIds/SymbolIds yet. Definitions and bodyless
+//! feature requirements reuse the same header conversions; constructors have their
+//! own source form with an explicitly represented implicit destination. File/module
+//! loading, declaration registration and semantic support checks happen elsewhere.
+
 use super::*;
 
+/// Build declared interfaces and ordered members without resolving symbols, opening semantic scopes
+/// or executing bodies.
 impl Builder {
+    /// Consume the recognized file root, retaining top-level order and omitting only
+    /// CST-classified comments/trivia. Each item is converted through the same declared
+    /// forms; imports are syntax here, not requests to load files from inside the builder.
     pub fn source_file(&self, node: &cst::Node) -> Result<SourceFile> {
         if node.production_name() != "source_file" {
             return Err(error(node, "expected source_file"));
@@ -21,12 +32,18 @@ impl Builder {
         })
     }
 
+    /// Use recognized comment production names plus the CST trivia flag when scanning
+    /// file items. This keeps ignored source comments distinct from significant token
+    /// content rather than deriving trivia from raw whitespace spelling.
     fn comment(&self, node: &cst::Node) -> bool {
         node.production_name() == "LINE_COMMENT"
             || (node.production_name() == "package_instruction"
                 && single(node).is_ok_and(|node| node.production_name() == "LINE_COMMENT"))
     }
 
+    /// Convert one recognized top-level declaration, import, annotation or target
+    /// section. Header and body components remain distinct, and unknown alternatives
+    /// fail with their existing CST location instead of being silently omitted.
     pub fn item(&self, node: &cst::Node) -> Result<Item> {
         Ok(match node.production_name() {
             "package_instruction" => return self.item(single(node)?),
@@ -88,6 +105,9 @@ impl Builder {
         })
     }
 
+    /// Preserve qualified import prefixes and recursively nested brace groups.
+    /// Individual branch/segment locations survive for later missing-name diagnostics;
+    /// this method does not flatten imports into strings, resolve modules or load source.
     fn import_path(&self, node: &cst::Node) -> Result<ImportPath> {
         let mut cursor = Cursor::new(node);
         let mut segments = vec![self.identifier(cursor.next()?)?];
@@ -125,6 +145,9 @@ impl Builder {
         })
     }
 
+    /// Read a free-function interface, including ordered prefix annotations, async,
+    /// parameters, optional written result type and provisional return suffix.
+    /// No body is inspected to infer an interface or guess a missing return type.
     pub(super) fn function_header(&self, node: &cst::Node) -> Result<FunctionHeaderDefinition> {
         let mut cursor = Cursor::new(node);
         let mut annotations = vec![];
@@ -139,6 +162,10 @@ impl Builder {
         let parameters = self.parameters(cursor.expect("FUNCTION_PARAMS")?)?;
         cursor.expect("RIGHT_PARENT")?;
         let return_type = self.return_type(cursor.expect("FUNCTION_RETURN_TYPE")?)?;
+        let return_annotation = cursor
+            .take("return_annotation")
+            .map(|node| self.return_annotation(node))
+            .transpose()?;
         cursor.finish()?;
         Ok(FunctionHeaderDefinition {
             name,
@@ -147,6 +174,7 @@ impl Builder {
             annotations,
             parameters,
             return_type,
+            return_annotation,
             syntax: node.clone(),
             node_id: None,
             scope_id: None,
@@ -154,6 +182,9 @@ impl Builder {
         })
     }
 
+    /// Read the associated-call interface and distinguish receiver-free, whole-self
+    /// and partial-self forms before explicit arguments. Reusing the parameter builders
+    /// keeps qualifier syntax identical to free functions and feature requirements.
     pub(super) fn method_header(&self, node: &cst::Node) -> Result<MethodHeaderDefinition> {
         let mut cursor = Cursor::new(node);
         let mut annotations = vec![];
@@ -180,6 +211,10 @@ impl Builder {
         list.finish()?;
         cursor.expect("RIGHT_PARENT")?;
         let return_type = self.return_type(cursor.expect("FUNCTION_RETURN_TYPE")?)?;
+        let return_annotation = cursor
+            .take("return_annotation")
+            .map(|node| self.return_annotation(node))
+            .transpose()?;
         cursor.finish()?;
         Ok(MethodHeaderDefinition {
             name,
@@ -189,6 +224,7 @@ impl Builder {
             receiver,
             parameters,
             return_type,
+            return_annotation,
             syntax: node.clone(),
             node_id: None,
             scope_id: None,
@@ -196,6 +232,9 @@ impl Builder {
         })
     }
 
+    /// Handle an optional recognized return-type wrapper without inferring from body
+    /// syntax. None preserves source omission; the semantic Unit convention is applied
+    /// by the later signature/type machinery.
     fn return_type(&self, node: &cst::Node) -> Result<Option<Type>> {
         let mut cursor = Cursor::new(node);
         let ty = cursor.peek().map(|_| self.ty(cursor.next()?)).transpose()?;
@@ -203,6 +242,9 @@ impl Builder {
         Ok(ty)
     }
 
+    /// Keep the declared outer generic name and its written argument identifiers.
+    /// Construction does not register nested names as fresh parameters; declaration
+    /// order and existing-name requirements are enforced by resolution.
     pub(super) fn generic_declaration(&self, node: &cst::Node) -> Result<GenericTypeDeclaration> {
         let mut cursor = Cursor::new(node);
         let name = self.identifier(cursor.expect("STRUCT_NAME")?)?;
@@ -225,6 +267,9 @@ impl Builder {
         })
     }
 
+    /// Separate the constant's explicit header/configurable marker from its complete
+    /// initializer expression. Evaluation, override application, dependency ordering and
+    /// overflow checking remain the dedicated later constant-stage responsibilities.
     pub(super) fn constant(&self, node: &cst::Node) -> Result<ConstantDefinition> {
         let mut cursor = Cursor::new(node);
         let header = cursor.expect("CONST_DEFINITION_HEADER")?;
@@ -268,6 +313,9 @@ impl Builder {
         })
     }
 
+    /// Read the explicit !send marker, accepting its recognized colon-bearing or
+    /// following-marker wrapper as appropriate. Do not synthesize markers from stored
+    /// field types or accept the removed thread-transfer annotation spelling.
     fn non_send_qualifier(&self, node: &cst::Node) -> Result<NonSendQualifier> {
         let mut cursor = Cursor::new(node);
         if node.production_name() == "NON_SEND_QUALIFIER" {
@@ -286,6 +334,9 @@ impl Builder {
         })
     }
 
+    /// Consume the optional nominal read/!send qualifier group in its supported order.
+    /// Read and non-send retain distinct source nodes; derived transitive restrictions
+    /// are later semantic facts rather than additional AST qualifiers.
     fn type_qualifiers(
         &self,
         cursor: &mut Cursor<'_>,
@@ -317,6 +368,10 @@ impl Builder {
         Ok((read, not_send))
     }
 
+    /// Build ordered stored/associated members and the dedicated new construction
+    /// form. The implicit constructor self uses the existing NEW token as provenance;
+    /// no user receiver/result annotation is fabricated. This converts syntax only:
+    /// field initialization completeness and constructor contracts are checked later.
     pub(super) fn structure(&self, node: &cst::Node) -> Result<StructDefinition> {
         let mut cursor = Cursor::new(node);
         let mut annotations = vec![];
@@ -359,12 +414,17 @@ impl Builder {
                     constructor.expect("LEFT_PARENT")?;
                     let parameters = self.parameters(constructor.expect("FUNCTION_PARAMS")?)?;
                     constructor.expect("RIGHT_PARENT")?;
+                    let return_annotation = constructor
+                        .take("return_annotation")
+                        .map(|node| self.return_annotation(node))
+                        .transpose()?;
                     let body = self.block(constructor.expect("bloc")?)?;
                     constructor.finish()?;
                     StructMember::Constructor(ConstructorDefinition {
                         name,
                         visibility,
                         parameters,
+                        return_annotation,
                         body,
                         receiver: WholeSelfParameter {
                             contract: OwnershipContract {
@@ -420,6 +480,9 @@ impl Builder {
         })
     }
 
+    /// Keep enum annotations, qualifiers, declared generic names and source-ordered
+    /// variants with their positional payload type syntax and question markers.
+    /// No discriminant values, payload offsets or runtime constructors are computed here.
     pub(super) fn enumeration(&self, node: &cst::Node) -> Result<EnumDefinition> {
         let mut cursor = Cursor::new(node);
         let mut annotations = vec![];
@@ -484,6 +547,9 @@ impl Builder {
     }
 }
 
+/// Consume the optional pub marker and otherwise retain the private default.
+/// The returned source flag is not an accessibility verdict; module/member scope
+/// rules are checked later using resolved declarations.
 fn visibility(cursor: &mut Cursor<'_>) -> Visibility {
     if cursor.take("PUB").is_some() {
         Visibility::Public
@@ -492,6 +558,9 @@ fn visibility(cursor: &mut Cursor<'_>) -> Visibility {
     }
 }
 
+/// Require the exact recognized closing marker for a conditional source section.
+/// This is shared by package-level and block-level conversion so a missing/malformed
+/// end cannot leave a superficially valid prefix while swallowing later syntax.
 pub(super) fn closing_conditional(cursor: &mut Cursor<'_>) -> Result<()> {
     cursor.expect("SHARP")?;
     cursor.expect("LEFT_PARENT")?;

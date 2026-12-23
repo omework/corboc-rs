@@ -81,12 +81,22 @@ pub struct TypeLayout {
     pub fields: BTreeMap<Component, FieldLayout>,
     pub state_fields: BTreeMap<crate::ast::NodeId, FieldLayout>,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SequenceCellLayout {
+    pub element: TypeId,
+    pub cell: Layout,
+    pub field: Option<FieldLayout>,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LayoutTable {
     pub abi: Abi,
     pub(crate) entries: BTreeMap<TypeId, TypeLayout>,
+    sequence_cells: BTreeMap<TypeId, SequenceCellLayout>,
 }
 impl LayoutTable {
+    pub fn sequence_cell(&self, element: TypeId) -> Option<&SequenceCellLayout> {
+        self.sequence_cells.get(&element)
+    }
     pub fn get(&self, ty: TypeId) -> Option<&TypeLayout> {
         self.entries.get(&ty)
     }
@@ -101,6 +111,63 @@ pub(super) struct Builder<'a> {
     visiting: BTreeSet<TypeId>,
 }
 impl<'a> Builder<'a> {
+    /// Finish finite cell layouts after value layouts, so explicit sequence
+    /// descriptors can break recursive storage shapes without inline recursion.
+    pub(super) fn finish_sequence_cells(&mut self) -> Result<(), MemoryErrorKind> {
+        loop {
+            let pending: Vec<_> = self
+                .table
+                .entries
+                .keys()
+                .filter_map(|ty| match self.program.types().get(*ty) {
+                    Some(Type::Sequence(element))
+                        if !self.table.sequence_cells.contains_key(element) =>
+                    {
+                        Some(*element)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if pending.is_empty() {
+                break;
+            }
+            for element in pending {
+                let layout = self.build(element)?.layout;
+                let raw = matches!(
+                    self.program.types().get(element),
+                    Some(Type::Builtin(B::U8))
+                );
+                let cell = if raw {
+                    layout
+                } else {
+                    super::regions::cell_layout(layout, self.table.abi)?
+                };
+                let field = if raw {
+                    None
+                } else {
+                    Some(FieldLayout {
+                        ty: element,
+                        link_offset: 0,
+                        inline_offset: Some(Layout::align_up(
+                            self.table.abi.pointer_size,
+                            layout.align,
+                        )?),
+                        inline_layout: Some(layout),
+                    })
+                };
+                self.table.sequence_cells.insert(
+                    element,
+                    SequenceCellLayout {
+                        element,
+                        cell,
+                        field,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(
         program: &'a Program,
         shapes: &'a ShapeTable,

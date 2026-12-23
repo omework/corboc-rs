@@ -5,7 +5,13 @@ Implementation: [grammar](../../src/corbo.ebnf),
 [AST builder](../../src/ast/builder/statements.rs),
 [value typing](../../src/types/values.rs),
 [lowering](../../src/ownership/lowering.rs), and
-[shared assignment transitions](../../src/ownership/assignment.rs).
+[shared assignment transitions](../../src/ownership/evolving/assignment.rs).
+
+[CORE-07](../../RULES_REVISION.md) makes struct fields ineligible as temporary
+destinations even during construction. It also excludes external restitution
+obligations carried into a field by a produced result. [Stage 92](92-definitive-fields.md)
+describes the shared check on staged values, including contained resources and
+restitution into a field.
 
 ## Grammar and AST contract
 
@@ -81,7 +87,7 @@ in the existing shared operations.
 
 Produced transport requires a temporary expression/result origin; an already
 named acquisition cannot be relabeled as a produced result to bypass retain.
-A returned acquisition is installed with its existing obligation, as agreed for
+An eligible local receives a returned acquisition with its existing obligation in
 `let result = identity(value)`. An owned returned aggregate also preserves every
 component loan. Scalar = still copies its returned content and then finishes the
 returned acquisition through the common resolver.

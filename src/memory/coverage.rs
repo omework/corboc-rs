@@ -2,8 +2,8 @@
 //! access resources, not another ownership/initialization/restitution validator.
 use super::*;
 use crate::ownership::{
-    Availability, ByteRange, FlowState, Initialization, OwnershipPosition, OwnershipTree,
-    SelectionRegion, SlotId,
+    ByteRange, GuardedBodyProof, GuardedCoverageHole, GuardProof, ResourceCondition, CoverageLength, CoveragePieceKind, OwnershipPosition,
+    SelectionRegion, SlotId, StoragePointId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -193,32 +193,80 @@ pub enum CoverageSide {
     Before,
     After,
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct CoverageStep {
-    before: BTreeMap<SlotId, usize>,
-    after: BTreeMap<SlotId, usize>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CoverageMember<T> {
+    value: T,
+    condition: ResourceCondition,
+    points: crate::ownership::PointMembership,
+}
+/// Exact component geometry with its independent conditional holes. The
+/// legacy `at` convenience query returns only coverage valid on every arm;
+/// this column retains the full proof without enumerating hole combinations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConditionalCoverageRegion {
+    pub position: OwnershipPosition,
+    pub ty: TypeId,
+    pub region: RegionTemplate,
+    pub holes: Vec<GuardedCoverageHole>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CoverageTable {
-    entries: Vec<PositionCoverageTemplate>,
-    steps: Vec<CoverageStep>,
+    guards: Option<GuardProof>,
+    conditional: BTreeMap<SlotId, Vec<CoverageMember<ConditionalCoverageRegion>>>,
+    roots: BTreeMap<SlotId, Vec<CoverageMember<(OwnershipPosition, TypeId)>>>,
+    regions: BTreeMap<SlotId, Vec<CoverageMember<RegionTemplate>>>,
+    step_count: usize,
 }
 impl CoverageTable {
+    /// Resolve one requested physical permission from saved geometry columns.
+    /// This does not reconstruct a scope, owner stack or ownership checkpoint.
     pub fn at(
         &self,
         step: usize,
         side: CoverageSide,
         slot: SlotId,
-    ) -> Option<&PositionCoverageTemplate> {
-        let row = self.steps.get(step)?;
-        let id = match side {
-            CoverageSide::Before => row.before.get(&slot),
-            CoverageSide::After => row.after.get(&slot),
-        }?;
-        self.entries.get(*id)
+    ) -> Option<PositionCoverageTemplate> {
+        if step >= self.step_count {
+            return None;
+        }
+        let point = step * 2 + usize::from(side == CoverageSide::After);
+        let roots: Vec<_> = self.roots.get(&slot)?.iter().filter(|r| r.points.contains(point)).collect();
+        let root = &roots.first()?.value;
+        if roots.iter().any(|r| &r.value != root) { return None; }
+        let proof = self.guards.as_ref()?;
+        let mut regions = vec![];
+        let candidates: Vec<_> = self.regions.get(&slot).into_iter().flatten().filter(|r| r.points.contains(point)).collect();
+        for candidate in &candidates {
+            if regions.contains(&candidate.value) { continue; }
+            let conditions = candidates.iter().filter(|r| r.value == candidate.value).map(|r| r.condition.terms().to_vec()).collect::<Vec<_>>();
+            if roots.iter().all(|r| proof.all_imply_any_terms(r.condition.terms(), &conditions).unwrap_or(false)) { regions.push(candidate.value.clone()); }
+        }
+        Some(PositionCoverageTemplate {
+            position: root.0.clone(),
+            ty: root.1,
+            regions,
+        })
     }
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = &PositionCoverageTemplate> {
-        self.entries.iter()
+    pub fn iter(&self) -> impl Iterator<Item = PositionCoverageTemplate> + '_ {
+        (0..self.step_count).flat_map(move |step| {
+            [CoverageSide::Before, CoverageSide::After]
+                .into_iter()
+                .flat_map(move |side| {
+                    self.roots
+                        .keys()
+                        .filter_map(move |&slot| self.at(step, side, slot))
+                })
+        })
+    }
+    pub fn conditional_regions(&self, step: usize, side: CoverageSide, slot: SlotId) -> impl Iterator<Item=(&ResourceCondition, &ConditionalCoverageRegion)> {
+        let point = step * 2 + usize::from(side == CoverageSide::After);
+        self.conditional.get(&slot).into_iter().flatten().filter(move |r| r.points.contains(point)).map(|r| (&r.condition, &r.value))
+    }
+    fn add<T: PartialEq>(column: &mut Vec<CoverageMember<T>>, value: T, condition: ResourceCondition, point: usize) {
+        let index = column.iter().position(|old| old.value == value && old.condition == condition).unwrap_or_else(|| {
+            let index = column.len(); column.push(CoverageMember { value, condition, points: Default::default() }); index
+        });
+        column[index].points.add(point);
     }
     pub(super) fn build(
         info: &OwnershipInfo,
@@ -231,252 +279,190 @@ impl CoverageTable {
             MemoryErrorKind::MissingEvidence("missing coverage ownership proof".into())
         })?;
         let mut builder = Builder {
-            info,
             layouts,
             types,
             addresses,
-            intern: HashMap::new(),
-            table: Self::default(),
+            table: Self { guards: Some(body.proof.resources.guards.clone()), ..Self::default() },
         };
-        for step in &body.proof.steps {
-            let before = builder.state(&step.before)?;
-            let after = builder.state(&step.after)?;
-            builder.table.steps.push(CoverageStep { before, after });
+        for (index, step) in body.proof.steps.iter().enumerate() {
+            builder.state(&body.proof, info.identities(), step.before, index * 2)?;
+            for &(_, point) in &step.endings { builder.state(&body.proof, info.identities(), point, index * 2 + 1)?; }
+            builder.table.step_count += 1;
         }
         Ok(builder.table)
     }
 }
 struct Builder<'a> {
-    info: &'a OwnershipInfo,
     layouts: &'a LayoutTable,
     types: &'a crate::types::TypeTable,
     addresses: &'a mut AddressTable,
-    intern: HashMap<PositionCoverageTemplate, usize>,
     table: CoverageTable,
 }
 impl Builder<'_> {
-    fn state(&mut self, state: &FlowState) -> Result<BTreeMap<SlotId, usize>, MemoryErrorKind> {
-        let mut result = BTreeMap::new();
-        for (&slot, &label) in &state.bindings {
-            let Some(owner) = state
-                .path
-                .lookup(label)
-                .and_then(|v| v.owners)
-                .and_then(|v| v.stack.active())
-                .filter(|o| o.label() == label)
-            else {
-                continue;
-            };
-            let ty = self
-                .info
-                .identities()
-                .address(owner.tree().address())
-                .ok_or_else(|| MemoryErrorKind::MissingEvidence("missing coverage type".into()))?
-                .ty;
-            let mut regions = vec![];
-            self.tree(owner.tree(), &mut vec![], &mut regions)?;
-            let template = PositionCoverageTemplate {
-                position: owner.position(),
-                ty,
-                regions,
-            };
-            let id = if let Some(id) = self.intern.get(&template) {
-                *id
-            } else {
-                let id = self.table.entries.len();
-                self.intern.insert(template.clone(), id);
-                self.table.entries.push(template);
-                id
-            };
-            result.insert(slot, id);
-        }
-        Ok(result)
-    }
-    fn tree(
+    fn state(
         &mut self,
-        tree: &OwnershipTree,
-        path: &mut Vec<Component>,
-        out: &mut Vec<RegionTemplate>,
+        proof: &GuardedBodyProof,
+        ids: &crate::ownership::OwnershipIdentities,
+        point: StoragePointId,
+        membership: usize,
     ) -> Result<(), MemoryErrorKind> {
-        if tree.initialization() == Initialization::Ended
-            || tree.availability() == Availability::Transferred
-        {
-            return Ok(());
-        }
-        let ty = self
-            .info
-            .identities()
-            .address(tree.address())
-            .ok_or_else(|| {
-                MemoryErrorKind::MissingEvidence("missing component coverage type".into())
-            })?
-            .ty;
-        let layout = self
-            .layouts
-            .get(ty)
-            .ok_or(MemoryErrorKind::MissingLayout(ty))?;
-        let sequence_cell = match self.types.get(ty) {
-            Some(crate::types::Type::Sequence(element)) => Some(
-                super::regions::sequence_cell_layout(*element, self.layouts, self.types)?,
-            ),
-            Some(crate::types::Type::Builtin(crate::ast::BuiltinTypeKind::Str)) => {
-                Some(Layout { size: 1, align: 1 })
-            }
-            _ => None,
-        };
-        if let Some(cell) = sequence_cell {
-            if tree.initialization() != Initialization::Initialized {
-                return Ok(());
-            }
-            let Some(descriptor) = self.addresses.value(tree.address()).map(|r| r.id) else {
-                return Ok(());
-            };
-            let data = self.addresses.sequence_data_address(descriptor, cell);
-            let bounds = tree.bounds();
-            let length = if let Some(range) = bounds.bounds.known() {
-                Some(range.len())
-            } else {
-                tree.initialized_elements()
-                    .map(|n| n.checked_mul(cell.size).ok_or(MemoryErrorKind::Overflow))
-                    .transpose()?
-            };
-            let mut holes = vec![];
-            for (component, child) in tree.children() {
-                if child.availability() == Availability::Available {
-                    continue;
-                }
-                match component {
-                    Component::Interval(range, _) => {
-                        // Component endpoints are relative to this position;
-                        // the backing binding already supplies its absolute start.
-                        let start = range.start;
-                        let end = range.end;
-                        if start != end {
-                            holes.push(ByteRange { start, end });
+        for coverage in proof.coverage_at(point, ids, self.types).map_err(|e| MemoryErrorKind::MissingEvidence(format!("invalid saved coverage: {e:?}")))? {
+            let slot = coverage.slot;
+            let root = &coverage.root.value;
+            CoverageTable::add(self.table.roots.entry(slot).or_default(), (root.position.clone(), root.ty), coverage.root.condition.clone(), membership);
+            for fact in &coverage.pieces {
+                let piece = &fact.value;
+                let mut regions = vec![];
+                let layout = self
+                    .layouts
+                    .get(piece.ty)
+                    .ok_or(MemoryErrorKind::MissingLayout(piece.ty))?;
+                match &piece.kind {
+                    CoveragePieceKind::Leaf => {
+                        let address = if let Some(address) = self.addresses.value(piece.storage) {
+                            address.id
+                        } else if layout.layout.size == 0 {
+                            let address = self
+                                .addresses
+                                .declare(
+                                    StoragePlace {
+                                        base: StorageBase::Vacant,
+                                        offset: 0,
+                                    },
+                                    AddressSize::Known(0),
+                                    layout.layout.align,
+                                )
+                                .map_err(|_| MemoryErrorKind::InvalidLayout)?;
+                            self.addresses.bind_value(piece.storage, address);
+                            address
+                        } else {
+                            continue;
+                        };
+                        regions.push(RegionTemplate {
+                            path: piece.path.clone(),
+                            address,
+                            start: 0,
+                            end: Some(layout.layout.size),
+                        });
+                    }
+                    CoveragePieceKind::Tag => {
+                        let enumeration = layout.enumeration.as_ref().ok_or_else(|| {
+                            MemoryErrorKind::MissingEvidence(
+                                "missing saved enum coverage layout".into(),
+                            )
+                        })?;
+                        if let Some(address) = self.addresses.value(piece.storage).map(|a| a.id) {
+                            regions.push(RegionTemplate {
+                                path: piece.path.clone(),
+                                address,
+                                start: enumeration.tag_offset,
+                                end: Some(
+                                    enumeration
+                                        .tag_offset
+                                        .checked_add(enumeration.tag_layout.size)
+                                        .ok_or(MemoryErrorKind::Overflow)?,
+                                ),
+                            });
                         }
                     }
-                    Component::Index(index) => {
-                        let start = index
-                            .checked_mul(cell.size)
-                            .ok_or(MemoryErrorKind::Overflow)?;
-                        let end = start
-                            .checked_add(cell.size)
-                            .ok_or(MemoryErrorKind::Overflow)?;
-                        holes.push(ByteRange { start, end });
-                    }
-                    Component::Selected(selection) | Component::Element(selection) => {
-                        match self.info.identities().selection_region(*selection) {
-                            Some(SelectionRegion::Element(Some(index))) => {
-                                let start = index
-                                    .checked_mul(cell.size)
-                                    .ok_or(MemoryErrorKind::Overflow)?;
-                                let end = start
-                                    .checked_add(cell.size)
-                                    .ok_or(MemoryErrorKind::Overflow)?;
-                                holes.push(ByteRange { start, end });
+                    CoveragePieceKind::Sequence(length) => {
+                        let cell = match self.types.get(piece.ty) {
+                            Some(crate::types::Type::Sequence(element)) => {
+                                super::regions::sequence_cell_layout(
+                                    *element,
+                                    self.layouts,
+                                    self.types,
+                                )?
                             }
-                            Some(SelectionRegion::Bytes(Some(range))) => {
-                                if !range.is_empty() {
-                                    holes.push(range);
+                            Some(crate::types::Type::Builtin(crate::ast::BuiltinTypeKind::Str)) => {
+                                Layout { size: 1, align: 1 }
+                            }
+                            _ => {
+                                return Err(MemoryErrorKind::MissingEvidence(
+                                    "sequence coverage has no saved sequence type".into(),
+                                ));
+                            }
+                        };
+                        let Some(descriptor) = self.addresses.value(piece.storage).map(|a| a.id)
+                        else {
+                            continue;
+                        };
+                        let address = self.addresses.sequence_data_address(descriptor, cell);
+                        let length = match length {
+                            CoverageLength::Bytes(bytes) => Some(*bytes),
+                            CoverageLength::Items(items) => Some(
+                                items
+                                    .checked_mul(cell.size)
+                                    .ok_or(MemoryErrorKind::Overflow)?,
+                            ),
+                            CoverageLength::Initialized => None,
+                        };
+                        CoverageTable::add(self.table.conditional.entry(slot).or_default(), ConditionalCoverageRegion {
+                            position: root.position.clone(), ty: root.ty,
+                            region: RegionTemplate { path: piece.path.clone(), address, start: 0, end: length },
+                            holes: coverage.holes.iter().filter(|h| h.hole.path == piece.path && h.hole.descriptor == piece.storage).cloned().collect(),
+                        }, fact.condition.clone(), membership);
+                        let mut holes = vec![];
+                        let mut unknown = false;
+                        for saved in coverage.holes.iter().filter(|h| h.hole.path == piece.path && h.hole.descriptor == piece.storage) {
+                            let hole = &saved.hole;
+                            match hole.coordinates {
+                                Some(SelectionRegion::Bytes(Some(range))) => {
+                                    if !range.is_empty() {
+                                        holes.push(range);
+                                    }
+                                }
+                                Some(SelectionRegion::Element(Some(index))) => {
+                                    let start = index
+                                        .checked_mul(cell.size)
+                                        .ok_or(MemoryErrorKind::Overflow)?;
+                                    holes.push(ByteRange {
+                                        start,
+                                        end: start
+                                            .checked_add(cell.size)
+                                            .ok_or(MemoryErrorKind::Overflow)?,
+                                    });
+                                }
+                                _ => {
+                                    unknown = true;
+                                    break;
                                 }
                             }
-                            // No numeric complement without evaluated bounds.
-                            _ => return Ok(()),
+                        }
+                        if unknown {
+                            continue;
+                        }
+                        holes.sort();
+                        let mut start = 0;
+                        for hole in holes {
+                            if hole.start > start {
+                                regions.push(RegionTemplate {
+                                    path: piece.path.clone(),
+                                    address,
+                                    start,
+                                    end: Some(hole.start),
+                                });
+                            }
+                            start = start.max(hole.end);
+                        }
+                        if length.is_none_or(|end| start < end) || (start == 0 && length == Some(0))
+                        {
+                            regions.push(RegionTemplate {
+                                path: piece.path.clone(),
+                                address,
+                                start,
+                                end: length,
+                            });
                         }
                     }
-                    _ => {}
                 }
-            }
-            holes.sort();
-            let mut start = 0;
-            for hole in holes {
-                if hole.start > start {
-                    out.push(RegionTemplate {
-                        path: path.clone(),
-                        address: data,
-                        start,
-                        end: Some(hole.start),
-                    });
-                }
-                start = start.max(hole.end);
-            }
-            if length.is_none_or(|end| start < end) || (start == 0 && length == Some(0)) {
-                out.push(RegionTemplate {
-                    path: path.clone(),
-                    address: data,
-                    start,
-                    end: length,
-                });
-            }
-            // Inserted payloads can remain in independent stable reservations.
-            // Cell coverage alone does not describe those linked possessions.
-            if let Some(contents) = tree.sequence_contents() {
-                for stored in contents.inserted() {
-                    if let Some(child) = tree.children().get(&stored.component) {
-                        path.push(stored.component);
-                        self.tree(child, path, out)?;
-                        path.pop();
+                for region in regions {
+                    if !matches!(piece.kind, CoveragePieceKind::Sequence(_)) {
+                        CoverageTable::add(self.table.conditional.entry(slot).or_default(), ConditionalCoverageRegion { position: root.position.clone(), ty: root.ty, region: region.clone(), holes: vec![] }, fact.condition.clone(), membership);
                     }
+                    CoverageTable::add(self.table.regions.entry(slot).or_default(), region, fact.condition.clone(), membership);
                 }
             }
-            return Ok(());
-        }
-        if let Some(enumeration) = &layout.enumeration {
-            if tree.initialization() == Initialization::Initialized {
-                if let Some(address) = self.addresses.value(tree.address()).map(|r| r.id) {
-                    out.push(RegionTemplate {
-                        path: path.clone(),
-                        address,
-                        start: enumeration.tag_offset,
-                        end: Some(
-                            enumeration
-                                .tag_offset
-                                .checked_add(enumeration.tag_layout.size)
-                                .ok_or(MemoryErrorKind::Overflow)?,
-                        ),
-                    });
-                }
-            }
-        }
-        if !tree.children().is_empty() {
-            for (&component, child) in tree.children() {
-                if let Component::Alternative(tag, _) = component {
-                    if tree.alternatives().is_some_and(|tags| !tags.contains(&tag)) {
-                        continue;
-                    }
-                }
-                path.push(component);
-                self.tree(child, path, out)?;
-                path.pop();
-            }
-        } else if tree.initialization() == Initialization::Initialized
-            && layout.enumeration.is_none()
-        {
-            let address = if let Some(a) = self.addresses.value(tree.address()) {
-                a.id
-            } else if layout.layout.size == 0 {
-                let a = self
-                    .addresses
-                    .declare(
-                        StoragePlace {
-                            base: StorageBase::Vacant,
-                            offset: 0,
-                        },
-                        AddressSize::Known(0),
-                        layout.layout.align,
-                    )
-                    .map_err(|_| MemoryErrorKind::InvalidLayout)?;
-                self.addresses.bind_value(tree.address(), a);
-                a
-            } else {
-                return Ok(());
-            };
-            out.push(RegionTemplate {
-                path: path.clone(),
-                address,
-                start: 0,
-                end: Some(layout.layout.size),
-            });
         }
         Ok(())
     }

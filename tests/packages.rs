@@ -45,6 +45,360 @@ impl Drop for Temp {
 fn success(o: Output) {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
 }
+fn timing_stages(stderr: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(stderr);
+    let mut pending = std::collections::BTreeMap::new();
+    let mut stages = vec![];
+    for line in text
+        .lines()
+        .filter(|line| line.starts_with("corboc-timing\t"))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        match fields[1] {
+            "begin" => {
+                assert_eq!(fields.len(), 6);
+                let id = fields[2].parse::<u64>().unwrap();
+                let parent = fields[3].parse::<u64>().unwrap();
+                assert!(parent == 0 || pending.contains_key(&parent));
+                assert!(pending.insert(id, fields[4].to_owned()).is_none());
+                fields[5].parse::<u128>().unwrap();
+            }
+            "end" => {
+                assert_eq!(fields.len(), 4);
+                let id = fields[2].parse::<u64>().unwrap();
+                fields[3].parse::<u128>().unwrap();
+                stages.push(pending.remove(&id).expect("stage ended without beginning"));
+            }
+            _ => panic!("unknown timing record"),
+        }
+    }
+    assert!(pending.is_empty(), "unfinished timing spans: {pending:?}");
+    stages
+}
+fn inspection_runs(path: &std::path::Path) -> Vec<PathBuf> {
+    let mut runs = std::fs::read_dir(path)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect::<Vec<_>>();
+    runs.sort();
+    runs
+}
+fn inspection_index(
+    run: &std::path::Path,
+) -> (String, std::collections::BTreeMap<String, PathBuf>) {
+    let index = std::fs::read_to_string(run.join("index.tsv")).unwrap();
+    let mut stages = std::collections::BTreeMap::new();
+    for line in index.lines().filter(|l| !l.starts_with('#')) {
+        let columns = line.split('\t').collect::<Vec<_>>();
+        assert_eq!(columns.len(), 4);
+        let file = run.join(columns[0]);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().len(),
+            columns[3].parse::<u64>().unwrap()
+        );
+        stages.insert(columns[1].into(), file);
+    }
+    assert!(
+        std::fs::read_dir(run).unwrap().all(|e| e
+            .unwrap()
+            .path()
+            .extension()
+            .is_none_or(|s| s != "tmp"))
+    );
+    (index, stages)
+}
+#[test]
+fn stage_inspection_persists_actual_outputs_without_changing_cpp_or_publishing_failed_stages() {
+    let t = Temp::new();
+    t.write("main.crb", "fn main()i64{return 42;}");
+    let plain = t.run(&["emit-cpp", "main.crb"]);
+    assert!(plain.status.success());
+    assert!(!t.0.join("dumps").exists());
+    let saved = t.run(&["emit-cpp", "main.crb", "--dump-stages", "dumps"]);
+    assert!(
+        saved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    assert_eq!(plain.stdout, saved.stdout);
+    let runs = inspection_runs(&t.0.join("dumps"));
+    assert_eq!(runs.len(), 1);
+    let (index, stages) = inspection_index(&runs[0]);
+    assert!(index.contains("# status\tcomplete"));
+    for stage in [
+        "grammar",
+        "source",
+        "cst",
+        "ast",
+        "program",
+        "symbols",
+        "types",
+        "ownership",
+        "memory",
+        "constants",
+        "backend_ir",
+        "cpp",
+    ] {
+        assert!(stages.contains_key(stage), "missing {stage}");
+    }
+    assert_eq!(std::fs::read(&stages["cpp"]).unwrap(), plain.stdout);
+    assert!(
+        std::fs::read_to_string(&stages["ownership"])
+            .unwrap()
+            .contains("GuardedBodyProof")
+    );
+    assert!(
+        std::fs::read_to_string(&stages["memory"])
+            .unwrap()
+            .contains("reservations")
+    );
+    assert!(!stages.contains_key("native"));
+    t.write("bad.crb", "fn main()i64{return missing;}");
+    assert!(
+        !t.run(&["build", "bad.crb", "-o", "bad", "--dump-stages", "failed"])
+            .status
+            .success()
+    );
+    let runs = inspection_runs(&t.0.join("failed"));
+    let (index, stages) = inspection_index(&runs[0]);
+    assert!(index.contains("# status\tfailed"));
+    assert!(stages.contains_key("program"));
+    for stage in [
+        "symbols",
+        "types",
+        "ownership",
+        "memory",
+        "constants",
+        "backend_ir",
+        "cpp",
+        "native",
+    ] {
+        assert!(
+            !stages.contains_key(stage),
+            "failed stage published {stage}"
+        );
+    }
+    assert!(!t.0.join("bad").exists());
+    t.write("blocked", "not a directory");
+    assert!(
+        !t.run(&[
+            "build",
+            "main.crb",
+            "-o",
+            "blocked-output",
+            "--dump-stages",
+            "blocked"
+        ])
+        .status
+        .success()
+    );
+    assert!(!t.0.join("blocked-output").exists());
+}
+#[test]
+fn simple_state_function_calls_apply_the_saved_mapping_without_walking_the_callee_graph() {
+    let t = Temp::new();
+    t.write(
+        "main.crb",
+        "fn carry(value:i64)i64 #(return: value) {return value;}fn main()i64{let n=42;return carry(n);}",
+    );
+    let checked = t
+        .command()
+        .env("CORBO_TIMINGS", "1")
+        .args(["check", "main.crb"])
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let stages = timing_stages(&checked.stderr);
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|name| *name == "ownership.apply_state_function")
+            .count(),
+        1
+    );
+    assert!(!stages.iter().any(|name| name == "ownership.call_graph"));
+    assert_eq!(
+        stages
+            .iter()
+            .filter(|name| *name == "ownership.evaluate")
+            .count(),
+        2
+    );
+
+    t.write(
+        "complex.crb",
+        "fn carry(value:i64)i64{return value+1;}fn main()i64{let n=41;return carry(n);}",
+    );
+    let checked = t
+        .command()
+        .env("CORBO_TIMINGS", "1")
+        .args(["check", "complex.crb"])
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let stages = timing_stages(&checked.stderr);
+    assert!(
+        !stages
+            .iter()
+            .any(|name| name == "ownership.apply_state_function")
+    );
+    assert!(stages.iter().any(|name| name == "ownership.call_graph"));
+}
+
+#[test]
+fn pipeline_timings_are_opt_in_and_preserve_emitted_cpp_and_failure_boundaries() {
+    let t = Temp::new();
+    t.write("main.crb", "fn main()i64{return 42;}");
+    let plain = t
+        .command()
+        .env_remove("CORBO_TIMINGS")
+        .args(["emit-cpp", "main.crb"])
+        .output()
+        .unwrap();
+    assert!(plain.status.success());
+    assert!(timing_stages(&plain.stderr).is_empty());
+    let timed = t
+        .command()
+        .env("CORBO_TIMINGS", "1")
+        .args(["emit-cpp", "main.crb"])
+        .output()
+        .unwrap();
+    assert!(
+        timed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&timed.stderr)
+    );
+    assert_eq!(plain.stdout, timed.stdout);
+    let stages = timing_stages(&timed.stderr);
+    for name in [
+        "compilation",
+        "package_graph",
+        "source_loading",
+        "grammar",
+        "cst",
+        "ast",
+        "program",
+        "symbols",
+        "types",
+        "ownership",
+        "memory",
+        "constants",
+        "backend_ir",
+        "cpp_emission",
+    ] {
+        assert!(stages.iter().any(|stage| stage == name), "missing {name}");
+    }
+    assert!(!stages.iter().any(|name| name.starts_with("native")));
+    t.write("bad.crb", "fn main()i64{return missing;}");
+    let bad = t
+        .command()
+        .env("CORBO_TIMINGS", "1")
+        .args(["build", "bad.crb", "-o", "bad"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+    let stages = timing_stages(&bad.stderr);
+    assert!(stages.iter().any(|name| name == "symbols"));
+    assert!(
+        !stages
+            .iter()
+            .any(|name| name == "types" || name == "backend_ir" || name == "native")
+    );
+    assert!(!t.0.join("bad").exists());
+}
+#[test]
+fn pipeline_timings_cover_native_units_and_linking_without_changing_execution() {
+    if !cfg!(all(
+        any(target_os = "macos", target_os = "linux"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )) {
+        return;
+    }
+    let t = Temp::new();
+    t.write("main.crb", "fn main()i64{return 42;}");
+    let built = t
+        .command()
+        .env("CORBO_TIMINGS", "1")
+        // The reverted production worker setting no longer configures analysis.
+        .env("CORBO_OWNERSHIP_WORKERS", "not-a-worker-count")
+        .args(["build", "main.crb", "-o", "main", "--dump-stages", "dumps"])
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let stages = timing_stages(&built.stderr);
+    for name in [
+        "native",
+        "native.setup",
+        "native.program",
+        "native.runtime.platform",
+        "native.runtime.memory",
+        "native.runtime.async",
+        "native.link",
+    ] {
+        assert!(stages.iter().any(|stage| stage == name), "missing {name}");
+    }
+    assert_eq!(
+        Command::new(t.0.join("main")).status().unwrap().code(),
+        Some(42)
+    );
+    let runs = inspection_runs(&t.0.join("dumps"));
+    let (index, outputs) = inspection_index(&runs[0]);
+    assert!(index.contains("# status\tcomplete"));
+    assert!(outputs.contains_key("native"));
+    let ownership=std::fs::read_to_string(&outputs["ownership"]).unwrap();
+    assert!(ownership.contains("LocalOwnershipEvidence"));
+    assert!(ownership.contains("conditional_stack_graph"));
+
+    assert_eq!(
+        std::fs::read(&outputs["native"]).unwrap(),
+        std::fs::read(t.0.join("main")).unwrap()
+    );
+    assert_eq!(
+        Command::new(&outputs["native"]).status().unwrap().code(),
+        Some(42)
+    );
+    for name in [
+        "ownership.inputs",
+        "ownership.shapes",
+        "ownership.lowering",
+        "ownership.contract_setup",
+        "ownership.contracts",
+        "ownership.evaluate",
+        "ownership.contract_effects",
+        "ownership.finalizers",
+        "ownership.publication",
+        "memory.ownership_consumers",
+        "dump.ownership",
+    ] {
+        assert!(stages.iter().any(|stage| stage == name), "missing {name}");
+    }
+    assert!(
+        stages
+            .iter()
+            .any(|stage| stage.starts_with("ownership.round."))
+    );
+    assert!(
+        stages
+            .iter()
+            .any(|stage| stage.starts_with("ownership.body."))
+    );
+    assert!(!stages.iter().any(|stage| {
+        stage.starts_with("ownership.parallel_body.")
+            || stage.starts_with("ownership.dependency_frontier.")
+    }));
+}
 #[test]
 fn new_check_and_legacy_emission_work_without_a_native_toolchain() {
     let t = Temp::new();
@@ -389,7 +743,7 @@ fn closure_source_passes_the_shared_pipeline_and_runs_as_native_binary() {
 #[test]
 fn generic_alias_specializations_pass_the_shared_pipeline_and_run() {
     let t = Temp::new();
-    t.write("generic.corbo", "#(type:T)fn identity(value:T)T{return value;}fn main()i64{let f=identity;let a=f(4);let b=f<u8>(3);if b==3{a+=1;}return a;}");
+    t.write("generic.corbo", "#(type:T)fn identity(value:T)T #(return: value) {return value;}fn main()i64{let f=identity;let a=f(4);let b=f<u8>(3);if b==3{a+=1;}return a;}");
     success(t.run(&["check", "generic.corbo"]));
     success(t.run(&["build", "generic.corbo", "-o", "generic"]));
     assert_eq!(
@@ -761,7 +1115,7 @@ fn repeated_call_results_preserve_cleanup_and_restitution_on_success_and_propaga
 use std::Result;
 struct Token {
     counter:i64;
-    new(counter:i64) { self.counter:=counter; }
+    new(counter:i64)  #(return: counter) { self.counter:=counter; }
     fn address_check(self,remember:read bool) bool {
         let same=false;
         unchecked {
@@ -784,7 +1138,7 @@ struct Token {
 }
 struct Failure {
     counter:i64;
-    new(counter:i64) { self.counter:=counter; }
+    new(counter:i64)  #(return: counter) { self.counter:=counter; }
     fn address_check(self,remember:read bool) bool {
         let same=false;
         unchecked {
@@ -863,7 +1217,7 @@ fn main() i64 {
 }
 
 #[test]
-fn known_nested_error_payload_gap_stops_at_ownership_without_publishing_a_binary() {
+fn nested_error_payload_stops_at_unproved_memory_escape_without_publishing_a_binary() {
     let t = Temp::new();
     let stdlib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib/src");
     t.write(
@@ -879,68 +1233,46 @@ fn known_nested_error_payload_gap_stops_at_ownership_without_publishing_a_binary
     assert!(!output.status.success());
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(
-        diagnostic.contains("ownership:")
-            && diagnostic.contains("alternative presence requires a control-flow proof"),
+        diagnostic.contains("memory planning") && diagnostic.contains("UnresolvedEscape"),
         "{diagnostic}"
     );
     assert!(!t.0.join("nested_error").exists());
+    assert!(!t.0.join("nested_error.cpp").exists());
 }
 
 #[test]
-fn sequence_push_stops_at_unimplemented_physical_support_without_a_binary() {
+fn finite_sequence_push_and_retained_cleanup_build_through_the_driver() {
     for (source, expected) in [
-        (
-            include_str!("../docs/reproducers/sequence-push.crb"),
-            "sequence append physical lowering is not yet available",
-        ),
+        (include_str!("../docs/reproducers/sequence-push.crb"), 0),
         (
             include_str!("../docs/reproducers/sequence-push-retained.crb"),
-            "sequence item access physical lowering is not yet available",
+            1,
         ),
     ] {
         let t = Temp::new();
         t.write("push.crb", source);
         success(t.run(&["check", "push.crb"]));
-        let output = t.run(&["build", "push.crb", "-o", "push"]);
-        assert!(!output.status.success());
-        let diagnostic = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            diagnostic.contains("backend") && diagnostic.contains(expected),
-            "{diagnostic}"
+        success(t.run(&["build", "push.crb", "-o", "push"]));
+        assert_eq!(
+            Command::new(t.0.join("push")).status().unwrap().code(),
+            Some(expected)
         );
-        assert!(!t.0.join("push").exists());
-        let output = t.run(&["emit-cpp", "push.crb", "-o", "push.cpp"]);
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
-        assert!(!t.0.join("push.cpp").exists());
+        success(t.run(&["emit-cpp", "push.crb", "-o", "push.cpp"]));
+        assert!(t.0.join("push.cpp").exists());
     }
 }
 
 #[test]
-fn raw_byte_push_passes_memory_and_stops_at_pending_executable_lowering() {
+fn raw_byte_push_and_index_execute_through_the_driver() {
     let t = Temp::new();
-    t.write(
-        "raw.crb",
-        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn append(values:[u8],item:retain u8){values.push(item);}fn main(){let bytes=Bytes::new();append(bytes.data,7);}",
-    );
+    t.write("raw.crb", "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn append(values:[u8],item:retain u8){values.push(item);}fn main()i64{let bytes=Bytes::new();append(bytes.data,7);if bytes.data[0]!=7{return 1;}return 42;}");
     success(t.run(&["check", "raw.crb"]));
-    for args in [
-        vec!["build", "raw.crb", "-o", "raw"],
-        vec!["emit-cpp", "raw.crb", "-o", "raw.cpp"],
-    ] {
-        let output = t.run(&args);
-        assert!(!output.status.success());
-        let diagnostic = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            diagnostic.contains("backend")
-                && (diagnostic.contains("sequence append physical lowering is not yet available")
-                    || diagnostic
-                        .contains("sequence item access physical lowering is not yet available")),
-            "{diagnostic}"
-        );
-    }
-    assert!(!t.0.join("raw").exists());
-    assert!(!t.0.join("raw.cpp").exists());
+    success(t.run(&["build", "raw.crb", "-o", "raw"]));
+    success(t.run(&["emit-cpp", "raw.crb", "-o", "raw.cpp"]));
+    assert_eq!(
+        Command::new(t.0.join("raw")).status().unwrap().code(),
+        Some(42)
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -1009,21 +1341,18 @@ fn main() i64 {
 }
 
 #[test]
-fn sequence_partial_regions_use_the_driver_and_stop_at_explicit_backend_boundary() {
+fn sequence_partial_regions_execute_and_overlap_still_stops_the_driver() {
     let t = Temp::new();
     t.write("partial.crb", "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn inspect(data:[u8]){let first:=data[0];let middle:=data[1..3];let last=data[3];}fn main(){let bytes=Bytes::new();bytes.data.push(1);bytes.data.push(2);bytes.data.push(3);bytes.data.push(4);inspect(bytes.data);}");
     success(t.run(&["check", "partial.crb"]));
-    for (command, output) in [("build", "partial"), ("emit-cpp", "partial.cpp")] {
-        let result = t.run(&[command, "partial.crb", "-o", output]);
-        assert!(!result.status.success());
-        let message = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            message.contains("backend")
-                && message.contains("physical lowering is not yet available"),
-            "{message}"
-        );
-        assert!(!t.0.join(output).exists());
-    }
+    success(t.run(&["build", "partial.crb", "-o", "partial"]));
+    success(t.run(&["emit-cpp", "partial.crb", "-o", "partial.cpp"]));
+    assert!(
+        Command::new(t.0.join("partial"))
+            .status()
+            .unwrap()
+            .success()
+    );
     t.write(
         "overlap.crb",
         "fn inspect(data:[u8]){let held:=data[0..3];let overlapping:=data[2];}fn main(){}",
@@ -1031,4 +1360,274 @@ fn sequence_partial_regions_use_the_driver_and_stop_at_explicit_backend_boundary
     let result = t.run(&["check", "overlap.crb"]);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("ownership"));
+}
+
+#[test]
+fn migrated_std_byte_equality_uses_sequence_primitives_through_native_execution() {
+    let t = Temp::new();
+    let stdlib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib/src");
+    t.write(
+        "bytes.crb",
+        r#"
+use std::bytes::content_eq;
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn three(a:retain u8,b:retain u8,c:retain u8) Bytes {
+    let value=Bytes::new();
+    value.data.push(a);value.data.push(b);value.data.push(c);
+    return value;
+}
+fn main() i64 {
+    let empty=Bytes::new();let also_empty=Bytes::new();
+    if !content_eq(empty.data,also_empty.data) { return 1; }
+    if empty.data.len()!=0 || empty.data.capacity()!=1024 { return 2; }
+    let a=three(1,2,3);let b=three(1,2,3);
+    if !content_eq(a.data,b.data) { return 3; }
+    if a.data.len()!=3 || a.data.capacity()!=1024 { return 4; }
+    let first=three(9,2,3);let middle=three(1,9,3);let last=three(1,2,9);
+    if content_eq(a.data,first.data) { return 5; }
+    if content_eq(a.data,middle.data) { return 6; }
+    if content_eq(a.data,last.data) { return 7; }
+    if content_eq(a.data,empty.data) { return 8; }
+    {
+        let left:=a.data[1..3];let right:=b.data[1..3];
+        if left.len()!=2 || left.capacity()!=2 { return 9; }
+        if !content_eq(left,right) { return 10; }
+    }
+    if a.data.len()!=3 || a.data.capacity()!=1024 { return 11; }
+    {
+        let left:=a.data[1..1];let right:=b.data[2..2];
+        if left.len()!=0 || left.capacity()!=0 { return 12; }
+        if !content_eq(left,right) { return 13; }
+    }
+    return 42;
+}
+"#,
+    );
+    for args in [
+        vec!["check", "bytes.crb"],
+        vec!["emit-cpp", "bytes.crb", "-o", "bytes.cpp"],
+        vec!["build", "bytes.crb", "-o", "bytes"],
+    ] {
+        success(
+            t.command()
+                .env("CORBO_STDLIB_DIR", &stdlib)
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        Command::new(t.0.join("bytes")).status().unwrap().code(),
+        Some(42)
+    );
+}
+
+#[test]
+fn migrated_std_hex_encodes_decodes_and_preserves_output_on_errors() {
+    let t = Temp::new();
+    let stdlib = t.0.join("stdlib");
+    t.write(
+        "stdlib/result.crb",
+        include_str!("../stdlib/src/result.crb"),
+    );
+    t.write(
+        "stdlib/encoding/hex/hex.crb",
+        include_str!("../docs/reproducers/std-hex/hex.crb"),
+    );
+    t.write(
+        "hex.crb",
+        include_str!("../docs/reproducers/std-hex/client.crb"),
+    );
+    success(
+        t.command()
+            .env("CORBO_STDLIB_DIR", &stdlib)
+            .args(["build", "hex.crb", "-o", "hex"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        Command::new(t.0.join("hex")).status().unwrap().code(),
+        Some(42)
+    );
+}
+
+#[test]
+fn hex_candidate_keeps_all_placement_proofs_through_native_build() {
+    let t = Temp::new();
+    let stdlib = t.0.join("stdlib");
+    t.write(
+        "stdlib/result.crb",
+        include_str!("../stdlib/src/result.crb"),
+    );
+    t.write(
+        "stdlib/encoding/hex/hex.crb",
+        include_str!("../docs/reproducers/std-hex/hex.crb"),
+    );
+    t.write(
+        "isolated.crb",
+        include_str!("../docs/reproducers/std-hex/isolated.crb"),
+    );
+    let output = t
+        .command()
+        .env("CORBO_STDLIB_DIR", &stdlib)
+        .args(["build", "isolated.crb", "-o", "isolated"])
+        .output()
+        .unwrap();
+    success(output);
+    assert!(t.0.join("isolated").exists());
+    assert_eq!(
+        Command::new(t.0.join("isolated")).status().unwrap().code(),
+        Some(0)
+    );
+}
+
+fn stage_binary_candidate(t: &Temp) -> PathBuf {
+    t.write(
+        "stdlib/result.crb",
+        include_str!("../stdlib/src/result.crb"),
+    );
+    t.write(
+        "stdlib/encoding/binary/binary.crb",
+        include_str!("../docs/reproducers/std-binary/binary.crb"),
+    );
+    t.0.join("stdlib")
+}
+
+#[test]
+#[ignore = "OWN-011: guarded known-empty indexing loses its length predicate at a call; full client retained"]
+fn migrated_std_binary_bytes_and_booleans_use_shared_storage_and_error_contracts() {
+    let t = Temp::new();
+    let stdlib = stage_binary_candidate(&t);
+    t.write(
+        "binary.crb",
+        include_str!("../docs/reproducers/std-binary/client.crb"),
+    );
+    for args in [
+        vec!["check", "binary.crb"],
+        vec!["emit-cpp", "binary.crb", "-o", "binary.cpp"],
+        vec!["build", "binary.crb", "-o", "binary"],
+    ] {
+        success(
+            t.command()
+                .env("CORBO_STDLIB_DIR", &stdlib)
+                .args(args)
+                .output()
+                .unwrap(),
+        );
+    }
+    assert_eq!(
+        Command::new(t.0.join("binary")).status().unwrap().code(),
+        Some(42)
+    );
+}
+
+#[test]
+fn guarded_known_empty_binary_input_stops_at_ownership_without_artifacts() {
+    let t = Temp::new();
+    let stdlib = stage_binary_candidate(&t);
+    t.write(
+        "guard.crb",
+        include_str!("../docs/reproducers/std-binary/empty.crb"),
+    );
+    success(
+        t.command()
+            .env("CORBO_STDLIB_DIR", &stdlib)
+            .args(["check", "stdlib/encoding/binary/binary.crb"])
+            .output()
+            .unwrap(),
+    );
+    let result = t
+        .command()
+        .env("CORBO_STDLIB_DIR", &stdlib)
+        .args(["build", "guard.crb", "-o", "guard"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        diagnostic.contains("ownership") && diagnostic.contains("Bounds(OutOfBounds)"),
+        "{diagnostic}"
+    );
+    assert!(!t.0.join("guard").exists());
+}
+
+#[test]
+fn conditional_acquisitions_preserve_all_four_native_source_choices_and_restitution() {
+    let t = Temp::new();
+    t.write(
+        "choices.crb",
+        r#"
+struct Item { value:i64; new(value:read i64){self.value=value;} }
+fn choose(flag:read bool,a:Item,b:Item)Item  #(return: a | b) { if flag{return a;}return b; }
+fn scenario(g:read bool,h:read bool)i64 {
+    let a=Item::new(10);let b=Item::new(20);let c=Item::new(30);let d=Item::new(40);
+    {
+        let x=choose(g,a,b);let y=choose(h,c,d);
+        if g {let available=b.value;}else{let available=a.value;}
+        if h {let available=d.value;}else{let available=c.value;}
+        x.value+=5;y.value+=7;
+    }
+    return a.value+2*b.value+3*c.value+4*d.value-300;
+}
+fn main()i64 {
+    let g=false;let h=false;
+    unchecked {
+        let gp=addrof(g);let hp=addrof(h);
+        @c++(includes={"stdlib.h"}) {
+            *static_cast<bool*>(${gp})=getenv("CORBO_CHOICE_G")!=nullptr;
+            *static_cast<bool*>(${hp})=getenv("CORBO_CHOICE_H")!=nullptr;
+        }
+    }
+    return scenario(g,h);
+}
+"#,
+    );
+    for args in [
+        vec!["check", "choices.crb"],
+        vec!["emit-cpp", "choices.crb", "-o", "choices.cpp"],
+        vec!["build", "choices.crb", "-o", "choices"],
+    ] {
+        success(t.run(&args));
+    }
+    for (g, h) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut command = Command::new(t.0.join("choices"));
+        command
+            .env_remove("CORBO_CHOICE_G")
+            .env_remove("CORBO_CHOICE_H");
+        if g {
+            command.env("CORBO_CHOICE_G", "1");
+        }
+        if h {
+            command.env("CORBO_CHOICE_H", "1");
+        }
+        // Normalize the checksum to the process exit-code range. The four
+        // expected sums are distinct and check the exact restituted sources.
+        assert_eq!(
+            command.status().unwrap().code(),
+            Some(if g { 5 } else { 10 } + if h { 21 } else { 28 }),
+            "g={g}, h={h}"
+        );
+    }
+
+    // Keep the larger reproducer with declared return sources: its numeric verification
+    // branches previously exceeded practical ownership analysis time (OWN-013).
+    t.write(
+        "expanded.crb",
+        include_str!("../docs/reproducers/ownership-canbe/expanded-guards-return-contracts.crb"),
+    );
+    success(t.run(&["build", "expanded.crb", "-o", "expanded"]));
+    for (g, h) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut command = Command::new(t.0.join("expanded"));
+        command
+            .env_remove("CORBO_CHOICE_G")
+            .env_remove("CORBO_CHOICE_H");
+        if g {
+            command.env("CORBO_CHOICE_G", "1");
+        }
+        if h {
+            command.env("CORBO_CHOICE_H", "1");
+        }
+        assert_eq!(command.status().unwrap().code(), Some(42), "g={g}, h={h}");
+    }
 }

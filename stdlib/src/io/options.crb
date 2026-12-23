@@ -4,7 +4,8 @@
 pub struct FileStats {
     size_bytes:u64;
     pub new(size_bytes:u64) { self.size_bytes=size_bytes; }
-    pub fn size(self:read) u64 { return self.size_bytes; }
+    pub fn size(self:read) u64
+    #(return: self.size_bytes) { return self.size_bytes; }
 }
 
 pub enum FilePerm {

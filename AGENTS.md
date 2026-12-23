@@ -1,5 +1,17 @@
 # Agent instructions
 
+## Required reading
+
+At the start of each session, before discussing the project, proposing changes
+or editing files, list and read every Markdown file in the repository root in
+full, including this file. Discover the files from the working tree so new
+documents are included. During the session, read any new or updated root
+Markdown files before relying on them.
+
+Check which revisions and amendments supersede older examples. Distinguish
+approved rules from provisional proposals and current implementation limits.
+Consult the documents before asking the user to revisit a decision.
+
 ## Project direction and design authority
 
 Corbo is a Zero Ref language with its own ownership and restitution model.
@@ -103,6 +115,11 @@ Read `ASSIGNMENT_OPERATORS_REVISION.md` as the authoritative assignment
 amendment: `=` is definitive assignment/scalar copy; `:=` is temporary
 initialization into an eligible uninitialized position. It supersedes earlier
 assignment examples and conventions.
+CORE-07 supersedes examples that give a struct field a temporary possession.
+Require definitive contents on installation, replacement and restitution.
+A temporary acquisition from a field still owes the field its value. Keep
+tuple, variant and capture obligations outside structs intact. See
+[Stage 92](docs/stages/92-definitive-fields.md).
 The constant policy in process section 6.6 is implemented but provisional and
 explicitly to be challenged; keep that status visible in technical documentation.
 Parameter qualifiers follow the colon in fixed `retain read send` order.
@@ -169,6 +186,207 @@ not on a catalogue of language cases:
 
 Apply this architecture to every language construct, including assignments,
 calls, returns, closures, iteration and control-flow exits.
+
+Read-only scalar prefix coverage is approved. Establish it only from a successful
+saved primitive proof with an acyclic scalar-only graph, no input writes and
+independent definitive scalar returns. Keep input operations value-based: real
+arguments may be constants, so temporary acquisition/source-position checks are
+not covered by entry readability. Local ownership operations require slots
+established by fresh/copy scalar initialization. Preserve all complete return/construction
+witnesses and ordinary argument checks; unknown effects, calls, loops, aggregates,
+native/address operations and provisional constant operands do not qualify.
+Callers outside the class retain ordinary analysis. No return-buffer merge,
+result-identity join or synthetic scalar return is authorized. See Stage 76 and STD-012;
+this optimization alone is not proof that the full hex client scales.
+
+The following Stages 77–79 descriptions record the historical intermediate
+representations. Their proof-preservation requirements still apply, but their
+ownership snapshots and pointwise interpretation are replaced by Stage 80 below;
+do not restore them in production.
+
+Compact current ownership, effects and lifetime evidence were approved and
+implemented using the shared primitives. CurrentOwnership/PositionFacts contain
+current initialization, restrictions, bounds, contents and outstanding links;
+registered origin/type metadata is not repeated as status events. Acquire/restore
+cancels the outstanding debt, not input requirements or write/cleanup effects.
+OwnershipCheckpoint contains current facts and summarized AccessEffects, never
+cumulative action/trace histories. Keep ordered requirements and complete
+return/construction witnesses separately, including each selected callee witness
+at its call boundary even when caller outcomes converge. LifetimeEvidence retains
+original CFG edges, activations, invocation paths, all construction/return choices,
+convergence correspondences and cancellation/finalization proofs. Later stages
+read saved checkpoints, ProofOperation and current capture pins directly; they
+must not recover them by scanning histories or rerunning ownership analysis.
+Scope/owner/tree facts use immutable copy-on-write compiler metadata. Branch edits
+and failed transactions cannot modify predecessors or siblings. ProofLog still
+shares necessary ordered evidence and releases unique chains iteratively. Keep
+all analysis budgets unchanged; never drop states or required evidence to claim
+hex success. See Stages 77–78 and STD-012 / OWN-010.
+
+CanBe with shared conditional acquisition relationships is approved. Preserve
+mixed availability and correlate each holder with its exact predecessor under
+one decision domain; do not reduce mixed to unavailable, union targets independently
+or merge physical results. Derived availability is a query cache. All reachable
+cases must pass the common primitive engine, with transactional identity rollback.
+Keep conditional boolean value snapshots separate from ownership: copies have
+independent storage, writes detach equality, and unknown effects invalidate it.
+Retain branch predicates in saved contracts, all indexed witnesses and nested
+cleanup/cancellation provenance. Current transition interpretation is pointwise;
+every canonical case still counts against the unchanged guard. Do not equate
+shared packet count with state count or claim hex scales without measurement.
+See docs/stages/79-conditional-ownership.md.
+
+The user subsequently approved the Stage 80 evolving-state replacement: one
+working scope state, per-resource conditional owner stacks and guard updates,
+masking derived from their selected top, and no global combination enumeration.
+Save full parent entry context only at child-scope suspension/resumption points;
+ordinary instructions must not save before/after ownership snapshots or fact-map
+roots. Preserve ended/consumed binding distinctions. Primitive transactions may
+journal touched entries temporarily. Publish resolved guarded resource/lifetime
+witnesses for memory/backend consumers; they must not replay validation or expand
+all cases to regain snapshots. The Stage 79 pointwise description above is
+historical, not authorization to retain that execution path. Preserve all
+construction, return, cleanup, convergence and cancellation evidence, the ordinary
+pipeline and existing analysis guards. The evolving kernel now has a common
+Operation dispatcher, dependency-driven settlement, saved value predicates,
+committed dirty-resource keys and discriminated owned/constant/vacant slots.
+Reuse these operations during the normal cutover; do not add another ownership
+validator or publish dirty stack roots as instruction checkpoints. Preserve frozen
+receiver region/position/storage identity across index evaluation. Kernel-only
+coverage alone is not integration evidence. Stage 80 now records the normal
+flow/call/cleanup/proof verification and unchanged-fixture measurement; preserve
+that complete boundary when changing the kernel or its consumers. See
+docs/stages/80-evolving-scope-state.md.
+
+The evolving instruction cursor uses explicit call and suspension requests.
+Drive their saved bodies through the normal dispatcher before resuming; do not
+acknowledge a clean request without executing it. Preserve pre-entry argument
+ending memberships, isolated callable slots and explicit caller result bindings.
+Only an actual suspension/cancellation proof may use `SuspendedContext`; its
+private ledger clones are not authorization for ordinary instruction snapshots.
+The control frontier stores activation/cursor/guard only and does not itself
+prove loop convergence. Saved guarded columns preserve their field and query
+guards separately; never turn compatible memberships into independent unions of
+restitution targets. These components do not establish normal cutover or hex
+scalability by themselves. See Stage 80.
+
+Stage 80 now runs normal primitive flow and publishes GuardedBodyProof resources.
+The concrete worklist/canonical-world/checkpoint helpers described in historical
+Stages 77–79 are test-only oracles, not a production fallback. Read current Stage
+34/80 before editing flow or consumers. Preserve explicit CycleClosed equations,
+construction component paths, guarded insertion membership, guaranteed frame
+ancestry, exact native access requirements and actual cleanup invocation origins.
+A converged successful proof is reused for Program publication. Recursive callable
+contracts use saved parametric input modes, guarded return fields and prefix
+requirements with bidirectional factored simulation certificates. Preserve the
+immutable model/witness dependencies, including explicit bottom assumptions;
+publication requires the complete fixed point and finalizer discharge. Never
+replace it with access-only unions, independent field possibilities, a recursion
+depth limit or fabricated return. Normalize evaluated selection roles from saved
+coordinates, not raw instance ordinals; never conflate coexisting identities.
+See OWN-041/053/054 and Stage 80 for verification and paired hex measurements.
+Preserve each action's original observation coordinate; a grouped opcode's first
+point is not every action's scope/reach. Prove conditional lifetime containment
+with live-resource/pin guards and exact activations, not unconditional unions of
+optional frames. Nonreturn proof-context settlement is explicitly nonphysical:
+keep the last live frontier and its certificate, but never interpret bookkeeping
+Scope/Terminated rows as runtime exits or cursor resets. Literal and dynamic
+projection creation must register lexical evaluation; prune only after all loans,
+including empty acquisitions, have been restituted. Retained formal roots require definitive entry. Stored struct fields are
+definitive under CORE-07. Other permitted payload dispositions stay parametric.
+
+
+The user clarified that callable analysis is scheduled by levels, starting from
+main: check the current body/frontier through callee contracts, collect callees
+without entering their CFGs, complete the level, then check those bodies in the
+next frontier. This supersedes the earlier dependency-first per-callable account.
+Candidates may be assumed in private caller drafts, with explicit saved proof
+dependencies; public success requires later local conformance, all call references,
+recursive certificates and finalizer discharge. A drained queue is not proof.
+Keep current input/output/source/activation/invocation relationships and every
+call witness even when BodyKeys are deduplicated. Missing contracts must stop the
+new level worker; it must never secretly walk a callee graph or fabricate outputs.
+The user approved contract-created state entries. Finite construction candidates
+now reserve/initialize fresh invocation-local entries, including constructor and
+variant roots with temporary component obligations. They preserve original
+construction/exit coordinates and require later local conformance. Do not revert
+to treating fresh results as an unapproved scope question. The level draft is
+still not the production driver: general calls, guarded return choices and loop
+proof composition are not represented by its restricted construction recipe.
+Do not claim cutover or profile the interim scheduler as the new approach. The
+remaining output-role proposal is in docs/design/callable-output-roles.md and
+requires review before replacing that representation. Symbolic input-dependent
+length/bounds expressions remain deferred. See
+Stage 81 and docs/stages/82-callable-levels.md.
+
+## Provisional return contracts
+
+The user approved isolated per-body proof/identity tables and explicit per-call
+input/result bindings resolved after the callee is checked. Implement independent
+bodies of one level with bounded workers over frozen semantic resources, private
+evolving states/guard domains/identity arenas and a real level barrier. Namespace
+local IDs; never clone the global allocator into workers, equate local indices
+across bodies, lock the complete validator and call that parallelism, or drop call
+occurrences when deduplicating BodyKeys. Publish completed tables immutably and
+retain each invocation's exact input/result/construction/lifetime provenance.
+See docs/design/level-proof-composition-and-workers.md. The draft now has isolated
+workers and saved call links; this is not production cutover or complete physical
+proof substitution. Keep those claims separate.
+
+The user subsequently redirected work to profiling the parallelized current
+ownership validator and clarified: a retained value cannot be assigned to an
+element that must be restituted. The earlier modified-parameter example and
+annotation proposal are parked in docs/design/parameter-poststate-contracts.md;
+do not reopen that question or introduce its syntax to complete a benchmark.
+That production worker experiment was profiled and then explicitly reverted at
+the user's request. `OwnershipAnalyzer` must currently run sequential dependency
+components with its ordinary checker and complete recursive/finalizer proofs;
+do not restore production worker dispatch or worker-count configuration. Preserve
+the historical profile and the separate strict draft's approved representation.
+The draft is not the production pipeline or an authorized replacement for it.
+
+The user approved implementing provisional `#(return: ...)` suffix annotations.
+Place them after the return type, immediately before the body; formatter style is
+one new line with the opening brace after the annotation. Methods include self;
+constructors have an implicit result. `value`, `a | b`, `(a, b)` describe identity/
+containment relationships with inputs. Preserve acquisitions and restitution.
+Keep syntax and semantics provisional, discuss concrete new cases, and never
+force a construct into the current notation to finish a test or benchmark.
+
+Declared contracts come from signatures and annotations. Body analysis checks
+conformance and retains actual construction/lifetime evidence separately; it
+must not secretly infer a richer public contract before main-first checking.
+An omitted relationship denotes an independent named result. Internal/inferred
+callable interfaces without a declared relationship must not be interpreted as
+that independent default. Keep position-based contracts in saved type/callable/
+call resources, including receiver provenance and generic specialization.
+
+Return annotations are definition-level sets of permitted source paths and may
+overapproximate the body. Do not require every declared alternative to occur or
+diagnose a valid `a | b` contract as incomplete because it lacks a flag mapping.
+The user removed conditional `when` clauses from return annotations. Keep only
+source paths, alternatives and joint groups; reject the former guard syntax.
+A known Boolean input alone cannot correlate a declared source with that value.
+While the result lives, neither a nor b can be accessed unconditionally under a
+broad a | b contract. Runtime masking remains the actual selected owner stack;
+do not mark both as actually acquired. This deliberately
+restrictive caller policy encourages clear ownership flows. Saved syntax/type
+metadata and body conformance are implemented; enforcement through signature-only
+call application still belongs to the unfinished level cutover.
+
+Independent paths are approved under explicit return annotations: a source is
+permitted, not required on every path. Together `(a,b)` still requires both when
+inputs are carried; fully independent paths are permitted. Exact field paths
+are approved, including `self.value`, `a.left | b.right` and `(a.left,b.right)`.
+Save formal positions and resolved field declaration identities, never reduce a
+field to its parent or a group to independent per-input possibilities. Array-index,
+enum-payload and captured-source notation remain unselected;
+surface concrete gaps before inventing syntax or widening a source.
+Return conformance reads saved guarded storage and current predecessor links,
+with one reachability guard per position; it must not enumerate state combinations
+or scan action histories. Preserve original predicate bindings and exact successful
+body-proof identity. See RETURN_CONTRACTS.md and docs/stages/83-return-annotations.md.
+Main-first cutover and a successful new full-hex profile remain pending.
 
 ## Physical memory planning
 
@@ -281,6 +499,17 @@ growth authority; never recover it from a containing reservation or raw address.
 Keep the language sequence descriptor unchanged. Read
 docs/stages/72-native-growing-bounds.md before changing native growing bounds.
 
+Finite sequence append/index execution consumes saved SequenceInsertion and
+LayoutTable::sequence_cell resources. Do not recalculate cell ABI in the backend.
+Capture selected receiver identity before index evaluation, freeze the selected
+binding, and preserve invocation provenance. Read len/capacity contracts are
+approved: initialized count and authorized capacity in items; derived ranges
+report only their narrowed extent. Queries use ordinary read acquisition, without
+a metadata exception for partial whole values. Preserve typed incoming-prefix
+finalization alongside exact guarded insertion identities. General repeated
+contents, initial extents across opaque results and dynamic composite identity
+remain explicit gaps. See docs/stages/75-sequence-execution.md and Stage 91.
+
 ## Backend guarantees
 
 Read BACKEND_OPTIMIZATIONS.md before changing backend access promises or native
@@ -389,3 +618,127 @@ Record every discovered compiler/std issue and its fix or unresolved status in
 coverage and limits. Keep open issues and deferred design distinct from verified
 fixes. Add source-driven regressions; never delete a failing combination from
 the record merely because another supported example passes.
+
+## Current profiling priority
+
+The user explicitly prioritized profiling the unchanged full hex client to
+optimize the pipeline. Record further questions unrelated to obtaining that
+profile in docs/design/deferred-contract-questions.md for later discussion rather
+than interrupting profiling. The approved prohibition on escaping local read-
+restricted results is recorded there with implementation deferred. Do not invent
+new return syntax. Label measurements with the actual current producer; do not
+claim signature-only caller enforcement or main-first cutover is complete.
+
+## Semantic ownership / memory consumer boundary
+
+The user subsequently requested removing memory-planning information gathering
+from ownership analysis and profiling only its state/validation work. Preserve
+semantic guarded evolution, original events/identities and all return, recursive,
+cleanup and cancellation checks. Executable operands, metadata/callback recipes
+and physical lifetime/capture inventories are now prepared in the memory stage
+from the successful saved semantic proof. `MemoryOwnership` owns these derived
+views without mutating semantic proofs or their certificate links. Backend and
+physical capture/reuse consumers must read those prepared views. This supersedes
+the earlier requirement that ownership precompute those consumer-only resources;
+it does not authorize rerunning ownership, snapshots, omitted checks or a second
+compiler path. See docs/stages/84-semantic-ownership-boundary.md.
+
+## AST ownership mutation interface
+
+Write authorization belongs to a separate Permission pass, as clarified by the
+user. Do not add RequireWritable to the ownership mutation stream or make that
+future pass a prerequisite for implementing state-only ownership validation.
+A scalar content write such as `value += 1` can have no ownership-record delta.
+Ownership still checks active owners, availability, initialization, restitution
+and valid scope exits. Preserve qualifier metadata for its responsible consumer;
+this separation does not make read restrictions disappear from the language.
+The Permission pass itself is separate work, not part of this ownership task.
+
+The user selected inherent `scope_mutation(&self) ->
+Option<OwnershipScopeMutation>` methods on AST components/enums, with no context
+object and no ownership method added to `Component` or another trait. Return
+direct binding/value/owner-stack field updates, not an Assign/Transfer opcode
+for OwnershipState to interpret. Include the source expression's NodeId on
+value-targeted stack updates; the state maps it to the current scoped value and
+exact position. Keep repeated evaluations/invocations distinct.
+
+Use AST facts that are already known. Copy versus transfer follows the resolved
+right-operand type, not a runtime condition. Where the source AST does not hold
+that fact, mark the concrete input to be resolved by the upper stage from saved
+resources. Do not blindly defer known syntax effects or introduce a generic
+resolution framework. Missing prerequisites are not None and cannot be applied
+as successful no-ops. No partial batch may be applied. None describes no direct
+record change and does not waive access, initialization or finalization checks.
+
+The initial producer API and the concrete checked batch applier are implemented;
+the RHS type/disposition connection is now consumed by the normal dispatcher.
+AST RHS requests carry exact operand IDs; typed lowering completes them once
+from saved concrete facts. Require the saved batch at every production source
+assignment, and preserve the common destination/finalization/install ordering.
+Do not restore an unprepared RHS fallback in the compiler. See
+[Stage 89](docs/stages/89-rhs-mutation-completion.md).
+The original Stage 88 endpoint reuses the prepared flow adapter and evolving kernel,
+applies saved signatures main-first and checks bodies at subsequent levels. It
+returns counts, not OwnershipInfo or physical construction/lifetime evidence.
+It must stop on unrepresented interface/loop mappings, with no body-walk or
+legacy-validator fallback. This endpoint is not complete AST-batch integration
+or normal-driver cutover; see [Stage 88](docs/stages/88-state-only-ownership.md).
+Its count-only result cannot replace the saved proof required by later stages.
+See [Stage 87](docs/stages/87-ast-ownership-mutations.md).
+
+The subsequent normal cutover is now in progress: OwnershipAnalyzer::resolve
+uses analysis/mutations.rs; resolve_equations is test-only. Do not restore a
+production fallback. The full hex client builds and exits 42, but the broader
+regression suite still exposes unsupported contract mappings and proof-consumer
+connections. Do not mark the cutover complete or treat a drained queue as a
+recursive certificate. Stage 91 connects the existing recursive equations,
+guarded continuation bindings and finalizer discharge to this producer. Keep
+the induction tied to the exact successful body and frozen hypotheses. Preserve
+tag guards and outstanding memberships when a mutable call changes contents.
+See [Stage 91](docs/stages/91-recursion-and-call-state.md).
+The user approved result-resource memberships. The live kernel and signature
+adapter now attach evaluated resources without choosing result fields; preserve
+all member guards, original stacks/bounds, lifetime pins and exact later call
+proof links. Saved member edges are not physical child coverage. The complete
+source/native regression boundary remains unfinished. See [Stage 90](docs/stages/90-normal-mutation-cutover.md). Returning
+a scalar constant materializes a new owned scalar using the existing primitive;
+ordinary owned scalar returns preserve their obligations. The broader constant
+policy remains provisional and to be challenged.
+
+## Local ownership tracking and saved queries
+
+The user approved removing the redundant derived evolution representation.
+Production ownership keeps its one evolving local state and conditional owner
+stacks. Save committed changes to individual source fields and exact original
+witnesses, not eager histories of derived availability, read/masking flags or
+predecessor relationships. Typed saved-resource columns are now read views over
+that journal and the same conditional stack graph. Reuse the common position
+query equations; do not introduce a second validator, replay instructions or
+reconstruct whole environments for consumers. Lazy query caches are not an
+instruction recording path. Scope/control metadata and identity candidate indexes
+are not access permissions. Preserve exact guards, ended/consumed distinctions,
+exports, frozen receivers, link coherence, cycle/recursive certificates and all
+native/cleanup/cancellation checks. Keep query Boolean IDs and caches isolated
+from the live arena; restoring a borrowed stack graph must restore its live query
+caches. The old derived publisher is a finite test-only oracle. See
+[Stage 85](docs/stages/85-local-ownership-tracking.md).
+
+Saved-query caches may evict disposable answers, never facts or proof evidence.
+Short-circuit only when presence/query reach is proven false; mixed CanBe paths
+still require the exact shared equations. Validate domains and point identities
+before a false-query shortcut. Activation ancestry is immutable identity metadata,
+not an instruction state snapshot. See PERF-005 and Stage 85.
+
+The local journal records the already-current visible value once per committed
+field change, with explicit disappearance and original declaration/namespace
+identities. Later reads use direct resource/timeline lookup; do not make consumers
+resolve scope overlays again. Keep the live kernel's transactional scope behavior
+and every conditional fact/link unchanged. This normalizes individual field
+updates, not a map or per-instruction state snapshot. See Stage 85 / PERF-005.
+
+Saved field readers must retain canonical equal-value coalescing: OR guards only
+for exactly equal values of the same field, and reject overlapping distinct
+values. Do not combine different owners/addresses/input predecessors, independent
+fields or observable witnesses. Preserve source/query guard separation. The
+finite oracle must check canonical counts as well as logical equivalence. See
+PERF-006 and Stage 85.

@@ -150,6 +150,7 @@ impl CallableResolver {
                             return_type: enum_type,
                             generic_parameters,
                             is_async: false,
+                            return_contract: None,
                         },
                         Substitution::default(),
                     ))
@@ -451,6 +452,7 @@ pub(crate) fn interface(
             return_type: result,
             generic_parameters: generics,
             is_async: signature.is_async,
+            return_contract: Some(signature.return_contract.clone()),
         },
         substitution,
     ))

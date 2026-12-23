@@ -10,6 +10,7 @@ pub struct CallableType {
     /// concrete field paths; source descriptors are already built and immutable.
     pub partial_parameters: Vec<(usize, super::PartialTypeSignature)>,
     pub contracts: Vec<ParameterContract>,
+    pub return_contract: Option<super::ReturnContract>,
     pub return_type: TypeId,
     pub generic_parameters: Vec<SymbolId>,
     pub arguments: Vec<(SymbolId, TypeId)>,

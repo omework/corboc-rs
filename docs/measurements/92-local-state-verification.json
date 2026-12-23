@@ -1,0 +1,63 @@
+{
+  "status": "verified_with_preexisting_native_failures",
+  "tests": {
+    "library": {
+      "log": "docs/measurements/92-tests-library.log",
+      "sha256": "9ccf0c3bc25f3228ed3bae79e6450ea6dcdc699e2ab0d10a5cd33e5619fc5702",
+      "result": "ok",
+      "passed": 1532,
+      "failed": 0,
+      "ignored": 0
+    },
+    "local_state": {
+      "log": "docs/measurements/92-tests-local-state.log",
+      "sha256": "daae1cdbf8dd37817d971c90fbfad70b8f79bc87a22d6556e249882c2f4201e5",
+      "result": "ok",
+      "passed": 191,
+      "failed": 0,
+      "ignored": 0
+    },
+    "normal_pipeline": {
+      "log": "docs/measurements/92-tests-evolving.log",
+      "sha256": "548fc1e52667f78c36fa69744f56c5a6b0fd6a10c495b56ec45e93b77c8f2abb",
+      "result": "ok",
+      "passed": 26,
+      "failed": 0,
+      "ignored": 0
+    },
+    "driver_and_dumps": {
+      "log": "docs/measurements/92-tests-driver.log",
+      "sha256": "01a7c60c499f1e763fba74183332edfac4bbb210d42e9ec4e52c02ecafe64519",
+      "result": "ok",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0
+    },
+    "native_boundaries": {
+      "log": "docs/measurements/92-tests-native-boundaries.log",
+      "sha256": "d12d3ea6fd33e88af0e99977dc9e67434f9fe2e2973c574db93bf920c7c1904a",
+      "result": "ok",
+      "passed": 5,
+      "failed": 0,
+      "ignored": 0
+    },
+    "native_all": {
+      "log": "docs/measurements/92-tests-backend.log",
+      "sha256": "ba4cd143b477f6a76203848b7b0bd9574314f7e324b3f19b936dfb0844d6fc70",
+      "result": "FAILED",
+      "passed": 124,
+      "failed": 2,
+      "ignored": 0
+    }
+  },
+  "preserved_known_failures": [
+    "partials::selected_nested_variant_assignment_checks_tags_before_accessing_payload_cells",
+    "sequences::recursive_index_results_preserve_the_selected_callee_binding"
+  ],
+  "native_baseline": "docs/measurements/89-semantic-boundary-verification.json",
+  "stopped_diagnostics": [
+    "90-local-state-stage-times.json",
+    "91-local-state-stage-times.json"
+  ],
+  "scope": "final direct current-field journal, sequential production ownership, unchanged guards, no legacy publisher fallback; bounded query memoization evicts no proof resource"
+}

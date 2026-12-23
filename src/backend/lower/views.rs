@@ -13,24 +13,19 @@ impl Lowerer<'_> {
         for (row_index, row) in self.body.proof.steps.iter().enumerate() {
             if (row.block, row.instruction) != point
                 || !row.calls.is_empty()
-                || row
-                    .context
-                    .as_ref()
-                    .is_some_and(|k| k != &self.body.effects.key)
+                || row.source.body != self.body.effects.key
             {
                 continue;
             }
-            let region = row
-                .after
-                .region(&crate::ownership::Place::whole(target))
-                .map_err(|e| self.gap(e.to_string()))?;
-            let owner = row
-                .after
-                .path
-                .lookup(region.label)
-                .and_then(|v| v.owners)
-                .and_then(|o| o.stack.active())
-                .ok_or_else(|| self.gap("missing partial owner"))?;
+            let view = row
+                .view
+                .as_ref()
+                .filter(|v| v.target == target)
+                .ok_or_else(|| self.gap("missing resolved partial descriptor"))?;
+            let descriptors = view
+                .descriptors
+                .as_ref()
+                .map_err(|why| self.gap(why.clone()))?;
             let coverage = self
                 .program
                 .addresses()
@@ -43,12 +38,12 @@ impl Lowerer<'_> {
                 .ok_or_else(|| self.gap("missing saved partial coverage"))?;
             let mut parts = vec![];
             let root = self.view_part(
-                owner.tree(),
+                descriptors,
                 shape,
                 source,
                 types,
                 &mut parts,
-                coverage,
+                &coverage,
                 &mut vec![],
             )?;
             let instruction = Instruction::View {
@@ -65,7 +60,7 @@ impl Lowerer<'_> {
     }
     fn view_part(
         &self,
-        tree: &crate::ownership::OwnershipTree,
+        descriptors: &BTreeMap<Vec<crate::ownership::Component>, Vec<crate::ownership::SavedResourceValue<crate::ownership::AddressId>>>,
         shape: &crate::ownership::ValueShape,
         source: &crate::ownership::Place,
         types: &BTreeMap<SlotId, TypeId>,
@@ -80,10 +75,10 @@ impl Lowerer<'_> {
             .layouts
             .get(shape.ty)
             .ok_or_else(|| self.gap("missing partial layout"))?;
-        let place = self
-            .plan
-            .place(tree.address())
-            .ok_or_else(|| self.gap("missing partial descriptor storage"))?;
+        let candidates = descriptors.get(path).ok_or_else(|| self.gap("missing partial descriptor identity"))?;
+        let places = candidates.iter().map(|candidate| self.plan.place(candidate.value).ok_or_else(|| self.gap("missing partial descriptor storage"))).collect::<Result<Vec<_>, _>>()?;
+        let place = places.first().ok_or_else(|| self.gap("empty partial descriptor identity"))?;
+        if places.iter().any(|other| other != place) { return Err(self.gap("conditional partial descriptors need a common executable destination")); }
         let destination = self.location(place, layout.layout)?;
         let mut fields = vec![];
         for (component, child) in &shape.children {
@@ -96,19 +91,15 @@ impl Lowerer<'_> {
                 self.program.types().get(child.ty),
                 Some(Type::Partial { .. })
             ) {
-                ViewSource::Descriptor(
-                    self.view_part(
-                        tree.children()
-                            .get(component)
-                            .ok_or_else(|| self.gap("missing partial child proof"))?,
-                        child,
-                        &selected,
-                        types,
-                        parts,
-                        coverage,
-                        path,
-                    )?,
-                )
+                ViewSource::Descriptor(self.view_part(
+                    descriptors,
+                    child,
+                    &selected,
+                    types,
+                    parts,
+                    coverage,
+                    path,
+                )?)
             } else {
                 ViewSource::Value(self.place(&selected, types)?)
             };

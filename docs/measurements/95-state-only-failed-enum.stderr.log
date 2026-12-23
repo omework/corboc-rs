@@ -1,0 +1,73 @@
+corboc-timing	begin	1	0	grammar	41
+corboc-timing	end	1	10952375
+corboc-timing	begin	2	0	source_read	11105416
+corboc-timing	end	2	310250
+corboc-timing	begin	3	0	cst	11456291
+corboc-timing	end	3	11549381375
+corboc-timing	begin	4	0	ast	11560899291
+corboc-timing	end	4	847792
+corboc-timing	begin	5	0	source_read	11562094791
+corboc-timing	end	5	912542
+corboc-timing	begin	6	0	cst	11563045375
+corboc-timing	end	6	10954833
+corboc-timing	begin	7	0	ast	11574020291
+corboc-timing	end	7	28209
+corboc-timing	begin	8	0	source_read	11574080375
+corboc-timing	end	8	175625
+corboc-timing	begin	9	0	cst	11574270666
+corboc-timing	end	9	8249813709
+corboc-timing	begin	10	0	ast	19824151541
+corboc-timing	end	10	456959
+corboc-timing	begin	11	0	program	19824755666
+corboc-timing	end	11	1424959
+corboc-timing	begin	12	0	types.program_draft	19830171958
+corboc-timing	end	12	314542
+corboc-timing	begin	13	0	types.declarations	19830497166
+corboc-timing	end	13	1356292
+corboc-timing	begin	14	0	types.generics	19831866291
+corboc-timing	end	14	738875
+corboc-timing	begin	15	0	types.partial fields	19832616166
+corboc-timing	end	15	48500
+corboc-timing	begin	16	0	types.features	19832674750
+corboc-timing	end	16	215041
+corboc-timing	begin	17	0	types.expressions	19832898750
+corboc-timing	end	17	4512833
+corboc-timing	begin	18	0	types.operators	19837421250
+corboc-timing	end	18	3960333
+corboc-timing	begin	19	0	types.members	19841393958
+corboc-timing	end	19	4591042
+corboc-timing	begin	20	0	types.callables	19845995750
+corboc-timing	end	20	5241166
+corboc-timing	begin	21	0	types.calls	19851250625
+corboc-timing	end	21	11909500
+corboc-timing	begin	22	0	types.values	19863171541
+corboc-timing	end	22	21408667
+corboc-timing	begin	23	0	types.numeric values	19884604125
+corboc-timing	end	23	678625
+corboc-timing	begin	24	0	types.generic_bodies	19885292916
+corboc-timing	end	24	104209
+corboc-timing	begin	25	0	types.send	19885407291
+corboc-timing	end	25	379292
+corboc-timing	begin	26	0	types.completion	19885796458
+corboc-timing	end	26	15958
+corboc-timing	begin	27	0	ownership.state	19885898250
+corboc-timing	begin	28	27	ownership.inputs	19885913833
+corboc-timing	end	28	667125
+corboc-timing	begin	29	27	ownership.shapes	19886592791
+corboc-timing	end	29	244167
+corboc-timing	begin	30	27	ownership.lowering	19886846041
+corboc-timing	end	30	6289292
+corboc-timing	begin	31	27	ownership.state.level.0	19893212708
+corboc-timing	begin	32	31	ownership.state.body.130	19893229500
+corboc-timing	end	32	2143816791
+corboc-timing	end	31	2143887667
+corboc-timing	begin	33	27	ownership.state.level.1	22037116416
+corboc-timing	begin	34	33	ownership.state.body.26	22037132958
+corboc-timing	end	34	463083
+corboc-timing	begin	35	33	ownership.state.body.31	22037609625
+corboc-timing	end	35	8328208
+corboc-timing	begin	36	33	ownership.state.body.937	22045980833
+corboc-timing	end	36	35184250
+corboc-timing	end	33	44090000
+corboc-timing	end	27	2195383041
+/private/tmp/corbo-state-hex-profile/stdlib/encoding/hex/hex.crb: 25:5: ownership validation: DanglingTarget(OwnershipPosition { scope: ScopeId(0), owner: OwnerId { namespace: IdentityNamespace(0), index: 60 }, address: AddressId { namespace: IdentityNamespace(0), index: 11 }, path: [Alternative(SymbolId(14), 0)] })

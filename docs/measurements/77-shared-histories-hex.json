@@ -1,0 +1,70 @@
+{
+  "configuration": {
+    "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "profile": "debug",
+    "command": [
+      "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+      "build",
+      "/tmp/corbo-shared-history-hex-bkogmt9c/client.crb",
+      "--stdlib-dir",
+      "/tmp/corbo-shared-history-hex-bkogmt9c/stdlib",
+      "-o",
+      "/tmp/corbo-shared-history-hex-bkogmt9c/hex"
+    ],
+    "head": "0443b0622b1983ca19fe12d998251afe252d5904",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "fixtures_sha256": {
+      "client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+      "isolated.crb": "c6bb2101a9a8ca06800ef6445864fed00d85ffb1fae85e41044bbad26bd2fa92",
+      "stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+      "stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d"
+    },
+    "histories": "shared immutable ProofLog",
+    "snapshots": "unchanged deep copies",
+    "compiler_sha256": "3cb533ba346bc291426bff0fa728b351f70b7083fc5e2e53af87fd995aa36dbd",
+    "relevant_source_sha256": {
+      "src/ownership/history.rs": "b07fd411a46e940d0d9dda96774c920af923fded9bb032b52b47a97c2a788380",
+      "src/ownership/flow.rs": "927126c1a6ea1cf6ef54b1c8d1a50a85aaa0a9ca81a048796686695689348168",
+      "src/ownership/recursive.rs": "679db4965040a533dc99dcc430d4f5809ff02144064cb0e8b4ff448e4e477c74",
+      "src/ownership/effects.rs": "8426916eed02faa8f90f87dc8bb735ee3d934cced2f49280293fe2c3c9f70c38",
+      "src/ownership/state.rs": "2e3878109aac5a5b63a4d5a39e31e9d3da83b31f0754edfb874dcba02836b0d2",
+      "src/ownership/tree.rs": "cd00661ed1a484bca05945739781ca140f50a9d972011a0faf003016e6a1326a",
+      "src/ownership/scalar_coverage.rs": "1aad49ae32ed91bd160cad2da14ed0408ff31011be8e0748cd1a00e47d41d619"
+    },
+    "compiler_build_preceded_measurement": true
+  },
+  "complete_client": {
+    "elapsed_seconds": 38.19828254193999,
+    "exit_status": 1,
+    "interrupted": false,
+    "peak_rss_bytes": 6419595264,
+    "user_seconds": 35.312945,
+    "system_seconds": 2.367233,
+    "binary_exists": false,
+    "stage": "ownership validation",
+    "diagnostic": "Checking <fixture>/client.crb\n<fixture>/client.crb:9:1: ownership: 9:1: ownership validation: ImplementationGap(\"ownership state convergence limit exceeded; no proof published\")\n     9 | fn main()i64{\n       | ^\n",
+    "stdout": "",
+    "worklist_entry_budget": 4096
+  },
+  "isolated_module": {
+    "command": [
+      "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+      "check",
+      "/tmp/corbo-shared-history-hex-bkogmt9c/isolated.crb",
+      "--stdlib-dir",
+      "/tmp/corbo-shared-history-hex-bkogmt9c/stdlib"
+    ],
+    "elapsed_seconds": 11.40529483393766,
+    "exit_status": 1,
+    "peak_rss_bytes": 201621504,
+    "stage": "memory planning",
+    "diagnostic": "Checking <fixture>/isolated.crb\n<fixture>/stdlib/encoding/hex/hex.crb:36:1: memory planning: 36:1: memory planning: RepeatedEscape(AddressId(1528))\n    36 | pub fn decode(input:read [u8],output:[u8]) Result<usize,Error> {\n       | ^\n",
+    "stdout": ""
+  },
+  "limits": [
+    "Single macOS ARM64 debug-profile observation, not a representative performance benchmark.",
+    "The earlier roughly 5 GiB/33 second attempt was manually stopped; no completed paired baseline or percentage speedup is claimed.",
+    "Scope, owner and tree snapshots remain deep copies. The existing state budget was not changed.",
+    "No complete hex native execution or successful ownership proof was produced."
+  ]
+}

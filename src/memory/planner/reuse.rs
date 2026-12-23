@@ -83,7 +83,7 @@ impl Pass<'_> {
     }
 }
 
-pub(super) fn prove(info: &OwnershipInfo, site: &SiteKey) -> Option<RepeatReuseProof> {
+pub(super) fn prove(info: &MemoryOwnership, site: &SiteKey) -> Option<RepeatReuseProof> {
     // Invocation outputs have an explicit construction boundary and selected
     // output binding. Other creation forms keep their existing conservative rule.
     if site.kind != AllocationKind::CallResult {
@@ -112,8 +112,8 @@ fn prove_body(
     if site.slot != Some(*output) {
         return None;
     }
-    let local = |row: &crate::ownership::FlowStep| {
-        row.calls.is_empty() && row.context.as_ref().is_none_or(|key| key == &site.body)
+    let local = |row: &crate::ownership::GuardedProofStep| {
+        row.calls.is_empty() && row.source.body == site.body
     };
     let mut storage = BTreeSet::new();
     let mut constructions = vec![];
@@ -121,50 +121,40 @@ fn prove_body(
         if !local(row) || (row.block, row.instruction) != (point.0, Some(point.1)) {
             continue;
         }
-        let address = value_address(&row.after, *output)?;
-        let before = dependencies(&row.before);
-        if before.contains(&address) {
-            continue;
-        } // Returning an existing acquisition.
-        if identities.address(address)?.ty != site.ty {
-            return None;
+        let call = row.invocation.as_ref()?.as_ref().ok()?;
+        for selected in &call.outputs {
+            let address = selected.value;
+            let before = dependencies(&body.proof.storage, before_point(row));
+            if before.contains(&address) {
+                continue;
+            } // Returning an existing acquisition.
+            if identities.address(address)?.ty != site.ty {
+                return None;
+            }
+            let after: BTreeSet<_> = after_points(row)
+                .flat_map(|point| dependencies(&body.proof.storage, point))
+                .collect();
+            // Include fresh stored descendants as well as the descriptor. A child
+            // transported into another owner must prevent reuse of its old buffer.
+            storage.extend(
+                call.output_nodes
+                    .iter()
+                    .map(|value| value.value)
+                    .filter(|a| after.contains(a) && !before.contains(a)),
+            );
+            constructions.push(index);
         }
-        let label = row.after.bindings.get(output)?;
-        let owner = row.after.path.lookup(*label)?.owners?.stack.active()?;
-        let after = dependencies(&row.after);
-        // Include fresh stored descendants as well as the descriptor. A child
-        // transported into another owner must prevent reuse of its old buffer.
-        storage.extend(
-            owner
-                .tree()
-                .nodes()
-                .map(OwnershipTree::address)
-                .filter(|a| after.contains(a) && !before.contains(a)),
-        );
-        constructions.push(index);
     }
     if storage.is_empty() || constructions.is_empty() {
         return None;
     }
-    // Propagate allocation origins through the alpha-equivalences saved by
-    // ownership. Otherwise a forward join can hide a retained prior generation.
-    loop {
-        let previous = storage.len();
-        for convergence in &body.proof.convergences {
-            for &(incoming, representative) in &convergence.aliases {
-                if storage.contains(&incoming) {
-                    storage.insert(representative);
-                }
-            }
-        }
-        if storage.len() == previous {
-            break;
-        }
-    }
-    if constructions
-        .iter()
-        .any(|&index| !dependencies(&body.proof.steps[index].before).is_disjoint(&storage))
-    {
+    // Stable identities are retained directly by the evolving resource
+    // graph. A loop proof must publish its correspondence at its actual edge;
+    // there is no canonical ownership world to search for hidden aliases.
+    if constructions.iter().any(|&index| {
+        !dependencies(&body.proof.storage, before_point(&body.proof.steps[index]))
+            .is_disjoint(&storage)
+    }) {
         return None;
     }
     let reaches = |from: crate::ownership::BlockId, target: crate::ownership::BlockId| {
@@ -180,7 +170,7 @@ fn prove_body(
         }
         false
     };
-    let convergences = (0..body.proof.convergences.len()).collect();
+    let mut loop_equations = vec![];
     let mut reentries = vec![];
     for (index, row) in body.proof.steps.iter().enumerate() {
         if !local(row) || row.instruction.is_some() {
@@ -190,16 +180,71 @@ fn prove_body(
         if next.is_empty() {
             continue;
         } // Return/halt cannot re-enter this activation.
-        // An absent edge is incomplete evidence, never evidence of a dead value.
-        let successor = row.successor?;
-        if !next.contains(&successor) {
+        // Every feasible successor is saved, with its own ending reach.
+        // Missing evidence never proves that an older generation is dead.
+        if row.edges.is_empty() {
             return None;
         }
-        if successor == point.0 && reaches(point.0, row.block) {
-            if !dependencies(&row.after).is_disjoint(&storage) {
+        for &(_, successor, point_after) in &row.edges {
+            if !next.contains(&successor) {
                 return None;
             }
-            reentries.push(index);
+            if successor == point.0 && reaches(point.0, row.block) {
+                if !dependencies(&body.proof.storage, point_after).is_disjoint(&storage) {
+                    return None;
+                }
+                reentries.push(index);
+            }
+        }
+    }
+    // A sampled backedge is not an induction proof. Consume the actual
+    // resource equation saved by normal flow for every closed cycle that can
+    // revisit this construction. Pins, bounds and restitution dependencies
+    // must all be dead on both sides and on its recorded incoming edges.
+    for (index, closure) in body.proof.loop_closures.iter().enumerate() {
+        if !closure.source.calls.is_empty()
+            || closure.source.body != site.body
+            || !reaches(point.0, closure.source.block)
+            || !reaches(closure.source.block, point.0)
+        {
+            continue;
+        }
+        if closure.incoming.is_empty() || closure.equation.checked_fields == 0 {
+            return None;
+        }
+        for at in std::iter::once(closure.equation.entry)
+            .chain(std::iter::once(closure.equation.reentry))
+            .chain(closure.incoming.iter().copied())
+        {
+            if !dependencies(&body.proof.storage, at).is_disjoint(&storage) {
+                return None;
+            }
+        }
+        for incoming in &closure.incoming {
+            let row = body.proof.steps.iter().position(|row| {
+                local(row)
+                    && row
+                        .edges
+                        .iter()
+                        .any(|(_, target, at)| *at == *incoming && *target == closure.source.block)
+            })?;
+            if !reentries.contains(&row) {
+                reentries.push(row);
+            }
+        }
+        loop_equations.push(index);
+    }
+    // An induction cutoff is explicit in the ordered witness graph. Losing
+    // its equation must never turn sampled reentry rows into a reuse proof.
+    for event in &body.proof.events {
+        let crate::ownership::GuardedWitness::Flow(
+            crate::ownership::EvolvingFlowEvent::CycleClosed { closure }
+        ) = &event.witness else { continue; };
+        let source = &body.proof.resources.points[event.point.ordinal()].source;
+        if source.body == site.body && source.calls.is_empty()
+            && reaches(point.0, source.block) && reaches(source.block, point.0)
+            && !loop_equations.contains(closure) {
+            return None;
         }
     }
     Some(RepeatReuseProof {
@@ -207,33 +252,14 @@ fn prove_body(
         storage,
         constructions,
         reentries,
-        convergences,
+        loop_equations,
     })
 }
 
 /// Live storage and retained bounds identities. Reading this mirror also covers
 /// suspended owners, views, and acquisitions whose labels have changed.
-fn dependencies(state: &FlowState) -> BTreeSet<AddressId> {
-    fn visit(tree: &OwnershipTree, result: &mut BTreeSet<AddressId>) {
-        if tree.initialization() == Initialization::Ended {
-            return;
-        }
-        result.insert(tree.address());
-        result.insert(tree.bounds().storage);
-        for (&component, child) in tree.children() {
-            if let Component::Alternative(tag, _) = component {
-                if tree.alternatives().is_some_and(|tags| !tags.contains(&tag)) {
-                    continue;
-                }
-            }
-            visit(child, result);
-        }
-    }
-    let mut result = BTreeSet::new();
-    for tree in trees(state) {
-        visit(tree, &mut result);
-    }
-    result
+fn dependencies(evidence: &GuardedStorage, point: StoragePointId) -> BTreeSet<AddressId> {
+    evidence.dependencies(point).collect()
 }
 
 #[cfg(test)]
@@ -303,45 +329,61 @@ mod tests {
     fn retry_proof_covers_construction_reentry_and_convergence_without_revalidation() {
         let p = crate::memory::tests::typed(RETRY);
         let site = site(&p);
-        let info = p.ownership().unwrap();
+        let info = MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types());
         let body = info.body(&site.body).unwrap();
-        let proof = prove(info, &site).unwrap();
+        let proof = prove(&info, &site).unwrap();
         assert!(!proof.storage.is_empty());
         assert!(!proof.constructions.is_empty());
         assert!(!proof.reentries.is_empty());
-        assert!(!proof.convergences.is_empty());
+        assert!(!proof.loop_equations.is_empty());
         assert!(
             proof
                 .reentries
                 .iter()
-                .all(|&row| body.proof.steps[row].successor.is_some())
+                .all(|&row| !body.proof.steps[row].edges.is_empty())
         );
         assert!(
-            body.proof
-                .convergences
+            proof
+                .loop_equations
                 .iter()
-                .any(|c| !c.aliases.is_empty())
+                .all(|&index| body.proof.loop_closures[index].equation.checked_fields > 0)
         );
-        assert_eq!(prove(info, &site).unwrap(), proof);
+        assert_eq!(prove(&info, &site).unwrap(), proof);
+    }
+
+    #[test]
+    fn missing_or_incomplete_loop_equation_declines_reuse() {
+        let p = crate::memory::tests::typed(RETRY);
+        let site = site(&p);
+        let info = MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types());
+        let original = info.body(&site.body).unwrap();
+        assert!(prove_body(original, info.identities(), &site).is_some());
+        for remove in [false, true] {
+            let mut body = original.clone();
+            let proof = std::sync::Arc::make_mut(&mut body.proof);
+            assert!(!proof.loop_closures.is_empty());
+            if remove { proof.loop_closures.clear(); }
+            else { proof.loop_closures[0].equation.checked_fields = 0; }
+            assert!(prove_body(&body, info.identities(), &site).is_none());
+        }
     }
 
     #[test]
     fn missing_successor_or_construction_evidence_declines_reuse() {
         let p = crate::memory::tests::typed(RETRY);
         let site = site(&p);
-        let info = p.ownership().unwrap();
+        let info = MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types());
         let mut body = info.body(&site.body).unwrap().clone();
-        let row = body
-            .proof
+        let row = std::sync::Arc::make_mut(&mut body.proof)
             .steps
             .iter_mut()
-            .find(|r| r.calls.is_empty() && r.successor.is_some())
+            .find(|r| r.calls.is_empty() && !r.edges.is_empty())
             .unwrap();
-        row.successor = None;
+        row.edges.clear();
         assert!(prove_body(&body, info.identities(), &site).is_none());
         let mut invalid = site.clone();
         invalid.slot = None;
-        assert!(prove(info, &invalid).is_none());
+        assert!(prove(&info, &invalid).is_none());
     }
 
     #[test]
@@ -352,7 +394,7 @@ mod tests {
             "fn repeat(holder:Holder,n:i64){while n>0{if n>1{holder.leaf=leaf();}n-=1;}}"
         ));
         let site = site(&p);
-        assert!(prove(p.ownership().unwrap(), &site).is_none());
+        assert!(prove(&MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types()), &site).is_none());
         let mut p = p;
         assert!(
             MemoryPlanner::new()

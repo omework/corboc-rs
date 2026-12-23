@@ -47,6 +47,28 @@ pub struct ParameterSignature {
     pub contract: ParameterContract,
 }
 
+/// Provisional position-based return relationship. Positions include an
+/// explicit receiver first, then declaration parameters. An empty table is
+/// the independent-result default; source locations belong to the signature.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ReturnSource {
+    pub parameter: usize,
+    /// Declaration identities, never lexical spellings or byte offsets.
+    pub fields: Vec<SymbolId>,
+}
+impl ReturnSource {
+    pub fn input(parameter: usize) -> Self {
+        Self {
+            parameter,
+            fields: vec![],
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ReturnContract {
+    pub alternatives: Vec<Vec<ReturnSource>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionSignature {
     pub declaration: NodeId,
@@ -58,6 +80,8 @@ pub struct FunctionSignature {
     /// None preserves source omission, which semantically denotes Unit.
     pub return_type: Option<TypeId>,
     pub is_async: bool,
+    pub return_annotation: Option<NodeId>,
+    pub return_contract: ReturnContract,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -171,3 +171,26 @@ fn reruns_and_upstream_invalidation_are_transactional_and_self_contained() {
     assert!(p.callable_types().is_empty());
     assert!(old.has_callable_types());
 }
+
+#[test]
+fn provisional_return_contract_survives_generic_and_bound_callable_values() {
+    let p = resolve(
+        "#(type:T)fn keep(value:T)T #(return:value){return value;}struct Data{fn stay(self)Self #(return:self){return self;}}fn main(value:Data){let action=keep;let bound=value.stay;}",
+    );
+    let values: Vec<_> = p.callable_types().resolved().collect();
+    assert_eq!(values.len(), 2);
+    for value in values {
+        let Type::Callable(callable) = p.types().get(value.ty).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            callable.return_contract.as_ref().unwrap().alternatives,
+            vec![vec![crate::types::ReturnSource::input(0)]]
+        );
+        if value.receiver.is_some() {
+            assert!(callable.parameters.is_empty());
+        } else {
+            assert_eq!(callable.parameters.len(), 1);
+        }
+    }
+}

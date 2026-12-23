@@ -1,0 +1,104 @@
+{
+  "run_directory": "/Users/jabarkarim/sources/corboc-rs/target/stage-results/full-hex/compile-50870-0",
+  "status": "complete",
+  "entries": [
+    {
+      "file": "0000-grammar.txt",
+      "stage": "grammar",
+      "bytes": 78511
+    },
+    {
+      "file": "0001-cst.txt",
+      "stage": "cst",
+      "bytes": 417399
+    },
+    {
+      "file": "0002-ast.txt",
+      "stage": "ast",
+      "bytes": 2986523
+    },
+    {
+      "file": "0003-source.txt",
+      "stage": "source",
+      "bytes": 1761
+    },
+    {
+      "file": "0004-cst.txt",
+      "stage": "cst",
+      "bytes": 20860
+    },
+    {
+      "file": "0005-ast.txt",
+      "stage": "ast",
+      "bytes": 43477
+    },
+    {
+      "file": "0006-source.txt",
+      "stage": "source",
+      "bytes": 199
+    },
+    {
+      "file": "0007-cst.txt",
+      "stage": "cst",
+      "bytes": 346765
+    },
+    {
+      "file": "0008-ast.txt",
+      "stage": "ast",
+      "bytes": 2286089
+    },
+    {
+      "file": "0009-source.txt",
+      "stage": "source",
+      "bytes": 1652
+    },
+    {
+      "file": "0010-program.txt",
+      "stage": "program",
+      "bytes": 5536182
+    },
+    {
+      "file": "0011-symbols.txt",
+      "stage": "symbols",
+      "bytes": 79371
+    },
+    {
+      "file": "0012-types.txt",
+      "stage": "types",
+      "bytes": 619616
+    },
+    {
+      "file": "0013-ownership.txt",
+      "stage": "ownership",
+      "bytes": 137986540
+    },
+    {
+      "file": "0014-memory.txt",
+      "stage": "memory",
+      "bytes": 10604584
+    },
+    {
+      "file": "0015-constants.txt",
+      "stage": "constants",
+      "bytes": 122
+    },
+    {
+      "file": "0016-backend-ir.txt",
+      "stage": "backend_ir",
+      "bytes": 377610
+    },
+    {
+      "file": "0017-cpp.cpp",
+      "stage": "cpp",
+      "bytes": 164874
+    },
+    {
+      "file": "0018-native.bin",
+      "stage": "native",
+      "bytes": 175704
+    }
+  ],
+  "total_bytes": 161727839,
+  "native_sha256": "5a08fde2e391ad51d16c5bfe8476367f73e2090003dfe850b2061ac0594a39a8",
+  "saved_native_exit_code": 42
+}

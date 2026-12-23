@@ -49,6 +49,8 @@ fn generated_await_drives_a_child_and_keeps_each_result_in_saved_storage() {
         "async fn child(n:i64)i64{yield;return n+1;}async fn parent()i64{let result=child(6).await;return result;}fn main(){let future=parent();}",
         "async fn child(n:i64)i64{n+=3;yield;let result=n;return result;}async fn parent()i64{let n=2;return n+child(n).await;}fn main(){let future=parent();}",
         "async fn child(flag:bool)i64{let first=3;let second=7;yield;if flag{return first;}return second;}async fn parent()i64{return child(false).await;}fn main(){let future=parent();}",
+        "async fn child(flag:bool)i64{let first=7;let second=3;yield;if flag{return first;}return second;}async fn parent()i64{return child(true).await;}fn main(){let future=parent();}",
+        "async fn child(flag:bool)i64{let first=3;let second=7;yield;if flag{return first;}return second;}fn factory()child{return child(false);}async fn parent()i64{return factory().await;}fn main(){let future=parent();}",
     ] {
         let p = ready(code);
         let declaration = p
@@ -108,7 +110,7 @@ int main() noexcept {{
 
 #[test]
 fn unstarted_future_finalizes_retained_captures_once_and_restitutes_their_fields() {
-    let source = "struct Data{counter:i64;new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}async fn work(value:retain Data){yield;}fn main()i64{let n=0;{let data=Data::new(n);let future=work(data);}return n;}";
+    let source = "struct Data{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}async fn work(value:retain Data){yield;}fn main()i64{let n=0;{let data=Data::new(n);let future=work(data);}return n;}";
     let result = run(source);
     assert_eq!(result.status.code(), Some(1), "{result:?}");
 }
@@ -116,7 +118,7 @@ fn unstarted_future_finalizes_retained_captures_once_and_restitutes_their_fields
 #[test]
 fn suspended_parent_cancels_child_and_cleans_retained_non_send_capture_once() {
     let p = ready(
-        "struct Data:!send{counter:i64;new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}async fn child(value:retain Data){yield;}async fn parent(value:retain Data){child(value).await;}fn main(){let n=0;let value=Data::new(n);let future=parent(value);}",
+        "struct Data:!send{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}async fn child(value:retain Data){yield;}async fn parent(value:retain Data){child(value).await;}fn main(){let n=0;let value=Data::new(n);let future=parent(value);}",
     );
     let info = p.backend().unwrap();
     let memory = p.memory().unwrap();
@@ -214,7 +216,7 @@ fn loop_visits_create_and_drop_distinct_lazy_future_instances() {
 }
 
 #[test]
-fn async_constant_results_remain_read_operands_after_workspace_cleanup() {
+fn async_constant_results_preserve_owned_scalars_and_read_text_after_workspace_cleanup() {
     // The entire constant model remains provisional and to be challenged.
     for (code, text) in [
         (
@@ -238,7 +240,7 @@ fn async_constant_results_remain_read_operands_after_workspace_cleanup() {
         let check = if text {
             "assert(result.stack && !result.is_constant);Ref value{result.address,0,false,true,static_cast<unsigned char*>(corbo_address_pointer(result.stack,result.address,0,16,8))};value.home=result.stack;assert(string_equal(stack,value,reinterpret_cast<const unsigned char*>(\"hello\"),5));"
         } else {
-            "assert(result.is_constant && !result.stack && result.constant==9 && !result.definitive);"
+            "assert(result.stack==stack && !result.is_constant && result.definitive);assert(result.address.slot==output.address.slot);assert(load(stack,output,K{64,1})==9);"
         };
         let source = format!(
             r#"
@@ -466,13 +468,13 @@ fn async_captured_input_requirements_are_reserved_before_creation_and_survive_aw
 }
 
 #[test]
-fn async_constant_capture_returns_an_owner_free_operand_after_all_frames_end() {
+fn async_scalar_constant_capture_returns_owned_storage_after_all_frames_end() {
     // The entire constant model remains provisional and to be challenged.
-    let code = "const N:i64=7;async fn child(n:read i64)i64{yield;return n;}async fn parent()i64{return child(N).await;}fn main(){let future=parent();}";
+    let code = "const N:i64=7;async fn child(n:read i64)i64 #(return: n) {yield;return n;}async fn parent()i64{return child(N).await;}fn main(){let future=parent();}";
     drive_source_body(
         code,
         "parent",
-        "assert(result.is_constant && !result.stack && result.constant==7 && !result.definitive);",
+        "assert(result.stack==stack && !result.is_constant && result.definitive);Ref value{result.address,0,false,true,static_cast<unsigned char*>(corbo_address_pointer(result.stack,result.address,0,8,8))};value.home=result.stack;assert(load(stack,value,K{64,1})==7);",
     );
 }
 
@@ -480,19 +482,19 @@ fn async_constant_capture_returns_an_owner_free_operand_after_all_frames_end() {
 fn async_constant_captures_preserve_typed_bits_and_program_lifetime_text() {
     for (code, check) in [
         (
-            "const N:u8=255;async fn child(n:read u8)u8{yield;return n;}async fn parent()u8{return child(N).await;}fn main(){let future=parent();}",
-            "assert(result.is_constant && result.constant==255 && !result.definitive);",
+            "const N:u8=255;async fn child(n:read u8)u8 #(return: n) {yield;return n;}async fn parent()u8{return child(N).await;}fn main(){let future=parent();}",
+            "assert(result.stack==stack && !result.is_constant && result.definitive);Ref value{result.address,0,false,true,static_cast<unsigned char*>(corbo_address_pointer(result.stack,result.address,0,1,1))};value.home=result.stack;assert(load(stack,value,K{8,0})==255);",
         ),
         (
-            "const N:bool=true;async fn child(n:read bool)bool{yield;return n;}async fn parent()bool{return child(N).await;}fn main(){let future=parent();}",
-            "assert(result.is_constant && result.constant==1 && !result.definitive);",
+            "const N:bool=true;async fn child(n:read bool)bool #(return: n) {yield;return n;}async fn parent()bool{return child(N).await;}fn main(){let future=parent();}",
+            "assert(result.stack==stack && !result.is_constant && result.definitive);Ref value{result.address,0,false,true,static_cast<unsigned char*>(corbo_address_pointer(result.stack,result.address,0,1,1))};value.home=result.stack;assert(load(stack,value,K{8,3})==1);",
         ),
         (
-            "const N:f64=1.5;async fn child(n:read f64)f64{yield;return n;}async fn parent()f64{return child(N).await;}fn main(){let future=parent();}",
-            "assert(result.is_constant && decode<double>(result.constant)==1.5 && !result.definitive);",
+            "const N:f64=1.5;async fn child(n:read f64)f64 #(return: n) {yield;return n;}async fn parent()f64{return child(N).await;}fn main(){let future=parent();}",
+            "assert(result.stack==stack && !result.is_constant && result.definitive);Ref value{result.address,0,false,true,static_cast<unsigned char*>(corbo_address_pointer(result.stack,result.address,0,8,8))};value.home=result.stack;assert(decode<double>(load(stack,value,K{64,2}))==1.5);",
         ),
         (
-            "const N:str=\"hello\";async fn child(n:read str)str{yield;return n;}async fn parent()str{return child(N).await;}fn main(){let future=parent();}",
+            "const N:str=\"hello\";async fn child(n:read str)str #(return: n) {yield;return n;}async fn parent()str{return child(N).await;}fn main(){let future=parent();}",
             "assert(result.stack && !result.is_constant && !result.definitive);Ref value{result.address,0,false,true,static_cast<unsigned char*>(corbo_address_pointer(result.stack,result.address,0,16,8))};value.home=result.stack;assert(string_equal(stack,value,reinterpret_cast<const unsigned char*>(\"hello\"),5));",
         ),
     ] {
@@ -588,7 +590,7 @@ finalize_{ty}(stack,data,0);{release}release(stack,data);assert(corbo_stack_info
 
 #[test]
 fn async_selected_receiver_preserves_its_saved_input_and_replacement_binding() {
-    let prefix = "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Part{leaf:Leaf;new(){self.leaf=Leaf::new(1);}async fn replace(self){self.leaf=Leaf::new(9);yield;}}struct Data{a:Part;b:Part;new(){self.a=Part::new();self.b=Part::new();}fn index(self,i:usize)Part{if i==0{return self.a;}return self.b;}}";
+    let prefix = "struct Leaf{n:i64;new(n:i64){self.n=n;}}struct Part{leaf:Leaf;new(){self.leaf=Leaf::new(1);}async fn replace(self){self.leaf=Leaf::new(9);yield;}}struct Data{a:Part;b:Part;new(){self.a=Part::new();self.b=Part::new();}fn index(self,i:usize)Part #(return:self.a|self.b){if i==0{return self.a;}return self.b;}}";
     for (index, expected) in [(0, 91), (1, 19)] {
         let code = format!(
             "{prefix}async fn parent()i64{{let data=Data::new();{{let selected=data[{index}];selected.replace().await;}}return data.a.leaf.n*10+data.b.leaf.n;}}fn main(){{let future=parent();}}"
@@ -597,6 +599,18 @@ fn async_selected_receiver_preserves_its_saved_input_and_replacement_binding() {
             &code,
             "parent",
             &format!("assert(load(stack,output,K{{64,1}})=={expected});"),
+        );
+    }
+}
+
+#[test]
+fn unstarted_future_enum_capture_finalization_uses_the_future_root_guards() {
+    for variant in ["First", "Second"] {
+        returns(
+            &format!(
+                "struct Item{{counter:i64;new(counter:i64) #(return: counter) {{self.counter:=counter;}}fn clean(self){{self.counter+=1;}}}}enum Choice{{First(Item),Second(Item)}}async fn work(value:retain Choice){{yield;}}fn main()i64{{let counter=0;{{let future=work(Choice::{variant}(Item::new(counter)));}}return counter;}}"
+            ),
+            1,
         );
     }
 }

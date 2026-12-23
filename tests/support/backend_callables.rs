@@ -18,8 +18,8 @@ fn callable_parameters_results_and_repeated_capture_state_use_saved_contracts() 
     returns_parts(
         &[
             "fn helper(n:i64)i64{return n+2;}",
-            "#(type:F)fn identity(value:F)F{return value;}",
-            "#(type:F)fn apply(f:F,n:i64)i64{return f(n);}",
+            "#(type:F)fn identity(value:F)F #(return: value) {return value;}",
+            "#(type:F)fn apply(f:F,n:i64)i64 #(return:n){return f(n);}",
             "fn main()i64{let f=identity(helper);return apply(f,5);}",
         ],
         7,
@@ -41,16 +41,16 @@ fn callable_parameters_results_and_repeated_capture_state_use_saved_contracts() 
 fn generic_callable_alias_uses_each_saved_concrete_specialization() {
     returns_parts(
         &[
-            "#(type:T)fn identity(value:T)T{return value;}",
+            "#(type:T)fn identity(value:T)T #(return: value) {return value;}",
             "fn main()i64{let f=identity;let a=f(4);let b=f<u8>(3);if b==3{a+=1;}return a;}",
         ],
         5,
     );
     returns_parts(
         &[
-            "#(type:T)fn identity(value:T)T{return value;}",
-            "#(type:F)fn forward(value:F)F{return value;}",
-            "#(type:F)fn apply(f:F,n:i64)i64{return f(n);}",
+            "#(type:T)fn identity(value:T)T #(return: value) {return value;}",
+            "#(type:F)fn forward(value:F)F #(return: value) {return value;}",
+            "#(type:F)fn apply(f:F,n:i64)i64 #(return:n){return f(n);}",
             "fn main()i64{let f=forward(identity);let a=apply(f,5);let b=f<u8>(3);if b==3{a+=1;}return a;}",
         ],
         6,

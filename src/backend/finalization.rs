@@ -16,6 +16,7 @@ pub(super) fn build(
     let effects = p.ownership().unwrap().effects();
     let cell = |field: &crate::memory::FieldLayout| -> Result<ComponentLayout, String> {
         Ok(ComponentLayout {
+            sequence: None,
             ty: field.ty,
             link_offset: field.link_offset,
             inline_offset: field.inline_offset,
@@ -128,30 +129,12 @@ pub(super) fn build(
             fields.push((field, guard));
         }
         let sequence = if let Some(element) = contract.element {
-            let stored = memory
+            let saved = memory
                 .layouts
-                .get(element)
-                .ok_or("missing stored element layout")?
-                .layout;
-            let storage = crate::memory::sequence_cell_layout(element, &memory.layouts, p.types())
-                .map_err(|e| format!("{e:?}"))?;
-            let packed = matches!(
-                p.types().get(element),
-                Some(Type::Builtin(ast::BuiltinTypeKind::U8))
-            );
-            let element_cell = if packed {
-                None
-            } else {
-                Some(ComponentLayout {
-                    ty: element,
-                    link_offset: 0,
-                    inline_offset: Some(
-                        Layout::align_up(memory.layouts.abi.pointer_size, stored.align)
-                            .map_err(|e| format!("{e:?}"))?,
-                    ),
-                    layout: stored,
-                })
-            };
+                .sequence_cell(element)
+                .ok_or("missing saved sequence-cell ABI")?;
+            let storage = saved.cell;
+            let element_cell = saved.field.as_ref().map(cell).transpose()?;
             Some(SequenceFinalizer {
                 element,
                 stride: storage.size,

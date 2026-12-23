@@ -1,0 +1,286 @@
+{
+  "profile": "docs/measurements/89-semantic-ownership-stage-times.json",
+  "producer": "Sequential semantic ownership; memory-owned executable/physical consumer preparation. Not main-first contract-only.",
+  "ownership_ns": 80278720750,
+  "evolution_recording_ns": 60591651732,
+  "witness_recording_ns": 586831236,
+  "other_ownership_ns": 19100237782,
+  "observation_rows": [
+    {
+      "declaration": 26,
+      "observations": 19,
+      "evolution_ns": 1216707,
+      "witness_ns": 58834
+    },
+    {
+      "declaration": 31,
+      "observations": 175,
+      "evolution_ns": 15846038,
+      "witness_ns": 313830
+    },
+    {
+      "declaration": 777,
+      "observations": 18,
+      "evolution_ns": 1044123,
+      "witness_ns": 38916
+    },
+    {
+      "declaration": 783,
+      "observations": 17,
+      "evolution_ns": 1417330,
+      "witness_ns": 34836
+    },
+    {
+      "declaration": 805,
+      "observations": 108,
+      "evolution_ns": 3884626,
+      "witness_ns": 402366
+    },
+    {
+      "declaration": 937,
+      "observations": 684,
+      "evolution_ns": 104891715,
+      "witness_ns": 4494852
+    },
+    {
+      "declaration": 842,
+      "observations": 355,
+      "evolution_ns": 20859339,
+      "witness_ns": 2009122
+    },
+    {
+      "declaration": 1104,
+      "observations": 1849,
+      "evolution_ns": 583194926,
+      "witness_ns": 20481422
+    },
+    {
+      "declaration": 130,
+      "observations": 14519,
+      "evolution_ns": 59854797765,
+      "witness_ns": 558371676
+    },
+    {
+      "declaration": 799,
+      "observations": 12,
+      "evolution_ns": 311623,
+      "witness_ns": 30002
+    },
+    {
+      "declaration": 801,
+      "observations": 12,
+      "evolution_ns": 261084,
+      "witness_ns": 20041
+    },
+    {
+      "declaration": 803,
+      "observations": 12,
+      "evolution_ns": 239792,
+      "witness_ns": 19247
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 102039,
+      "witness_ns": 16581
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 94373,
+      "witness_ns": 15835
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 96502,
+      "witness_ns": 15417
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 91249,
+      "witness_ns": 15417
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 90460,
+      "witness_ns": 15209
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 90002,
+      "witness_ns": 14917
+    },
+    {
+      "declaration": 0,
+      "observations": 13,
+      "evolution_ns": 262001,
+      "witness_ns": 22374
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 90419,
+      "witness_ns": 15167
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 89164,
+      "witness_ns": 14960
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88751,
+      "witness_ns": 14666
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88624,
+      "witness_ns": 14751
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88793,
+      "witness_ns": 14835
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88375,
+      "witness_ns": 14543
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88291,
+      "witness_ns": 14709
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88292,
+      "witness_ns": 14624
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88251,
+      "witness_ns": 14832
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 87958,
+      "witness_ns": 14542
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 90417,
+      "witness_ns": 14622
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88290,
+      "witness_ns": 14541
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88165,
+      "witness_ns": 14500
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88042,
+      "witness_ns": 14460
+    },
+    {
+      "declaration": 0,
+      "observations": 14,
+      "evolution_ns": 756919,
+      "witness_ns": 67417
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 107874,
+      "witness_ns": 15082
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88874,
+      "witness_ns": 14583
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 88082,
+      "witness_ns": 14586
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 87834,
+      "witness_ns": 14542
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 98500,
+      "witness_ns": 41794
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 103872,
+      "witness_ns": 17248
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 97708,
+      "witness_ns": 16253
+    },
+    {
+      "declaration": 0,
+      "observations": 11,
+      "evolution_ns": 95251,
+      "witness_ns": 17961
+    },
+    {
+      "declaration": 0,
+      "observations": 10,
+      "evolution_ns": 93292,
+      "witness_ns": 15124
+    }
+  ],
+  "observation_count": 18098,
+  "local_body_checks": 12,
+  "main_stage": "ownership.body.130.main.[]",
+  "main": {
+    "declaration": 130,
+    "observations": 14519,
+    "evolution_ns": 59854797765,
+    "witness_ns": 558371676
+  },
+  "memory_consumer_ns": 14072098042,
+  "memory_total_ns": 219103852708,
+  "memory_without_consumer_ns": 205031754666,
+  "native_sha_matches_historical": true,
+  "notes": [
+    "All components are elapsed wall time within their parent; never add ownership recording to ownership total or consumer preparation to memory total.",
+    "Historical control uses an earlier isolated one-worker producer, not a matched before/after control for this sequential refactor.",
+    "No concurrent compiler/test jobs or CPU sampling during the full hex run."
+  ]
+}

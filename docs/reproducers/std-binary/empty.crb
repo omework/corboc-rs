@@ -1,0 +1,12 @@
+use std::Result;
+use std::encoding::binary::{read_u8,Error};
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn main()i64 {
+    let bytes=Bytes::new();
+    match read_u8(bytes.data) {
+        Result::Err(Error::BufferTooSmall)=>{},
+        _=>{return 1;}
+    }
+    return 42;
+}

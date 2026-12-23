@@ -387,3 +387,57 @@ fn known_stored_items_keep_addresses_and_contained_restitution_targets() {
     h.access(target).unwrap();
     assert!(h.state.obligations().is_empty());
 }
+
+#[test]
+fn read_restitution_discards_new_free_projections_but_keeps_predecessor_receipts() {
+    let mut h = Harness::new();
+    let (source, byte) = bytes(&mut h);
+    let prior = select(&mut h, source, Some(0), byte);
+    let owner = h.take(Region::whole(source), READ);
+    let projected = select(&mut h, owner, None, byte);
+    let copy = h.label();
+    h.apply(Operation::Copy {
+        source: projected,
+        destination: copy,
+    })
+    .unwrap();
+    h.finalize(copy).unwrap();
+    h.finalize(owner).unwrap();
+    let position = h.access(source).unwrap().value.unwrap();
+    assert_eq!(
+        h.state
+            .position(&position)
+            .unwrap()
+            .children()
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        prior.path
+    );
+    h.apply(Operation::Access {
+        source: prior,
+        write: true,
+    })
+    .unwrap();
+}
+
+#[test]
+fn read_restitution_preserves_new_projection_paths_pinned_by_empty_descendants() {
+    let mut h = Harness::new();
+    let byte = h.types.intern(Type::Builtin(BuiltinTypeKind::U8)).unwrap();
+    let inner = h.types.intern(Type::Sequence(byte)).unwrap();
+    let source = sequence(&mut h, inner);
+    let owner = h.take(Region::whole(source), READ);
+    let selected = select(&mut h, owner, Some(0), inner);
+    let child = h.take(selected, TEMP);
+    let empty = interval(&mut h, child, 0, 0);
+    let empty = h.take(empty, TEMP);
+    h.finalize(child).unwrap();
+    h.finalize(owner).unwrap();
+    assert_eq!(h.state.obligations().len(), 1);
+    let target = &h.state.obligations()[0].target.position;
+    assert!(h.state.position(target).is_some());
+    h.finalize(empty).unwrap();
+    assert!(h.state.obligations().is_empty());
+    h.access(source).unwrap();
+}

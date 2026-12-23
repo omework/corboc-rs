@@ -96,3 +96,29 @@ The actual-source check/build/run test creates a native temporary descriptor,
 checks metadata/permissions and start/current/end offsets, closes it and checks
 native errors afterward. The module is conditional on Darwin. open/read/write,
 path validation and other targets remain pending; this is a partial file port.
+
+## Byte comparison batch
+
+std::bytes::content_eq uses ordinary read `[u8]` parameters, approved len queries
+and checked scalar indexing. Its actual-source package regression runs check,
+emit-cpp, build and the binary, covering empty/equal data, all mismatch positions,
+different lengths, narrowed capacities and receiver restitution. The compiler
+does not implement the comparison algorithm. [Stage 75](75-sequence-execution.md)
+documents the shared finite append/index backend and queries that unblock it.
+
+The hex candidate remains incomplete: replay expansion and isolated repeated-result
+placement are distinct tracked blockers. The complete failing client is retained;
+passing byte comparison does not imply encoding or collection completion.
+
+## Binary byte/bool candidate after compact proof measurement
+
+Migration resumed after [Stage 78](78-compact-ownership-evidence.md)'s unchanged
+full hex measurement. The byte and canonical boolean read/write candidate uses
+ordinary sequence calls and scalar assignments. Its module checks, but a guarded
+read on known empty input is rejected at ownership: length/comparison relationships
+are not retained with its indexed access requirement. OWN-011 records this shared
+proof gap. The candidate and complete failed client remain in
+[the reproduction directory](../reproducers/std-binary/README.md), outside installed
+std. A default driver test preserves the diagnostic/no-artifact boundary; the full
+native expectation is explicitly ignored. No source-to-binary API completion is
+claimed for this candidate.

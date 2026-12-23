@@ -28,55 +28,184 @@
 //! }
 //! ```
 
+mod rhs_mutation;
+mod scope_mutation;
+use rhs_mutation::BodyRhsMutations;
+pub use rhs_mutation::PreparedRhsMutation;
+pub use scope_mutation::{
+    OwnershipBindingState, OwnershipScopeMutation, RhsMutationInput, UnresolvedOwnershipMutation,
+};
+
+mod evolving;
+pub use evolving::{
+    AssignmentEvent, CancellationEvent, EncounteredBinding, EndingInstructionEvent,
+    EvaluatedReceiver, EvolvingAction, EvolvingAssignment, EvolvingBodyEntry, EvolvingCallEntry,
+    EvolvingCallReturn, EvolvingCancellation, EvolvingEndingInstruction, EvolvingError,
+    EvolvingFinalization, EvolvingInsertion, EvolvingInstruction, EvolvingOperation,
+    EvolvingPositionFacts, EvolvingResourceProof, EvolvingResourcePublisher, EvolvingScopeState,
+    EvolvingSettlement, EvolvingTransition, EvolvingUnpack, FinalizationEvent,
+    GuardedResourcePoint, InsertionEvent, InstructionCursor, InstructionEvent, InstructionRequest,
+    OperationEvent, ResourceChange, ResourceCondition, SavedPredecessor, SavedResourceValue,
+    SavedScope, SavedSlotPhase, SavedSlotValue, ScopeSettlement, SettlementEvent, SlotValue,
+    StackRegion, StructuralField, StructuralValue, UnpackEvent, ValuePredicateOrigin,
+    ValuePredicateSource, ValueTest,
+};
+pub use evolving::{BoundaryEquation, BoundaryRelation};
+
+mod conditional_stack;
+pub use conditional_stack::{ConditionalStacks, ConditionalTop, StackError, StackId};
+
+mod guard;
+pub use guard::{
+    ConditionalFact, GuardArena, GuardDecision, GuardError, GuardId, GuardProof, PredicateId,
+};
+
+#[cfg(test)]
+mod boolean_snapshots;
+#[cfg(test)]
+pub use boolean_snapshots::BooleanSnapshots;
+mod can_be;
+pub use can_be::{CanBe, ChoiceCondition, ChoiceDomain, ChoiceId, ConditionalError};
+#[cfg(test)]
+mod conditional;
+#[cfg(test)]
+use conditional::ConditionalStates;
+mod callback_resources;
+mod compact;
+mod metadata;
+pub use callback_resources::{CallbackKind, CallbackMode, CallbackPlan, CallbackResource};
+mod coverage_evidence;
+#[cfg(test)]
+mod proof_stream;
+pub use guarded_operands::RestitutionWitness;
+mod guarded_coverage;
+mod guarded_proof;
+pub use guarded_coverage::{GuardedCoverageHole, GuardedCoverageOperand};
+mod guarded_operands;
+pub use guarded_operands::{
+    GuardedInvocationResource, GuardedViewResource, RegionalAction, SavedRestitution,
+};
+mod guarded_storage;
+pub use guarded_storage::GuardedStorage;
+mod guarded_resources;
+pub use guarded_proof::{
+    DescriptorLifetime, GuardedAssignmentResource, GuardedBodyProof, GuardedCallResource,
+    GuardedCleanupResource, GuardedProofEvent, GuardedProofRecorder, GuardedProofStep,
+    GuardedSuspension, GuardedWitness, SavedOwnershipAction,
+};
+mod membership_index;
+mod resources;
+pub use guarded_resources::{GuardedResourceColumns, GuardedResourceError};
+mod storage_evidence;
+pub use compact::{AccessEffects, ProofOperation, Shared};
+#[cfg(test)]
+pub use compact::{CurrentOwnership, EffectWitness, OwnershipCheckpoint};
+#[cfg(test)]
+pub use coverage_evidence::CoverageEvidence;
+pub use coverage_evidence::{
+    CoverageHole, CoverageLength, CoveragePiece, CoveragePieceKind, CoverageRoot,
+    NameAddressResource,
+};
+pub use metadata::{MetadataMode, MetadataResource, MetadataSelection, MetadataValue};
+pub use resources::EntryResources;
+#[cfg(test)]
+pub use resources::{AssignmentResource, StepResources};
+pub use storage_evidence::{
+    PointMembership, StorageEvidence, StorageExit, StorageLifetime, StoragePointId,
+    StorageSuspension, StorageTransition,
+};
 mod bounds;
 pub use bounds::{AddressExtent, BoundsError, ByteRange, PositionBounds};
 
 mod analysis;
+mod call_proof_binding;
+mod contract_schedule;
+mod level_workers;
+mod levels;
+pub use call_proof_binding::{
+    ActualInputPredicate, BoundValue, CallProofBinding, FormalToActualBinding,
+    InputPredicateBinding, InputPredicateKind, InputRegionBinding, OutputOrigin,
+    OutputRegionBinding, ProofEventRef, ResolvedCallProofBinding,
+};
+pub use levels::{CallableDependency, CallableLevels, LevelError};
+mod return_contract;
+mod state_function;
+pub use return_contract::{ReturnContractProof, ReturnOriginSource, ReturnOriginWitness};
+pub use state_function::{
+    ParameterExit, SimpleStateFunction, StateEntry, StateEntryValue, ValidatedStateFunction,
+};
 mod assignment;
 pub use assignment::{AssignmentEffect, AssignmentTarget};
 mod boundary;
+#[cfg(test)]
 mod canonical;
+#[cfg(test)]
 mod cleanup;
 mod constants;
 pub use constants::{ConstantOrigin, ConstantValue, Operand};
+#[cfg(test)]
 mod deferred;
 mod effects;
 mod finalizers;
 mod recursive;
+mod recursive_interface;
+mod recursive_model;
+pub use recursive_model::{
+    ContractFixedPoint, ContractModels, ContractSimulation, GuardedContractModel,
+};
+mod scalar_coverage;
 pub use finalizers::FinalizationContract;
-pub use recursive::{EffectContract, EffectTrace, TraceStep};
+pub use recursive::{BoundaryRequirements, EffectContract};
+#[cfg(test)]
+pub use recursive::{EffectTrace, ReturningEffect, TraceStep};
+pub use scalar_coverage::ScalarPrefixCoverage;
 mod lowering;
-pub use analysis::{OwnershipAnalyzer, OwnershipError};
+pub use analysis::{OwnershipAnalyzer, OwnershipError, StateOwnershipValidation};
 mod regions;
+#[cfg(test)]
 mod sequences;
 mod shapes;
 pub use effects::{BodyOwnership, CallableEffects, EffectParameter, EffectTable, OwnershipInfo};
 pub use shapes::{ShapeBuilder, ShapeTable};
+mod history;
+pub use history::{ProofLog, ProofLogIter};
+mod evolving_flow;
 mod flow;
-pub use flow::{
-    BlockId, Edge, FlowBlock, FlowConvergence, FlowError, FlowExit, FlowGraph, FlowInstruction,
-    FlowResult, FlowRunner, FlowState, FlowStep, InputRegion, LocatedInstruction, Place,
-    Projection, ScalarComputation, ScalarOperand, SlotId, SuspensionProof, Terminator, Truth,
-    ValueInit,
+mod flow_schedule;
+pub use evolving_flow::{
+    EvolvingFlowEvent, EvolvingFlowMode, EvolvingFlowPoint, EvolvingFlowProof, EvolvingFlowRunner,
+    GuardedLoopClosure, GuardedReturn, StateBodyValidation,
 };
+pub use flow::{
+    BlockId, Edge, FlowBlock, FlowError, FlowGraph, FlowInstruction, InputRegion,
+    LocatedInstruction, Place, Projection, ScalarComputation, ScalarOperand, SlotId, Terminator,
+    Truth, ValueInit,
+};
+#[cfg(test)]
+pub use flow::{
+    EffectPrefix, FlowConvergence, FlowExit, FlowResult, FlowRunner, FlowState, FlowStep,
+    LifetimeEvidence, SuspensionProof,
+};
+pub use flow_schedule::{FlowAgenda, FlowLocation};
 mod engine;
 pub use boundary::{BoundaryEffect, Survivor};
 mod identities;
 mod state;
+mod transactions;
 mod tree;
 pub use engine::{Action, ActionKind, Engine, Operation, Region, Transition, ValidationError};
 
 pub use identities::{
-    Address, AddressId, Component, LabelId, LabelOrigin, OwnerId, OwnershipIdentities, SelectionId,
-    SelectionRegion,
+    Address, AddressId, Component, IdentityImportError, IdentityNamespace, LabelId, LabelOrigin,
+    OwnerId, OwnershipIdentities, SelectionId, SelectionRegion,
 };
 pub use state::{
     ActivationId, LabelView, Owner, OwnerStack, PathState, RestitutionObligation, ScopeFrame,
     ScopeOwnership, StackView,
 };
 pub use tree::{
-    Availability, Initialization, OwnershipPosition, OwnershipTree, PositionState, Possession,
-    RestitutionTarget, SequenceContents, StoredElement, ValueShape,
+    Availability, Initialization, OwnershipPosition, OwnershipTree, PositionFacts, PositionState,
+    Possession, RestitutionTarget, SequenceContents, StoredElement, ValueShape,
 };
 
 use crate::{ast::ScopeId, types::TypeId};

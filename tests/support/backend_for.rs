@@ -67,7 +67,7 @@ fn range_bounds_are_evaluated_once_in_source_order_and_copied_before_body_change
 #[test]
 fn range_scopes_finalize_each_constructed_item_on_continue_and_break() {
     let output = run(
-        "struct Mark{n:i64;new(n:i64){self.n:=n;}fn clean(self){self.n+=1;}}fn main()i64{let n=0;for i in 0..5{let item=Mark::new(n);if i==1{continue;}if i==3{break;}}return n;}",
+        "struct Mark{n:i64;new(n:i64) #(return: n) {self.n:=n;}fn clean(self){self.n+=1;}}fn main()i64{let n=0;for i in 0..5{let item=Mark::new(n);if i==1{continue;}if i==3{break;}}return n;}",
     );
     assert_eq!(output.status.code(), Some(4), "{output:?}");
 }

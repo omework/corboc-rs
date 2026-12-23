@@ -1,6 +1,18 @@
+//! Build instructions, places, conditions and match patterns from recognized CSTs.
+//! Assignment operators and selected-place structure remain explicit for subsequent
+//! shared ownership lowering. Native text/operands are consumed as already recognized
+//! fragments; constructors/locals and conditional sections reuse the same declaration
+//! and annotation converters rather than introducing another parsing path.
+
 use super::*;
 
+/// Build executable/control syntax while preserving places and scope boundaries for the shared
+/// semantic stages.
 impl Builder {
+    /// Classify the exact recognized =, := or compound-update token while retaining
+    /// its own location. Keeping this component on declarations as well as assignments
+    /// prevents later ownership lowering from confusing definitive/scalar-copy
+    /// initialization with temporary acquisition.
     fn assignment_operator(&self, node: &cst::Node) -> Result<AssignmentOperator> {
         let kind = match text(node).as_str() {
             "=" => AssignmentOperatorKind::Assign,
@@ -25,6 +37,10 @@ impl Builder {
             span: node.span(),
         })
     }
+    /// Build ordered block annotations, instruction children and an optional final
+    /// unterminated expression. The tail stays separate from expression statements;
+    /// the caller/type stage checks whether that tail is admissible in its callable
+    /// context. No lexical scope is created or exited by constructing this node.
     pub fn block(&self, node: &cst::Node) -> Result<Block> {
         require(node, "bloc")?;
         let mut cursor = Cursor::new(node);
@@ -55,6 +71,11 @@ impl Builder {
         })
     }
 
+    /// Convert one recognized instruction, preserving explicit control boundaries,
+    /// assignment destinations, native fragments and target-conditional sections.
+    /// Expression-statement semicolons are consumed here, while native operand fragments
+    /// are already recognized CST children. No body is executed or ownership case rule
+    /// implemented by this dispatch.
     pub fn statement(&self, node: &cst::Node) -> Result<Statement> {
         let mut cursor = Cursor::new(node);
         Ok(match node.production_name() {
@@ -504,6 +525,9 @@ impl Builder {
         })
     }
 
+    /// Convert only a recognized name/self root for a place or with acquisition.
+    /// This keeps arbitrary expression values out of destination-root syntax; the
+    /// resolver later identifies the actual declaration in its lexical context.
     pub(super) fn ownership_target(&self, node: &cst::Node) -> Result<OwnershipTarget> {
         if node.production_name() == "SELF" {
             Ok(OwnershipTarget::SelfValue(SelfExpression {
@@ -517,6 +541,10 @@ impl Builder {
         }
     }
 
+    /// Preserve a destination root and ordered field/index projections, including
+    /// index expression subtrees. Projection spans come from the original CST; no
+    /// computed coordinate, writable address or owner identity is guessed. Later
+    /// lowering must evaluate/freeze the selected receiver/index before competing effects.
     pub fn place(&self, node: &cst::Node) -> Result<PlaceExpression> {
         if node.production_name() == "assignment_target" {
             return self.place(single(node)?);
@@ -566,6 +594,10 @@ impl Builder {
         })
     }
 
+    /// Distinguish Boolean expressions from the supported let-name-equals-call form.
+    /// Require a real ordinary/range call for the latter and preserve its binding
+    /// occurrence; variant selection, Boolean typing and successful-path scope binding
+    /// are performed by the normal later passes.
     fn condition(&self, node: &cst::Node) -> Result<Condition> {
         let node = if node.production_name() == "control_condition" {
             single(node)?
@@ -595,6 +627,9 @@ impl Builder {
         }
     }
 
+    /// Retain integer for-range endpoint syntax and distinguish .. from ..=.
+    /// Parenthesized wrappers contribute their existing syntax/range without changing
+    /// the endpoint tree. No loop count, numeric conversion or storage slice is computed.
     fn range(&self, node: &cst::Node) -> Result<RangeExpression> {
         let mut cursor = Cursor::new(node);
         if cursor.take("LEFT_PARENT").is_some() {
@@ -625,6 +660,10 @@ impl Builder {
         })
     }
 
+    /// Build wildcard/name/literal/variant tests, recursively preserving positional
+    /// payload patterns. Negative numeric tests keep a separate magnitude so later
+    /// typing can handle signed minima. Pattern binding, exhaustiveness and actual
+    /// payload acquisitions remain later semantic responsibilities.
     pub fn pattern(&self, node: &cst::Node) -> Result<Pattern> {
         if node.production_name() == "variant_pattern" {
             let mut cursor = Cursor::new(node);

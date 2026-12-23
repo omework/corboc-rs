@@ -1,0 +1,47 @@
+{
+  "revision": "0443b0622b1983ca19fe12d998251afe252d5904",
+  "profile": "debug, unoptimized Rust, sequential bodies",
+  "before": {
+    "docs/reproducers/std-hex/client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "docs/reproducers/std-hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d",
+    "stdlib/src/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "/tmp/corbo-state-hex-profile/client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "/tmp/corbo-state-hex-profile/stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d",
+    "/tmp/corbo-state-hex-profile/stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "/Users/jabarkarim/sources/corboc-rs/target/debug/examples/profile_ownership_state": "e971243bcf1b8604168fac35a6f155deb5dfa52bb71dca863adbfb42f1bd1736"
+  },
+  "after": {
+    "docs/reproducers/std-hex/client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "docs/reproducers/std-hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d",
+    "stdlib/src/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "/tmp/corbo-state-hex-profile/client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "/tmp/corbo-state-hex-profile/stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d",
+    "/tmp/corbo-state-hex-profile/stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "/Users/jabarkarim/sources/corboc-rs/target/debug/examples/profile_ownership_state": "e971243bcf1b8604168fac35a6f155deb5dfa52bb71dca863adbfb42f1bd1736"
+  },
+  "unchanged": true,
+  "runs": [
+    {
+      "mode": "legacy",
+      "graph_ms": 0.48775,
+      "source_ms": 20864.428333,
+      "symbols_ms": 4.055333,
+      "types_ms": 58.70525,
+      "ownership_ms": 23753.222958,
+      "success": true,
+      "exit_status": 0,
+      "wall_seconds": 45.074660416983534
+    },
+    {
+      "mode": "state",
+      "graph_ms": 0.065584,
+      "source_ms": 20699.960458,
+      "symbols_ms": 3.9046250000000002,
+      "types_ms": 58.322582999999995,
+      "ownership_ms": 2445.284208,
+      "success": true,
+      "exit_status": 0,
+      "wall_seconds": 23.21283574998961
+    }
+  ]
+}

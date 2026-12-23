@@ -1,0 +1,1052 @@
+{
+  "status": "complete",
+  "timestamp_utc": "2026-12-21T09:28:04.757746+00:00",
+  "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cpp": "Apple clang version 17.0.0 (clang-1700.3.19.1)",
+  "compiler": {
+    "path": "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+    "sha256": "c9812157a11890514b5c228e49766569e06a657bfd248c3329237048812257e6"
+  },
+  "profile": "debug Rust compiler, default release native profile",
+  "fixture_sha256": {
+    "client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "isolated.crb": "c6bb2101a9a8ca06800ef6445864fed00d85ffb1fae85e41044bbad26bd2fa92",
+    "stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d",
+    "stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915"
+  },
+  "source_sha256": {
+    "src/ast/annotations.rs": "ba4971a314f91aabf2386bfc7500802a277873905dcaaa4cde21fb7c4fe669d7",
+    "src/ast/builder/annotations.rs": "0e47e2d5fac472beca51c40614a7c9bcfcd467a8c6690fb48d60633c77beae16",
+    "src/ast/builder/declarations.rs": "9828fd5243106adb8a17828861c43e2ebc7b399eb368ce42f48ef36fb9b7f92f",
+    "src/ast/builder/expressions.rs": "c85224c8317d15bdd4b418d4cadac82605924642d7acf9e875729274b8d23912",
+    "src/ast/builder/mod.rs": "21413e9c56db16b05ebb5a226ff639bba6a695bb9ea684a8b2cb7b703901ca6e",
+    "src/ast/builder/statements.rs": "d5cd3a5a4545d604e2b9c098c17ca80e2444a3cc2ade9cec34b7424e5579bfb8",
+    "src/ast/builder/tests.rs": "7ef1b5a2050bbf06a425be701ea0fb834199053d48aef7cc95e1cedc15cbe10f",
+    "src/ast/builder/types.rs": "c7580f5012c5ca81673c707a7de309a2f016c401eaf510d63b3a8574e799723f",
+    "src/ast/children.rs": "46dc5e2080837b2e80c3342d3f1e3c1f012703c920b2cd60f14d5fd7508e31a8",
+    "src/ast/declarations.rs": "b08b36d2da78b429bda120960bc16b198072d2fd8bfaf489d349fb24c8191d1e",
+    "src/ast/expressions.rs": "114141a60b702e94f850dc80feb8bc7d7c51e8ccaed160baa52474b056f4b863",
+    "src/ast/mod.rs": "128139366a63142b97b17482afb82dbe7e5153cef1ed681570224ae9fba8c4b8",
+    "src/ast/patterns.rs": "a2045a07c7f6f7543e4ffb77945c3847246fedc90e57ff6dbe7df503bd88da45",
+    "src/ast/statements.rs": "c28fe96381beb61a691d2baee072d9640d273a3d0a71fa73aef5beafaa3534ce",
+    "src/ast/types.rs": "891f031661883b28ab8973f18675ef14531f54c1b13258bb425f4c3ef86b0336",
+    "src/backend/access.rs": "6ee3761bae4c3ca33c87d316f39ef7c6266c66f275e1a7191f7081fb3ee02ae0",
+    "src/backend/cpp/native.rs": "8dc41859ee0ef8d22879968c8d2ae7402d56f16a59e51ec6e70a93fe56c20e6c",
+    "src/backend/cpp.rs": "f11ce125d5b64a3bf4febe793d7d6aa16937d08c29ada0635db3a4e50a2aaaf2",
+    "src/backend/finalization.rs": "b392899d792c10f06c52c76cf3e21f47a9171d5ddfc46e8500dc6395e42be58f",
+    "src/backend/lower/asynchronous.rs": "39d6c9e6d287665ca32bdfe81ac6fbd082e71fe919b96ff4e27487040d30d32f",
+    "src/backend/lower/callbacks.rs": "0df1e21d5029e355118711ba00f9ed955a136007055296f40a060b59cd5dc66f",
+    "src/backend/lower/enums.rs": "b2d47cb906917e1a6a23e71a3e4f80c004672b82d0248c8d22f74012237ef233",
+    "src/backend/lower/evidence.rs": "959f6d6120786b475758ce74679398a438246de7b084310b0321fe1b5e74d1f2",
+    "src/backend/lower/native.rs": "918973791b2e41ede316269b5e9d446377d863845222131d644598ab9666baa7",
+    "src/backend/lower/ownership.rs": "71c1fd652dcaa33b70ac764daa130cef39379250bd78de75374cc22ae8e58abc",
+    "src/backend/lower/places.rs": "fe70a16803b259c415f4c020a4ce9170be56ffca05641e216b86d2637ce88c1e",
+    "src/backend/lower/sequences.rs": "4639dfcecce334dfb1750f297726506860f5a48b5f3fc6bbb2b10a67c24d8478",
+    "src/backend/lower/views.rs": "9ecdd2eaa40b196bcf0ddb490eb83731fa483c274845067f720c2a3e81da0aa8",
+    "src/backend/lower.rs": "1f917368a66f365a3db28042526d2a6735336801a6f243398e73fe212b3f9517",
+    "src/backend/mod.rs": "7219a93fd4e3053097748083c42bfddadaf64f856ca2beec88a42cb772e385d1",
+    "src/backend/tests.rs": "34407001d9fc9ad056dc53ab54ec9a700daa668ed479f8526ff9431c2b886903",
+    "src/body_typer/tests.rs": "9c9d5b810b01b315d284bb7bcaacf6fc7ce6b7055e48cc3a6328a795da6e2814",
+    "src/body_typer.rs": "e6731cd60c4768549adf75987333cb45b5b020cdce7c3359ea0b9d9d183cb0c1",
+    "src/call_typer/tests.rs": "e740abe067a13da480bffb7ea0b2a489dc82652e5930a9fb77f976894ff7c731",
+    "src/call_typer.rs": "08cc27413240a757e6a6181d890dd2778c06ad5cc7c1ca229fdaa7ef6576df85",
+    "src/callable_resolver/tests.rs": "3325c558c8b54c8af4c894fee1e3a04db2565fe3a0995aed0afc96a2d62790a8",
+    "src/callable_resolver.rs": "5a9cc138c305988d4d4bd3ac936fb46730e655fdf0d773ce9940effc08305237",
+    "src/constant_eval/arithmetic.rs": "40e68453931fc49b687d4d29297c5596b209663ed75637f5d80dbdbb7ba8bc9e",
+    "src/constant_eval/tests.rs": "7f232fc2eb3c285e620e015c67a7b6c957e3950609abb853bf071af66c12e7f7",
+    "src/constant_eval.rs": "2220f4da770a4535551bc5d59185e8f3948fbdee922d7af86df0780c1fa2e22f",
+    "src/corbo.ebnf": "f9795a599aa830b22b013da1c88f4c758b36aef9854dec632c680437198fe008",
+    "src/corbo.rs": "8e532249c185819e01ef127c3aa536d4be1be9e864b63b591e116378c9a7a064",
+    "src/cst/consumer/clone_tests.rs": "19e95b7ecc16d19a181dba4aa09a543cb39d7f1709d082a7dac08d6ef77d71c3",
+    "src/cst/consumer/construction_tests.rs": "9747553864ac98ea868e56536818d24e1908a0f5247d44d98eb2140299a99617",
+    "src/cst/consumer/continuation_tests.rs": "4f2cd0f503657efbc219a6aba5664ba704ca8a4ee4c556c7c1cc0ec965b02318",
+    "src/cst/consumer/except_tests.rs": "9b4beeeabf4962965626e57896761d19b64ca8954bccfbf55d370175ac0ed18f",
+    "src/cst/consumer/expression_tests.rs": "4c1e4fd3cd78b5c70b59c9c548047a7cdb3c53480ef1bcfd08886cc0f46e176a",
+    "src/cst/consumer/matcher_tests.rs": "f3b91132ff5653b37dd097fa1dd9b39bb6891a3d9492c75dbd487a1c393667e3",
+    "src/cst/consumer/native.rs": "69d55f9591fbda30f912becea8dd492d6be72b025ca0344aaa9c8bd1a5c70115",
+    "src/cst/consumer/node_tests.rs": "ceec9255d89d7e0a9b9a1fd19792c81c20a85321073763fd9c631954ff9dca65",
+    "src/cst/consumer/optional_tests.rs": "d25b0eb881a5c28effb83b406c99ced7718da3eeb6186e2c393de00e8b8ba65e",
+    "src/cst/consumer/parser.rs": "b843d37591b14f91678c45419e589840eb4d6bec0a37fd4b8441bafaf29fed34",
+    "src/cst/consumer/parser_tests.rs": "5dd8bb669df0c19a89ac67087ec7eff4baca60f4e0f0020838717dc55653990e",
+    "src/cst/consumer/repeated_tests.rs": "83d08df55d3c6165d52e99751ae417bd539f3a1abb05abc88db96bbdc8297bcb",
+    "src/cst/consumer/replay_tests.rs": "fd250f022218519228320e1a2b0fa6d6254e89ce55dad2f873ad9e71d2fc502f",
+    "src/cst/consumer/source_tests.rs": "f84e25ab94d69c40d26773dee08901a38d785c6bedbed32eb6e20b2c652226a0",
+    "src/cst/consumer/special_sequence_tests.rs": "eda345099cd9cfd176b6df7a3323dbf18a142b784a277491548b5c012979b7bc",
+    "src/cst/consumer/tree_tests.rs": "8771e7695c6e86822705208ed62e834a129fe2c6f7af81b2a917b34fcc571ee5",
+    "src/cst/consumer/word_tests.rs": "2c533fbeb287ee317d25751e720463573569df563c4f846c6b364da256d69679",
+    "src/cst/consumer.rs": "89c86fd92319617b88721bf23f22cce181e24c01720f0c5cf8839784a991d0e6",
+    "src/cst/mod.rs": "245ae556befb698b6dfdb78381422cb1af2f68e11d4aea188acca4345ca9b7db",
+    "src/driver/cli.rs": "4df3440786095f1c20cc83a847faaecbde893fd5343eaa270ea74f2e0813d343",
+    "src/driver/mod.rs": "1fc7aa787f0f00d8ff131a9dcb6127baabaad252133edbd1541d56e00c0a2a20",
+    "src/driver/native.rs": "7ac2de395568024fc57dbc948101aed028e97472ba2d0cb46f806a14b867dfe7",
+    "src/driver/profile.rs": "267a64ed8e1cbce1871ea40d5fc559a0d989fadfa8e769c22050a4f1e9632b8a",
+    "src/driver/watch.rs": "2204c9ebb0341510ba05fe2ed076d484fb153af84048b4c4e11a09da5b5a3943",
+    "src/error_inference/tests.rs": "b2add709974e0c6048503c2cd14e6a3aff8364e90472323d0b906d4a899c903d",
+    "src/error_inference.rs": "6945532846c033407f73fd04d05bf6416af68b46558abbe8bb39ad6f1f978c80",
+    "src/expression_typer/tests.rs": "63c36a79b15927fe8cf553c6cca72adc706c3f0f4afb049c59c2891b383ae4d3",
+    "src/expression_typer.rs": "98011b6d96cfbdf81529d3d425a07ad25bea6fd7202b3c45090141fd9ced00c6",
+    "src/feature_checker/tests.rs": "e84e045cff26b97722f3ee30272a7e603a811d9dea93753232ece7ad23f5bdb3",
+    "src/feature_checker.rs": "550083ac1b210d9291308dc93e5a14f0d53c42a54451ca002865eca7383e5ce4",
+    "src/generic_resolver/tests.rs": "c3a24ba390d254f5517b70668a0405a884f19ce314a0e318e65bbeb7c7667e8b",
+    "src/generic_resolver.rs": "fc54672ff540aaeea2adb959a4f7381425dc71155483e1230fdadf0d6f51cc7a",
+    "src/grammar.rs": "2c77c082c296edf1597eed1658f9fb26cabcfe26ea90eea5734cc38cd5e65a2e",
+    "src/lib.rs": "bdf029392719c2973ce4afddbd9eacbc85b9bb078885a3f31a07472871081404",
+    "src/main.rs": "36fc0f883f7cecd3a65b9b61601efcf689e17df631eab204add29e37085ddb45",
+    "src/member_resolver/tests.rs": "ee1ff332682c97d983b13c59cfefe87529b8f3c1585e032573e72b4cbe26f632",
+    "src/member_resolver.rs": "52f64ac2501a2a3e24be694f7d6ad75b8f58f68e67b511d6f764aef02fe1b34b",
+    "src/memory/address.rs": "07997ee0889043e608875fd44bd80c3d476d0a5d675e816643abe5dc94271e76",
+    "src/memory/address_tests.rs": "9f2d65a035ebb9997a5a8cc2133ea66fcb8fa68f2bb6f914a4c77952bdb17634",
+    "src/memory/constant_tests.rs": "2d95ccbb9e499830f4bea5c571faa24918a2cac4f60877245609ff711875b9c3",
+    "src/memory/constants.rs": "7f925797a08c05c9e719c332e47df681ead5e0159b632fdf4a153660fee843da",
+    "src/memory/coverage.rs": "63638c4c83e52a571b8a1a7be34bed4eecf02c569fc2c85000e6ea6b65288d1b",
+    "src/memory/coverage_tests.rs": "523609fa12ded181063f9c7caabd9472dfa722fdc41d53ca53051178e38d08e1",
+    "src/memory/cursor.rs": "8670a2627aa558804f6c5c19be21732b04e72b81cc67a1ee1174dd99684c2c7b",
+    "src/memory/deferred_tests.rs": "02edf6f5c896f85d960ead6de3ca60b2da8d44e169e84c39f4b682f63884478b",
+    "src/memory/error_enum_tests.rs": "df2809d7807f5769e99e0134e24756790ed1d9dff437534af2533f3383a0ce4a",
+    "src/memory/fallback_tests.rs": "681ba3fe7f3eadc845051504fea71706960c72360d3e5092af1bb076a45bc9da",
+    "src/memory/guarded_lifetimes.rs": "228a1efbd847c08e80abda02737a5cb441e458af8462b8d4d4f5145078a7d99b",
+    "src/memory/layout.rs": "1f2b71fbedc1bf22cab8112822479250ee08e28d61ac9617c38feecc216696c8",
+    "src/memory/mod.rs": "bfabf8a359a433fcb70fe22838560a5164adc8cf9e3f51587b7e9001a8079071",
+    "src/memory/page_tests.rs": "a64745296310c21bb1f47887b41b6f7fe536f075f032fb1bab67cc7491b1de57",
+    "src/memory/pages.rs": "c090b28bd6bdb54a2248ad4a7682be4d698ba58e8d7c1634ff3a02b42fc5ca91",
+    "src/memory/planner/backing.rs": "3261d792c40798240adda9a7de0d41f2307fc909cbb34ab76c7c77b1abf21f1e",
+    "src/memory/planner/calls.rs": "569f927fe64717330deb8e0737e7de006413cb40cf7690cfad3cc6ec7a730a8d",
+    "src/memory/planner/deferred.rs": "f1d94a77380c8313fae505890e2affe72fdf92014d03ded4ed03a49a35028a71",
+    "src/memory/planner/fallback.rs": "bbc91133872a54fc3789042ef5e8bfe2f12614153f6c37846191c6054a985c10",
+    "src/memory/planner/lifetime.rs": "84a634a0a0389a8989fb3a1646d0f40a64dd1396ba011e84bdde2c6d0cc40c13",
+    "src/memory/planner/lifetime_query_tests.rs": "461bc14613c6fb0e1059023c0c2d9f2a1fab31f6f88aadbe612d6fe3653e7f0d",
+    "src/memory/planner/owned.rs": "aa19702ffb54581246a193b3bb6d74e46b99140ca0c3da05d0c725b5b02a9b69",
+    "src/memory/planner/reuse.rs": "75f595e0266ea82d160e0f81867a006e17291d32893719a6c63cfb4a2864f094",
+    "src/memory/planner/sequences.rs": "4f1faeade1a3944202555517755b72b6bc966421ff1b214fdeb89acd59bd352f",
+    "src/memory/planner.rs": "86c9565cbbba8f63bfb384a5f6c18487ce83efe3e834eeb797c35eeaadcb93e3",
+    "src/memory/regions.rs": "b19a195e8911bee9e5cf00d58eadb893cb6cc5ab10dd74569c203aae29d7894d",
+    "src/memory/result_tests.rs": "8995a11cd55a25630ed22bde5fa7d7fc6eec80f3feb620ad97dafae0de679a03",
+    "src/memory/sequence_tests.rs": "510b7f9cc6270cbe71107b1e45a00922db5989482ba7da39d5f3c4bc668453f1",
+    "src/memory/storage_evidence.rs": "9d97e951a22bbb31e1076f618184e685c072cb2adc4350a0a15dddc5f62f45b2",
+    "src/memory/tests.rs": "71fde85a92da62e3b695defb591fc05782c9471f1aacb92794db493efd6868fb",
+    "src/numeric_validator/tests.rs": "21e3d86b825e51f5dee568e09a41a1f5563d3d759d04512bce6bd3a957369ea4",
+    "src/numeric_validator.rs": "b6719bb02b234acacf766dbe41b9cd48836c80aa86f10a27e20cc713618af3d7",
+    "src/operator_typer/tests.rs": "a835da6fba72d92209e35a63750c6af6bf5a98d45bbb2ec8d4886a425502047e",
+    "src/operator_typer.rs": "f1424ef475d15f7f83c44289a743ba6e47833f42653a112338c41ee31d4b1f04",
+    "src/ownership/analysis.rs": "cc1145bb2504f57ab9f7703bb5762e78f61356cde56bf39c233083be2d617bc4",
+    "src/ownership/assignment.rs": "fb3289e6518d440ba5b4948b8a2f0253f6d7e8cb24567f7cbf5c928c160310e2",
+    "src/ownership/async_tests.rs": "a902ca050ef86fe15b3e84bedaf8a1b4178843818afc701ae568ed3702c2d405",
+    "src/ownership/boolean_snapshots.rs": "63bb78d418cc861fef2fc5fb483b7ea16786c07bc8d2931bce8dbcfad2bf720e",
+    "src/ownership/boundary.rs": "ba579a0e1278b58234560399ccad3ca40eca0bf427dcba31fda35b41793f0a8a",
+    "src/ownership/bounds.rs": "58428817d006f16221c860a7731cff43c4a8ba3bf275f6bc31452e42526c6481",
+    "src/ownership/callback_resources.rs": "3e3375a6f87044a751aa7b8b5873ab1dad85b8acfc1e3373e11a00bc4c195218",
+    "src/ownership/can_be.rs": "3f2167d67435803efcd507d853f9431c0c87104f29745610230fb0c7e23ba743",
+    "src/ownership/can_be_source_tests.rs": "a5e8d045f944b49bd50021cb248c7ca9185f65d2085dc8bd309d214b11d9f7ea",
+    "src/ownership/canonical.rs": "d4c651c8af6710857c12542c504ecf27ca127c968baf4351d3d05fbb9fe62bc4",
+    "src/ownership/cleanup.rs": "c0063776c282433942a924dc2e8ed0c245cd091f582ce42b936fbc18658fce0c",
+    "src/ownership/compact.rs": "fb7b79b565c1d6d42a8a6e4af3dd3045571dbc7d017a20cd3ed2028153193225",
+    "src/ownership/conditional.rs": "31939a8f620b51513042fe61f9ba75f591f50a4d564f5bf80c20db49ee256ff9",
+    "src/ownership/conditional_stack.rs": "8e4aefebdde6ba87985a69b40679a77296fbe8913fa3b8e54d88d1a3a73fd438",
+    "src/ownership/constants.rs": "f8de6b78aaeeb36c834ac60f92509a04a4048e5de008ae0896555fe062f33db0",
+    "src/ownership/constructor_tests.rs": "c82efddb847a369c3b1352342b2b46be195c43125c7f5614de0f3a7021c82289",
+    "src/ownership/coverage_evidence.rs": "e5b4411e930e9e73b1a30845fcb3107fd3d5049faecc6822fca3090806a0720d",
+    "src/ownership/deferred.rs": "75d93cb5baf8b8990439d38ff43034466698ae70f51ed36ad57e56c0fe03091e",
+    "src/ownership/effects.rs": "6d8e81e24a79d2c0c9e94ffefd02bb0b6fa0bda51cefabcbfeb3f4102f34ed9a",
+    "src/ownership/engine.rs": "6b24b5e893d03a5661d7ad34010df320903a890179e9b4d6078ec6e0c3a222ab",
+    "src/ownership/evolving/access.rs": "c76e266ba049d41fde17d1890d3a8100bae596ea65268d7217efdf353cf49321",
+    "src/ownership/evolving/assignment.rs": "63fbfd76290c1f98bc1c3c8cc54075a91c0fe901fefb8d3033df9c32f3db56e5",
+    "src/ownership/evolving/assignment_tests.rs": "ac8cfbafd1ee0d2896382b0902409575b7f56435079c95a74079a12ad2c576cb",
+    "src/ownership/evolving/binding.rs": "2cc51052469482c17f68c60a7157c5348670732c72926b33facdc81f3e863682",
+    "src/ownership/evolving/binding_tests.rs": "b0eb591790fa9f5c40e8c86b3a7073a677d360797fb5e03a6187e798ba9608f4",
+    "src/ownership/evolving/boundary.rs": "692c3cef2f078ba7d9adbaeb794a48e7a6bc8283b626e4e7ae855538f5dac788",
+    "src/ownership/evolving/boundary_equations.rs": "4bd02b1a1071639c9c3912f193dda26e4a129f89a1aaa6c654ab0c36cfa0174e",
+    "src/ownership/evolving/boundary_tests.rs": "6f5b037131dd7b04ad27e31bdd872badae1f1c9f800c87842e9320ca5b2237f0",
+    "src/ownership/evolving/callable.rs": "6392a37a7efd8834948dc7dda13c28c708061255139f4b8ca8fdc2eaf5deea71",
+    "src/ownership/evolving/callable_tests.rs": "1f1263b918200ce8a8fe29c30ba41aacded524f9e97c4583f53f07e37943f4d6",
+    "src/ownership/evolving/cancellation.rs": "817cab7bee759f5fa1bb6fa900f4635488409b25d4575357c431852e19229dad",
+    "src/ownership/evolving/cancellation_tests.rs": "9e690f84b253136e89a14ce5302e919a3b008d442953dd475bfc397972bab733",
+    "src/ownership/evolving/changes_tests.rs": "cfeceec99d49c021c17c023b13bf41348a24b5a94a2efe224bbdf9a831ceb558",
+    "src/ownership/evolving/composition.rs": "7dc986267b3eae9a4dfadad14487961bbc51e9e629016c49b4a11f35b2379e9b",
+    "src/ownership/evolving/creation.rs": "64913e7b4d8b832a20c931b16d3a5abcffb351c4d12b75f83b210a9e3e81e0d0",
+    "src/ownership/evolving/ending_instruction.rs": "f542985bc0e3f90acbba09f6b480aae2b685ce706c25243873325ba3f7b6b2ad",
+    "src/ownership/evolving/ending_instruction_tests.rs": "3c1f79920534af346b87c170fbeb3084ad81db0959d7225fb29d896077ecf225",
+    "src/ownership/evolving/evaluated.rs": "1584c264765aa04659034d2aba5d09aa13c65076785bd4d67e1e36ebbd90fa2a",
+    "src/ownership/evolving/evaluated_tests.rs": "253d1fd3636972fd5731ae6609da8bde9b22188c307ece01ed89485dd4b76d87",
+    "src/ownership/evolving/finalization.rs": "2c2d079742143484b3b1521cbc758fc8fc9e4492a3a606b7f867ec74d40b054c",
+    "src/ownership/evolving/finalization_tests.rs": "63236cbbbce21a5839308f711769c3b9dc2d64cb830ff8eb09ae62c4fa8a7ff2",
+    "src/ownership/evolving/initialization.rs": "4bb77077d3a3e700d030395d2527ca9be504f8f85530f1789c51628f1b40098f",
+    "src/ownership/evolving/instruction_cursor.rs": "e312fafcae8a4aaa1d4203885ebfcf1ce163395eb5b5f1932f9a1753f311b45f",
+    "src/ownership/evolving/instruction_cursor_tests.rs": "ae1476cf56406cd850eae6d3c8bd15ee2fc06121e07b7acf4fbb362ec3f182d0",
+    "src/ownership/evolving/instructions.rs": "580b2cea054024ab691f24847cefe3963f6c18ef7779d325f295fca8e3f6b031",
+    "src/ownership/evolving/instructions_tests.rs": "bf0b08bf4fc7b3305355cc61ae498a16d69496e75dafff604d54137040098614",
+    "src/ownership/evolving/movement.rs": "702a539f6627e5295e7a728a0eeded3ed928e63f724efc52068b3fc0cae8a67e",
+    "src/ownership/evolving/operands.rs": "3c6407ad461641022d4953d96c5b0649d887c7390f6594fdcc105efd5a5ca3b4",
+    "src/ownership/evolving/operands_tests.rs": "9e459c38499bf7954e647c65c43ee98665345b4ae5d62f185887bf82efe03376",
+    "src/ownership/evolving/operation.rs": "59212ab3f626ccc60ef3883f084254d0926326afd2b97710817d55b8e87dc2d3",
+    "src/ownership/evolving/operation_tests.rs": "808f6081ae7e75ea4e9a62f9c12e3fa0a9f53de2e105303730876275e5e0b2b6",
+    "src/ownership/evolving/origins.rs": "f75358dc47134e52ca93f3ef8b2a8a50aba38cd3f5955928f50c17c1a369cc47",
+    "src/ownership/evolving/projections.rs": "25c8d6cbfa9d663a59380a20313921c43daf4e1c4b147e53351edaed5045da40",
+    "src/ownership/evolving/publication.rs": "549846f5f9b8aa118ea2960fbcd4d4c08c7a1a158b7faf976c2abfeb2708bd49",
+    "src/ownership/evolving/publication_queries.rs": "40d17f62f0bbebcfe441631c428fdb29289e7a404ce2fc279b37e4f4574f1eb8",
+    "src/ownership/evolving/publication_tests.rs": "81cd67537ce90e91e85bb6bcb7b32bcd204a5be6fe0bf7a5b41bf2cb914688e6",
+    "src/ownership/evolving/regions.rs": "a4651387609431201f4a29d66940a91fdcd3a04ca90500a326f44e6fe7bcd6e4",
+    "src/ownership/evolving/relational_boundary.rs": "b312faa7613709c062324d7b8130a7e058f3bdcbcc53e68e450b6088f06ec78c",
+    "src/ownership/evolving/restoration.rs": "ac839afa362961bdb0dadfa448872c7cb04805c3336795b613ae591608649360",
+    "src/ownership/evolving/scalar.rs": "cfd7a2df23e66451109e8a6c1e86d41115904503ae4afffc15e357bcc4241815",
+    "src/ownership/evolving/sequence_tests.rs": "6752e258dea211366936ce508699fbd41a1fde76c577b9e69fcae19943624bd4",
+    "src/ownership/evolving/sequences.rs": "b009d348bd57ff00f4399f68d296462635c4d52543b59a12fdd0ada89e18c1a5",
+    "src/ownership/evolving/settlement.rs": "f446b15ea48610eb468121e207052d400cd9e5de85fbee5118d356329deb0d1c",
+    "src/ownership/evolving/settlement_tests.rs": "cc3c98440caed8e5a40193d1c1e1fb85013e6e3c130e0422c931441b5fcd6104",
+    "src/ownership/evolving/structure.rs": "bb31e503eec75db8957d55ec337ccb8d4d7fa3a2c29278f39bcdc3fd7b3fc0fe",
+    "src/ownership/evolving/transitions_tests.rs": "ad82b2a323b016acbe455560232f1cd6285fe59646d772c76518255be10084dc",
+    "src/ownership/evolving/unpack.rs": "eb4413421a14b160b97d1a7a6d23716dfe451c3c7a69f7975ec69af626b67391",
+    "src/ownership/evolving/unpack_tests.rs": "6607c488a5e73486877683d206b1413a8309e75432d1f1817e37cd8d626bc948",
+    "src/ownership/evolving/values.rs": "8f5d7513801893150787ea31c8f5dab0d68f318e98d85f55cb034a04b872c80f",
+    "src/ownership/evolving/values_tests.rs": "abba4668be39e7334e8d2302297d709b31200bd37c636e563cf451b804dc527c",
+    "src/ownership/evolving.rs": "bba21a89a1eee66d6fd0bdc68dafc8b18677ff1f08d80cdf1e71cf1f9b1e9208",
+    "src/ownership/evolving_flow.rs": "4e4bda20b4c5817610a5d4be357369a8341d4c921722bae97e7d5c41fe743639",
+    "src/ownership/evolving_flow_tests.rs": "0574fb1c52787b127a7f420c52f917ceb46ed49a2add8ccb289f99393e1aac20",
+    "src/ownership/finalizers.rs": "65bc51d080eceab25b6f0f174e0071ebc03eb7aebfe7dd5364b3014d196c277e",
+    "src/ownership/flow.rs": "5387ae75f77380af6842ab790e933cce2c1d434280f00bb469ffe640fd38213d",
+    "src/ownership/flow_schedule.rs": "58e592203cf63f3f06545359a011c2f104dadc747b3775a73b015593921553d9",
+    "src/ownership/guard.rs": "90ac8095493be8b99547647c33b97095384da5967127c31dac5d8bdc64684570",
+    "src/ownership/guard_proof.rs": "41fe3596878f20fd863c40a85fa6c0095143ae8045d3d0af533d4dbe8b70e205",
+    "src/ownership/guarded_backend_resources.rs": "5aeed092eab1d029778764dfa76fec9c05f39706cd17cd068e3bb13b77b4ebb9",
+    "src/ownership/guarded_coverage.rs": "69f393de58c69de402e50a081f8416bd342a352a9cf2655dcc8b69dccf7dd88c",
+    "src/ownership/guarded_operands.rs": "74f811db0d333ca75404ee2c78eafa3de286941908b6d0eeb4a06df8c8635cc8",
+    "src/ownership/guarded_proof.rs": "a01a7d114a132d42aa70f37f9540dc591adcc35484018e81de0d4dcb1dfc45c3",
+    "src/ownership/guarded_resources.rs": "0b7bdf8a85abbbf591a8e63ce68f370732ba0b0d403be3cb94ce56be08d41b22",
+    "src/ownership/guarded_source_tests.rs": "4507cd00281233ac4b7e0061db86395d8cc7bbdddcbbde6b86b8907671cf480b",
+    "src/ownership/guarded_storage.rs": "e96073e68a3e2e4ed100f1cda0c19c6ff6f5e0d4b8433b77f3c151e4e55b8054",
+    "src/ownership/history.rs": "9f7225141e42bcb26b9d2116db7cc89d957c1291cece13ed282c6a4c41babfa7",
+    "src/ownership/history_tests.rs": "6c491f79e62c49dfba5639fa21a9e8e91d1b0172e955171e19be50d8b9211dc2",
+    "src/ownership/identities.rs": "60274a06b1b65dcce853ba41ea9746b13c7e94c7a966315bed73e5f0a9991408",
+    "src/ownership/integration_tests.rs": "15bb32b4ef27deeeea75e9aa4269f1fa9583d4e475ec083eb4a76b273b306475",
+    "src/ownership/legacy_flow.rs": "4acbcca3b737fcb360d8b0cb4aa221adf802c0dc51c6ee41167e42676c8b42e9",
+    "src/ownership/lowering/asynchronous.rs": "c147118e8931e431de40cbb8dd0ffce6e69deda8b3d066be926f4effef0876a1",
+    "src/ownership/lowering/control.rs": "113923bb98208db89d8c432dbc8747b52c1afc5f1376838a3006de61a603d0e5",
+    "src/ownership/lowering/protocols.rs": "8411d3a1fc6fc979879463590a578adf03ec8e5659098b9fbdbed8a7d31d473a",
+    "src/ownership/lowering.rs": "e3d4a7aa27e46d43d5ffaf3c4ef797911fa57901138f2de7302acdaeb7e608d1",
+    "src/ownership/membership_index.rs": "4712dbcaedd8c2b11d665eee3880a390444244b031208f0c40c46d6bc23a5bf4",
+    "src/ownership/metadata.rs": "6705eaf67add1183757eb9b4c4e57d075720c7f5fce829a25c63fd7f1291ebdc",
+    "src/ownership/mod.rs": "04fe240c6382e0d750a2574506e9a410789950e5605fc62a2ac022634babf380",
+    "src/ownership/proof_stream.rs": "e6787c23ada390b37cf4eb66c8888740a1de384496237e9b6066caebf4a090ad",
+    "src/ownership/read_type_tests.rs": "9c763d161d5bc130a278c7ccbdb61ae5fd5df194d0fc5686b84f44e211d25fbc",
+    "src/ownership/recursive.rs": "d9cf47aa8c242a5480866915797fe48363920ac74c53c279351259459b5a3e0b",
+    "src/ownership/recursive_interface.rs": "e86ae10b979169b3d817837134c921ab3716b4564c80ba78881741ffef92e493",
+    "src/ownership/recursive_model.rs": "2b0b33889271d5c1fb8ac4434ed780b094219e6d2df0570b06a429672abf4844",
+    "src/ownership/regions.rs": "294f6aef1e301205ca70bf1ac3089ec5cc467514d496af3322395a03c0f9263e",
+    "src/ownership/resource_tests.rs": "4ea5b60cc590f1957e45b548077512cd691e80e3f202dc32fdd9f62445f7486e",
+    "src/ownership/resources.rs": "11b84356a1ebab849415cf78aadf107717d5912a6dcd20d7240458b1c9ca61e0",
+    "src/ownership/scalar_coverage.rs": "44137f20ebb9c5b2979d7808fa0f3779bd88eb7d5921a0e42a06654776648eae",
+    "src/ownership/scalar_coverage_tests.rs": "7b95f5a79ba1d1d550bdc1aaec24170c556e3b7ca2b432f0acab46384f22a1fc",
+    "src/ownership/sequences.rs": "ae88d2dc9e553f22aff6fd0e7464a1c17ce8f03cfa48ba02bae0c48426049429",
+    "src/ownership/shapes.rs": "89816580d56e911f90d603e80f2cea6b6408c353a07a5772fb6020d81efcd11a",
+    "src/ownership/state.rs": "0911422e3f19d7bde4596b7f95caf32cc26ff6a95f5916216522b041bd31a2dd",
+    "src/ownership/storage_evidence.rs": "e3a751c223ae183d25ac646ea3b4413a58f29df8918cc77038d0d341454627d1",
+    "src/ownership/tests.rs": "00c8440885e0086675bf92d9a35ec6ce8c44f44a1a338a51d1055fc33c9a3562",
+    "src/ownership/transactions.rs": "235a8d9d4bcc5202e09f2037430cba921a46aec5a23bb740b7d7850dc4b84c1b",
+    "src/ownership/tree.rs": "e3524991ac013b3b4c757d3ddacf93760960e0799a4ab16dd20c55fb1919f180",
+    "src/ownership/validation_tests/assignment.rs": "52c5e754ae1828b801c66dbc0589b802805763a4879628b6cbb0d02669db5e60",
+    "src/ownership/validation_tests/bounds.rs": "8b14500a724c72f10cbcf9c0c8a16f249f0f724228ad48a5d0e6ecfb17d793e1",
+    "src/ownership/validation_tests/can_be.rs": "caa9655549e68b90c9068af598625e483158c746043eacd3c3c719f9519dbdf3",
+    "src/ownership/validation_tests/compact.rs": "d93066799206155de89d4b2f165ee2cddbbac2d430ef71c5372a8c8a534ba94c",
+    "src/ownership/validation_tests/computation.rs": "1787f1132a76aba0736ae33a19c373930edf2d7e23856ec40858577cd9d1da88",
+    "src/ownership/validation_tests/constants.rs": "9037c70be3f0b3eeb5b7975300cc06ff1b519744e2d7b68010d1bc32285a2355",
+    "src/ownership/validation_tests/construction.rs": "d72bf8464dd98bd52671435b443414ca276238d7831cd638d8388e4fd32ba216",
+    "src/ownership/validation_tests/deferred.rs": "92630bed722611ee8ee9e9ef63a08170fb89fe532dc6af820814f089391859d1",
+    "src/ownership/validation_tests/enum_finalizers.rs": "943524417122b7f2411a7693b199eaa4910fcaae4de5fda94286690e7e9caa3b",
+    "src/ownership/validation_tests/finalizers.rs": "5f0ae8abcab5946346d1c3343718cf328bb88056fca4eff5fa874a6128014046",
+    "src/ownership/validation_tests/read_types.rs": "9d954b23105ecc6d4ade0a07cf8bd23d87bd541d2b7683a2fc94b846e4adc9a6",
+    "src/ownership/validation_tests/regions.rs": "ee3d146905467f1683e24563b918c1a30d97f0099619afcf7ddcb49abe65b98b",
+    "src/ownership/validation_tests/sequences.rs": "fe4de4c923c367428c8c2156842ccfa82a1b3f82d880356e97dd3d7baf339ea4",
+    "src/ownership/validation_tests.rs": "d19f0db9b60782aa5cb546dd8102b1611e4b19f24d271a7d177a0b793b093aca",
+    "src/package/graph.rs": "54448f06b4e21ca5b404033e0edcb46edb1e59410226033f11cc44e8d1045ecc",
+    "src/package/manifest.rs": "21c8fda153d9c403ecd6b455e16a9687d421f784f8b52f0092a2560f9c62a13a",
+    "src/package/mod.rs": "a473341997045cabe05cf1dce446d51bddb4519c5f3cce0c2469bdbbd37ee6c2",
+    "src/package/sources.rs": "66f644c7736bcfa58465995996a76ed26a1f5ed22db8ff06215b35e868849867",
+    "src/package/tests.rs": "28c3f6f425a295d1c42bc5623bd3380ed9251a05db6926a070f9f0d545e8eeb5",
+    "src/partial_resolver/tests.rs": "1199b1d788882f9cf0b9de97948b9dc17d54cd2b889b6ad863855fc3748d051f",
+    "src/partial_resolver.rs": "c04000a467d33b238353256e70c1c0d2df1885c7ff2c074be583a6444a1b94b5",
+    "src/program/modules.rs": "d621bd8b280eed7fc844fd94ed20d31f71c9b2e6d42d8c2bed962a79681a7e5a",
+    "src/program/target.rs": "0b35f37e3e1875836edad9ea1253ae7ab2e8e8d29ef20f99d843471067dd584b",
+    "src/program/tests/types.rs": "3cd262470a9217de9dcd9fe22b2a0747fbcac7d575673f30daf0cb07ac9d6d9f",
+    "src/program/tests.rs": "1b92c44d8c280e5d0c7d4984d6c3e7319c4368968b3b5aef146f1c2fff433545",
+    "src/program/types.rs": "ecf3eb6e909aeade8a3d5235a85388acfb0773fb077b50cbb94c2235aa5036fa",
+    "src/program.rs": "6d68e25b1c128d6e7a803c6996ea9dba93856b7fd746c537c86bea5a86a9cf93",
+    "src/resolver/conditional.rs": "2e9d5d56f1ed0c59dc9743f3a308e914ceb9fab270e44d5541c1081fa9874926",
+    "src/resolver/declarations.rs": "12e8897b888a4f9caea53c421469a92156c8eb2dd89c5e238d70a50a719b4dee",
+    "src/resolver/generics.rs": "1bf9e96897ffcf39835819933207d7afc9f623a16d0e93014dc7d9a917055d65",
+    "src/resolver/imports.rs": "a9864a0bebf6786c0e5e9921d206645d0897a1314ce16f81e060d34b52072795",
+    "src/resolver/named_types.rs": "dbaa49fd4eedc545822fe3dd13340f77bd69b1dfac90d642bdf9d89748ab5d4b",
+    "src/resolver/paths.rs": "aac330797858dfc490eb9f788fa912f0e1ca92fa9cc1b0ea77d0e7d88f528f69",
+    "src/resolver/tests/conditional.rs": "ca616ebff0abf7a9a48d1ea1cf1801f23e7e26d0f8731b20f76439cbf1d58726",
+    "src/resolver/tests/constants.rs": "2dbdd83f44b32073050c421792b6cf742203e10da6616cbd0867dbaf3578b06c",
+    "src/resolver/tests/declarations.rs": "78466af566f7d4e9927085874898af5dd7d8aa7c71882a52dba8f6201276880c",
+    "src/resolver/tests/error_interface.rs": "aa643b9549a7f4f00899830587399e8a27dd2f45d96c2b6516b4f82e3f393137",
+    "src/resolver/tests/feature_self.rs": "e056da4ef46870cb0b6e9fd9ea25bf2ba783fe29fc5eefb1ea1ee4304678db18",
+    "src/resolver/tests/generics.rs": "73e34ecafd84aab7514d2747909978344a371c44287a9238370c6ad7713c12dd",
+    "src/resolver/tests/imports.rs": "f8f9783e423778cfbdedd60e54281998202fd6522dd572af1627b3cb81842ed1",
+    "src/resolver/tests/named_types.rs": "9d6068031258e2d732c6cd1b7d66a83aea86fde5b0b47812edf9752c33faed6f",
+    "src/resolver/tests/paths.rs": "9771ab67536e0ac64f70a0d0562d8951bc7e5be56964780651b776115a4f3385",
+    "src/resolver/tests/visibility.rs": "b5203536bf1afcdcab7b55688f05d6ec555fcc76140a7c4e72e45909d780448d",
+    "src/resolver/tests.rs": "55482a99a26dd5cd3ef436f0d3729ea7fa9c0ee0b57e5d942bfb375f16f3c771",
+    "src/resolver/visibility.rs": "8ff78f76434012d3685a2a530cf196ac567a6e068313967b0f937e48a47f2a84",
+    "src/resolver.rs": "d1b62124e021e9dea83109a5b309ddcc2c858e51e5caa4f94df99b9164f5baed",
+    "src/runtime.rs": "5c53308264cfaa3cb8d8f76f21c3d8fec230709b7cf1c758cc855afb8a0b3420",
+    "src/send_checker/tests.rs": "6d18749dcf5bf1b6d1c37a0c10b5269e9f2819cc9cbadede602905be005e5f2a",
+    "src/send_checker.rs": "47f98f174e881864a0e713a15b6f45a156328c763df5667e2292a8a3a1e8ec98",
+    "src/source.rs": "a90b94df56ca74c65cb64dbd2bd8ddc51b8aae62bbc23ef7146817638bfc99b0",
+    "src/symbol/mod.rs": "19a8d4fcf11c712eed11647ea8cfcee20cd22fa2737c081561ad3e1f27829efb",
+    "src/symbol/resolution.rs": "24f9d4afe1d0316afce3bacf0a57eefd2ecfb7fe1678abb412bfbb75fdd275a4",
+    "src/symbol/scope.rs": "b3fd2d7adb79807b0bfcafbb5cf2e667e14c9c64747dc61a8f4b76c0399ab39f",
+    "src/symbol/tests.rs": "e64157e1da8d2d1e9d51461bf78adb1b5eaf1238208b8af8a2346abd2e1570a5",
+    "src/timing.rs": "43231d41e21508b4bc1040e6deb7ed3eb6366076814124a7842759c77cb76623",
+    "src/type_analysis/tests.rs": "d5b1ed7b530961b0d9061c53800558aa39cc7ef3077d1ff01985ca01335e6a0e",
+    "src/type_analysis.rs": "315071c7b4052b084fc1da7400ff36e90cbc92d076f89085e6cf63f5fc62f2e8",
+    "src/type_resolver/tests.rs": "667516f016cbb5b64a6f4888b958c2cea6dd7bf94886bcddbc0e55a91c5249f3",
+    "src/type_resolver.rs": "51f3695612bdb1343adce5412d6585d24b918ebf8aa45ccf6e84f26660db11da",
+    "src/types/asynchronous.rs": "d05d0b318c51929dc7e93b8026aba624403634d6b1dfad77b92a61f5bf8c49ef",
+    "src/types/byte_ops.rs": "e32f5c9ac1f8575d0f1e4d2755f1f744462bd5819eaac2018cd6714435c60aa0",
+    "src/types/callables.rs": "934eb5b9e69231b66b4df00e9c6a30af5ccd6f9d00a0d8ee5e233c0fb2639cd4",
+    "src/types/callables_capture.rs": "2caa4cc7790576eefbde5d3f7204faad3160fa0cc0cbb842ffd1644da3f656ae",
+    "src/types/calls.rs": "126573d7b01f7d15067c6bb6023cac240407ab636d39c7937bc27751ea8b9326",
+    "src/types/compatibility.rs": "ea1b4a1b7475bd848e85529162937fe15993dfe4b65cbb7bb775af6b730cb08d",
+    "src/types/demands.rs": "e368e3b3669c07c994e4eb7fe2e47cd476aeea9b08455c60c5a677b5d4e1e809",
+    "src/types/error_representation.rs": "a716a96bfb0d79efbddb7f28a56c4bcd32e608f1d4397ab6aabd8dc5abbd765e",
+    "src/types/error_sets/tests.rs": "89d893956ff72cebf9dccfa408b193ebd7519499804b98f2408a11cd6388e4bd",
+    "src/types/error_sets.rs": "7ee5000289397f866d0d48c787c31e5bdf3838a0c78e897ae728efb246b6b81f",
+    "src/types/execution.rs": "2db23e76e57433c6bbd211a65690f899e5b23c2bbe398d2ec57d314d14e862f5",
+    "src/types/expressions.rs": "7bf969b0caa8b859f9ffa4ac3da3a02ab306463ca31702547d54a89bacaccb68",
+    "src/types/feature_ops.rs": "8c3978874a1d04a8adaa739ef7949b9520c55beb0c15beac8dd73b4ec46bb49f",
+    "src/types/features.rs": "7b26978501bf9c17030b8bc46299025d217f187b41d3906c27d71681fe70f1b0",
+    "src/types/fields.rs": "c00626e717bc206a0a91fd0ed3fdae50ea9381346e464f93d130f3eff3671ac8",
+    "src/types/generics/tests.rs": "dda93d3f70a62eb5a290adc816f9203e718c4e7bcd8b03b8e8899ab9a2b09404",
+    "src/types/generics.rs": "5ca17a993456394cdb7e913b95e76a190f0766c5864e1895feaea97c1e51e907",
+    "src/types/inference/graph.rs": "2e85f2e5bfb9093484734380d5af3d1a094c9f5834111c9f0b466ff8af55558a",
+    "src/types/inference.rs": "cf5572560bad1afff7823656e18dd789a1b3551d28601db35fed3b6efde7f960",
+    "src/types/info.rs": "5128e2ce9f9f1ac708070b55d526a2ef1483cf6f6a76b4673cd9d3ddfdf57a52",
+    "src/types/member_ops.rs": "5a517e8b62f819750957f243b1f1440abdf796a26ccd2ff938b5d6931d3ce324",
+    "src/types/members.rs": "57f5485d78586d2cbca683a8fad6c96ad923bf3161c882592e4dddefca98d8b8",
+    "src/types/mod.rs": "14ac507765b754e3ca37ec96507a5a858c1d1b40376a2c74e3e4e5c8c11b914c",
+    "src/types/operations.rs": "86c151813b4d31e7ce4668cf1cc70e337aa2389360d89fc79ef0d5baac8e99d7",
+    "src/types/operators.rs": "afbd9bf3795623320077ef9079105b83e152cb367c56002ae64dff564ddb80fa",
+    "src/types/selection.rs": "5737c41cf0e9e848ebad840de410bd87bc956185d675e6399ca90ba3cc40da79",
+    "src/types/send.rs": "0c218a0f733591aa913a7862f64b33f0487abbb50e7e1e140ab58f6a70feecca",
+    "src/types/sequence_ops.rs": "c61637fdf6992684c3ed652215343d68b5602b6d9459d97348a19fec87064209",
+    "src/types/signatures.rs": "73a976f5fc819e9ed2b664d66c3037fb6810025611db86db6b0207da11323369",
+    "src/types/static_ops.rs": "6e6db8adc3460932ec0adff353e401aff1637dfad555fcc4d033e7d1227e98d4",
+    "src/types/tests.rs": "b9b8cc70f8fa99128eb154a45c9518dbbfbd776990e344b1c92200248a32fa94",
+    "src/types/values.rs": "11e8b458cbf7bc67472bab62a16ef438a3c5f868f34a3e9b69f2b4b4730d7109",
+    "src/value_typer/tests.rs": "f9e875a7aaf3db580892d2dd790c9693bd4b62975ecea7b9f730bfd0b0af456e",
+    "src/value_typer.rs": "d2f19115aa78e9d445167dd44b27242ce89e361453e765f0a47bee42f9c71286",
+    "stdlib/native/compiler-support.hpp": "256d87be318a0872486138278cc08b2d845b85956208e16555886f3b2d9212c3",
+    "stdlib/native/runtime/include/corbo/runtime.h": "8767ff47c2b7d1366e0fb8e81f174a12e79f96158dfac80d3aaa4a4b0accbdbe",
+    "stdlib/native/runtime/src/async.cpp": "0ede2991b22f88b329aacf01f8128e03c688444bfbada3957e6558b729d7df44",
+    "stdlib/native/runtime/src/internal.hpp": "e5f273bf7fef7692feeb7bce2c1c223d4773b0692b922ddb17d8b37c2635a6a1",
+    "stdlib/native/runtime/src/memory.cpp": "04c5d028362c2f70284d53ef5174d8549bcc76112be796ba2ab2d8a158e25d18",
+    "stdlib/native/runtime/src/platform.cpp": "6788a885ee3815f4985abd8aba29bb783f58fa4e5fdcda6e4aa42de0b1ad11dc",
+    "stdlib/native/runtime/tests/runtime.cpp": "7d30b4bf60335f212cc8264fd4060ae504fe8cd85cd1965a90b9bf52ca5e08bc",
+    "stdlib/src/bytes/content_eq.crb": "fc141a9e5a394613c95dd6ccf18d306c4cf960da000e494a604dffdead05bd8d",
+    "stdlib/src/io/options.crb": "8fc5f1d234cb33ff58cfdf964d36f30d37e434f6fd1a99906a3c8158de890cc5",
+    "stdlib/src/net/ipv4/address.crb": "d0a9f55f84d9e2afefe6c6a30b922c38c9becbf16f724808ae992f95d98769c8",
+    "stdlib/src/net/socket.crb": "7abcb130a77cfd4e564f4cfaaeeadb78713c9e558f5740c760a0940f7ddc2f17",
+    "stdlib/src/num/min.crb": "eb4824d655e263671806883269f89b2de4479fc750c5df1428d84b08082591a3",
+    "stdlib/src/option.crb": "83b5da217e8e402c26ba5fdb173d728c0bc2129c94bcd6b6f250498a506d599a",
+    "stdlib/src/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "stdlib/src/sys/time/time.crb": "569fc671f7ba6251a59f3e9449ec989c69792c6d313068146a5772e99cb5949e",
+    "stdlib/src/sys/unix/native/file.crb": "894959ca47b6721375438632331a2593ebc73fe2010b11ca7d401839baac39e2",
+    "stdlib/src/text/slice_error.crb": "af314f485bcdb1060992b01e81fd3ba882230e63422cf4c2cbf4e15d9cea38cd",
+    "stdlib/src/text/utf8.crb": "ac5bd6360b970e13c812d2530229569ed546cab1021b904c0f97f0221731ef27",
+    "stdlib/src/time/duration.crb": "cbcb1642e3434a1012663bd26c70bbdaf63f8d4083a1a1b7fa781d54d4f6719b",
+    "stdlib/src/time/instant.crb": "d0d9154fa4688033d6564734c11a1fa0b3b7211f88135b1d198d3c0f4800cb7e",
+    "stdlib/src/time/timer.crb": "2d99d42417f0f3f7d8fbbf7ed95ef805b9493ee652972127968714ad78d3c113",
+    "Cargo.toml": "d540e977cf9d98b0aad0497fed78080518a7142763e58ba3f5109940191ef235",
+    "Cargo.lock": "b48c3e6bc7502e74cec8abf6c77cf221689e3864e6d2e2af42862baea085d053"
+  },
+  "source_files_changed_since_previous_measurement": [
+    "src/driver/cli.rs",
+    "src/driver/mod.rs",
+    "src/driver/native.rs",
+    "src/lib.rs",
+    "src/package/sources.rs",
+    "src/timing.rs",
+    "src/type_analysis.rs"
+  ],
+  "command": [
+    "/Users/jabarkarim/sources/corboc-rs/target/debug/corboc-rs",
+    "build",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-909x0_1w/client.crb",
+    "--stdlib-dir",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-909x0_1w/stdlib",
+    "-o",
+    "/var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-909x0_1w/hex-client"
+  ],
+  "environment": {
+    "CORBO_TIMINGS": "1"
+  },
+  "stderr_log": "/Users/jabarkarim/sources/corboc-rs/docs/measurements/80-hex-stage-times.stderr.log",
+  "stdout_log": "/Users/jabarkarim/sources/corboc-rs/docs/measurements/80-hex-stage-times.stdout.log",
+  "method": "one serial full build; RAII wall-clock spans on existing stage boundaries; nested self time subtracts direct children; no optimization or semantic changes",
+  "previous_uninstrumented_measurement": "80-evolving-flow-hex.json",
+  "elapsed_seconds": 433.65850733400293,
+  "peak_rss_bytes": 312328192,
+  "exit_code": 0,
+  "artifact_exists": true,
+  "spans": [
+    {
+      "id": 1,
+      "parent": 0,
+      "stage": "compilation",
+      "start_ns": 83,
+      "inclusive_ns": 433368274459,
+      "self_ns": 18583002
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "stage": "package_graph",
+      "start_ns": 1383417,
+      "inclusive_ns": 1248916,
+      "self_ns": 1248916
+    },
+    {
+      "id": 3,
+      "parent": 1,
+      "stage": "source_loading",
+      "start_ns": 2947333,
+      "inclusive_ns": 19833996500,
+      "self_ns": 1943334
+    },
+    {
+      "id": 4,
+      "parent": 3,
+      "stage": "grammar",
+      "start_ns": 3849333,
+      "inclusive_ns": 9732667,
+      "self_ns": 9732667
+    },
+    {
+      "id": 5,
+      "parent": 3,
+      "stage": "source_read",
+      "start_ns": 13747000,
+      "inclusive_ns": 64333,
+      "self_ns": 64333
+    },
+    {
+      "id": 6,
+      "parent": 3,
+      "stage": "cst",
+      "start_ns": 13846458,
+      "inclusive_ns": 11505193375,
+      "self_ns": 11505193375
+    },
+    {
+      "id": 7,
+      "parent": 3,
+      "stage": "ast",
+      "start_ns": 11519104792,
+      "inclusive_ns": 752916,
+      "self_ns": 752916
+    },
+    {
+      "id": 8,
+      "parent": 3,
+      "stage": "source_read",
+      "start_ns": 11520212500,
+      "inclusive_ns": 94750,
+      "self_ns": 94750
+    },
+    {
+      "id": 9,
+      "parent": 3,
+      "stage": "cst",
+      "start_ns": 11520317625,
+      "inclusive_ns": 11050292,
+      "self_ns": 11050292
+    },
+    {
+      "id": 10,
+      "parent": 3,
+      "stage": "ast",
+      "start_ns": 11531383375,
+      "inclusive_ns": 27042,
+      "self_ns": 27042
+    },
+    {
+      "id": 11,
+      "parent": 3,
+      "stage": "source_read",
+      "start_ns": 11531440250,
+      "inclusive_ns": 52583,
+      "self_ns": 52583
+    },
+    {
+      "id": 12,
+      "parent": 3,
+      "stage": "cst",
+      "start_ns": 11531501917,
+      "inclusive_ns": 8303071625,
+      "self_ns": 8303071625
+    },
+    {
+      "id": 13,
+      "parent": 3,
+      "stage": "ast",
+      "start_ns": 19834635042,
+      "inclusive_ns": 525291,
+      "self_ns": 525291
+    },
+    {
+      "id": 14,
+      "parent": 3,
+      "stage": "program",
+      "start_ns": 19835332583,
+      "inclusive_ns": 1488292,
+      "self_ns": 1488292
+    },
+    {
+      "id": 15,
+      "parent": 1,
+      "stage": "symbols",
+      "start_ns": 19836958125,
+      "inclusive_ns": 3949333,
+      "self_ns": 3949333
+    },
+    {
+      "id": 16,
+      "parent": 1,
+      "stage": "types",
+      "start_ns": 19840922500,
+      "inclusive_ns": 55512042,
+      "self_ns": 283791
+    },
+    {
+      "id": 17,
+      "parent": 16,
+      "stage": "types.program_draft",
+      "start_ns": 19840938500,
+      "inclusive_ns": 309542,
+      "self_ns": 309542
+    },
+    {
+      "id": 18,
+      "parent": 16,
+      "stage": "types.declarations",
+      "start_ns": 19841258958,
+      "inclusive_ns": 1394709,
+      "self_ns": 1394709
+    },
+    {
+      "id": 19,
+      "parent": 16,
+      "stage": "types.generics",
+      "start_ns": 19842663500,
+      "inclusive_ns": 759583,
+      "self_ns": 759583
+    },
+    {
+      "id": 20,
+      "parent": 16,
+      "stage": "types.partial fields",
+      "start_ns": 19843434417,
+      "inclusive_ns": 48541,
+      "self_ns": 48541
+    },
+    {
+      "id": 21,
+      "parent": 16,
+      "stage": "types.features",
+      "start_ns": 19843493083,
+      "inclusive_ns": 236709,
+      "self_ns": 236709
+    },
+    {
+      "id": 22,
+      "parent": 16,
+      "stage": "types.expressions",
+      "start_ns": 19843739375,
+      "inclusive_ns": 4652667,
+      "self_ns": 4652667
+    },
+    {
+      "id": 23,
+      "parent": 16,
+      "stage": "types.operators",
+      "start_ns": 19848403625,
+      "inclusive_ns": 3776792,
+      "self_ns": 3776792
+    },
+    {
+      "id": 24,
+      "parent": 16,
+      "stage": "types.members",
+      "start_ns": 19852200542,
+      "inclusive_ns": 4338666,
+      "self_ns": 4338666
+    },
+    {
+      "id": 25,
+      "parent": 16,
+      "stage": "types.callables",
+      "start_ns": 19856551000,
+      "inclusive_ns": 5051500,
+      "self_ns": 5051500
+    },
+    {
+      "id": 26,
+      "parent": 16,
+      "stage": "types.calls",
+      "start_ns": 19861615917,
+      "inclusive_ns": 11654666,
+      "self_ns": 11654666
+    },
+    {
+      "id": 27,
+      "parent": 16,
+      "stage": "types.values",
+      "start_ns": 19873281083,
+      "inclusive_ns": 21767250,
+      "self_ns": 21767250
+    },
+    {
+      "id": 28,
+      "parent": 16,
+      "stage": "types.numeric values",
+      "start_ns": 19895062333,
+      "inclusive_ns": 705542,
+      "self_ns": 705542
+    },
+    {
+      "id": 29,
+      "parent": 16,
+      "stage": "types.generic_bodies",
+      "start_ns": 19895780750,
+      "inclusive_ns": 94750,
+      "self_ns": 94750
+    },
+    {
+      "id": 30,
+      "parent": 16,
+      "stage": "types.send",
+      "start_ns": 19895885875,
+      "inclusive_ns": 420417,
+      "self_ns": 420417
+    },
+    {
+      "id": 31,
+      "parent": 16,
+      "stage": "types.completion",
+      "start_ns": 19896319750,
+      "inclusive_ns": 16917,
+      "self_ns": 16917
+    },
+    {
+      "id": 32,
+      "parent": 1,
+      "stage": "ownership",
+      "start_ns": 19896444958,
+      "inclusive_ns": 206506864709,
+      "self_ns": 206506864709
+    },
+    {
+      "id": 33,
+      "parent": 1,
+      "stage": "memory",
+      "start_ns": 226403378542,
+      "inclusive_ns": 200994562291,
+      "self_ns": 200994562291
+    },
+    {
+      "id": 34,
+      "parent": 1,
+      "stage": "constants",
+      "start_ns": 427397984042,
+      "inclusive_ns": 4157541,
+      "self_ns": 4157541
+    },
+    {
+      "id": 35,
+      "parent": 1,
+      "stage": "backend_ir",
+      "start_ns": 427402160792,
+      "inclusive_ns": 27493541,
+      "self_ns": 27493541
+    },
+    {
+      "id": 36,
+      "parent": 1,
+      "stage": "cpp_emission",
+      "start_ns": 427429668917,
+      "inclusive_ns": 1159000,
+      "self_ns": 1159000
+    },
+    {
+      "id": 37,
+      "parent": 1,
+      "stage": "native",
+      "start_ns": 427430840083,
+      "inclusive_ns": 5920747584,
+      "self_ns": 6444791
+    },
+    {
+      "id": 38,
+      "parent": 37,
+      "stage": "native.setup",
+      "start_ns": 427430857375,
+      "inclusive_ns": 11035458,
+      "self_ns": 11035458
+    },
+    {
+      "id": 39,
+      "parent": 37,
+      "stage": "native.program",
+      "start_ns": 427441919125,
+      "inclusive_ns": 306380375,
+      "self_ns": 306380375
+    },
+    {
+      "id": 40,
+      "parent": 37,
+      "stage": "native.runtime.platform",
+      "start_ns": 427748345250,
+      "inclusive_ns": 277272708,
+      "self_ns": 277272708
+    },
+    {
+      "id": 41,
+      "parent": 37,
+      "stage": "native.runtime.memory",
+      "start_ns": 428025660583,
+      "inclusive_ns": 452623292,
+      "self_ns": 452623292
+    },
+    {
+      "id": 42,
+      "parent": 37,
+      "stage": "native.runtime.async",
+      "start_ns": 428478333583,
+      "inclusive_ns": 375024834,
+      "self_ns": 375024834
+    },
+    {
+      "id": 43,
+      "parent": 37,
+      "stage": "native.link",
+      "start_ns": 428853399000,
+      "inclusive_ns": 18656250,
+      "self_ns": 18656250
+    },
+    {
+      "id": 44,
+      "parent": 37,
+      "stage": "native.program",
+      "start_ns": 428876841958,
+      "inclusive_ns": 277454084,
+      "self_ns": 277454084
+    },
+    {
+      "id": 45,
+      "parent": 37,
+      "stage": "native.runtime.platform",
+      "start_ns": 429154339792,
+      "inclusive_ns": 219784916,
+      "self_ns": 219784916
+    },
+    {
+      "id": 46,
+      "parent": 37,
+      "stage": "native.runtime.memory",
+      "start_ns": 429374168458,
+      "inclusive_ns": 451920709,
+      "self_ns": 451920709
+    },
+    {
+      "id": 47,
+      "parent": 37,
+      "stage": "native.runtime.async",
+      "start_ns": 429826135000,
+      "inclusive_ns": 374428375,
+      "self_ns": 374428375
+    },
+    {
+      "id": 48,
+      "parent": 37,
+      "stage": "native.link",
+      "start_ns": 430200602208,
+      "inclusive_ns": 18397292,
+      "self_ns": 18397292
+    },
+    {
+      "id": 49,
+      "parent": 37,
+      "stage": "native.program",
+      "start_ns": 430219047750,
+      "inclusive_ns": 279548125,
+      "self_ns": 279548125
+    },
+    {
+      "id": 50,
+      "parent": 37,
+      "stage": "native.runtime.platform",
+      "start_ns": 430498633917,
+      "inclusive_ns": 218109583,
+      "self_ns": 218109583
+    },
+    {
+      "id": 51,
+      "parent": 37,
+      "stage": "native.runtime.memory",
+      "start_ns": 430716790875,
+      "inclusive_ns": 452433875,
+      "self_ns": 452433875
+    },
+    {
+      "id": 52,
+      "parent": 37,
+      "stage": "native.runtime.async",
+      "start_ns": 431169266167,
+      "inclusive_ns": 374233083,
+      "self_ns": 374233083
+    },
+    {
+      "id": 53,
+      "parent": 37,
+      "stage": "native.link",
+      "start_ns": 431543534458,
+      "inclusive_ns": 18259709,
+      "self_ns": 18259709
+    },
+    {
+      "id": 54,
+      "parent": 37,
+      "stage": "native.program",
+      "start_ns": 431561832792,
+      "inclusive_ns": 298556125,
+      "self_ns": 298556125
+    },
+    {
+      "id": 55,
+      "parent": 37,
+      "stage": "native.runtime.platform",
+      "start_ns": 431860427917,
+      "inclusive_ns": 283224250,
+      "self_ns": 283224250
+    },
+    {
+      "id": 56,
+      "parent": 37,
+      "stage": "native.runtime.memory",
+      "start_ns": 432143689792,
+      "inclusive_ns": 424987291,
+      "self_ns": 424987291
+    },
+    {
+      "id": 57,
+      "parent": 37,
+      "stage": "native.runtime.async",
+      "start_ns": 432568715125,
+      "inclusive_ns": 368006250,
+      "self_ns": 368006250
+    },
+    {
+      "id": 58,
+      "parent": 37,
+      "stage": "native.link",
+      "start_ns": 432936756083,
+      "inclusive_ns": 413966209,
+      "self_ns": 413966209
+    }
+  ],
+  "stages": {
+    "compilation": {
+      "calls": 1,
+      "inclusive_ns": 433368274459,
+      "self_ns": 18583002
+    },
+    "package_graph": {
+      "calls": 1,
+      "inclusive_ns": 1248916,
+      "self_ns": 1248916
+    },
+    "source_loading": {
+      "calls": 1,
+      "inclusive_ns": 19833996500,
+      "self_ns": 1943334
+    },
+    "grammar": {
+      "calls": 1,
+      "inclusive_ns": 9732667,
+      "self_ns": 9732667
+    },
+    "source_read": {
+      "calls": 3,
+      "inclusive_ns": 211666,
+      "self_ns": 211666
+    },
+    "cst": {
+      "calls": 3,
+      "inclusive_ns": 19819315292,
+      "self_ns": 19819315292
+    },
+    "ast": {
+      "calls": 3,
+      "inclusive_ns": 1305249,
+      "self_ns": 1305249
+    },
+    "program": {
+      "calls": 1,
+      "inclusive_ns": 1488292,
+      "self_ns": 1488292
+    },
+    "symbols": {
+      "calls": 1,
+      "inclusive_ns": 3949333,
+      "self_ns": 3949333
+    },
+    "types": {
+      "calls": 1,
+      "inclusive_ns": 55512042,
+      "self_ns": 283791
+    },
+    "types.program_draft": {
+      "calls": 1,
+      "inclusive_ns": 309542,
+      "self_ns": 309542
+    },
+    "types.declarations": {
+      "calls": 1,
+      "inclusive_ns": 1394709,
+      "self_ns": 1394709
+    },
+    "types.generics": {
+      "calls": 1,
+      "inclusive_ns": 759583,
+      "self_ns": 759583
+    },
+    "types.partial fields": {
+      "calls": 1,
+      "inclusive_ns": 48541,
+      "self_ns": 48541
+    },
+    "types.features": {
+      "calls": 1,
+      "inclusive_ns": 236709,
+      "self_ns": 236709
+    },
+    "types.expressions": {
+      "calls": 1,
+      "inclusive_ns": 4652667,
+      "self_ns": 4652667
+    },
+    "types.operators": {
+      "calls": 1,
+      "inclusive_ns": 3776792,
+      "self_ns": 3776792
+    },
+    "types.members": {
+      "calls": 1,
+      "inclusive_ns": 4338666,
+      "self_ns": 4338666
+    },
+    "types.callables": {
+      "calls": 1,
+      "inclusive_ns": 5051500,
+      "self_ns": 5051500
+    },
+    "types.calls": {
+      "calls": 1,
+      "inclusive_ns": 11654666,
+      "self_ns": 11654666
+    },
+    "types.values": {
+      "calls": 1,
+      "inclusive_ns": 21767250,
+      "self_ns": 21767250
+    },
+    "types.numeric values": {
+      "calls": 1,
+      "inclusive_ns": 705542,
+      "self_ns": 705542
+    },
+    "types.generic_bodies": {
+      "calls": 1,
+      "inclusive_ns": 94750,
+      "self_ns": 94750
+    },
+    "types.send": {
+      "calls": 1,
+      "inclusive_ns": 420417,
+      "self_ns": 420417
+    },
+    "types.completion": {
+      "calls": 1,
+      "inclusive_ns": 16917,
+      "self_ns": 16917
+    },
+    "ownership": {
+      "calls": 1,
+      "inclusive_ns": 206506864709,
+      "self_ns": 206506864709
+    },
+    "memory": {
+      "calls": 1,
+      "inclusive_ns": 200994562291,
+      "self_ns": 200994562291
+    },
+    "constants": {
+      "calls": 1,
+      "inclusive_ns": 4157541,
+      "self_ns": 4157541
+    },
+    "backend_ir": {
+      "calls": 1,
+      "inclusive_ns": 27493541,
+      "self_ns": 27493541
+    },
+    "cpp_emission": {
+      "calls": 1,
+      "inclusive_ns": 1159000,
+      "self_ns": 1159000
+    },
+    "native": {
+      "calls": 1,
+      "inclusive_ns": 5920747584,
+      "self_ns": 6444791
+    },
+    "native.setup": {
+      "calls": 1,
+      "inclusive_ns": 11035458,
+      "self_ns": 11035458
+    },
+    "native.program": {
+      "calls": 4,
+      "inclusive_ns": 1161938709,
+      "self_ns": 1161938709
+    },
+    "native.runtime.platform": {
+      "calls": 4,
+      "inclusive_ns": 998391457,
+      "self_ns": 998391457
+    },
+    "native.runtime.memory": {
+      "calls": 4,
+      "inclusive_ns": 1781965167,
+      "self_ns": 1781965167
+    },
+    "native.runtime.async": {
+      "calls": 4,
+      "inclusive_ns": 1491692542,
+      "self_ns": 1491692542
+    },
+    "native.link": {
+      "calls": 4,
+      "inclusive_ns": 469279460,
+      "self_ns": 469279460
+    }
+  },
+  "outside_compilation_seconds": 0.29023287500291417,
+  "native": {
+    "exit_code": 42,
+    "stdout": "",
+    "stderr": "",
+    "sha256": "5a08fde2e391ad51d16c5bfe8476367f73e2090003dfe850b2061ac0594a39a8"
+  }
+}

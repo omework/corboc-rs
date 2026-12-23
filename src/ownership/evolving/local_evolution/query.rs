@@ -1,0 +1,303 @@
+//! Read-only access to the saved field journal and conditional stack graph.
+use super::*;
+pub(super) enum SavedOrBorrowed<'a, T> {
+    Saved(Arc<T>),
+    Borrowed(&'a T),
+}
+impl<T> std::ops::Deref for SavedOrBorrowed<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        match self {
+            Self::Saved(v) => v,
+            Self::Borrowed(v) => v,
+        }
+    }
+}
+pub(super) enum StackAccess<'a> {
+    Saved(ConditionalStacks<OwnershipPosition>),
+    Borrowed(
+        &'a mut ConditionalStacks<OwnershipPosition>,
+        Option<crate::ownership::conditional_stack::StackQueryCache<OwnershipPosition>>,
+    ),
+}
+impl std::ops::Deref for StackAccess<'_> {
+    type Target = ConditionalStacks<OwnershipPosition>;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Saved(v) => v,
+            Self::Borrowed(v, _) => v,
+        }
+    }
+}
+impl std::ops::DerefMut for StackAccess<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Saved(v) => v,
+            Self::Borrowed(v, _) => v,
+        }
+    }
+}
+impl Drop for StackAccess<'_> {
+    fn drop(&mut self) {
+        if let Self::Borrowed(stack, cache) = self {
+            if let Some(cache) = cache.take() {
+                stack.restore_query_cache(cache);
+            }
+        }
+    }
+}
+pub(super) struct LocalContext<'a> {
+    pub(super) raw: SavedOrBorrowed<'a, LocalEvolution>,
+    pub(super) guards: GuardProof,
+    pub(super) stacks: Mutex<StackAccess<'a>>,
+    pub(super) ids: Arc<IdentityLookup>,
+    pub(super) reads: HashSet<TypeId>,
+    pub(super) predecessors: BTreeMap<SavedPredecessor, SavedPredecessor>,
+    /// Answers only for explicitly requested (point, resource, question) triples.
+    /// This cache is not populated by instructions and contains no state roots.
+    pub(super) conditions:
+        Mutex<HashMap<(StoragePointId, OwnershipPosition, &'static str), GuardId>>,
+}
+impl std::fmt::Debug for LocalContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalEvolution")
+            .field("changes", &self.raw.count())
+            .finish()
+    }
+}
+impl<'a> LocalContext<'a> {
+    pub(super) fn new(
+        raw: SavedOrBorrowed<'a, LocalEvolution>,
+        stacks: StackAccess<'a>,
+        guards: GuardProof,
+        ids: Arc<IdentityLookup>,
+        types: &crate::types::TypeTable,
+    ) -> Self {
+        let mut predecessors =
+            BTreeMap::from([(SavedPredecessor::Definitive, SavedPredecessor::Definitive)]);
+        let mut reads = HashSet::new();
+        for p in raw
+            .fields_by_position
+            .keys()
+            .chain(raw.positions.rows.keys())
+        {
+            let value = SavedPredecessor::Owner(p.clone());
+            predecessors.insert(value.clone(), value);
+        }
+        for value in stacks.possible_predecessors() {
+            predecessors.insert(value.clone(), value);
+        }
+        for rows in raw.fields.rows.values() {
+            for (_, fact) in rows {
+                for value in fact.values() {
+                    if let StructuralValue::Storage(Some(address)) = value {
+                        if let Some(address) = ids.address(*address) {
+                            if types.is_read(address.ty) {
+                                reads.insert(address.ty);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            raw,
+            guards,
+            stacks: Mutex::new(stacks),
+            ids,
+            reads,
+            predecessors,
+            conditions: Mutex::new(HashMap::new()),
+        }
+    }
+    pub(super) fn validate(
+        &self,
+        proof: &GuardProof,
+        point: StoragePointId,
+        when: GuardId,
+    ) -> Result<(), GuardedResourceError> {
+        proof.is_false(when)?;
+        proof.is_true(self.guards.truth())?;
+        if self.raw.domain != Some(point.domain()) || point.ordinal() >= self.raw.frames.len() {
+            return Err(GuardedResourceError::ForeignPoint);
+        }
+        Ok(())
+    }
+    pub(super) fn query<'c, T>(
+        &'c self,
+        point: StoragePointId,
+        when: GuardId,
+        action: impl FnOnce(&mut LocalQuery<'_, '_>) -> Result<Vec<(GuardId, T)>, EvolvingError>,
+    ) -> Result<Vec<(GuardId, T)>, GuardedResourceError> {
+        self.guards.query_values(when, |arena, when| {
+            let mut stacks = self.stacks.lock().map_err(|_| GuardError::InvalidNode)?;
+            let mut q = LocalQuery {
+                ctx: self,
+                point,
+                chain: self.raw.chain(point),
+                guards: arena,
+                stacks: &mut stacks,
+            };
+            let values = action(&mut q).map_err(|e| match e {
+                EvolvingError::Guard(g) => GuardedResourceError::Guard(g),
+                _ => GuardedResourceError::ConflictingValues,
+            })?;
+            // Return field guards, not their intersection with the caller's
+            // query: consumers keep query guard and field guard separately.
+            let _ = when;
+            Ok(values)
+        })
+    }
+}
+pub(super) struct LocalQuery<'a, 'b> {
+    pub(super) ctx: &'a LocalContext<'b>,
+    pub(super) point: StoragePointId,
+    pub(super) chain: &'a [ActivationId],
+    pub(super) guards: &'a mut GuardArena,
+    pub(super) stacks: &'a mut ConditionalStacks<OwnershipPosition>,
+}
+impl LocalQuery<'_, '_> {
+    pub(super) fn position(&self, p: &OwnershipPosition) -> Option<&EvolvingPositionFacts> {
+        self.ctx
+            .raw
+            .positions
+            .at(p, self.point)
+            .and_then(Option::as_ref)
+    }
+    pub(super) fn structural(
+        &self,
+        p: &OwnershipPosition,
+        field: StructuralField,
+    ) -> ConditionalFact<StructuralValue> {
+        self.structural_ref(p, &field)
+            .cloned()
+            .unwrap_or_else(|| ConditionalFact::known(field.absent()))
+    }
+    pub(super) fn structural_ref(
+        &self,
+        p: &OwnershipPosition,
+        field: &StructuralField,
+    ) -> Option<&ConditionalFact<StructuralValue>> {
+        self.ctx
+            .raw
+            .fields
+            .at(&(p.clone(), field.clone()), self.point)
+    }
+    pub(super) fn child_fields(&self, p: &OwnershipPosition) -> Vec<Component> {
+        self.ctx
+            .raw
+            .fields_by_position
+            .get(p)
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                if let StructuralField::Child(c) = f {
+                    Some(*c)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+    pub(super) fn resource_memberships(&self, p: &OwnershipPosition) -> Vec<ConditionalFact<Option<OwnershipPosition>>> {
+        self.ctx.raw.fields_by_position.get(p).into_iter().flatten()
+            .filter(|field| matches!(field, StructuralField::Resource(_)))
+            .map(|field| self.structural(p, field.clone()).map(|value| match value {
+                StructuralValue::Resource(member) => member.clone(), _ => None,
+            })).collect()
+    }
+    pub(super) fn stack(&self, r: &StackRegion) -> Option<StackId> {
+        self.ctx.raw.stacks.at(r, self.point).copied().flatten()
+    }
+    pub(super) fn activation_live_when(
+        &mut self,
+        id: ActivationId,
+    ) -> Result<GuardId, EvolvingError> {
+        if !self.chain.contains(&id) {
+            return Ok(self.guards.falsehood());
+        }
+        let scope = self
+            .ctx
+            .raw
+            .scopes
+            .at(&id, self.point)
+            .ok_or(EvolvingError::ForeignScope)?;
+        let open = self.guards.not(scope.settled)?;
+        Ok(self.guards.and(scope.entry, open)?)
+    }
+    pub(super) fn owner_live_when(&mut self, owner: OwnerId) -> Result<GuardId, EvolvingError> {
+        // Origin metadata is attached to every position's scope activation.
+        match self.ctx.raw.owner_origin(owner, self.point) {
+            Some(id) => self.activation_live_when(id),
+            None => Ok(self.guards.falsehood()),
+        }
+    }
+    pub(super) fn cached(
+        &mut self,
+        kind: &'static str,
+        p: &OwnershipPosition,
+        read: impl FnOnce(&mut Self) -> Result<GuardId, EvolvingError>,
+    ) -> Result<GuardId, EvolvingError> {
+        let key = (self.point, p.clone(), kind);
+        if let Some(value) = self
+            .ctx
+            .conditions
+            .lock()
+            .map_err(|_| GuardError::InvalidNode)?
+            .get(&key)
+            .copied()
+        {
+            return Ok(value);
+        }
+        let value = read(self)?;
+        // Cache eviction changes no field or evidence. Absent resources do not
+        // need an entry for every later point at which a consumer asks for them.
+        if !self.guards.is_false(value)? {
+            let mut cache = self
+                .ctx
+                .conditions
+                .lock()
+                .map_err(|_| GuardError::InvalidNode)?;
+            if cache.len() >= 65_536 {
+                cache.clear();
+            }
+            cache.insert(key, value);
+        }
+        Ok(value)
+    }
+    pub(super) fn present(&mut self, p: &OwnershipPosition) -> Result<GuardId, EvolvingError> {
+        let live = self.owner_live_when(p.owner)?;
+        if self.guards.is_false(live)? {
+            return Ok(live);
+        }
+        self.cached("present", p, |q| q.present_uncached(p))
+    }
+    fn present_uncached(&mut self, p: &OwnershipPosition) -> Result<GuardId, EvolvingError> {
+        let mut live = self.position_present_when(p)?;
+        if self.guards.is_false(live)? {
+            return Ok(live);
+        }
+        for depth in 0..p.path.len() {
+            let mut a = p.clone();
+            a.path.truncate(depth);
+            let active = self.position_active_when(&a)?;
+            live = self.guards.and(live, active)?;
+            if self.guards.is_false(live)? {
+                return Ok(live);
+            }
+        }
+        let regions = self.structural(p, StructuralField::Region);
+        let mut member = self.guards.falsehood();
+        for (under, value) in regions.guarded_values(self.guards, live)? {
+            if let StructuralValue::Region(Some(r)) = value {
+                if let Some(root) = self.stack(r) {
+                    let contains = self.stacks.contains_when(self.guards, root, p)?;
+                    let g = self.guards.and(under, contains)?;
+                    member = self.guards.or(member, g)?;
+                }
+            }
+        }
+        Ok(member)
+    }
+}
+position_queries!(LocalQuery<'_, '_>);

@@ -1,0 +1,406 @@
+corboc-timing	begin	1	0	compilation	42
+Checking /var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-xxv1cq3x/client.crb
+corboc-timing	begin	2	1	package_graph	1350833
+corboc-timing	end	2	983875
+corboc-timing	begin	3	1	source_loading	2721042
+corboc-timing	begin	4	3	grammar	3708917
+corboc-timing	end	4	10104791
+corboc-timing	begin	5	3	source_read	14008167
+corboc-timing	end	5	68583
+corboc-timing	begin	6	3	cst	14114458
+corboc-timing	end	6	12212537250
+corboc-timing	begin	7	3	ast	12226717958
+corboc-timing	end	7	824959
+corboc-timing	begin	8	3	source_read	12227964083
+corboc-timing	end	8	107375
+corboc-timing	begin	9	3	cst	12228082458
+corboc-timing	end	9	11693084
+corboc-timing	begin	10	3	ast	12239788833
+corboc-timing	end	10	29917
+corboc-timing	begin	11	3	source_read	12239860542
+corboc-timing	end	11	54500
+corboc-timing	begin	12	3	cst	12239925333
+corboc-timing	end	12	8773587417
+corboc-timing	begin	13	3	ast	21013569417
+corboc-timing	end	13	485208
+corboc-timing	begin	14	3	program	21014258625
+corboc-timing	end	14	1622083
+corboc-timing	end	3	21013290416
+corboc-timing	begin	15	1	symbols	21016025792
+corboc-timing	end	15	4142625
+corboc-timing	begin	16	1	types	21020180792
+corboc-timing	begin	17	16	types.program_draft	21020196375
+corboc-timing	end	17	350125
+corboc-timing	begin	18	16	types.declarations	21020556750
+corboc-timing	end	18	1415625
+corboc-timing	begin	19	16	types.generics	21021983500
+corboc-timing	end	19	764250
+corboc-timing	begin	20	16	types.partial fields	21022761333
+corboc-timing	end	20	64834
+corboc-timing	begin	21	16	types.features	21022836208
+corboc-timing	end	21	242959
+corboc-timing	begin	22	16	types.expressions	21023089458
+corboc-timing	end	22	4783167
+corboc-timing	begin	23	16	types.operators	21027893083
+corboc-timing	end	23	4176584
+corboc-timing	begin	24	16	types.members	21032083333
+corboc-timing	end	24	4861500
+corboc-timing	begin	25	16	types.callables	21036959167
+corboc-timing	end	25	5576500
+corboc-timing	begin	26	16	types.calls	21042549792
+corboc-timing	end	26	12662833
+corboc-timing	begin	27	16	types.values	21055227083
+corboc-timing	end	27	23237667
+corboc-timing	begin	28	16	types.numeric values	21078485875
+corboc-timing	end	28	748333
+corboc-timing	begin	29	16	types.generic_bodies	21079247542
+corboc-timing	end	29	109291
+corboc-timing	begin	30	16	types.send	21079368042
+corboc-timing	end	30	553666
+corboc-timing	begin	31	16	types.completion	21079941292
+corboc-timing	end	31	174541
+corboc-timing	end	16	60362958
+corboc-timing	begin	32	1	ownership	21080562417
+corboc-timing	begin	33	32	ownership.inputs	21080696833
+corboc-timing	end	33	983417
+corboc-timing	begin	34	32	ownership.shapes	21081695292
+corboc-timing	end	34	361125
+corboc-timing	begin	35	32	ownership.lowering	21082067208
+corboc-timing	end	35	6917125
+corboc-timing	begin	36	32	ownership.contract_setup	21088996708
+corboc-timing	end	36	725209
+corboc-timing	begin	37	32	ownership.contracts	21089731875
+corboc-timing	begin	38	37	ownership.round.1	21089747875
+corboc-timing	begin	39	38	ownership.body.26.new.[]	21089780625
+corboc-timing	begin	40	39	ownership.evaluate	21089797708
+corboc-timing	end	40	2726125
+corboc-timing	begin	41	39	ownership.contract_effects	21092536875
+corboc-timing	end	41	27292
+corboc-timing	end	39	2793417
+corboc-timing	end	38	2855125
+corboc-timing	begin	42	37	ownership.round.2	21092613167
+corboc-timing	begin	43	42	ownership.body.31.four.[]	21092633792
+corboc-timing	begin	44	43	ownership.evaluate	21092649625
+corboc-timing	begin	45	44	ownership.apply_state_function	21094017958
+corboc-timing	end	45	2185125
+corboc-timing	end	44	31930917
+corboc-timing	begin	46	43	ownership.contract_effects	21124594958
+corboc-timing	end	46	67750
+corboc-timing	end	43	32039208
+corboc-timing	end	42	32087833
+corboc-timing	begin	47	37	ownership.round.3	21124711208
+corboc-timing	begin	48	47	ownership.body.777.Ok.[(SymbolId(35), TypeId(8)), (SymbolId(36), TypeId(4))]	21124733917
+corboc-timing	begin	49	48	ownership.evaluate	21124750208
+corboc-timing	end	49	1995584
+corboc-timing	begin	50	48	ownership.contract_effects	21126761042
+corboc-timing	end	50	34000
+corboc-timing	end	48	2071250
+corboc-timing	end	47	2131417
+corboc-timing	begin	51	37	ownership.round.4	21126850167
+corboc-timing	begin	52	51	ownership.body.783.Err.[(SymbolId(35), TypeId(8)), (SymbolId(36), TypeId(4))]	21126867083
+corboc-timing	begin	53	52	ownership.evaluate	21126878917
+corboc-timing	end	53	2294125
+corboc-timing	begin	54	52	ownership.contract_effects	21129182458
+corboc-timing	end	54	28709
+corboc-timing	end	52	2351792
+corboc-timing	end	51	2393000
+corboc-timing	begin	55	37	ownership.round.5	21129250500
+corboc-timing	begin	56	55	ownership.body.805.digit.[]	21129266375
+corboc-timing	begin	57	56	ownership.evaluate	21129277958
+corboc-timing	end	57	8838167
+corboc-timing	begin	58	56	ownership.contract_effects	21138126625
+corboc-timing	end	58	106292
+corboc-timing	end	56	8974583
+corboc-timing	end	55	9015083
+corboc-timing	begin	59	37	ownership.round.6	21138273042
+corboc-timing	begin	60	59	ownership.body.937.encode.[]	21138289833
+corboc-timing	begin	61	60	ownership.evaluate	21138301667
+corboc-timing	begin	62	61	ownership.apply_state_function	21143853458
+corboc-timing	end	62	4750334
+corboc-timing	begin	63	61	ownership.call_graph	21163671000
+corboc-timing	end	63	33981708
+corboc-timing	begin	64	61	ownership.call_graph	21212224542
+corboc-timing	end	64	40029541
+corboc-timing	begin	65	61	ownership.apply_state_function	21273961625
+corboc-timing	end	65	7600042
+corboc-timing	end	61	189093083
+corboc-timing	begin	66	60	ownership.contract_effects	21327411375
+corboc-timing	end	66	301833
+corboc-timing	end	60	189431500
+corboc-timing	end	59	189491958
+corboc-timing	begin	67	37	ownership.round.7	21327774042
+corboc-timing	begin	68	67	ownership.body.842.nibble.[]	21327797167
+corboc-timing	begin	69	68	ownership.evaluate	21327809625
+corboc-timing	end	69	47746000
+corboc-timing	begin	70	68	ownership.contract_effects	21375573167
+corboc-timing	end	70	373750
+corboc-timing	end	68	48158666
+corboc-timing	end	67	48214625
+corboc-timing	begin	71	37	ownership.round.8	21375996958
+corboc-timing	begin	72	71	ownership.body.1104.decode.[]	21376017125
+corboc-timing	begin	73	72	ownership.evaluate	21376029417
+corboc-timing	begin	74	73	ownership.apply_state_function	21381101417
+corboc-timing	end	74	4758125
+corboc-timing	begin	75	73	ownership.call_graph	21397592083
+corboc-timing	end	75	96558417
+corboc-timing	begin	76	73	ownership.apply_state_function	21516182625
+corboc-timing	end	76	11539917
+corboc-timing	begin	77	73	ownership.apply_state_function	21568433792
+corboc-timing	end	77	12775541
+corboc-timing	begin	78	73	ownership.call_graph	21619106458
+corboc-timing	end	78	195841542
+corboc-timing	begin	79	73	ownership.call_graph	21838960375
+corboc-timing	end	79	231442750
+corboc-timing	begin	80	73	ownership.apply_state_function	22117535417
+corboc-timing	end	80	14301125
+corboc-timing	end	73	903560750
+corboc-timing	begin	81	72	ownership.contract_effects	22279623125
+corboc-timing	end	81	1295250
+corboc-timing	end	72	904910417
+corboc-timing	end	71	904976834
+corboc-timing	begin	82	37	ownership.round.9	22280982750
+corboc-timing	begin	83	82	ownership.body.130.main.[]	22281007375
+corboc-timing	begin	84	83	ownership.evaluate	22281020375
+corboc-timing	begin	85	84	ownership.apply_state_function	22281467167
+corboc-timing	end	85	1146125
+corboc-timing	begin	86	84	ownership.call_graph	22290180583
+corboc-timing	begin	87	86	ownership.apply_state_function	22293001792
+corboc-timing	end	87	6248541
+corboc-timing	end	86	32720959
+corboc-timing	begin	88	84	ownership.call_graph	22332715708
+corboc-timing	begin	89	88	ownership.apply_state_function	22356724292
+corboc-timing	end	89	10519750
+corboc-timing	begin	90	88	ownership.call_graph	22405100542
+corboc-timing	end	90	77666625
+corboc-timing	begin	91	88	ownership.call_graph	22505785000
+corboc-timing	end	91	84519125
+corboc-timing	begin	92	88	ownership.apply_state_function	22629995708
+corboc-timing	end	92	13265375
+corboc-timing	end	88	349711000
+corboc-timing	begin	93	84	ownership.call_graph	22880169458
+corboc-timing	begin	94	93	ownership.apply_state_function	22901285750
+corboc-timing	end	94	45283125
+corboc-timing	end	93	184583292
+corboc-timing	begin	95	84	ownership.call_graph	23109194042
+corboc-timing	begin	96	95	ownership.apply_state_function	23196866083
+corboc-timing	end	96	37920625
+corboc-timing	begin	97	95	ownership.call_graph	23357541625
+corboc-timing	end	97	553231333
+corboc-timing	begin	98	95	ownership.apply_state_function	24030035917
+corboc-timing	end	98	50319041
+corboc-timing	begin	99	95	ownership.apply_state_function	24313781667
+corboc-timing	end	99	49468333
+corboc-timing	begin	100	95	ownership.call_graph	24536888000
+corboc-timing	end	100	702076458
+corboc-timing	begin	101	95	ownership.call_graph	25308523208
+corboc-timing	end	101	738101417
+corboc-timing	begin	102	95	ownership.apply_state_function	26204323583
+corboc-timing	end	102	48168459
+corboc-timing	end	95	3422594416
+corboc-timing	begin	103	84	ownership.call_graph	27253233125
+corboc-timing	begin	104	103	ownership.apply_state_function	27314709917
+corboc-timing	end	104	122484416
+corboc-timing	end	103	473885458
+corboc-timing	begin	105	84	ownership.call_graph	27839849208
+corboc-timing	begin	106	105	ownership.apply_state_function	28063607083
+corboc-timing	end	106	86959459
+corboc-timing	begin	107	105	ownership.call_graph	28431688542
+corboc-timing	end	107	1189879791
+corboc-timing	begin	108	105	ownership.apply_state_function	29878279208
+corboc-timing	end	108	101561042
+corboc-timing	begin	109	105	ownership.apply_state_function	30472164542
+corboc-timing	end	109	102486833
+corboc-timing	begin	110	105	ownership.call_graph	30944430667
+corboc-timing	end	110	1441982666
+corboc-timing	begin	111	105	ownership.call_graph	32517833833
+corboc-timing	end	111	1481000834
+corboc-timing	begin	112	105	ownership.apply_state_function	34336134083
+corboc-timing	end	112	100504459
+corboc-timing	end	105	7217048209
+corboc-timing	begin	113	84	ownership.apply_state_function	36080693167
+corboc-timing	end	113	178016125
+corboc-timing	begin	114	84	ownership.call_graph	36432577375
+corboc-timing	begin	115	114	ownership.apply_state_function	36740648375
+corboc-timing	end	115	123942500
+corboc-timing	begin	116	114	ownership.call_graph	37283930417
+corboc-timing	end	116	1658568750
+corboc-timing	begin	117	114	ownership.apply_state_function	39309542458
+corboc-timing	end	117	142240875
+corboc-timing	begin	118	114	ownership.apply_state_function	40173525917
+corboc-timing	end	118	138826541
+corboc-timing	begin	119	114	ownership.call_graph	40847254292
+corboc-timing	end	119	2176905166
+corboc-timing	begin	120	114	ownership.call_graph	43214190875
+corboc-timing	end	120	2196962958
+corboc-timing	begin	121	114	ownership.apply_state_function	45925205750
+corboc-timing	end	121	149847250
+corboc-timing	end	114	10481943417
+corboc-timing	begin	122	84	ownership.apply_state_function	47949141750
+corboc-timing	end	122	243095667
+corboc-timing	begin	123	84	ownership.call_graph	48396092792
+corboc-timing	begin	124	123	ownership.apply_state_function	48801264542
+corboc-timing	end	124	160830250
+corboc-timing	begin	125	123	ownership.call_graph	49531790125
+corboc-timing	end	125	917006917
+corboc-timing	begin	126	123	ownership.call_graph	50708601542
+corboc-timing	end	126	943707750
+corboc-timing	begin	127	123	ownership.apply_state_function	52179323625
+corboc-timing	end	127	146777458
+corboc-timing	end	123	4447593791
+corboc-timing	begin	128	84	ownership.call_graph	54513050875
+corboc-timing	begin	129	128	ownership.apply_state_function	54946493583
+corboc-timing	end	129	172069875
+corboc-timing	begin	130	128	ownership.call_graph	55712003042
+corboc-timing	end	130	2371266250
+corboc-timing	begin	131	128	ownership.apply_state_function	58592824542
+corboc-timing	end	131	214158708
+corboc-timing	begin	132	128	ownership.apply_state_function	59769328833
+corboc-timing	end	132	188561042
+corboc-timing	begin	133	128	ownership.call_graph	60700376458
+corboc-timing	end	133	2576915542
+corboc-timing	begin	134	128	ownership.call_graph	63500200542
+corboc-timing	end	134	2632584291
+corboc-timing	begin	135	128	ownership.apply_state_function	66756813083
+corboc-timing	end	135	180310209
+corboc-timing	end	128	13536620167
+corboc-timing	begin	136	84	ownership.apply_state_function	70077389875
+corboc-timing	end	136	347997583
+corboc-timing	begin	137	84	ownership.apply_state_function	70585396667
+corboc-timing	end	137	362188625
+corboc-timing	begin	138	84	ownership.call_graph	71142310458
+corboc-timing	begin	139	138	ownership.apply_state_function	71688337625
+corboc-timing	end	139	205744500
+corboc-timing	begin	140	138	ownership.call_graph	72623754250
+corboc-timing	end	140	1264641167
+corboc-timing	begin	141	138	ownership.call_graph	74239780292
+corboc-timing	end	141	1268231708
+corboc-timing	begin	142	138	ownership.apply_state_function	76222010208
+corboc-timing	end	142	199800292
+corboc-timing	end	138	5979389167
+corboc-timing	begin	143	84	ownership.call_graph	78866305042
+corboc-timing	begin	144	143	ownership.apply_state_function	79408176042
+corboc-timing	end	144	227910583
+corboc-timing	begin	145	143	ownership.call_graph	80403419667
+corboc-timing	end	145	2992863625
+corboc-timing	begin	146	143	ownership.apply_state_function	84064009208
+corboc-timing	end	146	256660584
+corboc-timing	begin	147	143	ownership.apply_state_function	85569972625
+corboc-timing	end	147	250430458
+corboc-timing	begin	148	143	ownership.call_graph	86763762083
+corboc-timing	end	148	3389163000
+corboc-timing	begin	149	143	ownership.call_graph	90444437583
+corboc-timing	end	149	3466326084
+corboc-timing	begin	150	143	ownership.apply_state_function	94746791208
+corboc-timing	end	150	245360167
+corboc-timing	end	143	17535749416
+corboc-timing	end	84	91606978250
+corboc-timing	begin	151	83	ownership.contract_effects	113888042167
+corboc-timing	end	151	34404333
+corboc-timing	end	83	91641453250
+corboc-timing	end	82	91641532125
+corboc-timing	begin	152	37	ownership.round.10	113922529000
+corboc-timing	begin	153	152	ownership.body.799.BufferTooSmall.[]	113922568167
+corboc-timing	begin	154	153	ownership.evaluate	113922586333
+corboc-timing	end	154	881584
+corboc-timing	begin	155	153	ownership.contract_effects	113923480792
+corboc-timing	end	155	28875
+corboc-timing	end	153	951291
+corboc-timing	end	152	1021583
+corboc-timing	begin	156	37	ownership.round.11	113923562042
+corboc-timing	begin	157	156	ownership.body.801.InvalidLength.[]	113923585042
+corboc-timing	begin	158	157	ownership.evaluate	113923600875
+corboc-timing	end	158	538042
+corboc-timing	begin	159	157	ownership.contract_effects	113924150292
+corboc-timing	end	159	21416
+corboc-timing	end	157	596208
+corboc-timing	end	156	648708
+corboc-timing	begin	160	37	ownership.round.12	113924220250
+corboc-timing	begin	161	160	ownership.body.803.InvalidCharacter.[]	113924242833
+corboc-timing	begin	162	161	ownership.evaluate	113924258500
+corboc-timing	end	162	509583
+corboc-timing	begin	163	161	ownership.contract_effects	113924779250
+corboc-timing	end	163	20875
+corboc-timing	end	161	566667
+corboc-timing	end	160	618292
+corboc-timing	end	37	92835116625
+corboc-timing	begin	164	32	ownership.return_contracts	113924856875
+corboc-timing	end	164	2391500
+corboc-timing	begin	165	32	ownership.finalizers	113927261583
+corboc-timing	end	165	8880417
+corboc-timing	begin	166	32	ownership.publication	113936155292
+corboc-timing	end	166	39125
+corboc-timing	end	32	92855644083
+corboc-timing	begin	167	1	memory	113936218292
+corboc-timing	end	167	200143779666
+corboc-timing	begin	168	1	constants	314080046375
+corboc-timing	end	168	4155583
+corboc-timing	begin	169	1	backend_ir	314084224375
+corboc-timing	end	169	29222125
+corboc-timing	begin	170	1	cpp_emission	314113467250
+corboc-timing	end	170	1872667
+corboc-timing	begin	171	1	native	314115375917
+corboc-timing	begin	172	171	native.setup	314115403042
+corboc-timing	end	172	13097583
+corboc-timing	begin	173	171	native.program	314128538708
+corboc-timing	end	173	314024167
+corboc-timing	begin	174	171	native.runtime.platform	314442608000
+corboc-timing	end	174	290691583
+corboc-timing	begin	175	171	native.runtime.memory	314733350750
+corboc-timing	end	175	480161125
+corboc-timing	begin	176	171	native.runtime.async	315213559042
+corboc-timing	end	176	384518958
+corboc-timing	begin	177	171	native.link	315598123833
+corboc-timing	end	177	20620917
+corboc-timing	begin	178	171	native.program	315623752875
+corboc-timing	end	178	284896208
+corboc-timing	begin	179	171	native.runtime.platform	315908694042
+corboc-timing	end	179	227336500
+corboc-timing	begin	180	171	native.runtime.memory	316136071792
+corboc-timing	end	180	463489041
+corboc-timing	begin	181	171	native.runtime.async	316599602958
+corboc-timing	end	181	384717834
+corboc-timing	begin	182	171	native.link	316984356208
+corboc-timing	end	182	19038917
+corboc-timing	begin	183	171	native.program	317003435750
+corboc-timing	end	183	283165500
+corboc-timing	begin	184	171	native.runtime.platform	317286638833
+corboc-timing	end	184	227358042
+corboc-timing	begin	185	171	native.runtime.memory	317514121208
+corboc-timing	end	185	472608917
+corboc-timing	begin	186	171	native.runtime.async	317986772875
+corboc-timing	end	186	396184917
+corboc-timing	begin	187	171	native.link	318382992875
+corboc-timing	end	187	18587833
+corboc-timing	begin	188	171	native.program	318401620625
+corboc-timing	end	188	300344750
+corboc-timing	begin	189	171	native.runtime.platform	318702007458
+corboc-timing	end	189	288416584
+corboc-timing	begin	190	171	native.runtime.memory	318990463708
+corboc-timing	end	190	447285375
+corboc-timing	begin	191	171	native.runtime.async	319437792292
+corboc-timing	end	191	376916125
+corboc-timing	begin	192	171	native.link	319814743750
+corboc-timing	end	192	420901458
+corboc-timing	end	171	6121196208
+Built /var/folders/rs/ld5jvh_n6t92p1hhs2qrmt7w0000gn/T/corbo-hex-stage-times-xxv1cq3x/hex-client
+corboc-timing	end	1	320253108291
+real 320.72
+user 317.13
+sys 1.46
+           275759104  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              198778  page reclaims
+                3915  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                1717  voluntary context switches
+               48233  involuntary context switches
+       4188598097344  instructions retired
+       1262352464076  cycles elapsed
+           141197888  peak memory footprint

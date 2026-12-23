@@ -1,9 +1,11 @@
 mod asynchronous;
+mod callbacks;
 mod enums;
 mod evidence;
 mod native;
 mod ownership;
 mod places;
+mod sequences;
 mod views;
 use super::*;
 use crate::{
@@ -63,7 +65,7 @@ impl Backend {
                 )]
             })?;
         let declaration = program.symbols().symbol(symbol).unwrap().declaration;
-        let ownership = program.ownership().unwrap();
+        let ownership = memory.prepared_ownership();
         let entry = ownership
             .bodies()
             .find(|b| {
@@ -92,7 +94,17 @@ impl Backend {
                 );
             }
             if let Some(body) = ownership.body(&keys[index]) {
-                for (_, action) in body.proof.steps.iter().flat_map(|s| &s.actions) {
+                // Consumer-prepared callbacks may finalize an entire produced
+                // value using its transported field evidence. Include that
+                // same saved finalization equation and its cleanup entries.
+                for callback in body.proof.callbacks.values().chain(body.proof.cancellation_callbacks.values())
+                    .filter_map(|plan| plan.as_ref().ok()).flatten()
+                {
+                    if let crate::ownership::CallbackKind::Finalize(ty) = callback.kind {
+                        include_finalizers(ownership, ty, &mut finalizer_types, &mut keys, &mut queue);
+                    }
+                }
+                for action in body.proof.steps.iter().flat_map(|s| body.proof.actions(s)) {
                     if matches!(
                         action.kind,
                         crate::ownership::ActionKind::FinalizeElements
@@ -198,6 +210,7 @@ impl Backend {
                 body,
                 plan,
                 keys: &keys,
+                sequence_slots: Default::default(),
             }
             .lower()
             .map_err(|(node, kind)| vec![error(node, Some(key.clone()), kind)])?;
@@ -286,7 +299,7 @@ fn visited_blocks(body: &BodyOwnership) -> BTreeSet<BlockId> {
     body.proof
         .steps
         .iter()
-        .filter(|s| s.calls.is_empty() && s.context.as_ref().is_none_or(|k| k == &body.effects.key))
+        .filter(|s| s.calls.is_empty() && s.source.body == body.effects.key)
         .map(|s| s.block)
         .chain(std::iter::once(body.effects.graph.entry))
         .collect()
@@ -296,6 +309,7 @@ struct Lowerer<'a> {
     body: &'a BodyOwnership,
     plan: &'a BodyMemoryPlan,
     keys: &'a [BodyKey],
+    sequence_slots: std::cell::RefCell<BTreeMap<NodeId, (SlotId, SlotId)>>,
 }
 impl Lowerer<'_> {
     fn unsupported(&self, node: NodeId, message: impl Into<String>) -> Error {
@@ -521,7 +535,8 @@ impl Lowerer<'_> {
             for b in &effects.graph.blocks {
                 for i in &b.instructions {
                     match &i.instruction {
-                        F::AddressOf { output, shape, .. } => {
+                        F::SequenceQuery { output, shape, .. }
+                        | F::AddressOf { output, shape, .. } => {
                             types.insert(*output, shape.ty);
                         }
                         F::Compute {
@@ -605,6 +620,7 @@ impl Lowerer<'_> {
                 break;
             }
         }
+        self.prepare_sequence_slots(&mut types)?;
         let mut allocations = vec![];
         let mut sites_at: HashMap<(BlockId, usize), Vec<SiteId>> = HashMap::new();
         for site in &self.plan.sites {
@@ -616,12 +632,7 @@ impl Lowerer<'_> {
                     && !matches!(self.program.types().get(site.key.ty), Some(Type::Unit))
             }) {
                 let storage = match placement {
-                    SitePlacement::Component { .. } => {
-                        return Err(self.unsupported(
-                            site.key.node,
-                            "sequence append physical lowering is not yet available",
-                        ));
-                    }
+                    SitePlacement::Component { .. } => Storage::PreparedComponent,
                     SitePlacement::Datastack { .. } => {
                         let r = self
                             .plan
@@ -695,7 +706,7 @@ impl Lowerer<'_> {
         let mut schedules = HashMap::new();
         for row in &self.plan.steps {
             let step = &self.body.proof.steps[row.proof_step];
-            if !step.calls.is_empty() || step.context.as_ref().is_some_and(|k| k != &effects.key) {
+            if !step.calls.is_empty() || step.source.body != effects.key {
                 continue;
             }
             let mut local_before = vec![];
@@ -845,20 +856,46 @@ impl Lowerer<'_> {
                     )
                 };
                 match &located.instruction {
-                    F::CaptureRegion { .. } => {}
-                    F::SequenceIndex { .. } => {
-                        return Err(self.unsupported(
-                            n,
-                            "sequence element selection physical lowering is not yet available",
-                        ));
+                    F::SequenceQuery {
+                        source,
+                        kind,
+                        output,
+                        ..
+                    } => {
+                        let (_, _, cell, _) =
+                            self.sequence_layout(self.place_type(source, &types)?)?;
+                        push(Instruction::SequenceQuery {
+                            source: self.place(source, &types)?,
+                            kind: *kind,
+                            target: *output,
+                            site: required(AllocationKind::Create)?,
+                            stride: cell.size,
+                        });
                     }
-                    F::EnterScope(_)
+                    F::CaptureRegion { source, selection } => {
+                        push(Instruction::Alias {
+                            target: Place::whole(self.sequence_slots.borrow()[selection].0),
+                            source: self.place(source, &types)?,
+                            definitive: None,
+                        });
+                    }
+                    F::SequenceIndex {
+                        source,
+                        index,
+                        selection,
+                        ..
+                    } => {
+                        push(self.sequence_element(source, index, *selection, &types)?);
+                    }
+                    F::FinishProjection(_)
+                    | F::EnterScope(_)
                     | F::LeaveScope { .. }
                     | F::Finish { .. }
                     | F::Finalize(_)
                     | F::CheckTemporarySource(_)
                     | F::Expand { .. }
                     | F::RestrictAlternatives { .. }
+                    | F::RestrictBoolean { .. }
                     | F::CompleteInitialization(_) => {}
                     F::Reserve { slot, .. } => {
                         if let Some(site) = site(AllocationKind::Reserve)? {
@@ -880,7 +917,7 @@ impl Lowerer<'_> {
                             if (row.block, row.instruction) != point || !row.calls.is_empty() {
                                 continue;
                             }
-                            for (_, action) in &row.actions {
+                            for (_, action) in self.body.proof.regional_actions(row) {
                                 if action.kind != crate::ownership::ActionKind::InitializeSequence {
                                     continue;
                                 }
@@ -1027,11 +1064,12 @@ impl Lowerer<'_> {
                             .node(n)
                             .is_some_and(|node| node.as_any().is::<ast::YieldInstruction>()),
                     }),
-                    F::AppendSequence { .. } => {
-                        return Err(self.unsupported(
-                            n,
-                            "sequence append physical lowering is not yet available",
-                        ));
+                    F::AppendSequence {
+                        sequence,
+                        item,
+                        selection,
+                    } => {
+                        push(self.append_sequence(sequence, item, *selection, point, &types)?);
                     }
                     F::ByteRange {
                         source,
@@ -1423,8 +1461,12 @@ impl Lowerer<'_> {
                 if matches!(located.instruction, F::Invoke { .. })
                     && !self.body.proof.steps.iter().any(|r| {
                         r.calls.is_empty()
-                            && r.context.as_ref().is_none_or(|k| k == &effects.key)
+                            && r.source.body == effects.key
+                            && r.mode == crate::ownership::EvolvingFlowMode::Running
                             && (r.block, r.instruction) == point
+                            && r.endings.iter().any(|(when, _)|
+                                self.body.proof.resources.guards.compatible(r.when, *when)
+                                    .expect("sealed invocation reach"))
                     })
                 {
                     diverges = true;
@@ -1522,6 +1564,9 @@ impl Lowerer<'_> {
                     yes: yes.target,
                     no: no.target,
                 },
+                crate::ownership::Terminator::Exit { value: Some(value), .. }
+                    if !matches!(return_kind, ValueKind::Aggregate | ValueKind::Unit | ValueKind::DirectCallable) =>
+                    Terminator::ReturnScalar { value: *value, kind: return_kind, layout: return_layout },
                 crate::ownership::Terminator::Exit { value, .. } => Terminator::Return(*value),
                 crate::ownership::Terminator::Halt => Terminator::Unreachable,
                 _ => return Err(self.unsupported(n, "non-scalar branch selection")),
@@ -1552,6 +1597,7 @@ impl Lowerer<'_> {
             None
         };
         Ok(Function {
+            entry_metadata: self.entry_metadata(&types)?,
             deferred,
             access: AccessContract { acquisitions },
             key: effects.key.clone(),

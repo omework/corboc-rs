@@ -212,6 +212,8 @@ pub struct Action {
     pub guards: Vec<(OwnershipPosition, SymbolId)>,
     /// Origin data for a materialized value; no fictitious source address.
     pub constant: Option<ConstantValue>,
+    /// Value source for scalar Copy/Write, independent of ownership aliasing.
+    pub copied_from: Option<AddressId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -222,6 +224,11 @@ pub struct Transition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ValidationError {
+    ReturnRelationship {
+        declaration: crate::ast::NodeId,
+        expected: Vec<Vec<crate::types::ReturnSource>>,
+        possible_inputs: Vec<InputRegion>,
+    },
     Bounds(BoundsError),
     ConstantReadOnly(ConstantValue),
     ConstantAssignment(ConstantValue),
@@ -242,6 +249,10 @@ pub enum ValidationError {
     InvalidType(TypeId),
     PartialRetain(Region),
     ExistingObligation(OwnershipPosition),
+    /// A stored component would owe a value outside its containing struct.
+    FieldRestitution(SymbolId),
+    /// A retained argument left a contained acquisition outstanding on exit.
+    UnsettledInput(InputRegion),
     NoRestitution(OwnershipPosition),
     DanglingTarget(OwnershipPosition),
     InvalidLink(OwnershipPosition),
@@ -277,6 +288,10 @@ pub struct Engine<'a> {
     pub(super) ids: &'a mut OwnershipIdentities,
     pub(super) symbols: &'a SymbolTable,
     pub(super) types: &'a TypeTable,
+    // Historical combined checking remains the normal pipeline until its
+    // consumers are migrated. The state-only stage does not check permissions.
+    pub(super) permissions: bool,
+    #[cfg(test)]
     pub(super) cleanup: Option<super::cleanup::CleanupChoice<'a>>,
 }
 
@@ -290,24 +305,41 @@ impl<'a> Engine<'a> {
             ids,
             symbols,
             types,
+            permissions: true,
+            #[cfg(test)]
             cleanup: None,
         }
     }
 
+    /// The same ownership invariants without write authorization. Read metadata
+    /// is retained unchanged for the separate Permission pass.
+    pub fn ownership_only(
+        ids: &'a mut OwnershipIdentities,
+        symbols: &'a SymbolTable,
+        types: &'a TypeTable,
+    ) -> Self {
+        let mut engine = Self::new(ids, symbols, types);
+        engine.permissions = false;
+        engine
+    }
+
     /// Path state, IDs and action publication all commit together.
+    #[cfg(test)]
     pub fn apply(
         &mut self,
         state: &mut PathState,
         operation: &Operation,
     ) -> Result<Transition, ValidationError> {
         let checkpoint = self.ids.checkpoint();
-        let mut draft = state.clone();
-        match self.execute(&mut draft, operation) {
+        let transaction = state.begin_transaction();
+        match self.execute(state, operation) {
             Ok(result) => {
-                *state = draft;
+                state.commit_transaction(transaction);
+                self.ids.commit(checkpoint);
                 Ok(result)
             }
             Err(error) => {
+                state.rollback_transaction(transaction);
                 self.ids.rollback(checkpoint);
                 Err(error)
             }
@@ -319,6 +351,7 @@ impl<'a> Engine<'a> {
             || matches!(self.types.get(ty), Some(Type::Builtin(kind)) if *kind != BuiltinTypeKind::Str)
     }
 
+    #[cfg(test)]
     fn complete_initialization(
         &mut self,
         state: &mut PathState,
@@ -368,6 +401,7 @@ impl<'a> Engine<'a> {
 
     /// Combines stored restrictions, intrinsic nominal qualifiers and active
     /// initialization phases without rebuilding any semantic data.
+    #[cfg(test)]
     pub fn effective_read(
         &self,
         tree: &OwnershipTree,
@@ -389,6 +423,7 @@ impl<'a> Engine<'a> {
         Ok(read)
     }
 
+    #[cfg(test)]
     pub(super) fn resolve<'s>(
         &self,
         state: &'s PathState,
@@ -436,6 +471,7 @@ impl<'a> Engine<'a> {
         Ok((position, selected))
     }
 
+    #[cfg(test)]
     pub(super) fn destination(
         &self,
         state: &PathState,
@@ -450,6 +486,7 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn insert_owner(
         &mut self,
         state: &mut PathState,
@@ -476,6 +513,7 @@ impl<'a> Engine<'a> {
         Ok(position)
     }
 
+    #[cfg(test)]
     pub(super) fn owner_tree_mut<'s>(
         &self,
         state: &'s mut PathState,
@@ -545,9 +583,11 @@ impl<'a> Engine<'a> {
             region: tree.address(),
             guards,
             constant: None,
+            copied_from: None,
         })
     }
 
+    #[cfg(test)]
     fn execute(
         &mut self,
         state: &mut PathState,
@@ -979,12 +1019,14 @@ impl<'a> Engine<'a> {
                     None,
                     source_tree,
                 )?);
-                result.actions.push(self.action(
+                let mut write = self.action(
                     ActionKind::Mutate,
                     target_position.clone(),
                     None,
                     target_tree,
-                )?);
+                )?;
+                write.copied_from = Some(source_tree.address());
+                result.actions.push(write);
                 result.value = Some(target_position);
             }
             Operation::RestrictAlternatives { source, allowed } => {
@@ -1014,12 +1056,14 @@ impl<'a> Engine<'a> {
                 let tree = self.ids.tree(&ValueShape::leaf(ty));
                 let action_tree = tree.clone();
                 let position = self.insert_owner(state, *destination, tree)?;
-                result.actions.push(self.action(
+                let mut copy = self.action(
                     ActionKind::Copy,
                     position.clone(),
                     Some(source_position),
                     &action_tree,
-                )?);
+                )?;
+                copy.copied_from = Some(read.region);
+                result.actions.push(copy);
                 result.actions.insert(0, read);
                 result.value = Some(position);
             }
@@ -1043,8 +1087,8 @@ impl<'a> Engine<'a> {
                 let stack = state.materialize_stack(old.address)?;
                 stack.remove(old.owner);
                 stack.push(owner)?;
-                for f in &mut state.scopes {
-                    f.ownership.labels.remove(&source.label);
+                for f in state.scopes.iter_mut() {
+                    f.ownership.remove_label(source.label);
                 }
                 state.scopes[frame]
                     .ownership
@@ -1555,6 +1599,7 @@ impl<'a> Engine<'a> {
         Ok(result)
     }
 
+    #[cfg(test)]
     fn retarget_children(
         &mut self,
         state: &mut PathState,
@@ -1575,6 +1620,7 @@ impl<'a> Engine<'a> {
     // Rewrite incoming links to contained positions when a boundary rebases a
     // partial owner. Transferred snapshots may already designate a surviving
     // owner; only exact recorded links to the ending position change.
+    #[cfg(test)]
     pub(super) fn retarget_live_children(
         &mut self,
         state: &mut PathState,
@@ -1615,6 +1661,7 @@ impl<'a> Engine<'a> {
         visit(self, state, from, to, tree, false)
     }
 
+    #[cfg(test)]
     pub(super) fn retarget_tree(
         &mut self,
         state: &mut PathState,
@@ -1636,6 +1683,7 @@ impl<'a> Engine<'a> {
         self.retarget_children(state, from, to, tree)
     }
 
+    #[cfg(test)]
     pub(super) fn restore(
         &mut self,
         state: &mut PathState,
@@ -1644,6 +1692,7 @@ impl<'a> Engine<'a> {
     ) -> Result<(), ValidationError> {
         self.restore_selected(state, holder, actions, true)
     }
+    #[cfg(test)]
     pub(super) fn restore_for_assignment(
         &mut self,
         state: &mut PathState,
@@ -1652,6 +1701,7 @@ impl<'a> Engine<'a> {
     ) -> Result<(), ValidationError> {
         self.restore_selected(state, holder, actions, false)
     }
+    #[cfg(test)]
     fn restore_selected(
         &mut self,
         state: &mut PathState,
@@ -1683,7 +1733,16 @@ impl<'a> Engine<'a> {
             return Err(ValidationError::InvalidLink(target));
         }
         self.retarget_children(state, holder, &target, &tree)?;
-        let mut replacement = tree.clone();
+        self.retarget_restitution_targets(state, holder, Some(&target))?;
+        // Destination rebasing can also update a contained obligation whose
+        // target is another component of this same ending owner.
+        let mut replacement = state
+            .position(holder)
+            .ok_or_else(|| ValidationError::DanglingTarget(holder.clone()))?
+            .clone();
+        if prune && tree.is_read() {
+            Self::prune_read_projections(&mut replacement, &predecessor)?;
+        }
         replacement.set_possession(&[], predecessor.possession().clone())?;
         replacement.set_read(&[], predecessor.is_read())?;
         self.owner_tree_mut(state, &target)?
@@ -1703,6 +1762,7 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn refresh_selection_guards(
         &self,
         state: &mut PathState,
@@ -1710,6 +1770,7 @@ impl<'a> Engine<'a> {
     ) -> Result<(), ValidationError> {
         self.refresh_selection_guards_inner(state, target, true)
     }
+    #[cfg(test)]
     fn refresh_selection_guards_inner(
         &self,
         state: &mut PathState,
@@ -1736,9 +1797,7 @@ impl<'a> Engine<'a> {
                     .filter(|(c, n)| {
                         prune_views
                             && matches!(c, Component::Selected(_) | Component::Interval(..))
-                            && n.availability() == Availability::Available
-                            && n.nodes()
-                                .all(|n| matches!(n.possession(), Possession::Definitive))
+                            && n.is_free_view()
                     })
                     .map(|(c, _)| *c)
                     .collect();
@@ -1750,6 +1809,7 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn finalize(
         &mut self,
         state: &mut PathState,
@@ -1853,10 +1913,7 @@ impl<'a> Engine<'a> {
                 .iter()
                 .filter(|(component, child)| {
                     matches!(component, Component::Selected(_) | Component::Interval(..))
-                        && child.availability() == Availability::Available
-                        && child
-                            .nodes()
-                            .all(|n| matches!(n.possession(), Possession::Definitive))
+                        && child.is_free_view()
                 })
                 .map(|(&component, _)| component)
                 .collect();
@@ -1951,6 +2008,7 @@ impl<'a> Engine<'a> {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(super) fn variant_tags(
         &self,
         tree: &OwnershipTree,
@@ -1958,7 +2016,13 @@ impl<'a> Engine<'a> {
         if let Some(tags) = tree.alternatives() {
             return Ok(tags.clone());
         }
-        let ty = self.type_of(tree)?;
+        self.declared_variant_tags(self.type_of(tree)?)
+    }
+
+    pub(super) fn declared_variant_tags(
+        &self,
+        ty: TypeId,
+    ) -> Result<BTreeSet<SymbolId>, ValidationError> {
         let Some(Type::Enum { symbol, .. }) = self.types.get(ty) else {
             return Err(ValidationError::ImplementationGap(
                 "alternative constraint requires a semantic sum type".into(),
@@ -1983,7 +2047,7 @@ impl<'a> Engine<'a> {
     }
 }
 
-fn shape_types(shape: &ValueShape) -> Vec<TypeId> {
+pub(super) fn shape_types(shape: &ValueShape) -> Vec<TypeId> {
     let mut result = vec![shape.ty];
     for child in shape.children.values() {
         result.extend(shape_types(child));
@@ -1991,6 +2055,7 @@ fn shape_types(shape: &ValueShape) -> Vec<TypeId> {
     result
 }
 
+#[cfg(test)]
 fn collect_unused_selections(
     tree: &OwnershipTree,
     path: &mut Vec<Component>,

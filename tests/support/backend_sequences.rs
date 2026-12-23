@@ -1,10 +1,21 @@
 use super::*;
 
 #[test]
+fn sparse_metadata_updates_skip_raw_cells_inside_variant_guards() {
+    let p = ready(concat!(
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){self.data.push(7);}}",
+        "enum Wrapped{Present(Bytes),Absent}",
+        "fn main()i64{let value=Wrapped::Present(Bytes::new());",
+        "match value{Wrapped::Present(bytes)=>{if bytes.data[0]==7{return 42;}},_=>{}}return 1;}"
+    ));
+    assert_eq!(run_program(p, false).status.code(), Some(42));
+}
+
+#[test]
 fn sequence_cleanup_callbacks_receive_the_saved_region_capacity() {
     let p = ready(concat!(
         "#(datastack:region_size=4K)struct Blob{data:[u8];new(){}}",
-        "struct Item{counter:i64;blob:Blob;new(counter:i64){self.counter:=counter;self.blob=Blob::new();}fn clean(self){self.blob=Blob::new();self.counter+=1;}}",
+        "struct Item{counter:i64;blob:Blob;new(counter:i64) #(return: counter) {self.counter:=counter;self.blob=Blob::new();}fn clean(self){self.blob=Blob::new();self.counter+=1;}}",
         "struct List{items:[Item];new(){}}",
         "fn consume(list:retain List){}fn forward(list:retain List){consume(list);}",
         "fn main()i64{let list=List::new();forward(list);return 3;}"
@@ -103,10 +114,10 @@ fn returned_wrapper_preserves_path_dependent_component_restitution() {
     for (flag, expected) in [("1==1", 11), ("1==0", 1)] {
         returns_parts(
             &[
-                "struct Item{counter:i64;new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}",
-                "struct Wrap{item:Item;new(item:Item){self.item:=item;}}",
-                "fn choose(flag:bool,old:Item,count:i64)Item{if flag{return Item::new(count);}return old;}",
-                "fn prepare(flag:bool,old:Item,count:i64)Wrap{let selected=choose(flag,old,count);return Wrap::new(selected);}",
+                "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}",
+                "struct Wrap{item:Item;new(item:Item) #(return: item) {self.item:=item;}}",
+                "fn choose(flag:bool,old:Item,count:i64)Item #(return: old | count) {if flag{return Item::new(count);}return old;}",
+                "fn prepare(flag:bool,old:Item,count:i64)Wrap #(return:old|count){let selected=choose(flag,old,count);return Wrap::new(selected);}",
                 &format!(
                     "fn main()i64{{let count=0;let previous=0;{{let old=Item::new(previous);{{let wrapped=prepare({flag},old,count);}}}}return count*10+previous;}}"
                 ),
@@ -122,7 +133,7 @@ fn stored_general_and_recursive_sequence_descriptors_execute_shared_finalizers()
     );
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     let output = run(
-        "#(datastack:region_size=4K)struct Node{counter:i64;children:[Node];new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}fn main()i64{let count=0;{let node=Node::new(count);}return count;}",
+        "#(datastack:region_size=4K)struct Node{counter:i64;children:[Node];new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}fn main()i64{let count=0;{let node=Node::new(count);}return count;}",
     );
     assert_eq!(output.status.code(), Some(1), "{output:?}");
 }
@@ -130,7 +141,7 @@ fn stored_general_and_recursive_sequence_descriptors_execute_shared_finalizers()
 #[test]
 fn nonempty_sequence_callbacks_preserve_borrowed_elements_and_cross_workspace_fields() {
     let p = ready(
-        "#(datastack:region_size=4K)struct Item{counter:i64;new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}struct Data{items:[Item];new(){}}fn consume(data:retain Data){}fn main(){let data=Data::new();consume(data);}",
+        "#(datastack:region_size=4K)struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}struct Data{items:[Item];new(){}}fn consume(data:retain Data){}fn main(){let data=Data::new();consume(data);}",
     );
     let item = p
         .type_of_symbol(p.symbols().lookup(p.root_scope(), "Item").unwrap())
@@ -208,7 +219,7 @@ int main() noexcept {{
 #[test]
 fn recursive_sequence_callbacks_visit_each_owned_descendant_once() {
     let p = ready(
-        "#(datastack:region_size=4K)struct Node{counter:i64;children:[Node];new(counter:i64){self.counter:=counter;}fn clean(self){self.counter+=1;}}fn consume(node:retain Node){}fn main(){let count=0;let root=Node::new(count);consume(root);}",
+        "#(datastack:region_size=4K)struct Node{counter:i64;children:[Node];new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}fn consume(node:retain Node){}fn main(){let count=0;let root=Node::new(count);consume(root);}",
     );
     let node = p
         .type_of_symbol(p.symbols().lookup(p.root_scope(), "Node").unwrap())
@@ -282,4 +293,141 @@ int main() noexcept {{
     for output in native_runs(&source, &["normal"]) {
         assert!(output.status.success(), "{output:?}");
     }
+}
+
+#[test]
+fn finite_byte_push_and_saved_index_selection_execute_through_the_pipeline() {
+    returns(
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn main()i64{let bytes=Bytes::new();bytes.data.push(7);bytes.data.push(9);let index:usize=0;{let first:=bytes.data[index];index=1;first=3;}if bytes.data[0]!=3{return 1;}if bytes.data[1]!=9{return 2;}let a=bytes.data[0];let b=bytes.data[0];if a!=b{return 3;}return 42;}",
+        42,
+    );
+}
+
+#[test]
+fn finite_scalar_cells_and_disjoint_byte_regions_execute_without_relocation() {
+    returns(
+        "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}fn append(data:[i64],item:retain i64){data.push(item);}fn main()i64{let values=Values::new();append(values.data,10);append(values.data,20);{let a:=values.data[0];let b:=values.data[1];a+=2;b+=3;}return values.data[0]+values.data[1];}",
+        35,
+    );
+    returns(
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn main()i64{let bytes=Bytes::new();bytes.data.push(7);bytes.data.push(8);bytes.data.push(9);{let first:=bytes.data[0];let tail:=bytes.data[1..3];first=4;tail[0]=5;tail[1]=6;}if bytes.data[0]!=4{return 1;}if bytes.data[1]!=5{return 2;}if bytes.data[2]!=6{return 3;}return 42;}",
+        42,
+    );
+}
+
+#[test]
+fn appended_composites_keep_their_payload_address_cleanup_and_restitution() {
+    returns(
+        concat!(
+            "#(datastack:region_size=1K)",
+            "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}",
+            "struct Store{items:[Item];new(){}}",
+            "fn address(item:read Item)usize{let value:usize=0;unchecked{let p=addrof(item);let out=addrof(value);@c++(includes={\"stdint.h\"}){*static_cast<uint64_t*>(${out})=reinterpret_cast<uintptr_t>(${p});}}return value;}",
+            "fn main()i64{let counter=0;{let store=Store::new();let item=Item::new(counter);let before=address(item);store.items.push(item);let after=address(store.items[0]);if before!=after{return 9;}{let acquired:=store.items[0];acquired.counter+=2;}}return counter;}"
+        ),
+        3,
+    );
+    returns(
+        concat!(
+            "#(datastack:region_size=1K)",
+            "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}",
+            "struct Store{items:[Item];new(){}}",
+            "fn pack(counter:i64)Store #(return:counter){let store=Store::new();store.items.push(Item::new(counter));return store;}",
+            "fn main()i64{let counter=0;{let store=pack(counter);{let acquired:=store.items[0];acquired.counter+=2;}}return counter;}"
+        ),
+        3,
+    );
+}
+
+#[test]
+fn sequence_growth_and_dynamic_index_bounds_fail_fatally() {
+    for source in [
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn main(){let bytes=Bytes::new();let index:usize=0;let invalid=bytes.data[index];}",
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn main(){let bytes=Bytes::new();bytes.data.push(1);let index:usize=2;let invalid=bytes.data[index];}",
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn main(){let bytes=Bytes::new();let part:=bytes.data[0..0];let index:usize=0;let invalid=part[index];}",
+    ] {
+        let output = run(source);
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("sequence index out of bounds"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn sequence_queries_preserve_original_capacity_and_limit_derived_views() {
+    returns(
+        "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}fn main()i64{let values=Values::new();if values.data.len()!=0{return 1;}if values.data.capacity()!=64{return 2;}values.data.push(7);if values.data.len()!=1{return 3;}if values.data.capacity()!=64{return 4;}return 42;}",
+        42,
+    );
+}
+
+#[test]
+fn one_item_larger_than_the_region_fails_before_publication() {
+    let fields = (0..65).map(|i| format!("v{i}:u64;")).collect::<String>();
+    let initialization = (0..65).map(|i| format!("self.v{i}=0;")).collect::<String>();
+    let source = format!(
+        "#(datastack:region_size=1K)struct Large{{{fields}new(){{{initialization}}}}}struct Store{{items:[Large];new(){{}}}}fn main(){{let store=Store::new();store.items.push(Large::new());}}"
+    );
+    let output = run(&source);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("region capacity exceeded"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn sequence_scalar_writes_finish_projections_and_preserve_enclosing_receipts() {
+    returns(
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn change(data:[u8])u8{data[0]=1;return 2;}fn fill(data:[u8]){let i:usize=0;while i<data.len(){data[i]=3;i+=1;}}fn main()i64{let bytes=Bytes::new();bytes.data.push(0);bytes.data.push(0);bytes.data[0]=change(bytes.data);if bytes.data[0]!=2{return 1;}fill(bytes.data);if bytes.data[0]!=3 || bytes.data[1]!=3{return 2;}return 42;}",
+        42,
+    );
+    returns(
+        "#(datastack:region_size=1K)struct Bits{data:[bool];new(){}}fn main()i64{let bits=Bits::new();bits.data.push(true);bits.data[0]=true;let index:usize=0;bits.data[index]=false;if bits.data[0]{return 1;}return 42;}",
+        42,
+    );
+}
+
+#[test]
+fn recursive_index_results_preserve_the_selected_callee_binding() {
+    returns(
+        "#(datastack:region_size=1K)struct Values{data:[i64];new(){}}fn choose(data:[i64],again:bool)i64{if again{return choose(data,false);}return data[0];}fn main()i64{let values=Values::new();values.data.push(42);let copied=choose(values.data,true);return copied;}",
+        42,
+    );
+}
+
+#[test]
+fn declared_call_result_keeps_its_supplied_storage_and_owned_backing() {
+    returns(
+        "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn four(a:retain u8,b:retain u8,c:retain u8,d:retain u8)Bytes{let value=Bytes::new();value.data.push(a);value.data.push(b);value.data.push(c);value.data.push(d);return value;}fn main()i64{let value=four(90,90,90,90);if value.data.len()!=4{return 1;}if value.data[3]!=90{return 2;}return 42;}",
+        42,
+    );
+}
+
+#[test]
+fn unknown_prefix_and_local_insertion_run_each_item_cleanup_once() {
+    let program = ready(concat!(
+        "#(datastack:region_size=4K)struct Item{new(){}",
+        "fn clean(self){unchecked{@c++(includes={\"stdio.h\"}){putchar(88);}}}}",
+        "struct Store{items:[Item];new(){self.items.push(Item::new());}}",
+        "fn main()i64{{let store=Store::new();",
+        "store.items.push(Item::new());}return 42;}"
+    ));
+    let output = run_program(program, false);
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+    assert_eq!(output.stdout, b"XX");
+}
+
+#[test]
+fn mutual_recursion_restitutes_the_callers_value() {
+    returns(
+        concat!(
+            "fn left(value:i64){if value<42{value+=1;right(value);}}",
+            "fn right(value:i64){if value<42{value+=1;left(value);}}",
+            "fn main()i64{let value=37;left(value);return value;}"
+        ),
+        42,
+    );
 }

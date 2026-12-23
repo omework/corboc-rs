@@ -142,6 +142,75 @@ lexical scope and use it for all branches.
 Syntax-specific code may lower a construction to operations. It must not
 contain independent ownership rule implementations.
 
+### AST ownership-delta interface amendment
+
+The user selected inherent `scope_mutation(&self) ->
+Option<OwnershipScopeMutation>` methods on AST components and enums, without a
+context object or an ownership method on the structural Component trait. They
+describe direct binding/value/owner-stack record updates. OwnershipState must
+not interpret an Assign instruction or decide its source-language semantics.
+
+Value-targeted stack updates include the source expression's NodeId. The active
+scope maps that key to the actual value and exact selected position; keep
+invocations/evaluations, bounds, holes and predecessor links distinct. Apply a
+whole prepared batch atomically, retaining ordinary validation and proof duties.
+No per-instruction ownership snapshot is introduced.
+
+Copy versus transfer is determined by the resolved RHS type. When a concrete
+saved fact is absent from the source AST, mark that input explicitly for the
+upper stage rather than invent a runtime scalar condition, blindly defer a known
+AST effect, or treat missing information as None. The upper stage consumes saved
+successful resources without repeating resolution or entering a callee body.
+
+Write authorization is assigned to a separate Permission pass. Do not add a
+RequireWritable ownership mutation for scalar content writes that leave owners
+and restitution links unchanged. Ownership still checks active possession,
+availability, initialization and restitution. Qualifier metadata remains saved;
+the permission pass is separate work and is not implemented by this amendment.
+
+The producer interface and checked primitive batch applier exist; complete
+upper-stage resolution and flow integration remain unimplemented. The specific
+RHS type/disposition connection is now implemented in the normal assignment
+dispatcher: typed lowering consumes the AST request's exact operand IDs and
+stores concrete batches per BodyKey/instruction. Applying them uses the shared
+primitive consumer and preserves destination/finalization/source-ending order.
+Missing batches are errors rather than an unprepared RHS fallback. See
+[Stage 89](docs/stages/89-rhs-mutation-completion.md). An explicit
+state-only endpoint reuses the shared prepared flow and evolving kernel, checks
+callee signatures main-first and validates their bodies at later levels. It
+returns validation counts, not physical proof, and stops on missing interface or
+loop mappings. It has no callee-body/legacy-validator fallback. This endpoint is
+not complete AST-batch integration or normal-driver cutover; see
+[Stage 88](docs/stages/88-state-only-ownership.md). Preserve the current
+normal validator and its complete proofs until that boundary is verified. See
+[Stage 87](docs/stages/87-ast-ownership-mutations.md).
+
+### 3.2 Semantic evolution and physical consumers
+
+The user requested that ownership maintain its state and validated evolution,
+without gathering memory-planning information. Preserve guarded state changes,
+original operation/invocation coordinates and every return, convergence, cleanup
+and cancellation certificate needed for ownership correctness. The final state
+alone does not describe temporary acquisitions that have already ended.
+
+Executable operand recipes, entry/update metadata, callback recipes and physical
+exit/suspension/capture inventories are derived in the memory stage from that
+successful immutable semantic output. Memory owns the consumer views; it neither
+mutates the original semantic proof nor reruns ownership transitions. Physical
+consumers read those prepared views explicitly. This supersedes earlier
+implementation notes assigning these consumer-only calculations to ownership.
+See [Stage 84](docs/stages/84-semantic-ownership-boundary.md).
+
+The derived-column recording described historically is superseded by local field
+tracking (Stage 85). Current facts and conditional owner stacks remain the sole
+state representation. Save committed individual field changes and original
+semantic witnesses. Saved typed columns derive requested facts using the same
+read equations; they neither replay validation nor rebuild environments. Do not
+record a second per-instruction history of active/available/read/predecessor
+answers. Preserve exact conditional links, scope exports, ended/consumed bindings,
+loop/recursive certificates, native requirements and cleanup/cancellation proofs.
+See [Stage 85](docs/stages/85-local-ownership-tracking.md).
+
 ## 4. Representation: every scope owns its ownership state
 
 ### 4.1 The two maps
@@ -184,10 +253,11 @@ A local change creates or updates the authoritative local view for the
 affected identity. This local view must include all information needed
 to check availability, including inherited partial restrictions.
 
-For the initial implementation, ordinary independent clones of analysis
-states are acceptable when forking paths. Sharing immutable information
-such as type metadata is fine; sharing mutable path-state information
-between alternative paths is not.
+The original implementation permitted independent clones when forking paths.
+That allowance is superseded by the evolving-state amendment in section 9:
+ordinary instructions now require one evolving scope ledger, guarded resource
+facts and conditional owner stacks. Do not retain complete branch environments
+or per-instruction ownership snapshots, including immutable map-root copies.
 
 ### 4.2 LabelId
 
@@ -292,6 +362,31 @@ statically knowable structure, not an enumeration of every runtime
 element. Model distinguishable selected elements only where the language
 and compiler's evidence allow it. Do not infinitely expand indirect or
 recursive object graphs.
+
+#### Declared result resource memberships
+
+A signature may permit an input resource in a result without locating it in a
+particular component. The result binding therefore also indexes guarded resource
+memberships. Each membership names the existing resource and its logical holder;
+its conditional owner stack remains the only source of restitution links. This
+index is compiler metadata, not a payload field, physical child, address span or
+second obligation record. The source expression's saved identity still resolves
+to the original value.
+
+Move memberships with the binding through the common structural operations.
+Derive availability from both physical children and member stack tops; a live
+member loan pins the carrier. Finalization settles each live member using the
+ordinary position finalizer. Preserve guards, bounds, zero-sized identities and
+transaction rollback. Alternatives share their decision domain; joint sources
+share their group guard, without enumerating scope-state combinations.
+
+The later successful callee proof supplies exact component and construction
+paths through its saved invocation bindings. Do not select one same-typed field
+or interpret an abstract member as physical coverage. An unresolved link cannot
+justify storage reuse, release, relocation or a component escape. Preserve
+transported runtime dispositions; a signature-created logical entry is not
+evidence that a concrete field is definitively owned. See
+[the validated design](docs/design/result-resource-memberships.md).
 
 ### 4.6 Stable restitution links
 
@@ -490,6 +585,12 @@ When disjointness cannot be established, reject a competing access/acquisition
 until an executable checked-region proof exists. Different selection IDs alone
 are never a proof of different runtime indices. Preserve the exact captured
 restitution destination; do not reevaluate a mutable index when restoring it.
+Capture the selected value identity as well as the root owner/path: replacing a
+containing field during operand evaluation cannot silently change the receiver.
+Known extents check known coordinates statically; dynamic coordinates require
+the saved checked-address operation, including on an abstract empty path.
+An enclosing runtime guard may skip the operation; executing an invalid access
+must fail before touching payload.
 
 This does not authorize dynamic partial transfers that the current
 language specification otherwise prohibits. Apply those restrictions
@@ -508,6 +609,15 @@ Restoration is a transition with a known destination, not a search.
 
 Restoring one component must not mark the entire aggregate Available
 if another component is still outstanding.
+
+Read restitution prunes only new free projection metadata, preserving earlier
+receipts and all stored children. Free means every descendant is available and
+definitive with no outgoing transfer, including empty intervals. Rebase outgoing
+restitution destinations before replacing an ending owner, using the shared
+boundary transition; an empty descendant still needs a live target. Scalar
+lvalue projection metadata ends after all assignment intermediates finish, not
+during the write. Preserve any receipt owned by an enclosing predecessor.
+Writes invalidate cached facts for potentially overlapping sibling regions.
 
 When a temporary owner ends, restitution replaces destruction of the
 transferred value. Do not call its cleanup merely because the temporary
@@ -646,7 +756,14 @@ restitution origin. This policy is included in the decisions to be challenged.
 Constant evaluation, dependency validity and cycles remain separate from
 ownership access semantics. They are implemented after numeric layout publication
 in [Stage 51](docs/stages/51-constant-evaluation.md); evaluation does not change
-this provisional ownership policy. Specialized immutable origins retain their
+this provisional ownership policy. Returning a scalar constant produces a new
+owned scalar value using the existing Materialize operation. The constant has
+no ownership address or restitution target; only the result obtains fresh
+storage. Ordinary owned scalar parameters still retain their temporary return
+obligations: this clarification is not an implicit copy of every returned scalar.
+Non-scalar constant duplication is not selected by this rule. The broader
+constant policy remains provisional and to be challenged.
+Specialized immutable origins retain their
 concrete owner through the same shared forwarding/materialization operations.
 
 ### 6.7 Assignment effects and position initialization
@@ -660,6 +777,18 @@ uninitialized, partially initialized, suspended and ended/inaccessible positions
 are distinct. Only accessible, eligible, wholly uninitialized positions accept
 :=. Unknown, consumed, suspended or partially constructed positions cannot be
 inferred to be empty. This check is common to bindings, fields and indexed slots.
+
+[CORE-07](RULES_REVISION.md) requires definitive ownership at every struct
+field installation, including initialization and replacement. Validate the
+effective destination and the incoming value's obligations with the shared
+ownership primitives. Reject a field that would owe restitution to an external
+owner, including through a returned acquisition. A temporary acquisition
+from a field leaves the receiver responsible for restoring it to that field.
+Check the selected owner stack of the incoming position, its present children
+and any resources carried by a call result under the same guards. Reject any
+outstanding predecessor before starting replacement cleanup. On restitution
+to a field, check the contents being restored. Popping the receiving label
+settles its own obligation to that field. See [Stage 92](docs/stages/92-definitive-fields.md).
 
 Reserve the destination position explicitly before initialization. An initialized
 destination can receive = subject to replacement requirements: restitute or
@@ -680,8 +809,7 @@ An acquired indexing result designates its recorded predecessor position. Use
 that exact saved position for replacement; an index is never reevaluated. A
 fresh computed result supplies no assignment position. Retain the selected view
 through the atomic replacement transaction, then prune it only when its
-relationships permit. No field/index-specific temporary-assignment prohibition
-is introduced.
+relationships permit.
 
 This amendment is integrated by the shared assignment operations documented in
 [Stage 36](docs/stages/36-assignment-operators.md).
@@ -706,6 +834,15 @@ acquisition restores it without finalizing its contents. No AST-specific array
 ownership validator or per-element allocator is introduced. Capacity selection
 and whole-region reservation/release belong to memory planning. See
 [Stage 46](docs/stages/46-sequence-regions.md) for supported operations and limits.
+
+The approved read-only queries are `len(self: read) usize` and
+`capacity(self: read) usize`. Length is the initialized element count; capacity
+is the authorized backing extent divided by the saved cell stride. Original
+owners use their creation-time growth grant. Derived ranges expose only their
+narrowed initialized extent, including zero for empty ranges. These calls use
+ordinary read acquisition/restitution and create independent scalar results;
+there is no metadata privilege to acquire a partially unavailable whole value.
+They do not construct items, grow storage or grant access to spare capacity.
 
 The source contract for append is validated as `push(self, item: retain T)`.
 The receiver is temporarily acquired; the item is definitively acquired without
@@ -734,8 +871,9 @@ children. Canonical state comparison includes the insertion records.
 
 Source append selection and typed lowering now use saved primitive call records
 and FlowInstruction::AppendSequence through the normal pipeline. Parametric
-incoming-prefix finalization, finite repeated-insertion summaries and executable
-physical/backend append integration remain pending. A known-empty sequence whose
+incoming-prefix finalization and finite repeated-insertion summaries remain
+pending. Finite tracked append/index execution consumes saved placement and
+cell-layout witnesses; see [Stage 75](docs/stages/75-sequence-execution.md). A known-empty sequence whose
 contents are all tracked finalizes its children with the common finalizer and
 does not run a second whole-sequence callback. An unrepresented incoming prefix
 must fail explicitly rather than double-finalize or discard its contents.
@@ -854,9 +992,8 @@ possessions when their owning aggregate is finalized.
 | Transferred or retained-away position | Do not destroy the value a second time; preserve the unavailable/dead effect. |
 
 For a returned value, inspect its complete structural mirror and the
-ownership links of its components. A local wrapper may contain
-externally acquired values. The wrapper's definitive ownership does
-not automatically make its components definitive.
+ownership links of its components. A tuple may carry external acquisitions.
+Every struct field must satisfy CORE-07 independently of the return contract.
 
 The existing return rule applies to definitively owned local values
 contained in the return. It does not implicitly retain temporary or
@@ -884,44 +1021,22 @@ In that situation:
 Use the established relationships to determine what has to survive.
 Do not infer that every returned value is a permanent transfer.
 
-### 7.4 Example: an iterator containing temporarily acquired self
+### 7.4 A result that carries an acquisition
 
 ```corbo
-fn iter(self: Vector) -> Iterator {
-    let result = Iterator::new(self);
-    return result;
+fn wrap(value: str) (str, i64)
+#(return: value) {
+    return (value, 1);
 }
-
-let data = Vector::new();
-let iterator = data.iter();
 ```
 
-Schematic example assuming the constructor and return contract expose
-the intended temporary acquisition.
+The tuple carries the acquisition of the caller's value. Until the tuple
+restitutes it, the caller cannot use the original label. Returning the tuple
+preserves the original destination. Storing that tuple in a struct field
+while the obligation is outstanding violates CORE-07.
 
-The iterator is a locally constructed return value. The vector carried
-inside it originates from the caller's data. The outgoing ownership
-effect must preserve that origin.
-
-After the call:
-
-```text
-iterator: available
-data: unavailable
-iterator's ownership relationship -> data's restitution destination
-```
-
-When the iterator reaches its valid end of life, restore the vector to
-data. Until then, accessing data is invalid.
-
-There is no iterator-specific ownership validator. This is a general
-instance of an acquired value being carried inside a returned
-aggregate.
-
-At an interprocedural boundary, represent incoming parameter origins
-symbolically and instantiate the outgoing ownership effects against
-the caller's actual arguments. Do not store a live Rust reference to a
-caller's analysis frame inside a reusable function contract.
+An iterator implemented as a struct cannot use a temporarily acquired
+collection as a stored field. Its representation remains open.
 
 ## 8. Scope lifecycle and exit-state processing
 
@@ -1087,7 +1202,183 @@ parametrically so a symbolic input shape never authorizes cleaning a caller's
 temporary payload. This adds evidence transport, not another ownership rule.
 See [Stage 57](docs/stages/57-enum-backend.md).
 
+### Shared proof event histories
+
+TraceStep and Action histories use immutable append-only ProofLog entries. A clone
+shares its existing prefix without cloning payloads; append creates one new entry.
+Chronological reads retain every event, source coordinate and nested-call witness.
+Clearing/releasing unique predecessor chains is iterative. Indexed proof-step and
+action vectors retain their existing witness identities.
+
+The approved compact representation separates CurrentOwnership/PositionFacts,
+AccessEffects and EffectWitness. Declaration/origin/type information remains in
+its existing saved resources; initialization is a current state. Acquire followed
+by restore leaves no outstanding debt, while write effects and acquisition
+prerequisites remain. OwnershipCheckpoint stores directly readable current facts
+and summarized effects without cumulative event histories. Scope maps, owner
+stacks, PositionFacts and unchanged subtrees use immutable copy-on-write sharing;
+primitive edits and rollback preserve predecessor and sibling snapshots.
+
+LifetimeEvidence retains indexed source/CFG rows, convergence correspondences,
+all construction/return witnesses and suspension/destruction outcomes. Each row
+saves its ProofOperation directly. Its selected callee requirement witness remains
+separate even when several constructions yield one canonical caller outcome.
+Currently opened capture descriptors are current dependencies: the matching call
+removes its entry; memory planning reads the mapping rather than scanning history.
+Effect contracts save symbolic postconditions and ordered requirement paths;
+applying them still uses the shared engine against actual caller restrictions.
+Net-zero ownership is not proof of no input requirements or observable effects.
+No later pass reconstructs ownership by replaying a history. Analysis budgets,
+branch correlations, storage generations and required finalization remain intact.
+See [Stage 78](docs/stages/78-compact-ownership-evidence.md).
+
+### Shared conditional acquisitions
+
+Current facts may use `CanBe<T>` with shared conditional acquisition relationships.
+All columns of one state use the same decision domain. Equal branches reduce;
+`CanBe(Available, Transferred)` remains mixed. A holder's conditional predecessor
+retains its exact storage/owner/activation/path target; source availability is
+derived from those acquisitions, not an independently chosen set of origins.
+Two independent choices retain all four correlated outcomes without four deep
+copies of the common facts. Ending one acquisition restores only its selected
+source and preserves unrelated choices, effects and lifetime evidence.
+
+A primitive must pass for every reachable incoming case under the established
+condition. One failed case rejects the transition transactionally, including fresh
+identity rollback. Conditions cannot be borrowed from an unrelated decision
+domain or retained after the relevant value changes. Boolean scalar copies keep
+value-equality evidence without sharing ownership or storage; writes detach the
+changed copy and unknown effects invalidate facts conservatively. Source boolean
+branches save explicit RestrictBoolean primitives for contract replay.
+
+The current implementation shares facts but still checks exact cases through the
+common engine. All canonical case visits count against the existing state guard;
+packet grouping does not raise the budget or establish scalability. Saved concrete
+rows and shared conditional proofs retain complete construction/return, cleanup,
+suspension and convergence evidence. Later consumers do not reconstruct ownership.
+See [Stage 79](docs/stages/79-conditional-ownership.md).
+
+### Evolving scope state amendment
+
+The user validated replacing the pointwise implementation with one evolving
+working state. Current facts and conditional owner stacks update in place under
+saved guards. Binding records contain the variables encountered so far, including
+explicit ended/consumed records where needed; absence does not confer eligibility
+for initialization. The selected owner-stack top determines masking. A temporary
+end exposes its valid predecessor; permanent consumption cannot reactivate one.
+All exact structural/bounded regions and inherited contracts remain represented.
+
+Introduce guard choices at their saved predicate/value identities. Check and
+update shared decision/stack nodes directly, without indexing or reconstructing
+complete combinations. Child-scope entry may save its parent's entry context and
+continuation. Resume with validated surviving changes, not a wholesale restoration
+of the old parent. Ordinary instructions retain no whole before/after state or
+fact-map snapshots. Atomic primitive rollback journals only touched edits.
+
+Effects and complete proofs remain separate. Save resolved guarded facts needed
+by later consumers, including all construction/return alternatives, exact scope,
+activation and invocation provenance, cleanup/restitution order, convergence
+correspondences and suspension destruction witnesses. Later memory/backend passes
+consume these outputs directly; they never replay ownership analysis or expand
+combinations to reconstruct eliminated snapshots. This amendment supersedes the
+older clone/snapshot/pointwise implementation choices, not the language rules.
+Scope settlement drives the same resumable finalizer over guarded position
+relationships. Determine dependencies from selected stack members, including
+zero-byte loans; do not retry cleanup by cloning an instruction's input. A
+nonreturning clean produces no exit on that guard: do not destroy its still-live
+value or claim restitution. Carried results acquire their existing parent-owned
+receiving positions before the child activation ends, preserving storage.
+
+Saved boolean/tag decisions belong to observed values. Scalar copies retain
+value correlations without sharing ownership; mutation updates the affected
+value version. Ordered tag tests partition one sum value, not combinations of
+scope states. Publish complete effect/lifetime witnesses from committed resource
+changes. Dirty keys contain no previous environment and may not be drained before
+the enclosing primitive commits. Scope and instruction coordinates remain saved
+provenance rather than requests to rebuild earlier analysis.
+
+Flow slots distinguish owned labels, immutable constant values and vacancies.
+Constants do not acquire fictitious ownership addresses. Explicit materialization
+keeps its saved constant origin and follows the provisional policy in section
+6.6 (**to be challenged**). Preserve call-local slot/token namespaces and guarded
+lexical result propagation. Before index evaluation, freeze the selected receiver's
+region, logical position and actual storage as one evaluated operand. Consume it
+only on the selected guard after verifying those identities; this is not a scope
+snapshot or an additional possession.
+
+See [Stage 80](docs/stages/80-evolving-scope-state.md). The normal-flow cutover
+and final integrated measurement remain implementation work.
+
+The saved instruction adapter must retain independent source/destination fields,
+not tuples of ownership alternatives. Ending membership includes a guard per
+OwnerId; a holder ending on one branch is still a survivor on another. A masked
+slot remains a valid source of ending identities. Awaiting cleanup retains only
+its effect cursor and operands; the actual saved clean body must run before
+resumption. A partial scope settlement retains its outstanding child guard and
+reports the parent continuation separately.
+
+Constant descriptor fields are immutable operands separate from owned children,
+without invented addresses or restitution origins. Conditional owned/constant
+captures preserve that distinction through composition, transport and extraction.
+The constant policy remains provisional and to be challenged.
+
+Callable entry consumes saved parameter schemas and uses real symbolic caller
+shadows for local body analysis. Actual call application receives pre-evaluated
+arguments, isolates callee slots and preserves existing acquisition links. Return
+uses the same carry/settlement operation with an explicit caller receiving label;
+it does not copy payloads, rebuild a caller environment or export callee SlotIds.
+Validated rehome makes a newly named receiving binding part of its destination
+activation. Its temporary rollback journals both touched binding records.
+
+A real suspension may retain one complete running context for cancellation
+analysis, the approved exception to ordinary snapshot removal. Narrow that proof
+context's scope-entry guards to the suspension's actual reach. Cancellation and
+normal resumption share append-only identity/predicate arenas; restore running
+ledgers and current value versions afterwards, including on validation failure.
+Keep cancellation effects/exits in their own saved proof context. No ordinary
+instruction, branch, cleanup alternative or convergence query may use that full
+context-copy operation.
+
+Control-frontier items contain activation, cursor/exit continuation and guard,
+never ownership maps. Guards join at common cursors; parked parent work waits for
+its own activation. Scheduling order alone does not establish a cyclic fixed
+point and must not discard a previously visited backedge. Saved consumer columns
+retain each resource's guards and explicit end updates. Immutable guard queries
+read published predicate equations and never rerun validation or expand worlds.
+
 ## 10. Function contracts and local analysis
+
+**Level scheduling correction.** Begin at main and check one complete frontier
+through callee contracts, collecting those callees without entering their CFGs.
+Only after the frontier finishes are their bodies checked in the next level.
+This replaces the earlier dependency-first per-callable order. A caller may use
+an unverified contract as an explicit private proof hypothesis; the program cannot
+publish until every later body, call dependency, recursive certificate and
+finalizer discharges. Deduplicate BodyKeys without dropping invocation witnesses.
+The strict level draft and contract-created state entries are tested. Finite
+constructors, variants and fresh scalar/aggregate results reuse common creation
+and initialization primitives with fresh invocation identities and exact carried
+obligations. Production cutover remains blocked on general guarded output and
+loop-proof composition, not on permission to create new entries. Do not use a hidden graph fallback or a
+fabricated result to make the level pass succeed. See
+[Stage 82](docs/stages/82-callable-levels.md).
+
+**Approved state-function separation.** Each concrete callable describes a
+required input state and an output mapping over formal parameter/capture/result
+positions. At a call, substitute actual caller positions, check requirements and
+apply that mapping through the shared primitives; do not recursively validate
+the called body. Local body conformance and its complete proof remain separate.
+Retain prefix effects even when the final state restores an input. Preserve
+conditional predecessor relationships, construction/lifetime evidence and
+nonreturning behavior. Independent ready bodies may be checked separately;
+recursive groups require discharged contract assumptions before publication.
+The interim production implementation uses dependency-first scheduling and
+initial empty-body/direct-parameter-return state functions; this does not implement
+the level ordering above. Qualified calls use the shared boundary primitives without
+walking the called CFG, retaining complete local proofs and original invocation
+witnesses. The user selected simple ownership mappings first; symbolic length/bounds
+expressions are deferred. Other bodies retain complete graph application, so the
+general separation remains incomplete. See [Stage 81](docs/stages/81-callable-state-functions.md).
 
 Validate a function body against its own contract using symbolic
 parameter ownership origins. Function calls elsewhere must rely on
@@ -1113,6 +1404,42 @@ Recursive or unresolved contract effects require sound handling.
 If this is not yet possible with the existing analysis, raise an
 explicit implementation gap rather than assuming an unknown effect
 is harmless.
+
+### 10.0 Provisional declared return relationships
+
+[RETURN_CONTRACTS.md](RETURN_CONTRACTS.md) records the approved provisional
+`#(return: ...)` suffix. Its inputs describe identity/containment relationships
+available to callers from the interface. An omitted annotation describes an
+independent result. Body analysis verifies the declaration; it does not infer a
+richer public contract as a substitute for the annotation.
+
+This definition-level contract may conservatively permit more paths than the
+body actually uses. Validate actual returns against the permitted alternatives;
+do not require all alternatives to occur. `a | b` is complete without specifying
+which flag chooses either source. Conditional `when` clauses have been removed:
+return annotations contain source paths and grouping only. A known input Boolean
+does not identify the selected source from this declaration. Caller checks retain
+all permitted possibilities: while the result lives, neither potentially masked input can be
+accessed unconditionally. This conservative policy encourages clear ownership
+flows. It does not assert both inputs are simultaneously acquired at runtime.
+
+Save resolved formal positions, qualifier contracts and return relationships in
+the semantic signature/callable/call resources. Check each reachable return using
+the successful common primitive proof, including both actual storage identities
+and outstanding restitution predecessors. A replacement can change storage while
+keeping a debt; a settled debt is no longer an input relationship. Preserve joint
+guards and the exact conformance/body-proof link. Queries must not reexecute a
+body, enumerate worlds or reconstruct current state from history.
+
+Independent paths are permitted under explicit annotations. A non-independent
+path must satisfy the complete declared alternative: `(a,b)` requires both,
+while `a | b` permits either. Exact input field paths are approved, including
+nested paths, alternatives and groups. Preserve resolved field symbols alongside
+formal positions. A descendant cannot establish whole-parent identity; a parent
+cannot masquerade as only a permitted field. Array-index, enum-payload,
+captured-source notation remain unselected. Surface those concrete gaps without
+silently widening sources. The specification remains
+provisional as new cases arise. See [Stage 83](docs/stages/83-return-annotations.md).
 
 ### 10.1 Argument evaluation and acquisition
 
@@ -1178,6 +1505,30 @@ source acquisition. Do not propagate the source's effective `read`
 restriction onto that independent value. These call-site rules do not
 change the exact `read`/`retain` contract matching required for feature
 signature compatibility.
+
+#### Shared scalar-prefix coverage
+
+After successful body validation, a synchronous acyclic scalar-only primitive
+graph can publish ScalarPrefixCoverage on its EffectContract. All inputs and
+constructed values must be builtin scalars, every reachable path must return,
+no input may be written, and each result must be independent definitive storage.
+Exclude calls, captures, native/address effects, suspension, aggregate/sequence
+operations, borrowed/retained-input returns and provisional constant operands.
+Inputs may be constant operands at a real call. Input reads/copies are value
+operations; a temporary assignment or source-position check is not covered merely
+because an owned symbolic prototype passed. Exclude such position-dependent
+input operations. Internal moves/acquisitions may use only local scalar slots
+established by fresh/copy initialization, preserving their owned positions.
+A missing fact retains ordinary analysis; it never assumes an unknown effect safe.
+
+Entry acquisitions cover this class's read-only scalar prefixes. Omit their
+redundant separate replay. Preserve exact invocation operands, caller read/write
+requirements and every complete returning/construction witness. Callers outside
+the class keep ordinary analysis; no result-identity join is introduced. This does not
+change argument acquisition, scalar return semantics, arithmetic checks or
+result placement. Body validation and ordinary argument checks still run.
+See [Stage 76](docs/stages/76-scalar-prefix-coverage.md) for proof boundaries,
+complete-witness preservation and tests.
 
 ### 10.3 Closure initialization and captured ownership
 
@@ -1249,14 +1600,38 @@ execution has no returning scope state to validate. Returning executions must
 satisfy their contracts for arbitrary recursion depth; validating a fixed
 number of expanded calls is insufficient.
 
-Implementation: each typed body is lowered once into a saved primitive graph.
-Its return and prefix equations are solved to a least fixed point. Contracts
-retain distinct ownership graphs (including returned origins), input requirements,
-and finite primitive witnesses. Call sites apply those witnesses to their actual
-state through the shared engine; symbolic snapshots never replace caller mirrors.
-Prefix obligations are checked even for cycles with no returning execution.
-There is no call-depth cutoff. A contract/resource convergence failure rejects
-publication. See [Stage 37](docs/stages/37-constants-recursive-contracts.md).
+The normal mutation producer lowers each typed body once. It checks bodies
+in main-first levels using declared call effects. For a recursive edge the
+first hypothesis preserves the prefix and supplies no continuation. Each
+subsequent equation generation uses the same prepared local primitives with
+the previous immutable hypotheses. A continuation binds actual input facts
+before mutation and keeps the declared set of permitted return sources.
+Publication requires both directions of guarded interface simulation, the
+corresponding local proof and invocation bindings, prefix checks and complete
+finalizer discharge. Failure to converge rejects publication. See
+[Stage 91](docs/stages/91-recursion-and-call-state.md).
+
+After a mutable call, distinguish current contents from outstanding ownership.
+The entry values remain available to proof consumers. Reopen mutable tags
+on the affected guard and retain exact component predecessors. A disappearing
+field path with an outstanding acquisition keeps its receipt as a guarded
+resource of the carrier. Callable and future captures follow the same stored
+component traversal. A changed sequence length does not erase inserted
+identities or grant wider bounds. Settle explicit children and apply typed
+finalization to remaining incoming contents, preserving one physical cleanup
+per initialized item. No source-level storage or return rule changes here.
+
+The current evolving-state implementation saves parametric input disposition
+fields, guarded returning-resource columns and guarded prefix requirements.
+Versioned immutable primitive witness models refer only to prior hypotheses;
+bottom explicitly has no returning successor. Acceptance requires a saved
+bidirectional field simulation at the least fixed point, with formal input
+predicates preserved and internal variables quantified consistently across all
+factors. This compares correlated storage/predecessor/bounds/structure/value
+relationships without enumerating complete states or keeping instruction
+snapshots. The equation generation is not an allowed recursion depth. Original
+construction, lifetime, invocation, cleanup and cancellation witnesses remain
+attached; consumers read those successful resources. See Stage 80.
 
 Saved proof rows retain invocation boundaries during contract replay just as
 ordinary graph traversal does. Each FlowStep also records its lexical invocation
@@ -1730,3 +2105,22 @@ origin is deliberately not an ownership convergence fact; memory planning uses
 these correspondences to preserve possible origins through renamed states and
 forward joins. Contract-only replay does not fabricate CFG successors. See
 [Stage 70](docs/stages/70-repeated-placement.md).
+
+
+### Integration note: guarded saved consumers
+
+The evolving runner's publisher writes distinct resource-field versions and
+ordered effect witnesses. Saved point/slot/selection/storage/read conditions must
+be queried as one exact conjunction, not pairwise compatibility or independent
+unions. A masked position can remain physically live; unavailability does not
+permit storage reuse. Conditional physical interference uses saved guard
+relationships and includes original point reachability.
+
+Opening a stored callable/future capture can end its ordinary descriptor position
+before the saved body finishes executing. Preserve an explicit code-descriptor
+lifetime witness from opening through actual call completion, with creator scope,
+actual storage, invocation provenance and guarded release. Nonreturning execution
+does not synthesize a release. Cancellation/resumption uses the established context
+rule and must preserve the running descriptor lifetime. This is operation/lifetime
+evidence, not a new source owner, reference or restitution contract. See Stage 80
+for the replacement-component coverage and remaining normal-driver integration.

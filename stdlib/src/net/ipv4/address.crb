@@ -20,8 +20,10 @@ pub struct SocketAddr {
         self.port_number=port;
     }
 
-    pub fn ipv4_bits(self:read) u32 { return self.bits; }
-    pub fn port(self:read) u16 { return self.port_number; }
+    pub fn ipv4_bits(self:read) u32
+    #(return: self.bits) { return self.bits; }
+    pub fn port(self:read) u16
+    #(return: self.port_number) { return self.port_number; }
 }
 
 pub enum ParseError { InvalidAddress }

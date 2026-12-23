@@ -39,10 +39,10 @@ impl TypeAnalyzer {
                 "completed symbol resolution is required",
             )]);
         }
-        let mut draft = program.clone();
+        let mut draft = crate::timing::measure("types.program_draft", || program.clone());
         macro_rules! stage {
             ($name:literal,$action:expr) => {
-                $action.map_err(|errors| {
+                crate::timing::measure(concat!("types.", $name), || $action).map_err(|errors| {
                     errors
                         .into_iter()
                         .map(|e| TypeAnalysisError {
@@ -100,35 +100,37 @@ impl TypeAnalyzer {
             "numeric values",
             crate::numeric_validator::NumericValidator::new().validate(&mut draft)
         );
-        crate::body_typer::BodyTyper::new()
-            .resolve(&mut draft)
-            .map_err(|errors| {
-                errors
-                    .into_iter()
-                    .map(|e| TypeAnalysisError {
-                        node_id: e.node_id,
-                        span: e.span,
-                        stage: "generic bodies",
-                        context: e.context.clone(),
-                        message: e.to_string(),
-                    })
-                    .collect::<Vec<_>>()
-            })?;
-        crate::send_checker::SendChecker::new()
-            .check(&mut draft)
-            .map_err(|errors| {
-                errors
-                    .into_iter()
-                    .map(|e| TypeAnalysisError {
-                        node_id: e.node_id,
-                        span: e.span,
-                        stage: "send contracts",
-                        context: e.context.clone(),
-                        message: e.to_string(),
-                    })
-                    .collect::<Vec<_>>()
-            })?;
-        validate(&draft)?;
+        crate::timing::measure("types.generic_bodies", || {
+            crate::body_typer::BodyTyper::new().resolve(&mut draft)
+        })
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|e| TypeAnalysisError {
+                    node_id: e.node_id,
+                    span: e.span,
+                    stage: "generic bodies",
+                    context: e.context.clone(),
+                    message: e.to_string(),
+                })
+                .collect::<Vec<_>>()
+        })?;
+        crate::timing::measure("types.send", || {
+            crate::send_checker::SendChecker::new().check(&mut draft)
+        })
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|e| TypeAnalysisError {
+                    node_id: e.node_id,
+                    span: e.span,
+                    stage: "send contracts",
+                    context: e.context.clone(),
+                    message: e.to_string(),
+                })
+                .collect::<Vec<_>>()
+        })?;
+        crate::timing::measure("types.completion", || validate(&draft))?;
         draft.mark_type_resolution_complete();
         *program = draft;
         Ok(())

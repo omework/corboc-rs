@@ -85,7 +85,7 @@ commit_backing is ABI publication after construction: it checks item-count/strid
 arithmetic, checks that old count matches current bytes and new count matches the
 prepared extension, invokes native commit, then updates exported current and
 count. It performs no retain, item construction, payload copy, relocation or
-cleanup. It is not a shortcut around unfinished append lowering.
+cleanup. It remains separate from item construction and its saved append effects.
 
 ## Commitment, guards and ABI
 
@@ -116,15 +116,16 @@ and two empty ranges. Native instrumentation observes one original full-capacity
 binding and two derived bindings without authority, including equal first
 addresses. It also checks the unchanged 16-byte layout and complete reclamation.
 
-These establish native bounds transport and initialization/range integration,
-not executable source push. Finite linked-item placement is covered in
+These native-kernel tests establish bounds transport and initialization/range
+integration. Subsequent [Stage 75](75-sequence-execution.md) adds executable finite
+source push and indexing. Finite linked-item placement is covered in
 [Stage 73](73-sequence-item-placement.md), alongside scalar-copy initialization
-destinations for raw bytes and other scalars. Prefix finalization, repeated contents summaries and executable append remain tracked in
+destinations for raw bytes and other scalars. Prefix finalization and repeated contents summaries remain tracked in
 [Stage 71](71-stored-sequence-items.md) and [the issue ledger](../ISSUES.md).
 The constant policy remains provisional and to be challenged. Native execution
 evidence is macOS ARM64; no additional platform execution is claimed.
 
-Validation: the full cargo suite passed 1,281 tests (1,148 library, 107 backend,
+Historical native-bounds validation: the full cargo suite passed 1,281 tests (1,148 library, 107 backend,
 21 package, 3 runtime and 2 documentation tests). The final source regression and
 expanded isolated runtime failure cases also passed focused reruns. The standalone
 CMake/CTest runtime build passed both its C++ and C ABI tests (2/2).

@@ -65,6 +65,7 @@ impl EffectTable {
     }
 }
 
+#[cfg(test)]
 impl Engine<'_> {
     pub(super) fn finalize_recursive(
         &mut self,

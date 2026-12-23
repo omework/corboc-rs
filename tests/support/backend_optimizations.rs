@@ -162,7 +162,7 @@ fn scalar_scopes_restitution_same_owner_effects_and_constant_operands() {
     );
     returns_parts(
         &[
-            "fn next(n:u32)u32{n=n+1;return n;}",
+            "fn next(n:u32)u32 #(return: n) {n=n+1;return n;}",
             "fn main()u32{let n:u32=0;let value:u32=0;value=next(n);value=20;return n+value;}",
         ],
         21,
@@ -177,7 +177,7 @@ fn scalar_scopes_restitution_same_owner_effects_and_constant_operands() {
     returns_parts(
         &[
             "const N:u32=4;",
-            "fn identity(value:read u32)u32{return value;}",
+            "fn identity(value:read u32)u32 #(return: value) {return value;}",
             "fn main()u32{return identity(identity(N));}",
         ],
         4,
@@ -254,7 +254,7 @@ fn virtual_pointers_preserve_bounds_derivation_commitment_and_exception_boundary
 fn generated_acquisition_entry_does_not_commit_unaccessed_pages() {
     let cpp = super::ready_parts(&[
         "fn f(a:read u32,b:read u32){}",
-        "fn g(value:read u32)u32{return value;}",
+        "fn g(value:read u32)u32 #(return: value) {return value;}",
         "fn main(){let a:u32=1;let b:u32=2;f(a,b);g(a);}",
     ])
     .backend()
@@ -297,11 +297,18 @@ int main() noexcept {{
     assert(corbo_stack_info(s).committed_bytes==page);
     auto immutable=constant(7);
     f1(s,Ref{{}},immutable,immutable,argument_payload(immutable),argument_payload(immutable));
-    auto immediate=f2(s,Ref{{}},immutable,argument_payload(immutable));
-    assert(immediate.immediate&&immediate.bits==7&&immediate.data==nullptr);
-    immediate=f2(s,Ref{{}},immediate,argument_payload(immediate));
-    assert(immediate.immediate&&immediate.bits==7&&immediate.data==nullptr);
+    Ref scalar_result;reserve(s,scalar_result,4,4,0);
     assert(corbo_stack_info(s).committed_bytes==page);
+    // Returning a scalar constant materializes an owned result. Reservation
+    // alone commits no page; this actual result write commits its own page.
+    auto immediate=f2(s,scalar_result,immutable,argument_payload(immutable));
+    assert(!immediate.immediate&&load(s,immediate,K{{32,0}})==7);
+    assert(immediate.address.slot==scalar_result.address.slot);
+    assert(corbo_stack_info(s).committed_bytes==page*2);
+    auto again=f2(s,Ref{{}},immediate,argument_payload(immediate));
+    assert(!again.immediate&&again.data==immediate.data);
+    assert(corbo_stack_info(s).committed_bytes==page*2);
+    release(s,scalar_result);
     release(s,parent);corbo_stack_reclaim(s);corbo_stack_close(s);
 }}
 "#

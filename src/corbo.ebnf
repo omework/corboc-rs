@@ -367,7 +367,7 @@ TYPE
     | TYPE_BOOL
     | TYPE_STR
     | TYPE_SELF
-    | SPECIALIZED_STRUCT
+    | ( SPECIALIZED_STRUCT - TYPE_SELF )
     | LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT
     | REMOTE_TYPE
     | FUTURE_TYPE
@@ -491,8 +491,8 @@ INFERRED_PARAM_CONTRACT
     = [ COLON, NONEMPTY_PARAM_CONTRACT ];
 
 WITH_PARAM
-    = WITH_CONTRACT, ( (NAME - RESERVED_NAME) | SELF )
-    | PARTIAL_WITH_CONTRACT, ( (NAME - RESERVED_NAME) | SELF ), PARTIAL_FIELDS;
+    = WITH_CONTRACT, ( (NAME - (RESERVED_NAME | "self")) | SELF )
+    | PARTIAL_WITH_CONTRACT, ( (NAME - (RESERVED_NAME | "self")) | SELF ), PARTIAL_FIELDS;
 
 METHOD_SELF_PARAM
     = SELF, SELF_CONTRACT
@@ -707,6 +707,19 @@ const_additive_expression
 const_definition
     = CONST_DEFINITION_HEADER, EQUAL, const_expression, SEMICOLON;
 
+return_path
+    = ( ( NAME - ( RESERVED_NAME | "self" ) ) | SELF ), { DOT, (NAME - RESERVED_NAME) };
+
+return_source
+    = return_path;
+
+return_relationship
+    = return_source, { PIPE, return_source }
+    | LEFT_PARENT, return_source, COMMA, return_source, { COMMA, return_source }, RIGHT_PARENT;
+
+return_annotation
+    = SHARP, LEFT_PARENT, RETURN, COLON, return_relationship, RIGHT_PARENT;
+
 function_annotation
     = TYPE_ANNOTATION
     | feature_type_annotation;
@@ -716,7 +729,7 @@ function_definition
 
 
 function_header_definition
-    = { function_annotation }, [ PUB ], [ ASYNC ], FN, (NAME - RESERVED_NAME), LEFT_PARENT, FUNCTION_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE;
+    = { function_annotation }, [ PUB ], [ ASYNC ], FN, (NAME - RESERVED_NAME), LEFT_PARENT, FUNCTION_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE, [ return_annotation ];
 
 method_annotation
     = TYPE_ANNOTATION
@@ -724,13 +737,13 @@ method_annotation
     | LOCK_ON_ANNOTATION;
 
 method_header_definition
-    = { method_annotation }, [ PUB ], [ ASYNC ], FN, (NAME - RESERVED_NAME), LEFT_PARENT, METHOD_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE;
+    = { method_annotation }, [ PUB ], [ ASYNC ], FN, (NAME - RESERVED_NAME), LEFT_PARENT, METHOD_PARAMS, RIGHT_PARENT, FUNCTION_RETURN_TYPE, [ return_annotation ];
 
 method_definition
     = method_header_definition, bloc;
 
 constructor_definition
-    = [ PUB ], NEW, LEFT_PARENT, FUNCTION_PARAMS, RIGHT_PARENT, bloc;
+    = [ PUB ], NEW, LEFT_PARENT, FUNCTION_PARAMS, RIGHT_PARENT, [ return_annotation ], bloc;
 
 
 call_arguments

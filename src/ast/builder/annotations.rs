@@ -1,6 +1,86 @@
+//! Normalize recognized annotation payloads into located AST components.
+//! This module checks shape, delimiters and supported spellings but performs no
+//! configuration evaluation, type lookup or ownership execution. In particular
+//! return annotations preserve declared relationships without inspecting bodies,
+//! and recognized lock syntax remains subject to explicit later support checks.
+
 use super::*;
 
+/// Build structured annotation payloads; leave target selection, signature registration and policy
+/// support to later passes.
 impl Builder {
+    /// Build the provisional suffix's alternative/joint grouping and exact located
+    /// formal/self field paths. Source relationships contain no conditional clauses.
+    /// The builder neither resolves sources to parameters nor infers relationships
+    /// from the implementation body; later conformance checks the declared promise.
+    pub(super) fn return_annotation(&self, node: &cst::Node) -> Result<ReturnAnnotation> {
+        let mut cursor = prefix(node, "return", true)?;
+        let relation = cursor.expect("return_relationship")?;
+        let mut parts = Cursor::new(relation);
+        let relationship = if parts.take("LEFT_PARENT").is_some() {
+            ReturnRelationship::Together
+        } else {
+            ReturnRelationship::OneOf
+        };
+        let mut sources = vec![];
+        loop {
+            let source = parts.expect("return_source")?;
+            let mut item = Cursor::new(source);
+            let path = self.return_path(item.expect("return_path")?)?;
+            item.finish()?;
+            sources.push(ReturnSource {
+                path,
+                syntax: source.clone(),
+                node_id: None,
+                scope_id: None,
+                span: source.span(),
+            });
+            let separator = if relationship == ReturnRelationship::Together {
+                "COMMA"
+            } else {
+                "PIPE"
+            };
+            if parts.take(separator).is_none() {
+                break;
+            }
+        }
+        if relationship == ReturnRelationship::Together {
+            parts.expect("RIGHT_PARENT")?;
+        }
+        parts.finish()?;
+        end(cursor)?;
+        Ok(ReturnAnnotation {
+            relationship,
+            sources,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
+            span: node.span(),
+        })
+    }
+
+    /// Preserve every segment of a formal/self or nested-field return path.
+    /// The first segment uses the recognized identifier/self production; subsequent
+    /// segments are field names. No field identity or receiver type is guessed here.
+    fn return_path(&self, node: &cst::Node) -> Result<FieldPath> {
+        let mut path = Cursor::new(node);
+        let mut segments = vec![self.identifier(path.next()?)?];
+        while path.take("DOT").is_some() {
+            segments.push(self.identifier(path.expect("NAME")?)?);
+        }
+        path.finish()?;
+        Ok(FieldPath {
+            segments,
+            syntax: node.clone(),
+            node_id: None,
+            scope_id: None,
+            span: node.span(),
+        })
+    }
+
+    /// Consume a nonempty is list into ordinary written Type components.
+    /// The alternatives are resolved/substituted once by the type stages; this builder
+    /// does not test compatibility or silently treat the names as newly declared generics.
     fn type_restriction(&self, node: &cst::Node) -> Result<TypeRestriction> {
         let mut cursor = Cursor::new(node);
         cursor.word("is")?;
@@ -18,6 +98,10 @@ impl Builder {
         })
     }
 
+    /// Dispatch recognized annotation syntax, preserving configuration values and
+    /// reusing ordinary header/type/expression builders for their contents. Complete
+    /// consumption rejects obsolete/unknown forms. Recognition is not a claim that a
+    /// later execution stage supports lock/reclamation/runtime policy requests.
     pub fn annotation(&self, node: &cst::Node) -> Result<Annotation> {
         let span = node.span();
         Ok(match node.production_name() {
@@ -288,6 +372,9 @@ impl Builder {
         })
     }
 
+    /// Build a located target-condition annotation using the dedicated system
+    /// condition tree. The compilation target is intentionally not evaluated here;
+    /// inactive-section selection belongs to later configuration/resolution.
     pub(super) fn conditional_annotation(&self, node: &cst::Node) -> Result<ConditionalAnnotation> {
         let mut cursor = prefix(node, "if", true)?;
         let condition = self.system(cursor.expect("SYSTEM_BOOL_OPERATION")?)?;
@@ -301,6 +388,9 @@ impl Builder {
         })
     }
 
+    /// Convert recognized target comparisons and precedence-grouped AND/OR operands.
+    /// Property/value compatibility is checked structurally, while selecting the
+    /// actual target is deferred. This never introduces a runtime Boolean expression.
     fn system(&self, node: &cst::Node) -> Result<SystemCondition> {
         let mut cursor = Cursor::new(node);
         match node.production_name() {
@@ -389,6 +479,9 @@ impl Builder {
     }
 }
 
+/// Validate the shared sharp/parenthesis annotation opening and exact label.
+/// The caller specifies whether a colon is required, avoiding divergent ad-hoc
+/// prefix handling for otherwise related annotation forms.
 fn prefix<'a>(node: &'a cst::Node, label: &str, colon: bool) -> Result<Cursor<'a>> {
     let mut cursor = Cursor::new(node);
     cursor.expect("SHARP")?;
@@ -400,6 +493,9 @@ fn prefix<'a>(node: &'a cst::Node, label: &str, colon: bool) -> Result<Cursor<'a
     Ok(cursor)
 }
 
+/// Consume the closing annotation parenthesis and reject remaining children.
+/// A supported annotation name cannot hide extra unsupported arguments after its
+/// recognized payload.
 fn end(mut cursor: Cursor<'_>) -> Result<()> {
     cursor.expect("RIGHT_PARENT")?;
     cursor.finish()

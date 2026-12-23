@@ -1,0 +1,85 @@
+--- before/src/ownership/guard.rs
++++ after/src/ownership/guard.rs
+@@ -585,7 +585,16 @@
+         reachable: GuardId,
+     ) -> Result<Vec<(GuardId, &'a T)>, GuardError> {
+         self.check(arena)?;
+-        arena.check(reachable)?;
++        let reachable_node = arena.check(reachable)?;
++        // Validate both domains even for these terminal queries. Neither an
++        // unreachable query nor an already-known value needs a DAG traversal
++        // or the temporary visited/incoming tables used by conditional facts.
++        if reachable_node == 0 {
++            return Ok(vec![]);
++        }
++        if let Some(value) = self.as_known() {
++            return Ok(vec![(reachable, value)]);
++        }
+         let mut seen = std::collections::HashSet::new();
+         let mut order = vec![];
+         let mut pending = vec![(self, false)];
+@@ -731,6 +740,64 @@
+         );
+     }
+     #[test]
++    fn terminal_resource_queries_keep_exact_guards_and_original_values() {
++        let mut arena = GuardArena::new();
++        let g = arena.new_predicate();
++        let h = arena.new_predicate();
++        let conditional = arena.and(g, h).unwrap();
++        let value = ConditionalFact::known(String::from("original resource value"));
++        let original = value.as_known().unwrap();
++        for reachable in [arena.truth(), g, conditional, arena.falsehood()] {
++            let before = arena.node_count();
++            let result = value.guarded_values(&mut arena, reachable).unwrap();
++            if arena.is_false(reachable).unwrap() {
++                assert!(result.is_empty());
++            } else {
++                assert_eq!(result, vec![(reachable, original)]);
++                assert!(std::ptr::eq(result[0].1, original));
++            }
++            assert_eq!(arena.node_count(), before);
++        }
++    }
++    #[test]
++    fn terminal_queries_still_reject_foreign_facts_guards_and_invalid_nodes() {
++        let mut arena = GuardArena::new();
++        let mut other = GuardArena::new();
++        let foreign = other.new_predicate();
++        let a = ConditionalFact::known(1);
++        let b = ConditionalFact::known(2);
++        let foreign_fact = ConditionalFact::select(&other, foreign, &a, &b).unwrap();
++        let none = arena.falsehood();
++        assert_eq!(
++            foreign_fact.guarded_values(&mut arena, none),
++            Err(GuardError::ForeignDomain)
++        );
++        for guard in [other.truth(), other.falsehood()] {
++            assert_eq!(
++                a.guarded_values(&mut arena, guard),
++                Err(GuardError::ForeignDomain)
++            );
++        }
++        let invalid = GuardId {
++            domain: arena.domain,
++            node: arena.nodes.len(),
++        };
++        assert_eq!(
++            a.guarded_values(&mut arena, invalid),
++            Err(GuardError::InvalidNode)
++        );
++        let local = arena.new_predicate();
++        let resource = ConditionalFact::select(&arena, local, &a, &b).unwrap();
++        let before = arena.node_count();
++        assert!(
++            resource
++                .guarded_values(&mut arena, none)
++                .unwrap()
++                .is_empty()
++        );
++        assert_eq!(arena.node_count(), before);
++    }
++    #[test]
+     fn guard_operations_match_truth_tables_without_assignment_enumeration_in_the_engine() {
+         let mut arena = GuardArena::new();
+         let vars: Vec<_> = (0..6).map(|_| arena.new_predicate()).collect();

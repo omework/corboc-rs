@@ -22,6 +22,145 @@ fn ready(source: &str) -> Program {
         .unwrap_or_else(|e| panic!("{source}: {e}"));
     ready_ast(ast::Builder::new().source_file(&cst).unwrap())
 }
+
+#[test]
+fn simple_state_functions_execute_retention_forwarding_cleanup_and_restitution() {
+    let program = ready(
+        "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}\n\
+         fn observe(item:read Item){}\n\
+         fn second(first:retain Item,item:Item)Item #(return: item) {return item;}\n\
+         fn consume(item:retain Item){}\n\
+         fn main()i64{let first_count=0;let second_count=41;\
+           let first=Item::new(first_count);let item=Item::new(second_count);\
+           {let forwarded=second(first,item);observe(forwarded);}\
+           if first_count!=1{return 1;}consume(item);return second_count;}",
+    );
+    let proof = &program
+        .ownership()
+        .unwrap()
+        .bodies()
+        .find(|saved| {
+            program
+                .node(saved.effects.key.declaration)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ast::FunctionDefinition>()
+                .is_some_and(|f| f.header.name.text == "main")
+        })
+        .unwrap()
+        .proof;
+    assert_eq!(
+        proof
+            .calls
+            .iter()
+            .filter(|call| program.ownership().unwrap().effects().contract(&call.key)
+                .and_then(|contract| contract.state_function.as_ref())
+                .is_some_and(|contract| contract.function().created_result.is_none()))
+            .count(),
+        3
+    );
+    let output = run_program(program, false);
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+}
+
+#[test]
+fn signature_calls_return_owned_scalar_constants_through_saved_local_proofs() {
+    let program = ready(
+        "const ANSWER:i64=42;fn carry(value:i64)i64 #(return: value) {return value;}fn main()i64{return carry(ANSWER);}",
+    );
+    assert!(program.ownership().unwrap().bodies().any(|body| {
+        body.proof
+            .calls
+            .iter()
+            .any(|call| call.declared_signature && program.ownership().unwrap().effects()
+                .contract(&call.key).is_some_and(|contract| contract.body_validations == 1
+                    && contract.state_function.is_some()))
+    }));
+    let output = run_program(program, false);
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+}
+
+#[test]
+fn returning_a_scalar_constant_creates_an_owned_mutable_native_result() {
+    let output = run("fn make()usize{return u64::SIZE;}fn change(value:usize){value+=1;}fn keep(value:retain usize){}fn main()i64{let value=make();change(value);if value!=9{return 1;}keep(make());return 42;}");
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+}
+#[test]
+fn construction_state_functions_execute_fresh_results_and_temporary_field_cleanup() {
+    let program = ready(
+        "struct Item{value:i64;new(value:i64) #(return: value) {self.value:=value;}fn clean(self){self.value+=1;}}
+\
+         fn pair()(i64,i64){return (20,21);}
+\
+         fn main()i64{let count=0;{let a=Item::new(count);}
+\
+           let (first,second)=pair();return first+second+count;}",
+    );
+    let info = program.ownership().unwrap();
+    let summaries: Vec<_> = info
+        .bodies()
+        .filter_map(|body| {
+            info.effects()
+                .contract(&body.effects.key)
+                .and_then(|contract| contract.state_function.as_ref())
+        })
+        .collect();
+    assert!(
+        summaries
+            .iter()
+            .any(|contract| contract.function().created_result.is_some()
+                && contract.function().parameters
+                    == vec![ownership::ParameterExit::CarriedByResult])
+    );
+    assert!(
+        summaries
+            .iter()
+            .any(|contract| contract.function().created_result.is_some()
+                && contract.function().inputs.is_empty())
+    );
+    let output = run_program(program, false);
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+}
+
+#[test]
+fn provisional_return_annotations_execute_identity_containment_and_alternatives() {
+    let program = ready(
+        "struct Data{value:i64;new(value:i64) #(return:value){self.value:=value;}fn clean(self){self.value+=1;}}
+\
+         fn choose(flag:bool,a:Data,b:Data)Data #(return:a|b){if flag{return a;}return b;}
+\
+         fn main()i64{let left=20;let right=40;{let a=Data::new(left);let b=Data::new(right);
+\
+           {let selected=choose(false,a,b);selected.value=41;}}return right;}"
+    );
+    let ownership = program.ownership().unwrap();
+    let choice = ownership
+        .bodies()
+        .find(|body| {
+            body.effects
+                .return_contract
+                .as_ref()
+                .is_some_and(|contract| {
+                    contract.alternatives
+                        == vec![
+                            vec![corboc_rs::types::ReturnSource::input(1)],
+                            vec![corboc_rs::types::ReturnSource::input(2)],
+                        ]
+                })
+        })
+        .unwrap();
+    assert!(
+        ownership
+            .effects()
+            .contract(&choice.effects.key)
+            .unwrap()
+            .return_proof
+            .is_some()
+    );
+    let output = run_program(program, false);
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+}
+
 fn ready_parts(pieces: &[&str]) -> Program {
     let mut ast = None;
     for source in pieces {
@@ -204,7 +343,7 @@ fn scalar_arithmetic_calls_and_temporary_argument_mutation() {
     );
     returns("fn main()i64{let n=2;let copied=n;copied=8;return n;}", 2);
     returns(
-        "fn change(x:i64)i64{x=5;return x;}fn main()i64{let n=1;return n+change(n);}",
+        "fn change(x:i64)i64 #(return: x) {x=5;return x;}fn main()i64{let n=1;return n+change(n);}",
         6,
     );
     returns("fn main()i64{let n=1;while n<5{n=n+1;}return n;}", 5);
@@ -218,11 +357,11 @@ fn scalar_arithmetic_calls_and_temporary_argument_mutation() {
         0,
     );
     returns(
-        "#(type:T)fn identity(x:T)T{return x;}fn main()i64{let n=7;return identity(n);}",
+        "#(type:T)fn identity(x:T)T #(return: x) {return x;}fn main()i64{let n=7;return identity(n);}",
         7,
     );
     returns(
-        "fn identity(x:i64)i64{return x;}fn main()i64{let n=4;return identity(n);}",
+        "fn identity(x:i64)i64 #(return: x) {return x;}fn main()i64{let n=4;return identity(n);}",
         4,
     );
 }
@@ -417,7 +556,7 @@ mod asynchronous;
 #[test]
 fn reserved_boolean_literals_pass_the_shared_parser_and_native_pipeline() {
     returns(
-        "fn inspect(value:bool)bool{return value;}fn main()i64{if inspect(true){if !inspect(false){return 7;}}return 0;}",
+        "fn inspect(value:bool)bool #(return: value) {return value;}fn main()i64{if inspect(true){if !inspect(false){return 7;}}return 0;}",
         7,
     );
 }
@@ -458,7 +597,7 @@ fn forwarded_result_choices_keep_caller_storage_through_scope_exits() {
 fn unused_default_result_storage_is_not_the_selected_acquisition() {
     for (old, expected) in [(11, 7), (29, 29)] {
         let source = format!(
-            "fn choose(old:i64)i64{{let fresh=7;if old==11{{return fresh;}}return old;}}fn main()i64{{let old={old};let value=choose(old);return value;}}"
+            "fn choose(old:i64)i64 #(return: old) {{let fresh=7;if old==11{{return fresh;}}return old;}}fn main()i64{{let old={old};let value=choose(old);return value;}}"
         );
         let output = run(&source);
         assert_eq!(
@@ -511,11 +650,101 @@ mod native;
 
 #[test]
 fn explicit_unit_values_types_payloads_and_layout_queries_use_existing_resources() {
-    let source="enum Outcome<T>{Ok(T),#(?)Failure}fn accept(value:())(){return value;}fn make()Outcome<()>{return Outcome::Ok(());}fn main()i64{let empty:()=accept(());if ()::SIZE!=0{return 1;}if ()::ALIGN!=1{return 2;}if let value=make(){return 42;}return 3;}";
+    let source = "enum Outcome<T>{Ok(T),#(?)Failure}fn accept(value:())() #(return: value) {return value;}fn make()Outcome<()>{return Outcome::Ok(());}fn main()i64{let empty:()=accept(());if ()::SIZE!=0{return 1;}if ()::ALIGN!=1{return 2;}if let value=make(){return 42;}return 3;}";
     for optimized in [false, true] {
         assert_eq!(
             run_program(ready(source), optimized).status.code(),
             Some(42)
         );
     }
+}
+
+#[test]
+fn evolving_call_result_storage_is_released_after_the_return_binding() {
+    let p = ready("fn twice(x:i64)i64{return x*2;}fn main()i64{let n=3;let z=twice(n);return z;}");
+    let output = run_program(p, false);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn evolving_loop_reentry_preserves_runtime_storage_and_does_not_emit_proof_termination_releases() {
+    returns("fn main()i64{let n=1;while n<5{n=n+1;}return n;}", 5);
+}
+
+#[test]
+fn provisional_return_field_and_together_contracts_execute_through_native_pipeline() {
+    let source = "struct Data{value:i64;new(value:i64) #(return:value){self.value:=value;}fn field(self)i64 #(return:self.value){return self.value;}}
+        fn pair(a:Data,b:Data)(Data,Data) #(return:(a,b)){return (a,b);}
+        fn maybe(flag:bool,value:i64)i64 #(return:value){if flag{return value;}return 42;}
+        fn main()i64{let left=12;let right=30;{let a=Data::new(left);let b=Data::new(right);{let values=pair(a,b);}}{let data=Data::new(left);{let get=data.field;let field=get();field+=30;}}return maybe(false,left);}";
+    let program = ready(source);
+    let output = run_program(program, false);
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+}
+
+#[test]
+fn return_source_alternatives_reach_native_with_both_runtime_paths() {
+    let source = r#"
+        struct Item{value:i64;new(value:i64){self.value=value;}}
+        fn choose(flag:read bool,a:Item,b:Item)Item
+        #(return:a|b){if flag{return a;}return b;}
+        fn scenario(flag:read bool)i64{
+            let a=Item::new(10);let b=Item::new(20);
+            {let selected=choose(flag,a,b);selected.value+=1;}
+            if flag{if a.value!=11||b.value!=20{return 1;}}
+            else{if a.value!=10||b.value!=21{return 2;}}
+            return 42;
+        }
+        fn main()i64{let flag=false;
+            unchecked{let pointer=addrof(flag);@c++{*static_cast<bool*>(${pointer})=false;}}
+            if scenario(flag)!=42{return 3;}
+            unchecked{let pointer=addrof(flag);@c++{*static_cast<bool*>(${pointer})=true;}}
+            return scenario(flag);}
+    "#;
+    let program = ready(source);
+    let signature = program
+        .signatures()
+        .functions()
+        .find(|f| {
+            f.return_contract.alternatives
+                == vec![
+                    vec![corboc_rs::types::ReturnSource::input(1)],
+                    vec![corboc_rs::types::ReturnSource::input(2)],
+                ]
+        })
+        .unwrap();
+    assert_eq!(signature.return_contract.alternatives.len(), 2);
+    let output = run_program(program, false);
+    assert_eq!(output.status.code(), Some(42), "{output:?}");
+}
+
+#[test]
+fn with_self_has_one_cst_and_preserves_read_copying_through_native_execution() {
+    // This verifies the source grammar fix and the unchanged complete pipeline;
+    // the new AST mutation producer is not yet a replacement state consumer.
+    returns(
+        "struct Item{value:i64;new(){self.value=42;}\
+         fn answer(self)i64{let result=0;with(read self){result=self.value;}return result;}}\
+         fn main()i64{let item=Item::new();return item.answer();}",
+        42,
+    );
+}
+
+#[test]
+fn prepared_rhs_mutations_reach_native_with_named_copies_fields_and_returned_debts() {
+    returns(
+        "struct Data{value:i64;new(value:i64){self.value=value;}}\
+         fn make()Data{return Data::new(21);}\
+         fn identity(value:Data)Data #(return:value){return value;}\
+         fn main()i64{let a=21;let b=a;let data=make();\
+         {let receipt=identity(data);let field=receipt.value;let destination=0;\
+         destination=field;if destination!=b{return 1;}}\
+         let (left,right)=(a,b);return left+right;}",
+        42,
+    );
 }

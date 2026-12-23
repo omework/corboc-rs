@@ -1,0 +1,27 @@
+{
+  "status": "proof_binding_milestone_verified",
+  "production_cutover": false,
+  "ownership_rules_changed": false,
+  "new_full_hex_profile": null,
+  "pending_review": "docs/design/deferred-call-result-state.md",
+  "checks": {
+    "ownership": {
+      "passed": 587,
+      "failed": 0,
+      "log": "docs/measurements/94-contract-proof-ownership-tests.log",
+      "sha256": "4777909af159a613213564ad7effbc99197451a5a2824f94d627fa78cde8f89d"
+    },
+    "normal_evolving_pipeline": {
+      "passed": 26,
+      "failed": 0,
+      "log": "docs/measurements/94-contract-proof-evolving-tests.log",
+      "sha256": "b581180ebc922c0a47de2552f6e6e2227f803edac2b042dc6750e8f1f53e4c49"
+    }
+  },
+  "notes": [
+    "Draft field/predicate/result-origin proof bindings only; production remains sequential dependency-first.",
+    "Existing ownership, assignment, retain and restitution rules retained.",
+    "No claim that general calls or the full hex client use the level producer.",
+    "No native build, speedup or new contract-only profiling result claimed."
+  ]
+}

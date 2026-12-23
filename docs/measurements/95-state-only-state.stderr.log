@@ -1,0 +1,93 @@
+corboc-timing	begin	1	0	grammar	0
+corboc-timing	end	1	4116583
+corboc-timing	begin	2	0	source_read	4138958
+corboc-timing	end	2	41375
+corboc-timing	begin	3	0	cst	4193375
+corboc-timing	end	3	12035004583
+corboc-timing	begin	4	0	ast	12039270375
+corboc-timing	end	4	703167
+corboc-timing	begin	5	0	source_read	12040162125
+corboc-timing	end	5	96875
+corboc-timing	begin	6	0	cst	12040269375
+corboc-timing	end	6	11669292
+corboc-timing	begin	7	0	ast	12051951708
+corboc-timing	end	7	27334
+corboc-timing	begin	8	0	source_read	12052001375
+corboc-timing	end	8	57542
+corboc-timing	begin	9	0	cst	12052069083
+corboc-timing	end	9	8645798667
+corboc-timing	begin	10	0	ast	20697923917
+corboc-timing	end	10	517333
+corboc-timing	begin	11	0	program	20698584292
+corboc-timing	end	11	1101583
+corboc-timing	begin	12	0	types.program_draft	20703707958
+corboc-timing	end	12	297709
+corboc-timing	begin	13	0	types.declarations	20704016625
+corboc-timing	end	13	1365625
+corboc-timing	begin	14	0	types.generics	20705393667
+corboc-timing	end	14	737583
+corboc-timing	begin	15	0	types.partial fields	20706141917
+corboc-timing	end	15	39541
+corboc-timing	begin	16	0	types.features	20706191333
+corboc-timing	end	16	106917
+corboc-timing	begin	17	0	types.expressions	20706308333
+corboc-timing	end	17	4682500
+corboc-timing	begin	18	0	types.operators	20711004208
+corboc-timing	end	18	4140209
+corboc-timing	begin	19	0	types.members	20715157417
+corboc-timing	end	19	4799958
+corboc-timing	begin	20	0	types.callables	20719970667
+corboc-timing	end	20	5532333
+corboc-timing	begin	21	0	types.calls	20725514292
+corboc-timing	end	21	12418208
+corboc-timing	begin	22	0	types.values	20737946917
+corboc-timing	end	22	22889083
+corboc-timing	begin	23	0	types.numeric values	20760849875
+corboc-timing	end	23	726000
+corboc-timing	begin	24	0	types.generic_bodies	20761585875
+corboc-timing	end	24	104000
+corboc-timing	begin	25	0	types.send	20761700042
+corboc-timing	end	25	217125
+corboc-timing	begin	26	0	types.completion	20761927083
+corboc-timing	end	26	17125
+corboc-timing	begin	27	0	ownership.state	20762030583
+corboc-timing	begin	28	27	ownership.inputs	20762047583
+corboc-timing	end	28	733209
+corboc-timing	begin	29	27	ownership.shapes	20762794042
+corboc-timing	end	29	112416
+corboc-timing	begin	30	27	ownership.lowering	20762916292
+corboc-timing	end	30	6532250
+corboc-timing	begin	31	27	ownership.state.level.0	20769519708
+corboc-timing	begin	32	31	ownership.state.body.130	20769537167
+corboc-timing	end	32	2236189666
+corboc-timing	end	31	2236265125
+corboc-timing	begin	33	27	ownership.state.level.1	23005797583
+corboc-timing	begin	34	33	ownership.state.body.26	23005814125
+corboc-timing	end	34	442125
+corboc-timing	begin	35	33	ownership.state.body.31	23006269417
+corboc-timing	end	35	8080333
+corboc-timing	begin	36	33	ownership.state.body.937	23014392042
+corboc-timing	end	36	39427750
+corboc-timing	begin	37	33	ownership.state.body.1104	23053841042
+corboc-timing	end	37	130274166
+corboc-timing	end	33	178348125
+corboc-timing	begin	38	27	ownership.state.level.2	23184158083
+corboc-timing	begin	39	38	ownership.state.body.777	23184177625
+corboc-timing	end	39	692208
+corboc-timing	begin	40	38	ownership.state.body.783	23184886750
+corboc-timing	end	40	728167
+corboc-timing	begin	41	38	ownership.state.body.805	23185627250
+corboc-timing	end	41	3014875
+corboc-timing	begin	42	38	ownership.state.body.842	23188656667
+corboc-timing	end	42	14698541
+corboc-timing	end	38	19218875
+corboc-timing	begin	43	27	ownership.state.level.3	23203386292
+corboc-timing	begin	44	43	ownership.state.body.799	23203401875
+corboc-timing	end	44	180833
+corboc-timing	begin	45	43	ownership.state.body.801	23203594000
+corboc-timing	end	45	174792
+corboc-timing	begin	46	43	ownership.state.body.803	23203779667
+corboc-timing	end	46	172750
+corboc-timing	end	43	580875
+corboc-timing	end	27	2445266584
+state-only counts: StateOwnershipValidation { bodies: 12, levels: 4, instructions: 1077, finalizers: 31 }

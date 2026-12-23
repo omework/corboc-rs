@@ -158,20 +158,12 @@ fn size(value: &ast::SizeLiteral) -> Result<u64, MemoryErrorKind> {
 pub(crate) fn sequence_cell_layout(
     element: TypeId,
     layouts: &LayoutTable,
-    types: &crate::types::TypeTable,
+    _types: &crate::types::TypeTable,
 ) -> Result<Layout, MemoryErrorKind> {
-    let layout = layouts
-        .get(element)
-        .ok_or(MemoryErrorKind::MissingLayout(element))?
-        .layout;
-    if matches!(
-        types.get(element),
-        Some(crate::types::Type::Builtin(crate::ast::BuiltinTypeKind::U8))
-    ) {
-        Ok(layout)
-    } else {
-        cell_layout(layout, layouts.abi)
-    }
+    layouts
+        .sequence_cell(element)
+        .map(|saved| saved.cell)
+        .ok_or(MemoryErrorKind::MissingLayout(element))
 }
 pub(super) fn cell_layout(layout: Layout, abi: Abi) -> Result<Layout, MemoryErrorKind> {
     let inline = Layout::align_up(abi.pointer_size, layout.align)?;

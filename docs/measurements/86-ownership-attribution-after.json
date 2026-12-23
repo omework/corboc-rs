@@ -1,0 +1,97 @@
+{
+  "source": "docs/measurements/86-full-hex-ownership.demangled.txt",
+  "main_thread_samples": 3913,
+  "method": "Exclusive node weights are inclusive samples minus immediate children; sum verifies the main-thread root. Family membership counts each sample once, even with recursion. Different families overlap and must not be added. Actual method prefixes exclude generic caller-type names.",
+  "family_memberships": {
+    "resource_publication": {
+      "samples": 2987,
+      "percent": 76.33529261436239
+    },
+    "guarded_values_queries": {
+      "samples": 1625,
+      "percent": 41.52823920265781
+    }
+  },
+  "nearest_ownership_frames": [
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<corboc_rs::ownership::evolving::structure::StructuralValue>>::guarded_values",
+      "samples": 686
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::apply",
+      "samples": 296
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<corboc_rs::ownership::evolving::EncounteredBinding>>::guarded_values",
+      "samples": 209
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::intern",
+      "samples": 182
+    },
+    {
+      "frame": "<corboc_rs::ownership::evolving::EvolvingScopeState>::structural::{closure#0}",
+      "samples": 182
+    },
+    {
+      "frame": "<corboc_rs::ownership::evolving::publication::EvolvingResourcePublisher>::observe_classified",
+      "samples": 167
+    },
+    {
+      "frame": "<corboc_rs::ownership::tree::OwnershipPosition as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 132
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::not::visit",
+      "samples": 100
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<_>>::predicate::visit::<corboc_rs::ownership::tree::Initialization, <corboc_rs::ownership::evolving::EvolvingScopeState>::position_present_when::{closure#0}>",
+      "samples": 96
+    },
+    {
+      "frame": "<corboc_rs::ownership::identities::OwnerId as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 94
+    },
+    {
+      "frame": "<corboc_rs::ownership::evolving::EvolvingScopeState>::position::{closure#0}",
+      "samples": 83
+    },
+    {
+      "frame": "<corboc_rs::ownership::conditional_stack::ConditionalStacks<corboc_rs::ownership::tree::OwnershipPosition>>::entries",
+      "samples": 78
+    },
+    {
+      "frame": "<corboc_rs::ownership::identities::AddressId as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 77
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::GuardArena>::select::visit",
+      "samples": 75
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::PredicateId as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 74
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<_>>::predicate::visit::<corboc_rs::ownership::tree::Initialization, <corboc_rs::ownership::evolving::EvolvingScopeState>::position_condition_when::visit::{closure#0}>",
+      "samples": 74
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<_>>::predicate::visit::<corboc_rs::ownership::evolving::structure::StructuralValue, <corboc_rs::ownership::evolving::EvolvingScopeState>::position_read_when::{closure#0}>",
+      "samples": 69
+    },
+    {
+      "frame": "<corboc_rs::ownership::guarded_resources::GuardedResourceColumns<corboc_rs::ownership::tree::OwnershipPosition, ()>>::record::<[(corboc_rs::ownership::guard::GuardId, ()); 1]>",
+      "samples": 64
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::BooleanOp as core::hash::Hash>::hash::<std::hash::random::DefaultHasher>",
+      "samples": 61
+    },
+    {
+      "frame": "<corboc_rs::ownership::guard::ConditionalFact<_>>::predicate::visit::<corboc_rs::ownership::evolving::structure::StructuralValue, <corboc_rs::ownership::evolving::EvolvingScopeState>::structural_flag::{closure#0}>",
+      "samples": 50
+    }
+  ]
+}

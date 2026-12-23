@@ -233,6 +233,84 @@ the changed dependency as a replacement target. Ctrl-C terminates the process.
 Interactive, non-dumb stderr terminals receive visible-screen clearing before
 checks; redirected/dumb output remains append-only and scrollback is not erased.
 
+## Stage inspection files
+
+`--dump-stages DIR` on `check`, `emit-cpp` or `build` saves inspection output from
+each successful stage in a new `DIR/compile-PID-N/` directory. Each invocation,
+including a watch iteration, gets its own directory. The active output directory
+is excluded from watch inputs without excluding the user's source directory.
+
+```sh
+CORBO_TIMINGS=1 corboc-rs build main.crb -o main --dump-stages target/stage-results
+```
+
+`index.tsv` lists the actual stage, source path, file name and byte count. Its
+status is running, complete or failed. Stage files and index updates use a
+temporary file and rename; failed stages do not get successful result files.
+Requested output I/O errors are reported. Without the flag, no files are written.
+
+Saved results cover grammar, per-source CST/AST and source text, the indexed
+Program/source map, symbols, complete type resources, ownership results, memory
+plans/addresses, constants and executable IR. Memory/constants/IR inspection views
+refer to their earlier-stage inputs instead of expanding those inputs again.
+These are streamed Debug representations of actual saved resources. The C++ file
+contains the exact emitted source. Native output is a byte-for-byte copy of the
+executable with its permissions preserved.
+
+The current files are **inspection-only**. They have no decoder, stable interchange
+schema or single-stage resume command. Typed checkpoint/reload work was deferred
+by the user to focus on profiling; its approved future contract remains in
+[the design record](../design/persisted-stage-artifacts.md).
+
+File writing has its own `dump.STAGE` wall-clock spans. Ownership output is
+written after successful ownership analysis, outside that analysis timer. Debug
+output can be large; keep dump time and disk usage separate from analysis cost.
+
+## Opt-in stage timings
+
+Launch the normal command with `CORBO_TIMINGS=1` to write monotonic wall-clock
+observations to stderr. The option is read once per process; without it, no
+timing records are written. It changes no stage order, semantic resource,
+validation, optimization or artifact-publication rule.
+
+```sh
+CORBO_TIMINGS=1 corboc-rs build main.crb -o main
+```
+
+`corboc-timing` tab-separated records use this format:
+
+```text
+corboc-timing  begin  id  parent_id  stage  start_ns
+corboc-timing  end    id  elapsed_ns
+```
+
+Zero identifies no parent. IDs are process-unique; nesting is thread-local.
+Times are nanosecond duration representations, not a promise of nanosecond
+measurement accuracy. A guard closes on ordinary success or failure, so an end
+record is not proof of success; compilation diagnostics/status remain authoritative.
+Diagnostic write failures do not change the compilation result.
+
+The compilation root includes the normal CLI invocation and disposal of its
+completed Program. Children cover package loading; grammar/CST/AST/Program
+assembly; symbols; types and their existing subpasses; ownership; memory;
+constants; backend IR; C++ emission; and native work. Native children distinguish
+setup, generated-program compilation, each runtime source and linking. Retried
+SDK builds produce additional observations rather than hiding repeated work.
+
+Inclusive durations contain their child durations. Subtract only direct children
+to calculate self wall time; do not sum inclusive parent and child rows as
+independent work. Repeated source-file observations can be grouped by stage.
+These are elapsed times, including subprocess waits, not CPU-time samples.
+
+The [full hex timing script](../measurements/80-time-hex-stages.py) invokes this
+same driver on the original hash-verified fixture. It records compiler/source
+hashes, raw nested observations, accounting checks, wall time, peak RSS and the
+actual generated binary's exit status. It introduces no separate compiler path.
+
+Coverage verifies opt-in behavior, balanced parent/end records, byte-identical
+C++ with timing on/off, normal failure boundaries and absence of artifacts,
+individual native units/linking, and execution returning 42.
+
 ## Verification
 
 Unit coverage: strict manifests and names; exclusive scaffolds; source/CST/span

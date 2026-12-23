@@ -208,6 +208,7 @@ fn substitution_specializes_callable_interfaces_and_closes_replaced_binders() {
             return_type: t,
             generic_parameters: vec![symbol],
             is_async: true,
+            return_contract: None,
         }))
         .unwrap();
     let mut substitution = Substitution::default();

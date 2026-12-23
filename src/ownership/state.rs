@@ -8,6 +8,9 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ActivationId(usize);
 impl ActivationId {
+    pub(super) const fn from_index(index: usize) -> Self {
+        Self(index)
+    }
     pub fn index(self) -> usize {
         self.0
     }
@@ -65,14 +68,14 @@ impl Owner {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerStack {
     address: AddressId,
-    entries: Vec<Owner>,
+    entries: super::Shared<Vec<Owner>>,
 }
 
 impl OwnerStack {
     pub fn new(address: AddressId) -> Self {
         Self {
             address,
-            entries: vec![],
+            entries: Default::default(),
         }
     }
     pub fn address(&self) -> AddressId {
@@ -119,8 +122,9 @@ impl OwnerStack {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScopeOwnership {
-    pub(super) labels: HashMap<LabelId, AddressId>,
-    pub(super) owners: HashMap<AddressId, OwnerStack>,
+    pub(super) journal: super::transactions::JournalLink,
+    pub(super) labels: super::Shared<HashMap<LabelId, AddressId>>,
+    pub(super) owners: super::Shared<HashMap<AddressId, OwnerStack>>,
 }
 
 impl ScopeOwnership {
@@ -136,6 +140,7 @@ impl ScopeOwnership {
         &self.owners
     }
     pub fn stack_mut(&mut self, address: AddressId) -> Option<&mut OwnerStack> {
+        self.record_stack(address);
         self.owners.get_mut(&address)
     }
     /// A new binding instance needs a fresh LabelId; existing associations survive
@@ -144,6 +149,7 @@ impl ScopeOwnership {
         if self.labels.contains_key(&label) {
             return Err(StateError::LabelAlreadyBound(label));
         }
+        self.record_label(label);
         self.labels.insert(label, address);
         Ok(())
     }
@@ -154,6 +160,7 @@ impl ScopeOwnership {
                 actual: stack.address(),
             });
         }
+        self.record_stack(address);
         self.owners.insert(address, stack);
         Ok(())
     }
@@ -162,7 +169,7 @@ impl ScopeOwnership {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScopeFrame {
     pub(super) scope: ScopeId,
-    pub(super) ownership: ScopeOwnership,
+    pub(super) ownership: super::Shared<ScopeOwnership>,
     pub(super) activation: ActivationId,
 }
 
@@ -170,7 +177,7 @@ impl ScopeFrame {
     fn new(scope: ScopeId, activation: ActivationId) -> Self {
         Self {
             scope,
-            ownership: ScopeOwnership::default(),
+            ownership: Default::default(),
             activation,
         }
     }
@@ -206,19 +213,23 @@ pub struct LabelView<'a> {
     pub owners: Option<StackView<'a>>,
 }
 
-/// One execution path through existing semantic scopes. Clones own all mutable
-/// maps, mirrors and stacks independently; lexical scope metadata is not copied.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One execution path through existing semantic scopes. Clones share immutable
+/// current facts; edits detach the affected scope/map/stack/tree so saved
+/// predecessors and sibling paths remain independent. No past-state chain is
+/// stored in these facts; lexical scope metadata is not copied.
+#[derive(Debug, PartialEq, Eq)]
 pub struct PathState {
-    pub(super) scopes: Vec<ScopeFrame>,
-    next_activation: usize,
+    pub(super) journal: super::transactions::JournalHandle,
+    pub(super) scopes: super::Shared<Vec<ScopeFrame>>,
+    pub(super) next_activation: usize,
 }
 
 impl PathState {
     /// `symbols` can be Program::symbols(); no parser/resolver invocation occurs.
     pub fn new(symbols: &SymbolTable) -> Self {
         Self {
-            scopes: vec![ScopeFrame::new(symbols.root_scope(), ActivationId(0))],
+            journal: Default::default(),
+            scopes: vec![ScopeFrame::new(symbols.root_scope(), ActivationId(0))].into(),
             next_activation: 1,
         }
     }
@@ -239,7 +250,10 @@ impl PathState {
         &self.scopes.last().unwrap().ownership
     }
     pub fn current_mut(&mut self) -> &mut ScopeOwnership {
-        &mut self.scopes.last_mut().unwrap().ownership
+        let journal = self.journal_link(self.current_activation());
+        let frame = self.scopes.last_mut().unwrap();
+        frame.ownership.journal = journal;
+        &mut frame.ownership
     }
 
     /// Enter only a child in the existing lexical hierarchy, not a second tree.
@@ -258,7 +272,9 @@ impl PathState {
     fn push_scope(&mut self, scope: ScopeId) {
         let activation = ActivationId(self.next_activation);
         self.next_activation += 1;
+        self.record_push(activation);
         self.scopes.push(ScopeFrame::new(scope, activation));
+        self.attach_new_frame();
     }
 
     pub(super) fn enter_effect_scope(
@@ -308,9 +324,9 @@ impl PathState {
                 .ok_or(StateError::MissingStack(address))?
                 .stack
                 .clone();
-            self.current_mut().owners.insert(address, stack);
+            self.current_mut().set_stack(address, stack)?;
         }
-        Ok(self.current_mut().owners.get_mut(&address).unwrap())
+        Ok(self.current_mut().stack_mut(address).unwrap())
     }
 
     /// Resolves a recorded predecessor, which may be suspended. This deliberately

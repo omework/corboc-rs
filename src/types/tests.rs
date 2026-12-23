@@ -279,6 +279,7 @@ fn callable_interfaces_preserve_source_contracts_and_validate_children_transacti
         return_type: unit,
         generic_parameters: vec![],
         is_async: false,
+        return_contract: None,
     };
     let first = table.intern(Type::Callable(callable.clone())).unwrap();
     assert_eq!(
@@ -325,6 +326,7 @@ fn callable_argument_environments_are_canonical_maps_and_conflicts_are_transacti
         generic_parameters: vec![],
         arguments: vec![(SymbolId::new(2), u8), (SymbolId::new(1), u16)],
         is_async: false,
+        return_contract: None,
     };
     let first = table.intern(Type::Callable(c.clone())).unwrap();
     c.arguments.reverse();

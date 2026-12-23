@@ -375,13 +375,12 @@ fn composite_ir_reuses_layouts_and_keeps_cleanup_invocation_provenance() {
                     .is::<ast::FunctionDefinition>()
         })
         .unwrap();
-    assert!(
-        main.proof
-            .steps
-            .iter()
-            .any(|step| step.context.as_ref() == Some(&clean.key)
-                && step.calls.first() == Some(&clean.key.declaration))
-    );
+    let cleanup = main.proof.cleanups.iter().find(|call| call.key == clean.key).unwrap();
+    let source = &main.proof.resources.points[cleanup.entered.ordinal()].source;
+    assert!(main.proof.steps.iter().any(|step| step.source.body == clean.key
+        && step.calls.first() == Some(&source.node)));
+    assert!(main.proof.calls.iter().any(|call| call.key == clean.key
+        && call.source.node == source.node && call.end.is_some()));
     assert!(
         p.memory()
             .unwrap()

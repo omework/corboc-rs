@@ -33,7 +33,7 @@ fn unstarted_deferred_output_is_an_independent_uninitialized_virtual_reservation
             .proof
             .steps
             .iter()
-            .flat_map(|s| &s.actions)
+            .flat_map(|s| body.proof.regional_actions(s))
             .any(|(_, a)| a.kind == ActionKind::Create && a.ty == deferred.output)
     );
     let mut model = CursorModel::new(1024);
@@ -85,7 +85,7 @@ fn unit_completion_does_not_invent_a_stored_output_value() {
 #[test]
 fn saved_deferred_invocations_distinguish_new_results_from_existing_acquisitions() {
     let p = super::tests::planned(
-        "struct Data{value:i64;new(){self.value=7;}}struct Holder{flag:bool;old:Data;async fn choose(self)Data{yield;if self.flag{return Data::new();}return self.old;}}async fn run(value:Holder){let selected=value.choose().await;}",
+        "struct Data{value:i64;new(){self.value=7;}}struct Holder{flag:bool;old:Data;async fn choose(self)Data #(return:self.old){yield;if self.flag{return Data::new();}return self.old;}}async fn run(value:Holder){let selected=value.choose().await;}",
     );
     let declaration = p
         .symbols()
@@ -371,59 +371,59 @@ fn activation_binds_frame_and_result_roots_together_and_frame_release_preserves_
     assert!(live.is_empty());
 }
 
+// A known predicate narrows returning identities, not the generic body's ABI
+// requirements. Both co-live values still need separate caller-supplied bytes.
 #[test]
 fn awaited_colive_choices_keep_distinct_supplied_result_requirements() {
-    let p = super::tests::planned(
-        "async fn choose(flag:bool)i64{let first=11;let second=29;yield;if flag{return first;}return second;}async fn parent()i64{return choose(false).await;}fn run(){let future=parent();}",
-    );
-    let declaration = p
-        .symbols()
-        .symbol(p.symbols().lookup(p.root_scope(), "parent").unwrap())
-        .unwrap()
-        .declaration;
-    let memory = p.memory().unwrap();
-    let parent = memory
-        .bodies()
-        .find(|b| b.key.declaration == declaration)
-        .unwrap();
-    let outputs = parent
-        .deferred_invocations
-        .iter()
-        .filter(|i| i.context == parent.key && i.calls.is_empty() && i.fresh)
-        .map(|i| parent.place(i.output).unwrap())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        outputs.len(),
-        2,
-        "await must preserve the callee's two disjoint supplied slots"
-    );
+    for (parent, run, outcomes) in [
+        (
+            "async fn parent()i64{return choose(false).await;}",
+            "parent()",
+            1,
+        ),
+        (
+            "async fn parent(flag:bool)i64{return choose(flag).await;}",
+            "parent(false)",
+            2,
+        ),
+    ] {
+        let p = super::tests::planned(&format!(
+            "async fn choose(flag:bool)i64{{let first=11;let second=29;yield;if flag{{return first;}}return second;}}{parent}fn run(){{let future={run};}}"
+        ));
+        let memory = p.memory().unwrap();
+        let parent = named_plan(&p, "parent");
+        let deferred = parent.deferred_results.iter().find(|r| r.created).unwrap();
+        let outputs = parent
+            .deferred_invocations
+            .iter()
+            .filter(|i| i.context == parent.key && i.calls.is_empty() && i.fresh)
+            .map(|i| parent.place(i.output).unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(outputs.len(), outcomes, "exact reachable return identities");
+        let callee = memory.body(&deferred.body).unwrap();
+        let slots = supplied_choice_slots(parent, deferred, callee);
+        assert!(outputs.iter().all(|p| slots.contains(*p)));
+    }
 }
 
-#[test]
-fn factory_await_forwards_every_existing_choice_slot_without_allocating_again() {
-    let p = super::tests::planned(
-        "async fn choose(flag:bool)i64{let first=11;let second=29;yield;if flag{return first;}return second;}fn factory()choose{return choose(false);}async fn parent()i64{return factory().await;}fn run(){let future=parent();}",
-    );
-    let memory = p.memory().unwrap();
-    let named = |name: &str| {
-        let declaration = p
-            .symbols()
-            .symbol(p.symbols().lookup(p.root_scope(), name).unwrap())
-            .unwrap()
-            .declaration;
-        memory
-            .bodies()
-            .find(|b| b.key.declaration == declaration)
-            .unwrap()
-    };
-    let parent = named("parent");
-    let callee = named("choose");
-    let deferred = parent
-        .deferred_results
-        .iter()
-        .find(|r| r.body == callee.key)
-        .unwrap();
-    assert!(!deferred.created);
+fn named_plan<'a>(p: &'a crate::Program, name: &str) -> &'a BodyMemoryPlan {
+    let declaration = p
+        .symbols()
+        .symbol(p.symbols().lookup(p.root_scope(), name).unwrap())
+        .unwrap()
+        .declaration;
+    p.memory()
+        .unwrap()
+        .bodies()
+        .find(|b| b.key.declaration == declaration)
+        .unwrap()
+}
+
+fn supplied_choice_slots(
+    parent: &BodyMemoryPlan,
+    deferred: &DeferredResult,
+    callee: &BodyMemoryPlan,
+) -> BTreeSet<StoragePlace> {
     let creator = &parent.origins[&deferred.descriptors[0]];
     let prefix = creator
         .calls
@@ -431,34 +431,89 @@ fn factory_await_forwards_every_existing_choice_slot_without_allocating_again() 
         .copied()
         .chain(std::iter::once(creator.site.node))
         .collect::<Vec<_>>();
-    let required = callee
-        .reservations
-        .iter()
-        .find(|r| {
-            r.place.base == StorageBase::Attached(r.id)
-                && callee.returned.values().any(|p| p == &r.place)
-        })
-        .unwrap();
-    let supplied = parent
-        .reservations
-        .iter()
-        .find(|r| same_requirement(parent, r, callee, required, &prefix))
-        .unwrap();
-    assert!(
-        deferred
-            .outputs
-            .iter()
-            .any(|a| parent.place(*a) == Some(&supplied.place))
-    );
+    let returned = callee.returned.values().cloned().collect::<BTreeSet<_>>();
     assert_eq!(
-        deferred
+        returned.len(),
+        2,
+        "callee must construct two co-live result candidates"
+    );
+    let mut supplied = BTreeSet::new();
+    for place in returned {
+        let target = match place.base {
+            StorageBase::Result => StoragePlace {
+                base: deferred.result.base.clone(),
+                offset: deferred.result.offset.checked_add(place.offset).unwrap(),
+            },
+            StorageBase::Attached(id) => {
+                let required = &callee.reservations[id.0];
+                let record = parent
+                    .reservations
+                    .iter()
+                    .find(|r| same_requirement(parent, r, callee, required, &prefix))
+                    .unwrap();
+                StoragePlace {
+                    base: record.place.base.clone(),
+                    offset: record.place.offset.checked_add(place.offset).unwrap(),
+                }
+            }
+            other => panic!("unexpected fresh output place {other:?}"),
+        };
+        assert!(
+            parent
+                .reservations
+                .iter()
+                .any(|r| r.place.base == target.base),
+            "missing caller reservation"
+        );
+        supplied.insert(target);
+    }
+    assert_eq!(
+        supplied.len(),
+        2,
+        "known predicates must not merge co-live bytes"
+    );
+    supplied
+}
+
+#[test]
+fn factory_await_forwards_every_existing_choice_slot_without_allocating_again() {
+    for (factory, parent, run, outcomes) in [
+        (
+            "fn factory()choose{return choose(false);}",
+            "async fn parent()i64{return factory().await;}",
+            "parent()",
+            1,
+        ),
+        (
+            "fn factory(flag:bool)choose #(return:flag){return choose(flag);}",
+            "async fn parent(flag:bool)i64{return factory(flag).await;}",
+            "parent(false)",
+            2,
+        ),
+    ] {
+        let p = super::tests::planned(&format!(
+            "async fn choose(flag:bool)i64{{let first=11;let second=29;yield;if flag{{return first;}}return second;}}{factory}{parent}fn run(){{let future={run};}}"
+        ));
+        let parent = named_plan(&p, "parent");
+        let callee = named_plan(&p, "choose");
+        let deferred = parent
+            .deferred_results
+            .iter()
+            .find(|r| r.body == callee.key)
+            .unwrap();
+        assert!(
+            !deferred.created,
+            "forwarding must not allocate a second result"
+        );
+        let supplied = supplied_choice_slots(parent, deferred, callee);
+        let outputs = deferred
             .outputs
             .iter()
             .filter_map(|a| parent.place(*a))
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
-        2
-    );
+            .collect::<BTreeSet<_>>();
+        assert_eq!(outputs.len(), outcomes);
+        assert!(outputs.iter().all(|p| supplied.contains(*p)));
+    }
 }
 
 #[test]
@@ -667,7 +722,7 @@ fn physical_component_projection_remaps_its_parent_without_foreign_owner_ids() {
 #[test]
 fn selected_capture_forwarding_requires_and_preserves_a_recorded_alternative() {
     let p = super::tests::planned(
-        "struct Leaf{n:i64;new(){self.n=1;}}struct Part{leaf:Leaf;new(){self.leaf=Leaf::new();}async fn replace(self){self.leaf=Leaf::new();yield;}}struct Data{a:Part;b:Part;new(){self.a=Part::new();self.b=Part::new();}fn index(self,i:usize)Part{if i==0{return self.a;}return self.b;}}async fn parent()i64{let data=Data::new();{let selected=data[0];selected.replace().await;}return 0;}fn run(){let future=parent();}",
+        "struct Leaf{n:i64;new(){self.n=1;}}struct Part{leaf:Leaf;new(){self.leaf=Leaf::new();}async fn replace(self){self.leaf=Leaf::new();yield;}}struct Data{a:Part;b:Part;new(){self.a=Part::new();self.b=Part::new();}fn index(self,i:usize)Part #(return:self.a|self.b){if i==0{return self.a;}return self.b;}}async fn parent()i64{let data=Data::new();{let selected=data[0];selected.replace().await;}return 0;}fn run(){let future=parent();}",
     );
     let info = p.memory().unwrap();
     let caller = info
@@ -690,9 +745,7 @@ fn selected_capture_forwarding_requires_and_preserves_a_recorded_alternative() {
     let mut source = AddressBindings::default();
     let mut live = vec![];
     if let Some(frame) = &caller.frame {
-        let instance = cursor
-            .reserve(frame.layout)
-            .unwrap();
+        let instance = cursor.reserve(frame.layout).unwrap();
         source.bind(
             StorageBase::StateFrame,
             cursor.bounded_address(instance).unwrap(),
