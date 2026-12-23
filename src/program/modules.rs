@@ -33,10 +33,7 @@ impl Program {
         if path.is_empty() {
             Some(ModuleId::new(0))
         } else {
-            self.modules
-                .iter()
-                .find(|module| module.path.join("::") == path)
-                .map(|module| module.id)
+            self.module_paths.get(path).copied()
         }
     }
     pub fn module_ast(&self, module: ModuleId) -> Option<&ast::SourceFile> {
@@ -81,6 +78,7 @@ impl Program {
             .ok_or_else(|| ProgramError::MissingParentModule(parent_name))?;
         let module = ModuleId::new(self.modules.len() + 1);
         let root = index(&mut ast, None, 0, module, &mut self.nodes);
+        self.module_paths.insert(path.to_owned(), module);
         self.modules.push(Module {
             id: module,
             parent,
@@ -144,6 +142,7 @@ impl Program {
         }
         for node in &mut self.nodes {
             node.declared_symbols.clear();
+            node.typing_boundary = node.callable;
         }
         self.symbols = SymbolTable::new();
         self.node_scopes.clear();

@@ -334,6 +334,12 @@ Their former work uses the selected roots and guarded storage rows directly.
 `Geometry` now spans the visit including publication, so compare the outer
 `memory.addresses` timer and individual query counts across versions.
 
+[Measurement 106](../measurements/106-direct-resolution.md) retains these
+timer boundaries. `ComponentStorage` includes the storage lookup, condition
+resolution and guard filtering. It counts requests even when their answers
+reuse a condition from a prior visit. Compare the total time at equal
+request counts. Other stage timers include building their local indexes.
+
 The [full hex timing script](../measurements/80-time-hex-stages.py) invokes this
 same driver on the original hash-verified fixture. It records compiler/source
 hashes, raw nested observations, accounting checks, wall time, peak RSS and the

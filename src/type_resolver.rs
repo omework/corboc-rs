@@ -153,12 +153,7 @@ impl<'a> Pass<'a> {
         }
     }
     fn declared_symbol(&mut self, node: &dyn Component, kind: SymbolKind) -> Option<SymbolId> {
-        let symbol = self
-            .program
-            .declared_symbols(id(node))?
-            .iter()
-            .copied()
-            .find(|&symbol| self.program.symbols().symbol(symbol).unwrap().kind == kind);
+        let symbol = self.program.symbols().declared_as(id(node), kind);
         if symbol.is_none() {
             self.error(node, TypeResolutionErrorKind::MissingDeclaration);
         }
@@ -789,13 +784,17 @@ impl<'a> Pass<'a> {
             return Some(crate::types::ReturnContract::default());
         };
         let parameters: Vec<_> = parameters.collect();
+        let mut positions = HashMap::new();
+        for (i, &parameter) in parameters.iter().enumerate() {
+            positions.entry(parameter.symbol).or_insert((i, parameter));
+        }
         let mut sources = vec![];
         let mut seen = HashSet::new();
         for source in &annotation.sources {
-            let (mut selected, ty) = self.return_input(&source.path, &parameters)?;
+            let (mut selected, ty) = self.return_input(&source.path, &positions)?;
             selected.partial = source.partial;
             if let Some(key) = &source.unique {
-                let Some(expression) = self.acquisition_key(key, &parameters) else {
+                let Some(expression) = self.acquisition_key(key, &positions) else {
                     self.error(
                         key.as_component(),
                         TypeResolutionErrorKind::InvalidReturnRelationship,
@@ -840,21 +839,20 @@ impl<'a> Pass<'a> {
     fn acquisition_key(
         &mut self,
         key: &ast::Expression,
-        parameters: &[&ParameterSignature],
+        parameters: &HashMap<SymbolId, (usize, &ParameterSignature)>,
     ) -> Option<crate::types::AcquisitionKey> {
         use crate::types::AcquisitionKey as K;
         use ast::{BinaryOperatorKind as O, Expression as E};
         Some(match key {
             E::Name(name) => {
                 let symbol = self.program.resolutions().get(id(name))?;
-                let (ty, value) =
-                    if let Some(index) = parameters.iter().position(|p| p.symbol == symbol) {
-                        (parameters[index].ty.type_id()?, K::Input(index))
-                    } else if self.program.symbols().symbol(symbol)?.kind == SymbolKind::Constant {
-                        (*self.symbols.get(&symbol)?, K::Constant(symbol))
-                    } else {
-                        return None;
-                    };
+                let (ty, value) = if let Some(&(index, parameter)) = parameters.get(&symbol) {
+                    (parameter.ty.type_id()?, K::Input(index))
+                } else if self.program.symbols().symbol(symbol)?.kind == SymbolKind::Constant {
+                    (*self.symbols.get(&symbol)?, K::Constant(symbol))
+                } else {
+                    return None;
+                };
                 if !matches!(self.types.get(ty), Some(Type::Builtin(k)) if crate::types::operations::integer(*k))
                 {
                     return None;
@@ -882,24 +880,21 @@ impl<'a> Pass<'a> {
     fn return_input(
         &mut self,
         source: &ast::FieldPath,
-        parameters: &[&ParameterSignature],
+        parameters: &HashMap<SymbolId, (usize, &ParameterSignature)>,
     ) -> Option<(crate::types::ReturnSource, TypeId)> {
         let Some(symbol) = self.program.resolutions().get(id(source)) else {
             self.error(source, TypeResolutionErrorKind::MissingNameBinding);
             return None;
         };
-        let Some(position) = parameters
-            .iter()
-            .position(|parameter| parameter.symbol == symbol)
-        else {
+        let Some(&(position, parameter)) = parameters.get(&symbol) else {
             self.error(source, TypeResolutionErrorKind::InvalidReturnRelationship);
             return None;
         };
-        let mut selected = match &parameters[position].ty {
+        let mut selected = match &parameter.ty {
             SignatureType::Resolved(ty) => *ty,
             SignatureType::Partial(partial) => partial.base,
         };
-        if let SignatureType::Resolved(ty) = parameters[position].ty {
+        if let SignatureType::Resolved(ty) = parameter.ty {
             self.nodes.insert(id(&source.segments[0]), ty);
         }
         let mut fields = vec![];
@@ -985,7 +980,7 @@ impl<'a> Pass<'a> {
             self.nodes.insert(id(name), selected);
             fields.push(field);
         }
-        if !fields.is_empty() || matches!(parameters[position].ty, SignatureType::Resolved(_)) {
+        if !fields.is_empty() || matches!(parameter.ty, SignatureType::Resolved(_)) {
             self.nodes.insert(id(source), selected);
         }
 

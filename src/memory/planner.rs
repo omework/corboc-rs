@@ -20,6 +20,58 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+/// Compute lexical defaults once for this immutable planning run. Runtime
+/// activations consult exact block settings first, then the lexical defaults.
+struct ScopedPolicies<'a> {
+    blocks: &'a BTreeMap<ScopeId, CapacitySetting>,
+    scopes: Vec<(Option<&'a GlobalConfiguration>, Option<CapacitySetting>)>,
+}
+
+impl<'a> ScopedPolicies<'a> {
+    fn new(program: &Program, policies: &'a AllocationPolicies) -> Self {
+        let mut scopes = Vec::with_capacity(program.symbols().scopes().len());
+        // Parents always precede children in the append-only symbol table.
+        for scope in program.symbols().scopes() {
+            debug_assert_eq!(scope.id.index(), scopes.len());
+            let (global, block) = scope
+                .parent
+                .map(|id| scopes[id.index()])
+                .unwrap_or_default();
+            let global = policies.globals.get(&scope.id).or(global);
+            let block = policies.blocks.get(&scope.id).copied().or(block);
+            #[cfg(test)]
+            assert_eq!(global, policies.global(program, scope.id));
+            scopes.push((global, block));
+        }
+        let index = Self {
+            blocks: &policies.blocks,
+            scopes,
+        };
+        #[cfg(test)]
+        for node in program.node_ids() {
+            assert_eq!(
+                index.block_at(program, node),
+                policies.block_at(program, node)
+            );
+            assert_eq!(index.at(program, node), policies.at(program, node));
+        }
+        index
+    }
+
+    fn global(&self, scope: ScopeId) -> Option<&GlobalConfiguration> {
+        self.scopes.get(scope.index())?.0
+    }
+
+    fn block_at(&self, program: &Program, node: NodeId) -> Option<CapacitySetting> {
+        self.scopes.get(program.scope_of(node)?.index())?.1
+    }
+
+    fn at(&self, program: &Program, node: NodeId) -> Option<CapacitySetting> {
+        let &(global, block) = self.scopes.get(program.scope_of(node)?.index())?;
+        block.or_else(|| global?.region_size)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct MemoryPlanner {
     pub abi: Abi,
@@ -65,6 +117,7 @@ impl MemoryPlanner {
             )]
         })?;
         let policies = AllocationPolicies::read(program).map_err(|error| vec![error])?;
+        let scoped = ScopedPolicies::new(program, &policies);
         let mut planning = Planning::new(execution.clone());
         let mut builder = layout::Builder::new(program, planning.shapes(), self.abi)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
@@ -102,7 +155,7 @@ impl MemoryPlanner {
                 program,
                 &execution,
                 &mut planning,
-                &policies,
+                &scoped,
                 &layouts,
                 self.optimize,
             )
@@ -116,7 +169,7 @@ impl MemoryPlanner {
         owned::instantiate(
             program,
             planning.effects(),
-            &policies,
+            &scoped,
             layouts.abi.pointer_size,
             &mut bodies,
         )
@@ -188,7 +241,7 @@ struct Pass<'a> {
     program: &'a Program,
     info: &'a Planning,
     layouts: &'a LayoutTable,
-    policies: &'a AllocationPolicies,
+    policies: &'a ScopedPolicies<'a>,
     body: &'a PlannedFlow,
     optimize: bool,
     blocks: Vec<BlockMemoryPlan>,
@@ -245,7 +298,7 @@ impl<'a> Pass<'a> {
         program: &'a Program,
         info: &'a Planning,
         layouts: &'a LayoutTable,
-        policies: &'a AllocationPolicies,
+        policies: &'a ScopedPolicies<'a>,
         body: &'a PlannedFlow,
         optimize: bool,
         state: state::FlowState,
@@ -1038,9 +1091,42 @@ impl<'a> Pass<'a> {
         // A worklist can expose several return outcomes for one invocation.
         // They are alternate witnesses for the same caller reservation, never
         // extra runtime buffers. Do not merge separate invocation instances.
+        // Both searches require the same origin and invocation path. Keep
+        // all witnesses in reservation order. Different slot/point pairs
+        // can still be aliases for a constructed child, so only the first
+        // search requires equality of the complete SiteKey.
+        let mut groups = HashMap::new();
+        let mut candidates = Vec::<Vec<usize>>::new();
+        let mut group_at = Vec::with_capacity(reservations.len());
+        for (i, reservation) in reservations.iter().enumerate() {
+            let birth = &self.births[&reservation.witness];
+            let key = &birth.key;
+            let source = (
+                &birth.calls,
+                &key.body,
+                key.node,
+                &key.origin,
+                key.ty,
+                key.kind,
+                &key.path,
+            );
+            let group = *groups.entry(source).or_insert_with(|| {
+                candidates.push(Vec::new());
+                candidates.len() - 1
+            });
+            candidates[group].push(i);
+            group_at.push(group);
+        }
+        let earlier = |index: usize| {
+            candidates[group_at[index]]
+                .iter()
+                .copied()
+                .take_while(move |&i| i < index)
+                .map(|i| &reservations[i])
+        };
         let mut aliases = BTreeMap::new();
         for (index, r) in reservations.iter().enumerate() {
-            if let Some(first) = reservations[..index].iter().find(|other| {
+            let matches = |other: &&Reservation| {
                 !copied_elements.contains(&r.witness)
                     && (self.same_invocation(r.witness, other.witness)
                         || (self.births[&r.witness].key == self.births[&other.witness].key
@@ -1051,7 +1137,11 @@ impl<'a> Pass<'a> {
                             && self.births[&r.witness].calls == self.births[&other.witness].calls
                             && !self.cyclic.contains(&self.births[&r.witness].key.node)))
                     && !self.co_live(r.witness, other.witness)
-            }) {
+            };
+            let first = earlier(index).find(matches);
+            #[cfg(test)]
+            assert_eq!(first, reservations[..index].iter().find(matches));
+            if let Some(first) = first {
                 addresses.insert(r.witness, addresses[&first.witness].clone());
                 aliases.insert(r.witness, first.witness);
             }
@@ -1069,7 +1159,7 @@ impl<'a> Pass<'a> {
                 let Some(parent) = common_parent(r.witness, &self.parents, &aliases) else {
                     continue;
                 };
-                if let Some(other) = reservations[..index].iter().find(|other| {
+                let matches = |other: &&Reservation| {
                     let b = &self.births[&other.witness].key;
                     self.births[&r.witness].calls == self.births[&other.witness].calls
                         && a.body == b.body
@@ -1081,7 +1171,11 @@ impl<'a> Pass<'a> {
                         && !self.co_live(r.witness, other.witness)
                         && self.parents.get(&r.witness) != self.parents.get(&other.witness)
                         && common_parent(other.witness, &self.parents, &aliases) == Some(parent)
-                }) {
+                };
+                let other = earlier(index).find(matches);
+                #[cfg(test)]
+                assert_eq!(other, reservations[..index].iter().find(matches));
+                if let Some(other) = other {
                     let representative = canonical_address(other.witness, &aliases);
                     aliases.insert(r.witness, representative);
                     addresses.insert(r.witness, addresses[&representative].clone());
@@ -1780,7 +1874,7 @@ impl<'a> Pass<'a> {
             let global = self
                 .program
                 .scope_of(node)
-                .and_then(|scope| self.policies.global(self.program, scope))
+                .and_then(|scope| self.policies.global(scope))
                 .and_then(|config| config.region_size);
             let capacity = AllocationContext { block, global };
             let point = (step.block, step.instruction);

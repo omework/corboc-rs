@@ -110,3 +110,7 @@ check the counters and generated C++ with timing on and off.
 
 [Measurement 105](../measurements/105-direct-bindings.md) records normal
 full hex builds and the separate query counts.
+
+[Stage 101](101-direct-resolution.md) extends this index to the storage
+of each component. It shares the reverse dependency index with the
+binding cursor and reuses conditions between relevant edits.

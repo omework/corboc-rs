@@ -290,10 +290,10 @@ impl Pass<'_> {
         for &(s, t) in &future.arguments {
             env.insert(s, t);
         }
-        let context = self.program.body_types().contexts().find(|c| {
-            c.key.declaration == future.declaration
-                && c.key.arguments.iter().all(|(s, t)| env.get(*s) == Some(*t))
-        });
+        let context = self
+            .program
+            .body_types()
+            .specialized(future.declaration, &env);
         for node in self.program.node_ids() {
             if self.program.is_active(node) == Some(false) {
                 continue;
@@ -521,7 +521,7 @@ impl Pass<'_> {
                     let source = self
                         .program
                         .body_types()
-                        .contexts()
+                        .for_node(callable.declaration)
                         .find_map(|body| {
                             (body.type_of(callable.declaration) == Some(ty))
                                 .then(|| body.type_of_symbol(symbol))

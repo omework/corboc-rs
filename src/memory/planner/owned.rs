@@ -62,7 +62,7 @@ fn local_input<'a>(plan: &'a BodyMemoryPlan, call: &CallStorage, i: usize) -> Op
 pub(super) fn instantiate(
     program: &Program,
     effects: &crate::ownership::execution::FlowCode,
-    policies: &AllocationPolicies,
+    policies: &ScopedPolicies<'_>,
     pointer_size: u64,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {

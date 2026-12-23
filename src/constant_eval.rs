@@ -171,6 +171,7 @@ impl ConstantEvaluator {
             roots: BTreeMap::new(),
             formals: HashMap::new(),
             stack: vec![],
+            active: HashMap::new(),
             dependencies: BTreeMap::new(),
             depth: 0,
         };
@@ -197,6 +198,7 @@ struct Pass<'a> {
     roots: BTreeMap<ConstantKey, Option<BodyKey>>,
     formals: HashMap<SymbolId, Vec<SymbolId>>,
     stack: Vec<ConstantKey>,
+    active: HashMap<ConstantKey, usize>,
     dependencies: BTreeMap<ConstantKey, BTreeSet<ConstantKey>>,
     depth: usize,
 }
@@ -244,7 +246,7 @@ impl Pass<'_> {
                     .program
                     .body_types()
                     .contexts()
-                    .filter(|b| within(self.program, symbol.declaration, b.key.declaration))
+                    .filter(|b| self.program.within(symbol.declaration, b.key.declaration))
                 {
                     let env = body
                         .key
@@ -297,7 +299,7 @@ impl Pass<'_> {
         if let Some(value) = self.info.entries.get(&key) {
             return Ok(value.value.clone());
         }
-        if let Some(index) = self.stack.iter().position(|k| k == &key) {
+        if let Some(&index) = self.active.get(&key) {
             let mut path = self.stack[index..].to_vec();
             path.push(key);
             return Err(self.error(
@@ -329,9 +331,11 @@ impl Pass<'_> {
         if self.stack.len() >= 256 {
             return Err(self.error(at, context.as_ref(), ConstantErrorKind::EvaluationLimit));
         }
+        self.active.insert(key.clone(), self.stack.len());
         self.stack.push(key.clone());
         let value = self.expression(&constant.value, context.as_ref())?;
         self.stack.pop();
+        self.active.remove(&key);
         let dependencies = self
             .dependencies
             .remove(&key)
@@ -603,12 +607,11 @@ impl Pass<'_> {
             )
             .collect::<Vec<_>>();
         for context in contexts {
-            for node in self.program.node_ids() {
-                if self.program.is_active(node) != Some(true)
-                    || context
-                        .as_ref()
-                        .is_some_and(|c| !within(self.program, node, c.declaration))
-                {
+            for node in self
+                .program
+                .nodes_under(context.as_ref().map(|key| key.declaration))
+            {
+                if self.program.is_active(node) != Some(true) {
                     continue;
                 }
                 if context.is_none() && crate::type_analysis::template(self.program, node) {
@@ -654,15 +657,4 @@ impl Pass<'_> {
 }
 fn id(n: &impl Identified) -> NodeId {
     n.node_id().expect("indexed AST")
-}
-fn within(program: &Program, mut node: NodeId, root: NodeId) -> bool {
-    loop {
-        if node == root {
-            return true;
-        }
-        let Some(parent) = program.parent(node) else {
-            return false;
-        };
-        node = parent;
-    }
 }

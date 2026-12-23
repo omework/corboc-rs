@@ -28,6 +28,7 @@ fn assert_deduplicated_parent_queries_preserve_evidence(source: &str) {
     let mut p = super::super::tests::typed(source);
     MemoryPlanner::new().plan(&mut p).unwrap();
     let memory = p.memory().unwrap();
+    let policies = ScopedPolicies::new(&p, &memory.policies);
     let info = &Planning::walked(&p);
     let mut relationships = 0;
     let mut intermediate_points = 0;
@@ -53,16 +54,8 @@ fn assert_deduplicated_parent_queries_preserve_evidence(source: &str) {
         intermediate_points += expected_points.difference(&boundaries).count();
 
         let source = &info.source.bodies[&body.effects.key];
-        let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
-        let mut pass = Pass::new(
-            &p,
-            info,
-            &memory.layouts,
-            &memory.policies,
-            body,
-            true,
-            state,
-        );
+        let (_, state) = flow::walk(&p, info, source, &policies).unwrap();
+        let mut pass = Pass::new(&p, info, &memory.layouts, &policies, body, true, state);
         pass.settle().unwrap();
         assert_eq!(pass.lifetime_points.len(), expected_points.len());
         assert_eq!(
@@ -112,20 +105,13 @@ fn direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_sus
     ));
     MemoryPlanner::new().plan(&mut p).unwrap();
     let memory = p.memory().unwrap();
+    let policies = ScopedPolicies::new(&p, &memory.policies);
     let info = &Planning::walked(&p);
     let mut observed_holds = 0;
     for body in info.bodies() {
         let source = &info.source.bodies[&body.effects.key];
-        let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
-        let mut pass = Pass::new(
-            &p,
-            info,
-            &memory.layouts,
-            &memory.policies,
-            body,
-            true,
-            state,
-        );
+        let (_, state) = flow::walk(&p, info, source, &policies).unwrap();
+        let mut pass = Pass::new(&p, info, &memory.layouts, &policies, body, true, state);
         pass.settle().unwrap();
         observed_holds += pass.hold_frames.len();
         let plan = memory.body(&body.effects.key).unwrap();
@@ -173,20 +159,13 @@ fn edge_mutations_match_exhaustive_liveness_in_both_directions() {
         "fn run(flag:bool){let a=choose(flag);{let b:=a;}if flag{let c=Item::new(3);}}"
     ));
     let memory = p.memory().unwrap();
+    let policies = ScopedPolicies::new(&p, &memory.policies);
     let info = &Planning::walked(&p);
     let mut edges = 0;
     for body in info.bodies() {
         let source = &info.source.bodies[&body.effects.key];
-        let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
-        let mut pass = Pass::new(
-            &p,
-            info,
-            &memory.layouts,
-            &memory.policies,
-            body,
-            true,
-            state,
-        );
+        let (_, state) = flow::walk(&p, info, source, &policies).unwrap();
+        let mut pass = Pass::new(&p, info, &memory.layouts, &policies, body, true, state);
         pass.settle().unwrap();
         let index = &pass.observations;
         let mut previous = None;
@@ -233,12 +212,13 @@ fn flow_cursor_preserves_storage_and_slot_guards_across_branch_and_loop_seeks() 
         "fn main(){let p=Pair::new();work(p,2,true);}"
     ));
     let memory = p.memory().unwrap();
+    let policies = ScopedPolicies::new(&p, &memory.policies);
     let info = &Planning::walked(&p);
     let mut backward = false;
     let mut selected = false;
     for body in info.bodies() {
         let source = &info.source.bodies[&body.effects.key];
-        let (walked, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
+        let (walked, state) = flow::walk(&p, info, source, &policies).unwrap();
         assert!(Arc::ptr_eq(&source.bindings, &walked.state.bindings));
         let r = &source.bindings;
         let mut previous = None;

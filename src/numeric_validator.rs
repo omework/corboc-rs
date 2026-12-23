@@ -103,9 +103,8 @@ pub(crate) fn analyze(
     };
     let mut output = NumericTable::default();
     let mut errors = vec![];
-    for n in program.node_ids() {
-        if program.is_active(n) != Some(true) || root.is_some_and(|root| !within(program, n, root))
-        {
+    for n in program.nodes_under(root) {
+        if program.is_active(n) != Some(true) {
             continue;
         }
         let any = program.node(n).unwrap().as_any();
@@ -218,17 +217,6 @@ pub(crate) fn analyze(
     }
     output.complete = true;
     Ok(output)
-}
-fn within(program: &Program, mut node: NodeId, root: NodeId) -> bool {
-    loop {
-        if node == root {
-            return true;
-        }
-        let Some(parent) = program.parent(node) else {
-            return false;
-        };
-        node = parent;
-    }
 }
 #[cfg(test)]
 mod tests;

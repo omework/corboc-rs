@@ -332,3 +332,25 @@ fn memory_needs_only_the_published_flow_after_validation() {
         assert!(planner.plan(&mut p).is_err());
     }
 }
+
+#[test]
+fn indexed_paths_and_subtree_ranges_match_parents_across_added_modules() {
+    let mut p = Program::new(ast("fn main(){let a=1;{let b=a;}}"));
+    let first = p.add_module("a", ast("fn f(){let c=3;}")).unwrap();
+    let second = p.add_module("a::b", ast("fn g(){}")).unwrap();
+    assert!(p.add_module("a::b", ast("fn duplicate(){}")).is_err());
+    assert_eq!(p.module_id("a"), Some(first));
+    assert_eq!(p.module_id("a::b"), Some(second));
+    assert_eq!(p.module_id("b"), None);
+    for root in p.node_ids() {
+        assert_eq!(p.node(root).unwrap().node_id(), Some(root));
+        let expected = p
+            .node_ids()
+            .filter(|&node| std::iter::successors(Some(node), |&n| p.parent(n)).any(|n| n == root))
+            .collect::<Vec<_>>();
+        assert_eq!(p.nodes_under(Some(root)).collect::<Vec<_>>(), expected);
+        for id in p.node_ids() {
+            assert_eq!(p.within(id, root), expected.contains(&id));
+        }
+    }
+}

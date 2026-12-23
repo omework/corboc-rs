@@ -76,9 +76,10 @@ impl<'a> Lowerer<'a> {
         key: BodyKey,
     ) -> Result<(CallableEffects, BodyRhsMutations, effects::BodyPlaces), ValidationError> {
         let context = program.body_types().get(&key).or_else(|| {
-            program.body_types().contexts().find(|c| {
-                c.key.arguments == key.arguments && c.node_types.contains_key(&key.declaration)
-            })
+            program
+                .body_types()
+                .for_node(key.declaration)
+                .find(|c| c.key.arguments == key.arguments)
         });
         let mut substitution = Substitution::default();
         for &(s, t) in &key.arguments {

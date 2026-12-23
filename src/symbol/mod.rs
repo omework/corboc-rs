@@ -88,10 +88,36 @@ impl fmt::Display for SymbolTableError {
 }
 impl std::error::Error for SymbolTableError {}
 
+// Only inherited lookups need a walk. Both hits and misses expire when
+// the spelling is declared or imported in any scope of this table.
+type ByScope = std::collections::HashMap<ScopeId, Option<(SymbolId, NodeId)>>;
+#[derive(Default)]
+struct Inherited(std::sync::RwLock<std::collections::HashMap<String, ByScope>>);
+
+impl Clone for Inherited {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+impl std::fmt::Debug for Inherited {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("Inherited")
+    }
+}
+
+impl PartialEq for SymbolTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.scopes == other.scopes && self.symbols == other.symbols
+    }
+}
+impl Eq for SymbolTable {}
+
 /// Append-only scope and symbol storage. IDs remain stable as entries are added.
 /// Insertion never replaces an existing declaration in the same scope.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct SymbolTable {
+    inherited: Inherited,
+    declared: std::collections::HashMap<(NodeId, SymbolKind), SymbolId>,
     scopes: Vec<Scope>,
     symbols: Vec<Symbol>,
 }
@@ -105,6 +131,8 @@ impl Default for SymbolTable {
 impl SymbolTable {
     pub fn new() -> Self {
         Self {
+            inherited: Inherited::default(),
+            declared: Default::default(),
             scopes: vec![Scope::new(ScopeId::new(0), None)],
             symbols: Vec::new(),
         }
@@ -157,6 +185,7 @@ impl SymbolTable {
             });
         }
         let id = SymbolId::new(self.symbols.len());
+        self.declared.entry((declaration, kind)).or_insert(id);
         self.symbols.push(Symbol {
             id,
             name: name.clone(),
@@ -171,6 +200,7 @@ impl SymbolTable {
             type_restriction: None,
         });
         let target = &mut self.scopes[scope.index()];
+        self.inherited.0.get_mut().unwrap().remove(&name);
         target.declarations.insert(name, id);
         target
             .origins
@@ -208,12 +238,18 @@ impl SymbolTable {
         self.symbols[symbol.index()].constraint_scopes = scopes;
     }
 
+    /// First declaration of this kind on a node, in symbol allocation order.
+    pub(crate) fn declared_as(&self, node: NodeId, kind: SymbolKind) -> Option<SymbolId> {
+        self.declared.get(&(node, kind)).copied()
+    }
+
     /// Searches only the requested scope, for duplicate checks or member lookup.
     pub fn lookup_local(&self, scope: ScopeId, name: &str) -> Option<SymbolId> {
         self.scope(scope)?.declarations.get(name).copied()
     }
 
     /// Returns the declaration or import site without searching parent scopes.
+    /// Searches only the requested scope, for duplicate checks or member lookup.
     pub fn lookup_local_binding(&self, scope: ScopeId, name: &str) -> Option<(SymbolId, NodeId)> {
         let scope = self.scope(scope)?;
         Some((*scope.declarations.get(name)?, *scope.origins.get(name)?))
@@ -226,18 +262,45 @@ impl SymbolTable {
     }
 
     pub fn lookup_binding(&self, scope: ScopeId, name: &str) -> Option<(SymbolId, NodeId)> {
-        let mut current = Some(scope);
-        while let Some(id) = current {
-            let scope = self.scope(id)?;
-            if let Some(&symbol) = scope.declarations.get(name) {
-                return Some((symbol, scope.origins[name]));
-            }
-            if scope.is_module {
-                break;
-            }
-            current = scope.parent;
+        let local = self.scope(scope)?;
+        if let Some(&symbol) = local.declarations.get(name) {
+            return Some((symbol, local.origins[name]));
         }
-        None
+        if local.is_module {
+            return None;
+        }
+        if let Some(answer) = self
+            .inherited
+            .0
+            .read()
+            .unwrap()
+            .get(name)
+            .and_then(|entries| entries.get(&scope))
+            .copied()
+        {
+            return answer;
+        }
+        let mut current = local;
+        let answer = loop {
+            let Some(parent) = current.parent else {
+                break None;
+            };
+            current = self.scope(parent)?;
+            if let Some(&symbol) = current.declarations.get(name) {
+                break Some((symbol, current.origins[name]));
+            }
+            if current.is_module {
+                break None;
+            }
+        };
+        self.inherited
+            .0
+            .write()
+            .unwrap()
+            .entry(name.into())
+            .or_default()
+            .insert(scope, answer);
+        answer
     }
 
     pub(crate) fn create_module_scope(&mut self, parent: ScopeId) -> ScopeId {
@@ -270,6 +333,7 @@ impl SymbolTable {
             });
         }
         let scope = &mut self.scopes[scope.index()];
+        self.inherited.0.get_mut().unwrap().remove(name);
         scope.declarations.insert(name.into(), target);
         scope.origins.insert(name.into(), origin);
         scope.symbols.push(target);

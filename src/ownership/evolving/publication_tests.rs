@@ -808,7 +808,6 @@ fn local_fields_match_the_finite_oracle_across_correlated_loans_and_scope_exits(
             let keys=old.$field.keys().chain(new.$field.keys()).collect::<std::collections::BTreeSet<_>>();
             for key in keys {
                 let a=old.$field.at(&old.guards,key,before,all).unwrap();
-                new.storage.clear_query_answers();
                 let b=new.$field.at(&new.guards,key,after,all).unwrap();
                 assert_eq!(a.len(),b.len(),"noncanonical {} at {} key {:?}: {:?} / {:?}",stringify!($field),before.ordinal(),key,a,b);
                 for (from,to) in [(&a,&b),(&b,&a)] {for (guard,value) in from {
@@ -960,5 +959,72 @@ fn loop_equations_distinguish_memberships_even_when_storage_is_unchanged() {
             .relational_boundary_equation(&engine, &mut f.state, before, after, before, &[])
             .unwrap()
             .is_none()
+    );
+}
+
+#[test]
+fn direct_component_storage_tracks_conditional_replacement_across_reverse_visits() {
+    let mut f = Fixture::new();
+    let a = f.label(0);
+    let shape = ValueShape {
+        ty: f.tuple,
+        children: BTreeMap::from([
+            (Component::Index(0), ValueShape::leaf(f.scalar)),
+            (Component::Index(1), ValueShape::leaf(f.scalar)),
+        ]),
+        opaque: false,
+    };
+    let root = f.birth(a, &shape);
+    let mut field = root.clone();
+    field.path.push(Component::Index(0));
+    let mut sibling = root.clone();
+    sibling.path.push(Component::Index(1));
+    let original = |f: &Fixture, p: &OwnershipPosition| {
+        let fact = f.state.structural(p, StructuralField::Storage);
+        let Some(StructuralValue::Storage(Some(address))) = fact.as_known() else {
+            panic!("expected an initialized field")
+        };
+        *address
+    };
+    let first = original(&f, &field);
+    let unchanged = original(&f, &sibling);
+    let second = f.ids.fresh_address(f.scalar);
+    let yes = f.state.guards.new_predicate();
+    let no = f.state.guards.not(yes).unwrap();
+    let all = f.state.guards.truth();
+    let mut publisher = EvolvingResourcePublisher::default();
+    let before = observe(&mut f, &mut publisher);
+    f.state.set_reachable(yes).unwrap();
+    f.state
+        .update_structural(
+            field.clone(),
+            StructuralField::Storage,
+            ConditionalFact::known(StructuralValue::Storage(Some(second))),
+        )
+        .unwrap();
+    f.state.set_reachable(all).unwrap();
+    let after = observe(&mut f, &mut publisher);
+    let next = observe(&mut f, &mut publisher);
+    let saved = publisher.finish(f.state.guards.save_proof(), &mut f.state, &f.ids, &f.types);
+    let storage = |p, at, guard| saved.storage.at(&saved.guards, p, at, guard).unwrap();
+    for at in [next, after, before, after] {
+        assert_eq!(storage(&sibling, at, all), vec![(all, &unchanged)]);
+        if at == before {
+            assert_eq!(storage(&field, at, all), vec![(all, &first)]);
+        } else {
+            assert_eq!(storage(&field, at, no), vec![(no, &first)]);
+            assert_eq!(storage(&field, at, yes), vec![(yes, &second)]);
+            assert_eq!(storage(&field, at, all).len(), 2);
+        }
+        let warm = storage(&field, at, all);
+        saved.storage.clear_query_answers();
+        assert_eq!(warm, storage(&field, at, all));
+    }
+    let foreign = GuardArena::new();
+    assert!(
+        saved
+            .storage
+            .at(&saved.guards, &field, next, foreign.falsehood())
+            .is_err()
     );
 }

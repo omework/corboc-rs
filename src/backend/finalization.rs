@@ -8,7 +8,7 @@ use crate::{
 use std::collections::BTreeSet;
 pub(super) fn build(
     p: &Program,
-    keys: &[BodyKey],
+    keys: &std::collections::HashMap<BodyKey, usize>,
     functions: &[Function],
     types: &BTreeSet<TypeId>,
 ) -> Result<Vec<Finalizer>, String> {
@@ -38,8 +38,8 @@ pub(super) fn build(
             .ok_or("missing finalization layout")?;
         let cleanup = if let Some(key) = &contract.cleanup {
             let index = keys
-                .iter()
-                .position(|k| k == key)
+                .get(key)
+                .copied()
                 .ok_or("missing finalization cleanup entry")?;
             let function = &functions[index];
             let plan = memory.body(key).unwrap();

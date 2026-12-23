@@ -102,6 +102,7 @@ pub struct EffectTable {
     /// Concrete acquisition keys proved from saved typed actuals at this exact call.
     pub(super) selection_keys: HashMap<(BodyKey, crate::ast::NodeId, usize), u64>,
     pub(super) entries: HashMap<BodyKey, Arc<CallableEffects>>,
+    pub(super) by_declaration: HashMap<NodeId, Vec<BodyKey>>,
     /// Dedicated source constructors promise a freshly initialized root.
     /// Contained input resources still keep their own existing obligations.
     pub(super) constructed_returns: std::collections::HashSet<BodyKey>,
@@ -135,6 +136,9 @@ impl EffectTable {
     }
     pub fn get(&self, key: &BodyKey) -> Option<&CallableEffects> {
         self.entries.get(key).map(Arc::as_ref)
+    }
+    pub(crate) fn specializations(&self, declaration: NodeId) -> impl Iterator<Item = &BodyKey> {
+        self.by_declaration.get(&declaration).into_iter().flatten()
     }
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &CallableEffects> {
         self.entries.values().map(Arc::as_ref)

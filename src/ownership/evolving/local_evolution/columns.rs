@@ -40,6 +40,7 @@ impl<'a, K: Ord, V: Eq> LocalColumn<'a, K, V> {
     #[cfg(test)]
     pub(in crate::ownership::evolving) fn clear_query_answers(&self) {
         self.ctx.conditions.lock().unwrap().clear();
+        self.ctx.resolved.lock().unwrap().clear();
     }
     pub fn at<'c>(
         &'c self,
@@ -157,14 +158,7 @@ impl std::fmt::Debug for LocalEvidence<'_, '_> {
 impl LocalColumn<'_, OwnershipPosition, AddressId> {
     /// Actual storage-field updates, not a count invented for a lazy view.
     pub fn change_count(&self) -> usize {
-        self.ctx
-            .raw
-            .fields
-            .rows
-            .iter()
-            .filter(|((_, field), _)| *field == StructuralField::Storage)
-            .map(|(_, rows)| rows.len())
-            .sum()
+        self.ctx.raw.storage.count()
     }
 }
 
@@ -174,39 +168,7 @@ impl LocalColumn<'_, OwnershipPosition, AddressId> {
     /// in several owners, including a masked parent and its current holder.
     /// The caller also accounts for changes of reach and frame ancestry.
     pub(crate) fn storage_edits(&self) -> Vec<Vec<OwnerId>> {
-        let raw = &self.ctx.raw;
-        let mut edits = vec![vec![]; raw.frames.len()];
-        for (position, rows) in &raw.positions.rows {
-            for &(at, _) in rows {
-                edits[at].push(position.owner);
-            }
-        }
-        for ((position, _), rows) in &raw.fields.rows {
-            for &(at, _) in rows {
-                edits[at].push(position.owner);
-            }
-        }
-        for (position, regions) in &raw.regions_by_position {
-            for region in regions {
-                if let Some(rows) = raw.stacks.rows.get(region) {
-                    for &(at, _) in rows {
-                        edits[at].push(position.owner);
-                    }
-                }
-            }
-        }
-        for (&owner, activation) in &raw.origins {
-            if let Some(rows) = raw.scopes.rows.get(activation) {
-                for &(at, _) in rows {
-                    edits[at].push(owner);
-                }
-            }
-        }
-        for row in &mut edits {
-            row.sort_unstable();
-            row.dedup();
-        }
-        edits
+        self.ctx.changes().owners.clone()
     }
     /// Reverse edges from committed mutations to the slots whose geometry
     /// can change. Edges include old and new targets of every guarded rebind.
@@ -248,34 +210,10 @@ impl LocalColumn<'_, OwnershipPosition, AddressId> {
             }
         }
 
-        // A carrier's availability depends transitively on its members.
-        // Include nested carriers and shared stacks without unfolding cases.
-        let mut carriers = BTreeMap::<OwnerId, BTreeSet<OwnerId>>::new();
-        for ((position, field), rows) in &raw.fields.rows {
-            if !matches!(field, StructuralField::Resource(_)) {
-                continue;
-            }
-            for (_, row) in rows {
-                for value in row.values() {
-                    if let StructuralValue::Resource(Some(member)) = value {
-                        carriers
-                            .entry(member.owner)
-                            .or_default()
-                            .insert(position.owner);
-                    }
-                }
-            }
-        }
-        for (at, mut pending) in self.storage_edits().into_iter().enumerate() {
-            let mut seen = BTreeSet::new();
-            while let Some(owner) = pending.pop() {
-                if seen.insert(owner) {
-                    if let Some(slots) = observers.get(&owner) {
-                        edits[at].as_mut().unwrap().extend(slots);
-                    }
-                    if let Some(parents) = carriers.get(&owner) {
-                        pending.extend(parents);
-                    }
+        for (at, owners) in self.ctx.changes().owners.iter().enumerate() {
+            for owner in owners {
+                if let Some(slots) = observers.get(owner) {
+                    edits[at].as_mut().unwrap().extend(slots);
                 }
             }
         }

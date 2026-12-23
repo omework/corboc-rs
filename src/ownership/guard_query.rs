@@ -177,6 +177,14 @@ impl proof::GuardProof {
         &self,
         values: Vec<(GuardId, &'a T)>,
     ) -> Result<Vec<(GuardId, &'a T)>, GuardError> {
+        if values.len() < 2 {
+            if let Some(&(guard, _)) = values.first()
+                && self.is_false(guard)?
+            {
+                return Ok(vec![]);
+            }
+            return Ok(values);
+        }
         let mut groups: Vec<(Vec<GuardId>, &'a T)> = vec![];
         let mut duplicate = false;
         for (under, value) in values {
@@ -273,6 +281,33 @@ impl proof::GuardProof {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_pair_lookups_preserve_direction_negation_and_domain() {
+        let mut live = GuardArena::new();
+        let a = live.new_predicate();
+        let b = live.new_predicate();
+        let both = live.and(a, b).unwrap();
+        let either = live.or(a, b).unwrap();
+        let other = live.not(a).unwrap();
+        let proof = live.save_proof();
+        let values = [a, b, both, either, other, live.truth(), live.falsehood()];
+        for _ in 0..2 {
+            for x in values {
+                for y in values {
+                    let overlap = live.and(x, y).unwrap();
+                    assert_eq!(
+                        proof.compatible(x, y).unwrap(),
+                        !live.is_false(overlap).unwrap()
+                    );
+                    assert_eq!(proof.implies(x, y), live.implies(x, y));
+                }
+            }
+        }
+        let foreign = GuardArena::new();
+        assert!(proof.compatible(foreign.truth(), a).is_err());
+        assert!(proof.implies(a, foreign.falsehood()).is_err());
+    }
+
     #[test]
     fn lazy_queries_preserve_domain_predicates_and_do_not_mutate_live_graph() {
         let mut live = GuardArena::new();

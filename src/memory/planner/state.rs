@@ -43,7 +43,7 @@ pub(super) fn source_point(
 pub(super) struct Occurrence<'a> {
     pub program: &'a Program,
     pub info: &'a Planning,
-    pub policies: &'a AllocationPolicies,
+    pub policies: &'a ScopedPolicies<'a>,
     pub root: Option<ScopeInstance>,
     pub parameter_scope: ScopeId,
     pub body_key: &'a BodyKey,

@@ -263,7 +263,8 @@ impl Planning {
     pub(crate) fn walked(program: &Program) -> Self {
         let source = program.execution_flow().unwrap();
         let mut info = Self::new(source.clone());
-        let policies = AllocationPolicies::read(program).unwrap();
+        let raw = AllocationPolicies::read(program).unwrap();
+        let policies = ScopedPolicies::new(program, &raw);
         for body in source.bodies.values() {
             let (body, _) = walk(program, &info, body, &policies).unwrap();
             info.publish(body);
@@ -404,7 +405,7 @@ impl<'a> Frame<'a> {
         &mut self,
         program: &Program,
         info: &Planning,
-        policies: &AllocationPolicies,
+        policies: &ScopedPolicies<'_>,
         point: Option<(BlockId, Option<usize>)>,
     ) -> Result<(), (NodeId, MemoryErrorKind)> {
         let code = &self.source.effects;
@@ -475,7 +476,7 @@ impl<'a> Frame<'a> {
         mut self,
         program: &Program,
         info: &Planning,
-        policies: &AllocationPolicies,
+        policies: &ScopedPolicies<'_>,
     ) -> Result<(PlannedFlow, state::FlowState), (NodeId, MemoryErrorKind)> {
         while let Some(&point) = self.groups.keys().next() {
             self.apply(program, info, policies, point)?;
@@ -507,7 +508,7 @@ pub(super) fn walk(
     program: &Program,
     info: &Planning,
     source: &BodyFlow,
-    policies: &AllocationPolicies,
+    policies: &ScopedPolicies<'_>,
 ) -> Result<(PlannedFlow, state::FlowState), (NodeId, MemoryErrorKind)> {
     let mut frame = Frame::new(source, info);
     while let Some(point) = frame.next() {
@@ -522,7 +523,7 @@ pub(super) fn traverse(
     program: &Program,
     source: &ExecutionFlow,
     info: &mut Planning,
-    policies: &AllocationPolicies,
+    policies: &ScopedPolicies<'_>,
     layouts: &LayoutTable,
     optimize: bool,
 ) -> Result<HashMap<BodyKey, BodyMemoryPlan>, (BodyKey, NodeId, MemoryErrorKind)> {
@@ -814,7 +815,8 @@ fn assignment_updates_the_open_frame_before_the_next_instruction() {
     let program = crate::memory::tests::typed("fn main(){let a=42;let b=a;}");
     let source = program.execution_flow().unwrap();
     let info = Planning::new(source.clone());
-    let policies = AllocationPolicies::read(&program).unwrap();
+    let raw = AllocationPolicies::read(&program).unwrap();
+    let policies = ScopedPolicies::new(&program, &raw);
     let body = source.bodies.values().next().unwrap();
     let mut frame = Frame::new(body, &info);
     assert!(frame.state.births.is_empty());
@@ -844,7 +846,8 @@ fn return_storage_is_selected_at_the_reached_terminator() {
         crate::memory::tests::typed("fn choose(flag:bool)i64{if flag{return 11;}return 22;}");
     let source = program.execution_flow().unwrap();
     let info = Planning::new(source.clone());
-    let policies = AllocationPolicies::read(&program).unwrap();
+    let raw = AllocationPolicies::read(&program).unwrap();
+    let policies = ScopedPolicies::new(&program, &raw);
     let body = source.bodies.values().next().unwrap();
     let mut frame = Frame::new(body, &info);
     assert!(frame.resolved.storage.exits.is_empty());

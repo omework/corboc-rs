@@ -110,3 +110,40 @@ fn symbols_keep_stable_ids_and_declaration_order_as_the_table_grows() {
         assert_eq!(table.lookup(scope, &format!("value_{index}")), Some(id));
     }
 }
+
+#[test]
+fn inherited_lookups_follow_late_declarations_shadowing_and_import_origins() {
+    let mut symbols = SymbolTable::new();
+    let root = symbols.root_scope();
+    let child = symbols.create_scope(root).unwrap();
+    let nested = symbols.create_scope(child).unwrap();
+    let module = symbols.create_module_scope(child);
+    assert_eq!(symbols.lookup(nested, "item"), None);
+    let outer = symbols
+        .declare(root, "item", SymbolKind::Variable, NodeId::new(1))
+        .unwrap();
+    assert_eq!(symbols.lookup(nested, "item"), Some(outer));
+    let previous = symbols.clone();
+    let inner = symbols
+        .declare(child, "item", SymbolKind::Variable, NodeId::new(2))
+        .unwrap();
+    assert_eq!(symbols.lookup(nested, "item"), Some(inner));
+    assert_eq!(previous.lookup(nested, "item"), Some(outer));
+    assert_eq!(symbols.lookup(module, "item"), None);
+    assert_eq!(symbols.lookup(nested, "alias"), None);
+    symbols
+        .alias(child, "alias", outer, NodeId::new(3))
+        .unwrap();
+    assert_eq!(
+        symbols.lookup_binding(nested, "alias"),
+        Some((outer, NodeId::new(3)))
+    );
+    assert_eq!(
+        symbols.declared_as(NodeId::new(1), SymbolKind::Variable),
+        Some(outer)
+    );
+    assert_eq!(
+        symbols.declared_as(NodeId::new(1), SymbolKind::Function),
+        None
+    );
+}

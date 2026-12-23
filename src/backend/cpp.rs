@@ -1,6 +1,6 @@
 use super::*;
 use crate::ast::{BinaryOperatorKind as B, UnaryOperatorKind as U};
-use std::fmt::Write;
+use std::{collections::HashMap, fmt::Write};
 mod native;
 fn kind(k: ValueKind) -> String {
     match k {
@@ -44,7 +44,63 @@ fn binary(op: B) -> &'static str {
         B::LogicalAnd | B::LogicalOr => "logical",
     }
 }
+/// Tables are built once from finalized IR. Numbering and emission order
+/// always come from the original vectors, including deferred continuations.
+#[derive(Default)]
+struct EmissionIndex {
+    resources: HashMap<usize, usize>,
+    parameters: HashMap<SlotId, usize>,
+    resumes: HashMap<(usize, usize), (usize, bool)>,
+    flags: HashMap<(NodeId, usize), usize>,
+    kinds: HashMap<(NodeId, usize), ValueKind>,
+}
+impl EmissionIndex {
+    fn new(f: &Function) -> Self {
+        let mut map = Self::default();
+        for (i, resource) in f.resources.iter().enumerate() {
+            map.resources.entry(resource.id).or_insert(i);
+        }
+        for (i, &parameter) in f.parameters.iter().enumerate() {
+            map.parameters.entry(parameter).or_insert(i);
+        }
+        if let Some(deferred) = &f.deferred {
+            map.flags.extend(
+                deferred
+                    .snapshots
+                    .keys()
+                    .enumerate()
+                    .map(|(i, &key)| (key, i)),
+            );
+            for (bi, block) in f.blocks.iter().enumerate() {
+                for (ii, inst) in block.instructions.iter().enumerate() {
+                    let after = match inst.instruction {
+                        Instruction::Checkpoint { yielding: true, .. } => true,
+                        Instruction::AwaitDeferred { .. } => false,
+                        Instruction::Snapshot {
+                            register,
+                            index,
+                            kind,
+                            ..
+                        } => {
+                            map.kinds.entry((register, index)).or_insert(kind);
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    map.resumes.insert((bi, ii), (map.resumes.len() + 1, after));
+                }
+            }
+        }
+        map
+    }
+}
+
 pub(super) fn emit(info: &BackendInfo) -> String {
+    let indices = info
+        .functions
+        .iter()
+        .map(EmissionIndex::new)
+        .collect::<Vec<_>>();
     let mut out = String::from(
         "// Generated Corbo synchronous value module. Compiler ABI; native metadata is separate.\n",
     );
@@ -110,7 +166,7 @@ pub(super) fn emit(info: &BackendInfo) -> String {
             out.push_str("  if(control->pc==0){\n");
         }
         for id in &f.prologue {
-            let r = f.resources.iter().find(|r| r.id == *id).unwrap();
+            let r = &f.resources[indices[fi].resources[id]];
             writeln!(
                 out,
                 "  reserve(stack,resource[{id}],{}ULL,{}ULL,{}ULL);",
@@ -153,11 +209,11 @@ pub(super) fn emit(info: &BackendInfo) -> String {
             writeln!(out, "  v[{}]=a{};", p.0, p.0).unwrap();
         }
         for instruction in &f.entry_metadata {
-            emit_instruction(&mut out, info, f, instruction);
+            emit_instruction(&mut out, info, &indices, fi, instruction);
         }
         if f.deferred.is_some() {
             out.push_str("  }\n");
-            emit_restore_snapshots(&mut out, f);
+            emit_restore_snapshots(&mut out, f, &indices[fi]);
         }
 
         // Result storage is supplied before entering the callee's body. It is
@@ -165,10 +221,10 @@ pub(super) fn emit(info: &BackendInfo) -> String {
         for bi in 0..f.blocks.len() {
             writeln!(out, "  if (false) goto b{bi};").unwrap();
         }
-        let resumes = resume_points(f);
+        let resumes = &indices[fi].resumes;
         if f.deferred.is_some() {
             out.push_str("  switch(control->pc){\n");
-            for (_, _, id, _) in &resumes {
+            for id in 1..=resumes.len() {
                 writeln!(out, "  case {id}:goto resume{id};").unwrap();
             }
             out.push_str("  case 0:break;default:fail(\"invalid deferred continuation\");}\n");
@@ -179,9 +235,7 @@ pub(super) fn emit(info: &BackendInfo) -> String {
             // this keeps strict warning builds independent of graph reachability.
             writeln!(out, "b{bi}:\n  ;").unwrap();
             for (ii, i) in b.instructions.iter().enumerate() {
-                if let Some((_, _, id, false)) =
-                    resumes.iter().find(|(b, i, _, _)| *b == bi && *i == ii)
-                {
+                if let Some((id, false)) = resumes.get(&(bi, ii)) {
                     writeln!(out, "resume{id}:;control->pc={id};").unwrap();
                 }
                 writeln!(
@@ -192,11 +246,9 @@ pub(super) fn emit(info: &BackendInfo) -> String {
                     i.span.column
                 )
                 .unwrap();
-                emit_instruction(&mut out, info, f, &i.instruction);
-                if let Some((_, _, id, true)) =
-                    resumes.iter().find(|(b, i, _, _)| *b == bi && *i == ii)
-                {
-                    emit_save_snapshots(&mut out, f);
+                emit_instruction(&mut out, info, &indices, fi, &i.instruction);
+                if let Some((id, true)) = resumes.get(&(bi, ii)) {
+                    emit_save_snapshots(&mut out, f, &indices[fi]);
                     writeln!(out,"  control->pc={id};control->status=CORBO_YIELD;return Ref{{}};\nresume{id}:;").unwrap();
                 }
             }
@@ -271,7 +323,7 @@ pub(super) fn emit(info: &BackendInfo) -> String {
         out.push_str("}\n");
     }
     emit_finalizers(&mut out, info);
-    emit_deferred_callbacks(&mut out, info);
+    emit_deferred_callbacks(&mut out, info, &indices);
     for (i, function) in info.functions.iter().enumerate() {
         if let Some(deferred) = &function.deferred {
             writeln!(out,"[[maybe_unused]] static Ref invoke{i}(CorboStack* stack,Ref result,Ref descriptor,Ref* args,const Ref* attached,const bool* ownership,uint64_t allocation_context) noexcept {{(void)descriptor;(void)args;").unwrap();
@@ -306,11 +358,7 @@ pub(super) fn emit(info: &BackendInfo) -> String {
             .unwrap();
         }
         for a in &function.access.acquisitions {
-            let index = function
-                .parameters
-                .iter()
-                .position(|s| *s == a.slot)
-                .unwrap();
+            let index = indices[i].parameters[&a.slot];
             write!(
                 out,
                 ",argument_payload({})",
@@ -712,9 +760,11 @@ fn emit_finalizers(out: &mut String, info: &BackendInfo) {
 fn emit_instruction(
     mut out: &mut String,
     info: &BackendInfo,
-    f: &Function,
+    indices: &[EmissionIndex],
+    fi: usize,
     instruction: &Instruction,
 ) {
+    let f = &info.functions[fi];
     match instruction {
         Instruction::SequenceQuery {
             source,
@@ -851,7 +901,7 @@ fn emit_instruction(
                         kind: *k,
                     }
                 };
-                emit_instruction(out, info, f, &instruction);
+                emit_instruction(out, info, indices, fi, &instruction);
                 out.push_str("  break;}\n");
             }
             out.push_str("  default:fail(\"missing selected assignment binding\");}}\n");
@@ -894,7 +944,7 @@ fn emit_instruction(
         }
         Instruction::AwaitDeferred { source, output } => {
             writeln!(out,"  {{ auto* child=deferred_control(stack,{});if(!child)fail(\"missing awaited activation\");if(corbo_task_poll_child(child->task,control->current)!=CORBO_READY){{",place(source)).unwrap();
-            emit_save_snapshots(out, f);
+            emit_save_snapshots(out, f, &indices[fi]);
             out.push_str("  control->status=CORBO_PENDING;return Ref{};}\n");
             writeln!(out,"  Ref taken=child->result;CorboTaskResult binding{{}};if(!corbo_task_take(child->task,&binding))fail(\"child launch failed\");v[{}]=taken; }}",output.0).unwrap();
         }
@@ -1047,7 +1097,7 @@ fn emit_instruction(
             .unwrap();
         }
         Instruction::Reserve(site) => {
-            let a = f.resources.iter().find(|r| r.id == *site).unwrap();
+            let a = &f.resources[indices[fi].resources[site]];
             writeln!(
                 out,
                 "  reserve(stack,resource[{}],{}ULL,{}ULL,{}ULL);",
@@ -1087,14 +1137,8 @@ fn emit_instruction(
                 kind(*k)
             )
             .unwrap();
-            if let Some(deferred) = &f.deferred {
-                if let Some(flag) = deferred
-                    .snapshots
-                    .keys()
-                    .position(|key| key == &(*register, *index))
-                {
-                    writeln!(out, "  state->snapshot_live[{flag}]=true;").unwrap();
-                }
+            if let Some(flag) = indices[fi].flags.get(&(*register, *index)) {
+                writeln!(out, "  state->snapshot_live[{flag}]=true;").unwrap();
             }
             if *logical && *index == 0 {
                 writeln!(out, "  r{}[1]=r{}[0];", register.index(), register.index()).unwrap();
@@ -1416,11 +1460,7 @@ fn emit_instruction(
                 }
                 let function = &info.functions[*callee];
                 for acquisition in &function.access.acquisitions {
-                    let index = function
-                        .parameters
-                        .iter()
-                        .position(|p| *p == acquisition.slot)
-                        .unwrap();
+                    let index = indices[*callee].parameters[&acquisition.slot];
                     let arg = &arguments[index];
                     let pointer = if arg.fields.is_empty() {
                         format!("argument_payload(v[{}])", arg.slot.0)
@@ -1446,52 +1486,20 @@ fn emit_instruction(
     }
 }
 
-fn resume_points(f: &Function) -> Vec<(usize, usize, usize, bool)> {
-    if f.deferred.is_none() {
-        return vec![];
-    }
-    let mut result = vec![];
-    for (bi, block) in f.blocks.iter().enumerate() {
-        for (ii, i) in block.instructions.iter().enumerate() {
-            let after = match i.instruction {
-                Instruction::Checkpoint { yielding: true, .. } => true,
-                Instruction::AwaitDeferred { .. } => false,
-                _ => continue,
-            };
-            result.push((bi, ii, result.len() + 1, after));
-        }
-    }
-    result
-}
-fn snapshot_kind(f: &Function, node: NodeId, index: usize) -> ValueKind {
-    f.blocks
-        .iter()
-        .flat_map(|b| &b.instructions)
-        .find_map(|i| match i.instruction {
-            Instruction::Snapshot {
-                register,
-                index: i,
-                kind,
-                ..
-            } if register == node && i == index => Some(kind),
-            _ => None,
-        })
-        .unwrap()
-}
-fn emit_save_snapshots(out: &mut String, f: &Function) {
+fn emit_save_snapshots(out: &mut String, f: &Function, lookup: &EmissionIndex) {
     let Some(deferred) = &f.deferred else {
         return;
     };
     for (flag, ((node, index), field)) in deferred.snapshots.iter().enumerate() {
-        writeln!(out,"  if(state->snapshot_live[{flag}])store(stack,view(stack,frame,{}ULL,{}ULL,{}ULL),{},r{}[{index}]);",field.inline_offset.unwrap(),field.layout.size,field.layout.align,kind(snapshot_kind(f,*node,*index)),node.index()).unwrap();
+        writeln!(out,"  if(state->snapshot_live[{flag}])store(stack,view(stack,frame,{}ULL,{}ULL,{}ULL),{},r{}[{index}]);",field.inline_offset.unwrap(),field.layout.size,field.layout.align,kind(lookup.kinds[&(*node,*index)]),node.index()).unwrap();
     }
 }
-fn emit_restore_snapshots(out: &mut String, f: &Function) {
+fn emit_restore_snapshots(out: &mut String, f: &Function, lookup: &EmissionIndex) {
     let Some(deferred) = &f.deferred else {
         return;
     };
     for (flag, ((node, index), field)) in deferred.snapshots.iter().enumerate() {
-        writeln!(out,"  if(state->snapshot_live[{flag}])r{}[{index}]=load(stack,view(stack,frame,{}ULL,{}ULL,{}ULL),{});",node.index(),field.inline_offset.unwrap(),field.layout.size,field.layout.align,kind(snapshot_kind(f,*node,*index))).unwrap();
+        writeln!(out,"  if(state->snapshot_live[{flag}])r{}[{index}]=load(stack,view(stack,frame,{}ULL,{}ULL,{}ULL),{});",node.index(),field.inline_offset.unwrap(),field.layout.size,field.layout.align,kind(lookup.kinds[&(*node,*index)])).unwrap();
     }
 }
 fn emit_deferred_declarations(out: &mut String, info: &BackendInfo) {
@@ -1506,7 +1514,7 @@ fn emit_deferred_declarations(out: &mut String, info: &BackendInfo) {
         writeln!(out,"static void create_deferred{i}(CorboStack*,Ref,Ref,const Ref*,const bool*,uint64_t,bool) noexcept;").unwrap();
     }
 }
-fn emit_deferred_callbacks(out: &mut String, info: &BackendInfo) {
+fn emit_deferred_callbacks(out: &mut String, info: &BackendInfo, indices: &[EmissionIndex]) {
     for (i, f) in info.functions.iter().enumerate() {
         let Some(deferred) = &f.deferred else {
             continue;
@@ -1516,11 +1524,7 @@ fn emit_deferred_callbacks(out: &mut String, info: &BackendInfo) {
             write!(out, ",state->args[{index}]").unwrap();
         }
         for acquisition in &f.access.acquisitions {
-            let index = f
-                .parameters
-                .iter()
-                .position(|s| *s == acquisition.slot)
-                .unwrap();
+            let index = indices[i].parameters[&acquisition.slot];
             write!(out, ",argument_payload(state->args[{index}])").unwrap();
         }
         if !f.requirements.is_empty() {
@@ -1563,7 +1567,7 @@ fn emit_deferred_callbacks(out: &mut String, info: &BackendInfo) {
         for (node, instructions) in &deferred.checkpoints {
             writeln!(out, "case {}ULL:{{", node.index() + 1).unwrap();
             for instruction in instructions {
-                emit_instruction(out, info, f, instruction);
+                emit_instruction(out, info, indices, i, instruction);
             }
             out.push_str("break;}\n");
         }

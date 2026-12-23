@@ -266,3 +266,4 @@ defines the validation architecture; state storage alone is not a proof.
 - [98 — Callable memory plans and execution locations](98-callable-memory-flow.md)
 - [99 — Planning with execution flow, state and mutations](99-independent-memory-flow.md)
 - [100 — Direct binding and component lookups](100-direct-bindings.md)
+- [101 — Direct resolution across the compiler](101-direct-resolution.md)

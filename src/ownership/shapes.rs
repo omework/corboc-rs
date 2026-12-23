@@ -232,7 +232,7 @@ impl<'a> ShapeBuilder<'a> {
                     let source = self
                         .program
                         .body_types()
-                        .contexts()
+                        .for_node(callable.declaration)
                         .find_map(|body| {
                             (body.type_of(callable.declaration) == Some(ty))
                                 .then(|| body.type_of_symbol(symbol))

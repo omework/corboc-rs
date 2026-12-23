@@ -200,21 +200,32 @@ impl Lowerer<'_> {
     }
     pub(super) fn resource(&self, id: usize) -> usize {
         let canonical = self.canonical_resource(id);
-        self.plan
-            .reservations
-            .iter()
-            .filter(|r| {
-                !self.unit_resource(r.id.0)
-                    && r.place.base == crate::memory::StorageBase::Reservation(r.id)
-                    && self.canonical_resource(r.id.0) == r.id.0
-            })
-            .position(|r| r.id.0 == canonical)
-            .expect("saved resource root")
+        let resources = self.resource_indices.get_or_init(|| {
+            self.plan
+                .reservations
+                .iter()
+                .filter(|r| {
+                    !self.unit_resource(r.id.0)
+                        && r.place.base == crate::memory::StorageBase::Reservation(r.id)
+                        && self.canonical_resource(r.id.0) == r.id.0
+                })
+                .enumerate()
+                .map(|(index, r)| (r.id.0, index))
+                .collect()
+        });
+        *resources.get(&canonical).expect("saved resource root")
     }
     pub(super) fn requirement_index(&self, id: usize) -> Result<usize, Error> {
-        self.requirements(self.plan)
-            .iter()
-            .position(|i| *i == id)
+        self.requirement_indices
+            .get_or_init(|| {
+                self.requirements(self.plan)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, id)| (id, index))
+                    .collect()
+            })
+            .get(&id)
+            .copied()
             .ok_or_else(|| self.gap("missing attachment identity"))
     }
     pub(super) fn requirements(&self, p: &BodyMemoryPlan) -> Vec<usize> {

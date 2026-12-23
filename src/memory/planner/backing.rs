@@ -55,7 +55,7 @@ impl Pass<'_> {
                 StorageBase::Result | StorageBase::StateFrame | StorageBase::Attached(_) => {
                     let fallback = self
                         .policies
-                        .global(self.program, self.body.effects.parameter_scope)
+                        .global(self.body.effects.parameter_scope)
                         .and_then(|g| g.region_size);
                     (
                         StoragePlace {

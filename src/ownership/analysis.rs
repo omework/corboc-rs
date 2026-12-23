@@ -630,7 +630,17 @@ pub(super) fn prepare(
                         }
                     }
                 }
-                effects.entries.insert(key.clone(), Arc::new(code));
+                if effects
+                    .entries
+                    .insert(key.clone(), Arc::new(code))
+                    .is_none()
+                {
+                    effects
+                        .by_declaration
+                        .entry(key.declaration)
+                        .or_default()
+                        .push(key.clone());
+                }
             }
             Err(error) => errors.push(report(Some(key.declaration), Some(key.declaration), error)),
         }

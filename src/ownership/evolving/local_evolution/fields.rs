@@ -1,14 +1,6 @@
 //! Adapters from shared local queries to the existing saved-resource fields.
 use super::*;
 impl LocalContext<'_> {
-    fn field<'c>(
-        &'c self,
-        p: &OwnershipPosition,
-        field: &StructuralField,
-        point: StoragePointId,
-    ) -> Option<&'c ConditionalFact<StructuralValue>> {
-        self.raw.fields.at(&(p.clone(), field.clone()), point)
-    }
     fn facts<'c>(
         &'c self,
         p: &OwnershipPosition,
@@ -22,27 +14,11 @@ impl LocalContext<'_> {
         field: StructuralField,
         point: StoragePointId,
     ) -> Result<Vec<(GuardId, &'c StructuralValue)>, GuardedResourceError> {
-        self.query(point, self.guards.truth(), |q| {
-            let present = q.present(p)?;
-            if q.guards.is_false(present)? {
-                return Ok(vec![]);
-            }
-            if self
-                .raw
-                .field_births
-                .get(&(p.clone(), field.clone()))
-                .is_none_or(|born| *born > point.ordinal())
-            {
-                return Ok(vec![]);
-            }
-            let Some(fact) = self
-                .field(p, &field, point)
-                .or_else(|| self.raw.absent.get(&field))
-            else {
-                return Ok(vec![]);
-            };
-            Ok(fact.guarded_values(q.guards, present)?)
-        })
+        let Some(fact) = self.raw.structural_at(p, &field, point) else {
+            return Ok(vec![]);
+        };
+        let present = self.resolved_when(point, p, "present", |q| Ok(q.guards.truth()))?;
+        Ok(self.guards.query_fact(fact, present)?)
     }
 }
 pub(super) fn storage<'c>(
@@ -124,18 +100,11 @@ macro_rules! flag_reader {
             p: &OwnershipPosition,
             point: StoragePointId,
         ) -> Result<Vec<(GuardId, &'c ())>, GuardedResourceError> {
-            ctx.query(point, ctx.guards.truth(), |q| {
-                let present = q.present(p)?;
-                if q.guards.is_false(present)? {
-                    return Ok(vec![]);
-                }
-                let flag = q.cached(stringify!($name), p, |q| ($action)(q, p))?;
-                let flag = q.guards.and(present, flag)?;
-                Ok(if q.guards.is_false(flag)? {
-                    vec![]
-                } else {
-                    vec![(flag, &())]
-                })
+            let flag = ctx.resolved_when(point, p, stringify!($name), |q| ($action)(q, p))?;
+            Ok(if ctx.guards.is_false(flag)? {
+                vec![]
+            } else {
+                vec![(flag, &())]
             })
         }
     };
@@ -254,7 +223,9 @@ pub(super) fn slot_values<'c>(
                         } else {
                             for (g, v) in binding.value.guarded_values(q.guards, under)? {
                                 if let Some(v @ SavedSlotValue::Owned(p)) = v {
-                                    let present = q.position_present_when(p)?;
+                                    let present = q.cached("slot_presence", p, |q| {
+                                        q.position_present_when(p)
+                                    })?;
                                     let g = q.guards.and(g, present)?;
                                     if !q.guards.is_false(g)? {
                                         result.push((g, (Some(v), &SavedSlotPhase::Position)));

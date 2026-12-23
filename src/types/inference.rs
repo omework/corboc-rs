@@ -156,38 +156,9 @@ impl<'a> Session<'a> {
         session.variables = plan.variables;
         session
     }
-    pub(crate) fn includes(&self, mut node: NodeId) -> bool {
-        let Some(root) = self.context_root else {
-            return true;
-        };
-        loop {
-            if node == root {
-                return true;
-            }
-            if self.program.node(node).is_some_and(|n| {
-                n.as_any().is::<ast::FunctionDefinition>()
-                    || n.as_any().is::<ast::MethodDefinition>()
-                    || n.as_any().is::<ast::ConstructorDefinition>()
-                    || (n.as_any().is::<ast::StructDefinition>()
-                        && self.program.declared_symbols(node).is_some_and(|ids| {
-                            ids.iter().any(|&s| {
-                                !self
-                                    .program
-                                    .symbols()
-                                    .symbol(s)
-                                    .unwrap()
-                                    .generic_parameters
-                                    .is_empty()
-                            })
-                        }))
-            }) {
-                return false;
-            }
-            let Some(parent) = self.program.parent(node) else {
-                return false;
-            };
-            node = parent;
-        }
+    pub(crate) fn includes(&self, node: NodeId) -> bool {
+        self.context_root
+            .is_none_or(|root| self.program.within_typing_body(node, root))
     }
     pub(crate) fn contextual_type(&mut self, ty: TypeId) -> TypeId {
         self.environment
@@ -268,13 +239,7 @@ impl<'a> Session<'a> {
             })
             .collect::<Vec<_>>();
         for target in queries {
-            let Some(mut partial) = self
-                .program
-                .signatures()
-                .partial_types()
-                .find(|p| p.node_id == target)
-                .cloned()
-            else {
+            let Some(mut partial) = self.program.signatures().partial_type(target).cloned() else {
                 continue;
             };
             partial.base = self.contextual_type(partial.base);

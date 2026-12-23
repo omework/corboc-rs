@@ -13,6 +13,7 @@ pub struct GuardDecision {
 pub struct GuardProof {
     pub(super) domain: usize,
     pub(super) predicates: usize,
+    intersections: Arc<std::sync::Mutex<HashMap<(usize, usize, bool), bool>>>,
     pub(super) nodes: Arc<[Node]>,
     pub(super) derived: Arc<std::sync::Mutex<query::DerivedGuards>>,
     pub(super) query: Arc<std::sync::OnceLock<std::sync::Mutex<query::QueryArena>>>,
@@ -46,6 +47,7 @@ impl GuardArena {
         GuardProof {
             domain: self.domain,
             predicates: self.predicates,
+            intersections: Default::default(),
             nodes: self.nodes.clone().into(),
             derived: self.derived.clone(),
             query: Arc::new(std::sync::OnceLock::new()),
@@ -352,6 +354,31 @@ impl GuardProof {
         Ok(false)
     }
     fn intersects(&self, a: usize, b: usize, invert_b: bool) -> bool {
+        // Both IDs have been checked in this immutable proof, including
+        // derived predicates. Keep implication and intersection distinct.
+        if a == 0 || b == usize::from(invert_b) {
+            return false;
+        }
+        if a == 1 || b == usize::from(!invert_b) {
+            return true;
+        }
+        if a == b {
+            return !invert_b;
+        }
+        let key = (a, b, invert_b);
+        if let Some(&result) = self.intersections.lock().unwrap().get(&key) {
+            return result;
+        }
+        let result = self.evaluate_intersection(a, b, invert_b);
+        let mut answers = self.intersections.lock().unwrap();
+        if answers.len() >= 65_536 {
+            answers.clear();
+        }
+        answers.insert(key, result);
+        result
+    }
+
+    fn evaluate_intersection(&self, a: usize, b: usize, invert_b: bool) -> bool {
         let mut pending = vec![(a, b)];
         let mut seen = HashSet::new();
         let false_b = usize::from(invert_b);

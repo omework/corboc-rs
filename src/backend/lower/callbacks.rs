@@ -66,8 +66,8 @@ impl Lowerer<'_> {
                 CallbackKind::Cleanup(key) => Instruction::Cleanup {
                     callee: self
                         .keys
-                        .iter()
-                        .position(|k| k == key)
+                        .get(key)
+                        .copied()
                         .ok_or_else(|| self.gap("missing cleanup body"))?,
                     source,
                     disposition,

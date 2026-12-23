@@ -47,12 +47,28 @@ impl BodyTyping {
         self.symbol_types.get(&symbol).copied()
     }
 }
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct BodyTable {
     pub(crate) contexts: HashMap<BodyKey, BodyTyping>,
+    // Store each concrete key once. Multiple bodies can type the same syntax.
+    keys: Vec<BodyKey>,
+    by_declaration: HashMap<NodeId, Vec<usize>>,
+    by_node: HashMap<NodeId, Vec<usize>>,
     pub(crate) templates: HashSet<NodeId>,
+    pub(crate) in_template: Vec<bool>,
     pub(crate) complete: bool,
 }
+// Derived lookup order follows this table's context iteration order.
+// It does not participate in semantic equality between separate runs.
+impl PartialEq for BodyTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.contexts == other.contexts
+            && self.templates == other.templates
+            && self.complete == other.complete
+    }
+}
+impl Eq for BodyTable {}
+
 impl BodyTable {
     pub fn get(&self, key: &BodyKey) -> Option<&BodyTyping> {
         self.contexts.get(key)
@@ -60,6 +76,67 @@ impl BodyTable {
     pub fn contexts(&self) -> impl ExactSizeIterator<Item = &BodyTyping> {
         self.contexts.values()
     }
+    fn index_contexts(&mut self, program: &Program) {
+        // Preorder guarantees that the parent's classification is final.
+        for node in program.node_ids() {
+            let inherited = program
+                .parent(node)
+                .is_some_and(|id| self.in_template[id.index()]);
+            let template = inherited
+                || self.templates.contains(&node)
+                || (program.declared_symbols(node).is_some_and(|ids| {
+                    ids.iter().any(|&s| {
+                        !program
+                            .symbols()
+                            .symbol(s)
+                            .unwrap()
+                            .generic_parameters
+                            .is_empty()
+                    })
+                }) && program.node(node).is_some_and(|n| {
+                    n.as_any().is::<ast::StructDefinition>()
+                        || n.as_any().is::<ast::EnumDefinition>()
+                }));
+            self.in_template.push(template);
+        }
+        for body in self.contexts.values() {
+            let index = self.keys.len();
+            self.keys.push(body.key.clone());
+            self.by_declaration
+                .entry(body.key.declaration)
+                .or_default()
+                .push(index);
+            for &node in body.node_types.keys() {
+                self.by_node.entry(node).or_default().push(index);
+            }
+        }
+    }
+
+    pub(crate) fn for_node(&self, node: NodeId) -> impl Iterator<Item = &BodyTyping> {
+        self.by_node
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.contexts[&self.keys[i]])
+    }
+
+    pub(crate) fn specialized(
+        &self,
+        declaration: NodeId,
+        env: &Substitution,
+    ) -> Option<&BodyTyping> {
+        self.by_declaration
+            .get(&declaration)?
+            .iter()
+            .map(|&i| &self.contexts[&self.keys[i]])
+            .find(|body| {
+                body.key
+                    .arguments
+                    .iter()
+                    .all(|&(s, t)| env.get(s) == Some(t))
+            })
+    }
+
     pub fn templates(&self) -> impl ExactSizeIterator<Item = &NodeId> {
         self.templates.iter()
     }
@@ -223,7 +300,7 @@ impl BodyTyper {
             }
             for table in [calls.features(), callables.features()] {
                 if let Some(check) = table.deferred().find(|c| {
-                    within(program, c.key.node_id, key.declaration)
+                    program.within(c.key.node_id, key.declaration)
                         && !types::inference::dependent(&types, c.actual)
                         && !c
                             .substitution
@@ -323,6 +400,7 @@ impl BodyTyper {
                 },
             );
         }
+        output.index_contexts(program);
         output.complete = true;
         program.install_body_types(types, output);
         Ok(())
@@ -519,15 +597,3 @@ fn owner_parameters(program: &Program, mut node: NodeId) -> bool {
 }
 #[cfg(test)]
 mod tests;
-
-fn within(program: &Program, mut node: NodeId, root: NodeId) -> bool {
-    loop {
-        if node == root {
-            return true;
-        }
-        let Some(parent) = program.parent(node) else {
-            return false;
-        };
-        node = parent;
-    }
-}

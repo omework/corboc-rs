@@ -20,6 +20,24 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
+/// Preserve discovery order for the generated ABI while interning each
+/// concrete callable exactly once, including recursive cleanup edges.
+#[derive(Default)]
+struct Functions {
+    order: Vec<BodyKey>,
+    ids: HashMap<BodyKey, usize>,
+}
+impl Functions {
+    fn schedule(&mut self, key: BodyKey, queue: &mut VecDeque<usize>) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.ids.entry(key.clone()) {
+            let id = self.order.len();
+            slot.insert(id);
+            self.order.push(key);
+            queue.push_back(id);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Backend;
 impl Backend {
@@ -80,10 +98,11 @@ impl Backend {
             )]);
         }
         let mut finalizer_types = BTreeSet::new();
-        let mut keys = vec![entry.effects.key.clone()];
-        let mut queue = VecDeque::from([0]);
+        let mut keys = Functions::default();
+        let mut queue = VecDeque::new();
+        keys.schedule(entry.effects.key.clone(), &mut queue);
         while let Some(index) = queue.pop_front() {
-            let effects = ownership.effects().get(&keys[index]).unwrap();
+            let effects = ownership.effects().get(&keys.order[index]).unwrap();
             if effects.is_async {
                 include_finalizers(
                     ownership,
@@ -93,7 +112,7 @@ impl Backend {
                     &mut queue,
                 );
             }
-            if let Some(body) = ownership.body(&keys[index]) {
+            if let Some(body) = ownership.body(&keys.order[index]) {
                 // Consumer-prepared callbacks may finalize an entire produced
                 // value using its transported field evidence. Include that
                 // same saved finalization equation and its cleanup entries.
@@ -122,15 +141,12 @@ impl Backend {
                     }
                     if action.kind == crate::ownership::ActionKind::Clean {
                         if let Some(key) = ownership.effects().cleanup(action.ty) {
-                            if !keys.contains(key) {
-                                keys.push(key.clone());
-                                queue.push_back(keys.len() - 1);
-                            }
+                            keys.schedule(key.clone(), &mut queue);
                         }
                     }
                 }
             }
-            let visited = visited_blocks(ownership.body(&keys[index]).unwrap());
+            let visited = visited_blocks(ownership.body(&keys.order[index]).unwrap());
             for (bi, block) in effects.graph.blocks.iter().enumerate() {
                 if !visited.contains(&BlockId(bi)) {
                     continue;
@@ -163,10 +179,7 @@ impl Backend {
                             declaration: future.declaration,
                             arguments: future.arguments.clone(),
                         };
-                        if !keys.contains(&key) {
-                            keys.push(key);
-                            queue.push_back(keys.len() - 1);
-                        }
+                        keys.schedule(key, &mut queue);
                     }
                     if let Some(ty) =
                         value_type.filter(|_| !direct_callee(program, instruction.node))
@@ -180,23 +193,17 @@ impl Backend {
                                 )]
                             })?
                         {
-                            if !keys.contains(&callee) {
-                                keys.push(callee);
-                                queue.push_back(keys.len() - 1);
-                            }
+                            keys.schedule(callee, &mut queue);
                         }
                     }
                     if let F::Invoke { callee, .. } = &instruction.instruction {
-                        if !keys.contains(callee) {
-                            keys.push(callee.clone());
-                            queue.push_back(keys.len() - 1);
-                        }
+                        keys.schedule(callee.clone(), &mut queue);
                     }
                 }
             }
         }
         let mut functions = vec![];
-        for key in &keys {
+        for key in &keys.order {
             let body = ownership.body(key).ok_or_else(|| {
                 vec![error(
                     key.declaration,
@@ -209,7 +216,9 @@ impl Backend {
                 program,
                 body,
                 plan,
-                keys: &keys,
+                keys: &keys.ids,
+                resource_indices: Default::default(),
+                requirement_indices: Default::default(),
                 sequence_slots: Default::default(),
             }
             .lower()
@@ -233,14 +242,16 @@ impl Backend {
                 BackendErrorKind::Unsupported(e.to_string()),
             )]
         })?;
-        let finalizers = super::finalization::build(program, &keys, &functions, &finalizer_types)
-            .map_err(|message| {
-            vec![error(
-                declaration,
-                None,
-                BackendErrorKind::InconsistentEvidence(message),
-            )]
-        })?;
+        let finalizers =
+            super::finalization::build(program, &keys.ids, &functions, &finalizer_types).map_err(
+                |message| {
+                    vec![error(
+                        declaration,
+                        None,
+                        BackendErrorKind::InconsistentEvidence(message),
+                    )]
+                },
+            )?;
         program.install_backend(BackendInfo {
             constants,
             target: memory.target,
@@ -276,16 +287,13 @@ fn saved_callable_key(program: &Program, ty: TypeId) -> Result<Option<BodyKey>, 
         .ownership()
         .unwrap()
         .effects()
-        .iter()
-        .filter(|body| {
-            body.key.declaration == callable.declaration
-                && body
-                    .key
-                    .arguments
-                    .iter()
-                    .all(|arg| callable.arguments.contains(arg))
+        .specializations(callable.declaration)
+        .filter(|key| {
+            key.arguments
+                .iter()
+                .all(|arg| callable.arguments.contains(arg))
         })
-        .map(|body| body.key.clone());
+        .cloned();
     let key = keys
         .next()
         .ok_or_else(|| format!("no saved concrete callable body for {ty:?}"))?;
@@ -308,7 +316,9 @@ struct Lowerer<'a> {
     program: &'a Program,
     body: &'a BodyOwnership,
     plan: &'a BodyMemoryPlan,
-    keys: &'a [BodyKey],
+    keys: &'a HashMap<BodyKey, usize>,
+    resource_indices: std::cell::OnceCell<HashMap<usize, usize>>,
+    requirement_indices: std::cell::OnceCell<HashMap<usize, usize>>,
     sequence_slots: std::cell::RefCell<BTreeMap<NodeId, (SlotId, SlotId)>>,
 }
 impl Lowerer<'_> {
@@ -326,8 +336,8 @@ impl Lowerer<'_> {
             .map_err(|m| self.gap(m))?
             .map(|key| {
                 self.keys
-                    .iter()
-                    .position(|k| *k == key)
+                    .get(&key)
+                    .copied()
                     .ok_or_else(|| self.gap("missing callable entry"))
             })
             .transpose()
@@ -621,6 +631,33 @@ impl Lowerer<'_> {
             }
         }
         self.prepare_sequence_slots(&mut types)?;
+        let mut reserved = HashMap::new();
+        for r in &self.plan.reservations {
+            if matches!(r.place.base, crate::memory::StorageBase::Reservation(_)) {
+                reserved.entry(r.site).or_insert(r);
+            }
+        }
+        let mut descriptors = HashMap::new();
+        for region in &self.plan.regions {
+            for &id in &region.descriptors {
+                descriptors.entry(id).or_insert(region);
+            }
+        }
+        let mut deferred_by_site = HashMap::new();
+        for result in &self.plan.deferred_results {
+            if result.created {
+                deferred_by_site.entry(result.site).or_insert(result);
+            }
+        }
+        let mut local_steps = HashMap::<_, Vec<_>>::new();
+        for row in &self.body.proof.steps {
+            if row.calls.is_empty() {
+                local_steps
+                    .entry((row.block, row.instruction))
+                    .or_default()
+                    .push(row);
+            }
+        }
         let mut allocations = vec![];
         for site in &self.plan.sites {
             self.value_kind(site.key.ty)?;
@@ -633,17 +670,8 @@ impl Lowerer<'_> {
                 let storage = match placement {
                     SitePlacement::Component { .. } => Storage::PreparedComponent,
                     SitePlacement::Datastack { .. } => {
-                        let r = self
-                            .plan
-                            .reservations
-                            .iter()
-                            .find(|r| {
-                                r.site == site.id
-                                    && matches!(
-                                        r.place.base,
-                                        crate::memory::StorageBase::Reservation(_)
-                                    )
-                            })
+                        let r = reserved
+                            .get(&site.id)
                             .ok_or_else(|| self.gap("missing datastack root"))?;
                         let crate::memory::StorageBase::Reservation(id) = r.place.base else {
                             unreachable!()
@@ -849,19 +877,13 @@ impl Lowerer<'_> {
                             fields: self.fields(self.place_type(target, &types)?)?,
                         });
                         let mut initialized = vec![];
-                        for row in &self.body.proof.steps {
-                            if (row.block, row.instruction) != point || !row.calls.is_empty() {
-                                continue;
-                            }
+                        for row in local_steps.get(&point).into_iter().flatten() {
                             for (_, action) in self.body.proof.regional_actions(row) {
                                 if action.kind != crate::ownership::ActionKind::InitializeSequence {
                                     continue;
                                 }
-                                let region = self
-                                    .plan
-                                    .regions
-                                    .iter()
-                                    .find(|r| r.descriptors.contains(&action.region))
+                                let region = descriptors
+                                    .get(&action.region)
                                     .ok_or_else(|| self.gap("byte sequence backing missing"))?;
                                 let backing = &self.plan.reservations[region.reservation.0];
                                 let source = crate::ownership::Place {
@@ -915,15 +937,12 @@ impl Lowerer<'_> {
                         };
                         let callee = self
                             .keys
-                            .iter()
-                            .position(|k| k == &key)
+                            .get(&key)
+                            .copied()
                             .ok_or_else(|| self.gap("missing deferred code"))?;
                         let site = required(AllocationKind::Create)?;
-                        let record = self
-                            .plan
-                            .deferred_results
-                            .iter()
-                            .find(|r| r.created && r.site == site)
+                        let record = deferred_by_site
+                            .get(&site)
                             .ok_or_else(|| self.gap("missing reserved deferred output"))?;
                         let layout = self.program.memory().unwrap().layouts.get(*ty).unwrap();
                         let captures = operands
@@ -1357,8 +1376,8 @@ impl Lowerer<'_> {
                                     .transpose()?,
                                 callee: self
                                     .keys
-                                    .iter()
-                                    .position(|k| k == callee)
+                                    .get(callee)
+                                    .copied()
                                     .ok_or_else(|| self.gap("unlinked callee"))?,
                                 arguments: arguments
                                     .iter()
@@ -1401,11 +1420,9 @@ impl Lowerer<'_> {
                     instructions.push(self.at(n, Instruction::Release(self.resource(site.0))));
                 }
                 if matches!(located.instruction, F::Invoke { .. })
-                    && !self.body.proof.steps.iter().any(|r| {
-                        r.calls.is_empty()
-                            && r.source.body == effects.key
+                    && !local_steps.get(&point).into_iter().flatten().any(|r| {
+                        r.source.body == effects.key
                             && r.mode == crate::ownership::EvolvingFlowMode::Running
-                            && (r.block, r.instruction) == point
                             && r.endings.iter().any(|(when, _)|
                                 self.body.proof.resources.guards.compatible(r.when, *when)
                                     .expect("sealed invocation reach"))
@@ -1593,7 +1610,7 @@ fn include_finalizers(
     ownership: &crate::ownership::OwnershipInfo,
     ty: TypeId,
     types: &mut BTreeSet<TypeId>,
-    keys: &mut Vec<BodyKey>,
+    keys: &mut Functions,
     queue: &mut VecDeque<usize>,
 ) {
     let mut pending = vec![ty];
@@ -1605,10 +1622,7 @@ fn include_finalizers(
             pending.extend(contract.children.values().copied());
             pending.extend(contract.element);
             if let Some(key) = &contract.cleanup {
-                if !keys.contains(key) {
-                    keys.push(key.clone());
-                    queue.push_back(keys.len() - 1);
-                }
+                keys.schedule(key.clone(), queue);
             }
         }
     }

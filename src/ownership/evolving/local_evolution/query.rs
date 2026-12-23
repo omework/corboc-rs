@@ -53,10 +53,13 @@ pub(super) struct LocalContext<'a> {
     pub(super) ids: Arc<IdentityLookup>,
     pub(super) reads: HashSet<TypeId>,
     pub(super) predecessors: BTreeMap<SavedPredecessor, SavedPredecessor>,
-    /// Answers only for explicitly requested (point, resource, question) triples.
+    changes: std::sync::OnceLock<Changes>,
+    // Public guards and scratch arena IDs must never share a lookup table.
+    pub(super) resolved: Mutex<HashMap<(usize, OwnershipPosition, &'static str), GuardId>>,
+    /// Conditions are independent of caller reach. They are valid from the
+    /// last relevant mutation until another mutation changes a dependency.
     /// This cache is not populated by instructions and contains no state roots.
-    pub(super) conditions:
-        Mutex<HashMap<(StoragePointId, OwnershipPosition, &'static str), GuardId>>,
+    pub(super) conditions: Mutex<HashMap<(usize, OwnershipPosition, &'static str), GuardId>>,
 }
 impl std::fmt::Debug for LocalContext<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -87,7 +90,7 @@ impl<'a> LocalContext<'a> {
         for value in stacks.possible_predecessors() {
             predecessors.insert(value.clone(), value);
         }
-        for rows in raw.fields.rows.values() {
+        for rows in raw.storage.rows.values() {
             for (_, fact) in rows {
                 for value in fact.values() {
                     if let StructuralValue::Storage(Some(address)) = value {
@@ -107,9 +110,53 @@ impl<'a> LocalContext<'a> {
             ids,
             reads,
             predecessors,
+            changes: Default::default(),
+            resolved: Default::default(),
             conditions: Mutex::new(HashMap::new()),
         }
     }
+    pub(super) fn changes(&self) -> &Changes {
+        self.changes.get_or_init(|| Changes::index(&self.raw))
+    }
+
+    /// One exported field condition per dependency revision. A different
+    /// caller guard is applied by LocalColumn after reading this answer.
+    pub(super) fn resolved_when(
+        &self,
+        point: StoragePointId,
+        p: &OwnershipPosition,
+        field: &'static str,
+        read: impl FnOnce(&mut LocalQuery<'_, '_>) -> Result<GuardId, EvolvingError>,
+    ) -> Result<GuardId, GuardedResourceError> {
+        let key = (self.changes().revision(p.owner, point), p.clone(), field);
+        if let Some(guard) = self
+            .resolved
+            .lock()
+            .map_err(|_| GuardError::InvalidNode)?
+            .get(&key)
+            .copied()
+        {
+            return Ok(guard);
+        }
+        let answer = self.query(point, self.guards.truth(), |q| {
+            let present = q.present(p)?;
+            let guard = if q.guards.is_false(present)? {
+                present
+            } else {
+                let value = read(q)?;
+                q.guards.and(present, value)?
+            };
+            Ok(vec![(guard, ())])
+        })?[0]
+            .0;
+        let mut map = self.resolved.lock().map_err(|_| GuardError::InvalidNode)?;
+        if map.len() >= 65_536 {
+            map.clear();
+        }
+        map.insert(key, answer);
+        Ok(answer)
+    }
+
     pub(super) fn validate(
         &self,
         proof: &GuardProof,
@@ -178,10 +225,7 @@ impl LocalQuery<'_, '_> {
         p: &OwnershipPosition,
         field: &StructuralField,
     ) -> Option<&ConditionalFact<StructuralValue>> {
-        self.ctx
-            .raw
-            .fields
-            .at(&(p.clone(), field.clone()), self.point)
+        self.ctx.raw.structural_at(p, field, self.point)
     }
     pub(super) fn child_fields(&self, p: &OwnershipPosition) -> Vec<Component> {
         self.ctx
@@ -238,7 +282,11 @@ impl LocalQuery<'_, '_> {
         p: &OwnershipPosition,
         read: impl FnOnce(&mut Self) -> Result<GuardId, EvolvingError>,
     ) -> Result<GuardId, EvolvingError> {
-        let key = (self.point, p.clone(), kind);
+        let key = (
+            self.ctx.changes().revision(p.owner, self.point),
+            p.clone(),
+            kind,
+        );
         if let Some(value) = self
             .ctx
             .conditions
@@ -301,3 +349,119 @@ impl LocalQuery<'_, '_> {
     }
 }
 position_queries!(LocalQuery<'_, '_>);
+
+/// Sparse reverse index of the same committed changes used by the memory
+/// cursor. Context changes split all intervals without copying any state.
+pub(super) struct Changes {
+    pub(super) owners: Vec<Vec<OwnerId>>,
+    revisions: HashMap<OwnerId, Vec<usize>>,
+    contexts: Vec<usize>,
+}
+impl Changes {
+    fn index(raw: &LocalEvolution) -> Self {
+        let mut edits = vec![vec![]; raw.frames.len()];
+        for (position, rows) in &raw.positions.rows {
+            for &(at, _) in rows {
+                edits[at].push(position.owner);
+            }
+        }
+        for (position, rows) in &raw.storage.rows {
+            for &(at, _) in rows {
+                edits[at].push(position.owner);
+            }
+        }
+        for ((position, _), rows) in &raw.fields.rows {
+            for &(at, _) in rows {
+                edits[at].push(position.owner);
+            }
+        }
+        for (position, regions) in &raw.regions_by_position {
+            for region in regions {
+                if let Some(rows) = raw.stacks.rows.get(region) {
+                    for &(at, _) in rows {
+                        edits[at].push(position.owner);
+                    }
+                }
+            }
+        }
+        for (&owner, activation) in &raw.origins {
+            if let Some(rows) = raw.scopes.rows.get(activation) {
+                for &(at, _) in rows {
+                    edits[at].push(owner);
+                }
+            }
+        }
+        for row in &mut edits {
+            row.sort_unstable();
+            row.dedup();
+        }
+        // A carrier's availability depends transitively on its members.
+        // Include nested carriers and shared stacks without unfolding cases.
+        let mut carriers = BTreeMap::<OwnerId, BTreeSet<OwnerId>>::new();
+        for ((position, field), rows) in &raw.fields.rows {
+            if !matches!(field, StructuralField::Resource(_)) {
+                continue;
+            }
+            for (_, row) in rows {
+                for value in row.values() {
+                    if let StructuralValue::Resource(Some(member)) = value {
+                        carriers
+                            .entry(member.owner)
+                            .or_default()
+                            .insert(position.owner);
+                    }
+                }
+            }
+        }
+
+        let mut revisions = HashMap::<_, Vec<_>>::new();
+        for (at, owners) in edits.iter_mut().enumerate() {
+            if !carriers.is_empty() {
+                let mut pending = std::mem::take(owners);
+                let mut seen = BTreeSet::new();
+                while let Some(owner) = pending.pop() {
+                    if seen.insert(owner)
+                        && let Some(parents) = carriers.get(&owner)
+                    {
+                        pending.extend(parents);
+                    }
+                }
+                owners.extend(seen);
+            }
+            for &owner in owners.iter() {
+                revisions.entry(owner).or_default().push(at);
+            }
+        }
+        let mut contexts = vec![0; raw.frames.len()];
+        for &(at, _) in raw.scopes.rows.values().flatten() {
+            contexts[at] = at;
+        }
+        for (at, pair) in raw.frames.windows(2).enumerate() {
+            if pair[0] != pair[1] {
+                contexts[at + 1] = at + 1;
+            }
+        }
+        for at in 1..contexts.len() {
+            contexts[at] = contexts[at].max(contexts[at - 1]);
+        }
+        Self {
+            owners: edits,
+            revisions,
+            contexts,
+        }
+    }
+
+    fn revision(&self, owner: OwnerId, point: StoragePointId) -> usize {
+        let at = point.ordinal();
+        let context = self.contexts[at];
+        let Some(changes) = self.revisions.get(&owner) else {
+            return context;
+        };
+        let end = changes.partition_point(|&change| change <= at);
+        if end == 0 {
+            context
+        } else {
+            context.max(changes[end - 1])
+        }
+    }
+}

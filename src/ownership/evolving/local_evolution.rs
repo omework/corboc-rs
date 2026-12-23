@@ -9,18 +9,30 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[derive(Debug)]
+/// Hash by the exact resource identity. Timelines contain committed writes
+/// only. Ordered traversal is needed for evidence and canonical key sets.
 pub(super) struct Versions<K: Ord, V> {
-    rows: BTreeMap<K, Vec<(usize, V)>>,
+    rows: HashMap<K, Vec<(usize, V)>>,
+}
+impl<K: Ord, V: std::fmt::Debug> std::fmt::Debug for Versions<K, V>
+where
+    K: std::fmt::Debug,
+{
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ordered = self.rows.iter().collect::<BTreeMap<_, _>>();
+        out.debug_struct("Versions")
+            .field("rows", &ordered)
+            .finish()
+    }
 }
 impl<K: Ord, V> Default for Versions<K, V> {
     fn default() -> Self {
         Self {
-            rows: BTreeMap::new(),
+            rows: HashMap::new(),
         }
     }
 }
-impl<K: Ord, V: LocalField> Versions<K, V> {
+impl<K: Ord + std::hash::Hash, V: LocalField> Versions<K, V> {
     fn save(&mut self, key: K, point: StoragePointId, value: V) {
         let rows = self.rows.entry(key).or_default();
         assert!(rows.last().is_none_or(|(p, _)| *p <= point.ordinal()));
@@ -34,6 +46,11 @@ impl<K: Ord, V: LocalField> Versions<K, V> {
     }
     fn at(&self, key: &K, point: StoragePointId) -> Option<&V> {
         let rows = self.rows.get(key)?;
+        if let Some((at, value)) = rows.last()
+            && *at <= point.ordinal()
+        {
+            return Some(value);
+        }
         let i = rows.partition_point(|(p, _)| *p <= point.ordinal());
         i.checked_sub(1).map(|i| &rows[i].1)
     }
@@ -77,6 +94,7 @@ pub(super) struct LocalEvolution {
     origins: BTreeMap<OwnerId, ActivationId>,
     scopes: Versions<ActivationId, LocalScope>,
     positions: Versions<OwnershipPosition, Option<EvolvingPositionFacts>>,
+    storage: Versions<OwnershipPosition, ConditionalFact<StructuralValue>>,
     fields: Versions<(OwnershipPosition, StructuralField), ConditionalFact<StructuralValue>>,
     stacks: Versions<StackRegion, Option<StackId>>,
     bindings: Versions<LabelId, Option<LocalBinding>>,
@@ -87,13 +105,11 @@ pub(super) struct LocalEvolution {
     booleans: Versions<AddressId, ConditionalFact<Option<GuardId>>>,
     tags: Versions<(AddressId, crate::symbol::SymbolId), GuardId>,
     fields_by_position: BTreeMap<OwnershipPosition, BTreeSet<StructuralField>>,
-    field_births: BTreeMap<(OwnershipPosition, StructuralField), usize>,
     /// Identity candidates for incremental link checks; guards and permissions
     /// still come from the actual current stack/field, not this index.
     regions_by_position: BTreeMap<OwnershipPosition, BTreeSet<StackRegion>>,
     known_slots: BTreeSet<(ActivationId, SlotId)>,
     known_operands: BTreeSet<(ActivationId, crate::ast::NodeId)>,
-    absent: BTreeMap<StructuralField, ConditionalFact<StructuralValue>>,
 }
 /// Compare committed persistent handles, never traverse conditional cases to
 /// discover whether an untouched parent overlay should be recorded again.
@@ -170,6 +186,7 @@ impl LocalEvolution {
     pub(super) fn count(&self) -> usize {
         self.scopes.count()
             + self.positions.count()
+            + self.storage.count()
             + self.fields.count()
             + self.stacks.count()
             + self.bindings.count()
@@ -180,6 +197,18 @@ impl LocalEvolution {
             + self.booleans.count()
             + self.tags.count()
     }
+    fn structural_at(
+        &self,
+        position: &OwnershipPosition,
+        field: &StructuralField,
+        point: StoragePointId,
+    ) -> Option<&ConditionalFact<StructuralValue>> {
+        match field {
+            StructuralField::Storage => self.storage.at(position, point),
+            _ => self.fields.at(&(position.clone(), field.clone()), point),
+        }
+    }
+
     fn chain(&self, point: StoragePointId) -> &[ActivationId] {
         &self.ancestry[&self.frames[point.ordinal()]]
     }
@@ -260,13 +289,11 @@ impl LocalEvolution {
                         .entry(p.clone())
                         .or_default()
                         .insert(field.clone());
-                    self.field_births
-                        .entry((p.clone(), field.clone()))
-                        .or_insert(point.ordinal());
-                    self.absent
-                        .entry(field.clone())
-                        .or_insert_with(|| ConditionalFact::known(field.absent()));
-                    self.fields.save((p.clone(), field.clone()), point, value);
+                    if *field == StructuralField::Storage {
+                        self.storage.save(p.clone(), point, value);
+                    } else {
+                        self.fields.save((p.clone(), field.clone()), point, value);
+                    }
                 }
                 ResourceChange::Stack(r) => self.stacks.save(r.clone(), point, state.stack(r)),
                 ResourceChange::Binding(label) => self.bindings.save(

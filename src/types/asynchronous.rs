@@ -16,13 +16,9 @@ pub(crate) fn capture_types(
     for &(symbol, ty) in &future.arguments {
         environment.insert(symbol, ty);
     }
-    let context = program.body_types().contexts().find(|c| {
-        c.key.declaration == future.declaration
-            && c.key
-                .arguments
-                .iter()
-                .all(|(s, t)| environment.get(*s) == Some(*t))
-    });
+    let context = program
+        .body_types()
+        .specialized(future.declaration, &environment);
     signature
         .receiver
         .iter()

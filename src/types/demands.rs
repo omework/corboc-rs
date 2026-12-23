@@ -87,32 +87,6 @@ pub(crate) fn callbacks(
     }
     Ok(())
 }
-fn within(program: &crate::program::Program, mut node: NodeId, root: NodeId) -> bool {
-    loop {
-        if node == root {
-            return true;
-        }
-        if program
-            .node(node)
-            .unwrap()
-            .as_any()
-            .is::<ast::FunctionDefinition>()
-            || program
-                .node(node)
-                .unwrap()
-                .as_any()
-                .is::<ast::MethodDefinition>()
-            || program
-                .node(node)
-                .unwrap()
-                .as_any()
-                .is::<ast::ConstructorDefinition>()
-        {
-            return false;
-        }
-        let Some(parent) = program.parent(node) else {
-            return false;
-        };
-        node = parent;
-    }
+fn within(program: &crate::program::Program, node: NodeId, root: NodeId) -> bool {
+    program.within(node, root) && program.callable_of(node) == program.callable_of(root)
 }

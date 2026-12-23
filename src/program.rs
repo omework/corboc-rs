@@ -99,6 +99,7 @@ pub struct Program {
     introduced_scopes: HashMap<NodeId, Vec<ScopeId>>,
     resolutions: ResolutionTable,
     modules: Vec<Module>,
+    module_paths: HashMap<String, ModuleId>,
     pub(crate) entry_module: ModuleId,
     pub(crate) module_packages: HashMap<ModuleId, ModuleId>,
     pub(crate) package_dependencies: HashMap<ModuleId, HashSet<ModuleId>>,
@@ -117,7 +118,10 @@ pub struct Program {
 struct IndexedNode {
     module: ModuleId,
     parent: Option<NodeId>,
-    child_index: usize,
+    path: Box<[usize]>,
+    subtree_end: usize,
+    callable: Option<NodeId>,
+    typing_boundary: Option<NodeId>,
     children: Vec<NodeId>,
     declared_symbols: Vec<SymbolId>,
 }
@@ -159,6 +163,7 @@ impl Program {
             introduced_scopes: HashMap::new(),
             resolutions: ResolutionTable::default(),
             modules: Vec::new(),
+            module_paths: HashMap::new(),
             entry_module: ModuleId::new(0),
             module_packages: HashMap::new(),
             package_dependencies: HashMap::new(),
@@ -314,12 +319,12 @@ impl Program {
         (0..self.nodes.len()).map(NodeId::new)
     }
 
-    /// Follows the indexed child path within the existing nested AST. Cost is
-    /// proportional to nesting depth; this does not scan the AST for an ID.
+    /// The child path is indexed once. The nested AST retains sole ownership.
+    /// Following that path still takes one child access per nesting level.
     pub fn node(&self, id: NodeId) -> Option<&dyn Component> {
         let path = self.path(id)?;
         let mut node: &dyn Component = self.module_ast(self.module_of(id)?)?;
-        for child in path {
+        for &child in path {
             node = node.child(child)?;
         }
         Some(node)
@@ -364,7 +369,10 @@ impl Program {
     /// Records a scope assignment both on the AST component and in the map.
     /// Descendants are assigned individually by the resolver when visited.
     pub fn assign_scope(&mut self, node: NodeId, scope: ScopeId) -> Result<(), ProgramError> {
-        let path = self.path(node).ok_or(ProgramError::InvalidNode(node))?;
+        let path = self
+            .path(node)
+            .ok_or(ProgramError::InvalidNode(node))?
+            .to_vec();
         self.check_declaration_scope(node, scope)?;
         let module = self
             .module_of(node)
@@ -432,6 +440,26 @@ impl Program {
                 .declared_symbols
                 .push(symbol.id);
         }
+        // Index concrete typing boundaries after generic declarations are
+        // installed. Inference excludes nested callable and generic struct bodies.
+        for index in 0..self.nodes.len() {
+            let node = &self.nodes[index];
+            let id = NodeId::new(index);
+            let boundary = node.callable == Some(id)
+                || (node
+                    .declared_symbols
+                    .iter()
+                    .any(|&s| !symbols.symbol(s).unwrap().generic_parameters.is_empty())
+                    && self
+                        .node(id)
+                        .is_some_and(|n| n.as_any().is::<ast::StructDefinition>()));
+            self.nodes[index].typing_boundary = if boundary {
+                Some(id)
+            } else {
+                node.parent
+                    .and_then(|parent| self.nodes[parent.index()].typing_boundary)
+            };
+        }
         self.symbols = symbols;
         self.introduced_scopes.clear();
         self.node_scopes = scopes;
@@ -463,15 +491,38 @@ impl Program {
         Ok(())
     }
 
-    fn path(&self, node: NodeId) -> Option<Vec<usize>> {
-        let mut path = Vec::new();
-        let mut current = self.nodes.get(node.index())?;
-        while let Some(parent) = current.parent {
-            path.push(current.child_index);
-            current = self.nodes.get(parent.index())?;
-        }
-        path.reverse();
-        Some(path)
+    fn path(&self, node: NodeId) -> Option<&[usize]> {
+        Some(&self.nodes.get(node.index())?.path)
+    }
+
+    pub(crate) fn nodes_under(&self, root: Option<NodeId>) -> impl Iterator<Item = NodeId> {
+        let range = match root {
+            None => 0..self.nodes.len(),
+            Some(id) => {
+                id.index()
+                    ..self
+                        .nodes
+                        .get(id.index())
+                        .map_or(0, |node| node.subtree_end)
+            }
+        };
+        range.map(NodeId::new)
+    }
+
+    /// Preorder assigns each subtree one contiguous, module-local interval.
+    pub(crate) fn within(&self, node: NodeId, root: NodeId) -> bool {
+        self.nodes
+            .get(root.index())
+            .is_some_and(|entry| root.index() <= node.index() && node.index() < entry.subtree_end)
+    }
+
+    pub(crate) fn within_typing_body(&self, node: NodeId, root: NodeId) -> bool {
+        self.within(node, root)
+            && self.nodes[node.index()].typing_boundary == self.nodes[root.index()].typing_boundary
+    }
+
+    pub(crate) fn callable_of(&self, node: NodeId) -> Option<NodeId> {
+        self.nodes.get(node.index())?.callable
     }
 }
 
@@ -485,10 +536,27 @@ fn index(
     let id = NodeId::new(nodes.len());
     node.set_node_id(Some(id));
     node.set_scope_id(None);
+    let mut path = Vec::new();
+    if let Some(parent) = parent {
+        path.extend_from_slice(&nodes[parent.index()].path);
+        path.push(child_index);
+    }
+    let any = node.as_any();
+    let callable = if any.is::<ast::FunctionDefinition>()
+        || any.is::<ast::MethodDefinition>()
+        || any.is::<ast::ConstructorDefinition>()
+    {
+        Some(id)
+    } else {
+        parent.and_then(|id| nodes[id.index()].callable)
+    };
     nodes.push(IndexedNode {
         module,
         parent,
-        child_index,
+        path: path.into_boxed_slice(),
+        subtree_end: 0,
+        callable,
+        typing_boundary: callable,
         children: Vec::new(),
         declared_symbols: Vec::new(),
     });
@@ -499,6 +567,7 @@ fn index(
         .map(|(position, child)| index(child, Some(id), position, module, nodes))
         .collect();
     nodes[id.index()].children = children;
+    nodes[id.index()].subtree_end = nodes.len();
     id
 }
 

@@ -66,6 +66,15 @@ fn templates_are_checked_per_concrete_invocation_without_rewriting_source() {
         let op = body.operators.resolved().next().unwrap();
         assert_eq!(op.ty, ty);
         assert_eq!(body.type_of(op.node_id), Some(ty));
+        assert!(crate::type_analysis::template(&p, op.node_id));
+        assert!(!crate::type_analysis::template(&p, p.root_node()));
+        let index = p
+            .body_types()
+            .for_node(op.node_id)
+            .map(|b| &b.key)
+            .collect::<HashSet<_>>();
+        assert_eq!(index.len(), 2);
+        assert!(index.contains(&body.key));
         assert_ne!(p.type_of(op.node_id), Some(ty));
     }
     assert!(errors("struct Item{}#(type:T)fn add(value:T)T{return value+value;}fn main(value:Item){let a=add(value);}").iter().any(|e|matches!(e.kind,BodyErrorKind::NominalOperator)));

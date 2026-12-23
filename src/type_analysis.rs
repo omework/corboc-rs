@@ -1,6 +1,6 @@
 //! Transactional orchestration and completion checks for type resolution.
 use crate::{
-    ast::{self, NodeId, Span},
+    ast::{NodeId, Span},
     body_typer::BodyKey,
     program::Program,
     types,
@@ -150,35 +150,15 @@ fn issue(
         message: message.into(),
     }
 }
-pub(crate) fn template(program: &Program, mut node: NodeId) -> bool {
-    loop {
-        if program.body_types().templates().any(|&t| t == node) {
-            return true;
-        }
-        if let Some(data) = program.node(node) {
-            if data.as_any().is::<ast::StructDefinition>()
-                || data.as_any().is::<ast::EnumDefinition>()
-            {
-                if program.declared_symbols(node).is_some_and(|ids| {
-                    ids.iter().any(|&s| {
-                        !program
-                            .symbols()
-                            .symbol(s)
-                            .unwrap()
-                            .generic_parameters
-                            .is_empty()
-                    })
-                }) {
-                    return true;
-                }
-            }
-        }
-        let Some(parent) = program.parent(node) else {
-            return false;
-        };
-        node = parent;
-    }
+pub(crate) fn template(program: &Program, node: NodeId) -> bool {
+    program
+        .body_types()
+        .in_template
+        .get(node.index())
+        .copied()
+        .unwrap_or(false)
 }
+
 fn validate(program: &Program) -> Result<(), Vec<TypeAnalysisError>> {
     let mut errors = vec![];
     for op in program.operator_types().deferred() {

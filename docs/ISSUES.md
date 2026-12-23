@@ -3232,3 +3232,24 @@ masked roots and every hole. Forward, reverse and skipped visits exercise
 the invalidations. [Measurement 105](measurements/105-direct-bindings.md)
 compares the unchanged full client, query counts and generated binary
 with measurement 104.
+
+## PERF-011 — Repeated component and identity resolution
+
+**Observation.** After root reuse, measurement 105 still recorded 8,632
+component storage queries taking 464.994 ms on the full hex client. Two
+visits can differ while the component's storage and visibility remain
+unchanged. Reusing the root alone leaves those checks in the inner loop.
+Multiple stages also searched unrelated declarations, body specializations,
+reservations or executable resources to recover known identities.
+
+**Fix.** [Stage 101](stages/101-direct-resolution.md) indexes storage by
+exact position on committed writes. Condition reuse ends at a relevant
+change to an owner, stack, containing resource or scope. The same change
+index drives slot invalidation. Each stage indexes its repeated identity
+lookups locally, preserving ordered candidates wherever more than one
+answer can be valid.
+
+**Verification.** Unit tests compare indexed results with fresh answers,
+including reverse visits, shadowing, conditional replacement and placement.
+[Measurement 106](measurements/106-direct-resolution.md) checks the workload
+counts, native result and executable hash against measurement 105.
