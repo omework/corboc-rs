@@ -9,8 +9,9 @@ source reference, allocator or payload relocation is introduced.
 
 The source reproducer is
 [sequence-push-retained.crb](../reproducers/sequence-push-retained.crb).
-It constructs an Item whose counter temporarily acquires a caller's value,
-inserts that Item, returns the containing Store and ends the Store in its caller.
+The Item owns its inline scalar under CORE-07. The function inserts it and
+returns the Store. Ending the Store emits exactly one cleanup byte and
+the caller's original counter stays unchanged.
 It now passes ordinary check, C++ emission, native build and execution. Finite
 append execution consumes these saved placements; see [Stage 75](75-sequence-execution.md).
 

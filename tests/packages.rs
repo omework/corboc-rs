@@ -195,62 +195,47 @@ fn stage_inspection_persists_actual_outputs_without_changing_cpp_or_publishing_f
     assert!(!t.0.join("blocked-output").exists());
 }
 #[test]
-fn simple_state_function_calls_apply_the_saved_mapping_without_walking_the_callee_graph() {
+fn ownership_checks_each_body_once_before_the_single_memory_walk() {
     let t = Temp::new();
-    t.write(
-        "main.crb",
-        "fn carry(value:i64)i64 #(return: value) {return value;}fn main()i64{let n=42;return carry(n);}",
-    );
-    let checked = t
-        .command()
-        .env("CORBO_TIMINGS", "1")
-        .args(["check", "main.crb"])
-        .output()
-        .unwrap();
-    assert!(
-        checked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
-    let stages = timing_stages(&checked.stderr);
-    assert_eq!(
-        stages
+    for carry in [
+        "fn carry(value:i64)i64 #(return: value) {return value;}",
+        "fn carry(value:i64)i64{return value+1;}",
+    ] {
+        t.write(
+            "main.crb",
+            &format!("{carry}fn main()i64{{let n=41;return carry(n);}}"),
+        );
+        let checked = t
+            .command()
+            .env("CORBO_TIMINGS", "1")
+            .args(["check", "main.crb"])
+            .output()
+            .unwrap();
+        assert!(
+            checked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        let stages = timing_stages(&checked.stderr);
+        let bodies: Vec<_> = stages
             .iter()
-            .filter(|name| *name == "ownership.apply_state_function")
-            .count(),
-        1
-    );
-    assert!(!stages.iter().any(|name| name == "ownership.call_graph"));
-    assert_eq!(
-        stages
-            .iter()
-            .filter(|name| *name == "ownership.evaluate")
-            .count(),
-        2
-    );
-
-    t.write(
-        "complex.crb",
-        "fn carry(value:i64)i64{return value+1;}fn main()i64{let n=41;return carry(n);}",
-    );
-    let checked = t
-        .command()
-        .env("CORBO_TIMINGS", "1")
-        .args(["check", "complex.crb"])
-        .output()
-        .unwrap();
-    assert!(
-        checked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
-    let stages = timing_stages(&checked.stderr);
-    assert!(
-        !stages
-            .iter()
-            .any(|name| name == "ownership.apply_state_function")
-    );
-    assert!(stages.iter().any(|name| name == "ownership.call_graph"));
+            .enumerate()
+            .filter(|(_, name)| name.starts_with("ownership.mutations.body."))
+            .collect();
+        assert_eq!(bodies.len(), 2);
+        assert_ne!(bodies[0].1, bodies[1].1);
+        let index = |name| stages.iter().position(|v| v == name).unwrap();
+        // timing_stages lists completed spans, so each body precedes its level.
+        assert!(bodies[0].0 < index("ownership.mutations.level.0"));
+        assert!(index("ownership.mutations.level.0") < bodies[1].0);
+        assert!(bodies[1].0 < index("ownership.mutations.level.1"));
+        assert!(index("ownership.mutations.level.1") < index("memory.flow"));
+        assert_eq!(stages.iter().filter(|s| *s == "memory.flow").count(), 1);
+        assert!(!stages.iter().any(|name| matches!(
+            name.as_str(),
+            "ownership.call_graph" | "memory.ownership_consumers" | "memory.project"
+        )));
+    }
 }
 
 #[test]
@@ -373,13 +358,11 @@ fn pipeline_timings_cover_native_units_and_linking_without_changing_execution() 
         "ownership.inputs",
         "ownership.shapes",
         "ownership.lowering",
-        "ownership.contract_setup",
-        "ownership.contracts",
-        "ownership.evaluate",
-        "ownership.contract_effects",
-        "ownership.finalizers",
-        "ownership.publication",
-        "memory.ownership_consumers",
+        "ownership.mutations.level.0",
+        "memory.flow",
+        "memory.placement",
+        "memory.linking",
+        "memory.addresses",
         "dump.ownership",
     ] {
         assert!(stages.iter().any(|stage| stage == name), "missing {name}");
@@ -387,12 +370,12 @@ fn pipeline_timings_cover_native_units_and_linking_without_changing_execution() 
     assert!(
         stages
             .iter()
-            .any(|stage| stage.starts_with("ownership.round."))
+            .all(|stage| !stage.starts_with("ownership.round."))
     );
     assert!(
         stages
             .iter()
-            .any(|stage| stage.starts_with("ownership.body."))
+            .any(|stage| stage.starts_with("ownership.mutations.body."))
     );
     assert!(!stages.iter().any(|stage| {
         stage.starts_with("ownership.parallel_body.")
@@ -1113,9 +1096,16 @@ fn repeated_call_results_preserve_cleanup_and_restitution_on_success_and_propaga
         "retry.crb",
         r#"
 use std::Result;
+fn mark(code:read i64){
+    let value=code;
+    unchecked {
+        let p=addrof(value);
+        @c++(includes={"stdio.h","stdint.h"}){putchar(*static_cast<int64_t*>(${p}));}
+    }
+}
 struct Token {
     counter:i64;
-    new(counter:i64)  #(return: counter) { self.counter:=counter; }
+    new(counter:i64) { self.counter=counter; }
     fn address_check(self,remember:read bool) bool {
         let same=false;
         unchecked {
@@ -1133,12 +1123,12 @@ struct Token {
     fn clean(self) {
         let remember=false;
         if !self.address_check(remember) { let zero=0;let invalid=1/zero; }
-        self.counter+=1;
+        mark(self.counter+1);
     }
 }
 struct Failure {
     counter:i64;
-    new(counter:i64)  #(return: counter) { self.counter:=counter; }
+    new(counter:i64) { self.counter=counter; }
     fn address_check(self,remember:read bool) bool {
         let same=false;
         unchecked {
@@ -1156,7 +1146,7 @@ struct Failure {
     fn clean(self) {
         let remember=false;
         if !self.address_check(remember) { let zero=0;let invalid=1/zero; }
-        self.counter+=1;
+        mark(self.counter+1);
     }
 }
 fn step(counter:i64,left:i64,fail:read bool) Result<Token,Failure> {
@@ -1168,6 +1158,7 @@ fn step(counter:i64,left:i64,fail:read bool) Result<Token,Failure> {
         return Result::Err(error);
     }
     let token=Token::new(counter);
+    counter+=1;
     let recorded=token.address_check(remember);
     return Result::Ok(token);
 }
@@ -1193,7 +1184,7 @@ fn main() i64 {
         _=>{return 4;}
       }
     }
-    if counter!=7 || left!=0 || !fail { return 5; }
+    if counter!=6 || left!=0 || !fail { return 5; }
     return 42;
 }
 "#,
@@ -1210,14 +1201,14 @@ fn main() i64 {
                 .unwrap(),
         );
     }
-    assert_eq!(
-        Command::new(t.0.join("retry")).status().unwrap().code(),
-        Some(42)
-    );
+    let output = Command::new(t.0.join("retry")).output().unwrap();
+    assert_eq!(output.status.code(), Some(42));
+    // Three successful attempts, three retries and one propagated failure.
+    assert_eq!(output.stdout, [1, 2, 3, 4, 5, 6, 7]);
 }
 
 #[test]
-fn nested_error_payload_stops_at_unproved_memory_escape_without_publishing_a_binary() {
+fn nested_error_payload_with_a_temporary_field_stops_before_planning() {
     let t = Temp::new();
     let stdlib = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib/src");
     t.write(
@@ -1233,7 +1224,7 @@ fn nested_error_payload_stops_at_unproved_memory_escape_without_publishing_a_bin
     assert!(!output.status.success());
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(
-        diagnostic.contains("memory planning") && diagnostic.contains("UnresolvedEscape"),
+        diagnostic.contains("ownership") && diagnostic.contains("CORE-07"),
         "{diagnostic}"
     );
     assert!(!t.0.join("nested_error").exists());
@@ -1241,8 +1232,31 @@ fn nested_error_payload_stops_at_unproved_memory_escape_without_publishing_a_bin
 }
 
 #[test]
+fn repeated_escape_stops_at_planning_without_publishing_a_binary() {
+    let t = Temp::new();
+    t.write(
+        "escape.crb",
+        concat!(
+            "struct Leaf{n:u64;new(){self.n=1;}}struct Holder{leaf:Leaf;}",
+            "fn leaf()Leaf{return Leaf::new();}",
+            "fn repeat(holder:Holder,n:i64){while n>0{if n>1{holder.leaf=leaf();}n-=1;}}",
+            "fn main(){}"
+        ),
+    );
+    let result = t.run(&["build", "escape.crb", "-o", "escape"]);
+    assert!(!result.status.success());
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        diagnostic.contains("memory planning") && diagnostic.contains("RepeatedEscape"),
+        "{diagnostic}"
+    );
+    assert!(!t.0.join("escape").exists());
+    assert!(!t.0.join("escape.cpp").exists());
+}
+
+#[test]
 fn finite_sequence_push_and_retained_cleanup_build_through_the_driver() {
-    for (source, expected) in [
+    for (source, cleanups) in [
         (include_str!("../docs/reproducers/sequence-push.crb"), 0),
         (
             include_str!("../docs/reproducers/sequence-push-retained.crb"),
@@ -1253,10 +1267,9 @@ fn finite_sequence_push_and_retained_cleanup_build_through_the_driver() {
         t.write("push.crb", source);
         success(t.run(&["check", "push.crb"]));
         success(t.run(&["build", "push.crb", "-o", "push"]));
-        assert_eq!(
-            Command::new(t.0.join("push")).status().unwrap().code(),
-            Some(expected)
-        );
+        let output = Command::new(t.0.join("push")).output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(output.stdout, vec![1; cleanups]);
         success(t.run(&["emit-cpp", "push.crb", "-o", "push.cpp"]));
         assert!(t.0.join("push.cpp").exists());
     }
@@ -1495,7 +1508,6 @@ fn stage_binary_candidate(t: &Temp) -> PathBuf {
 }
 
 #[test]
-#[ignore = "OWN-011: guarded known-empty indexing loses its length predicate at a call; full client retained"]
 fn migrated_std_binary_bytes_and_booleans_use_shared_storage_and_error_contracts() {
     let t = Temp::new();
     let stdlib = stage_binary_candidate(&t);
@@ -1523,7 +1535,7 @@ fn migrated_std_binary_bytes_and_booleans_use_shared_storage_and_error_contracts
 }
 
 #[test]
-fn guarded_known_empty_binary_input_stops_at_ownership_without_artifacts() {
+fn guarded_empty_binary_input_runs_but_unconditional_access_stops_before_planning() {
     let t = Temp::new();
     let stdlib = stage_binary_candidate(&t);
     t.write(
@@ -1543,13 +1555,20 @@ fn guarded_known_empty_binary_input_stops_at_ownership_without_artifacts() {
         .args(["build", "guard.crb", "-o", "guard"])
         .output()
         .unwrap();
+    success(result);
+    assert_eq!(
+        Command::new(t.0.join("guard")).status().unwrap().code(),
+        Some(42)
+    );
+    t.write("invalid.crb", "#(datastack:region_size=1K)struct Bytes{data:[u8];new(){}}fn main(){let bytes=Bytes::new();let bad=bytes.data[0];}");
+    let result = t.run(&["build", "invalid.crb", "-o", "invalid"]);
     assert!(!result.status.success());
     let diagnostic = String::from_utf8_lossy(&result.stderr);
     assert!(
         diagnostic.contains("ownership") && diagnostic.contains("Bounds(OutOfBounds)"),
         "{diagnostic}"
     );
-    assert!(!t.0.join("guard").exists());
+    assert!(!t.0.join("invalid").exists());
 }
 
 #[test]
@@ -1564,10 +1583,10 @@ fn scenario(g:read bool,h:read bool)i64 {
     let a=Item::new(10);let b=Item::new(20);let c=Item::new(30);let d=Item::new(40);
     {
         let x=choose(g,a,b);let y=choose(h,c,d);
-        if g {let available=b.value;}else{let available=a.value;}
-        if h {let available=d.value;}else{let available=c.value;}
         x.value+=5;y.value+=7;
     }
+    if g {let available=b.value;}else{let available=a.value;}
+    if h {let available=d.value;}else{let available=c.value;}
     return a.value+2*b.value+3*c.value+4*d.value-300;
 }
 fn main()i64 {
@@ -1610,11 +1629,21 @@ fn main()i64 {
         );
     }
 
-    // Keep the larger reproducer with declared return sources: its numeric verification
+    // A broad contract leaves both possible inputs unavailable while the
+    // result lives. Keep the historical accesses as a negative fixture.
+    t.write(
+        "masked.crb",
+        include_str!("../docs/reproducers/ownership-canbe/expanded-guards-return-contracts.crb"),
+    );
+    let masked = t.run(&["check", "masked.crb"]);
+    assert!(!masked.status.success());
+    assert!(String::from_utf8_lossy(&masked.stderr).contains("Inactive"));
+
+    // Keep the larger reproducer with declared return sources. Its numeric verification
     // branches previously exceeded practical ownership analysis time (OWN-013).
     t.write(
         "expanded.crb",
-        include_str!("../docs/reproducers/ownership-canbe/expanded-guards-return-contracts.crb"),
+        include_str!("../docs/reproducers/ownership-canbe/expanded-after-restitution.crb"),
     );
     success(t.run(&["build", "expanded.crb", "-o", "expanded"]));
     for (g, h) in [(false, false), (false, true), (true, false), (true, true)] {
@@ -1629,5 +1658,36 @@ fn main()i64 {
             command.env("CORBO_CHOICE_H", "1");
         }
         assert_eq!(command.status().unwrap().code(), Some(42), "g={g}, h={h}");
+    }
+}
+
+#[test]
+fn a_call_cannot_widen_a_byte_range_or_grow_a_read_input() {
+    let t = Temp::new();
+    for (contract, body) in [
+        ("read ", "observe(bytes.data); let invalid=bytes.data[0];"),
+        (
+            "",
+            "bytes.data.push(7); let first:=bytes.data[0..1]; observe(first); let invalid=first[1];",
+        ),
+    ] {
+        t.write(
+            "bounds.crb",
+            &format!(
+                r#"
+            #(datastack:region_size=1K)
+            struct Bytes {{ data:[u8]; new(){{}} }}
+            fn observe(data:{contract}[u8]) {{}}
+            fn main() {{ let bytes=Bytes::new(); {body} }}
+        "#
+            ),
+        );
+        let result = t.run(&["check", "bounds.crb"]);
+        let diagnostic = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{body}");
+        assert!(
+            diagnostic.contains("Bounds(OutOfBounds)"),
+            "{body} {diagnostic}"
+        );
     }
 }

@@ -22,8 +22,7 @@ impl GuardedBodyProof {
         let namespace = saved.namespace;
         let when = saved.source.when;
         let mut result = vec![];
-        for &(scope, slot) in r.slots.keys() {
-            if scope != namespace { continue; }
+        for slot in r.slots.position_slots(namespace,point) {
             for root in r.place_at(namespace, &Place::whole(slot), point, when)? {
                 let SavedSlotValue::Owned(position) = root.value else { continue; };
                 let Some(&ty) = r.types.get(&position) else { continue; };

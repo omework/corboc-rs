@@ -190,7 +190,7 @@ fn scalar_prefix_coverage_requires_complete_pure_graph_and_saved_success_evidenc
     action.region = vec![(row.when, proof.entry.roots[0])];
     let point = row.before;
     proof.steps[0].actions.push(proof.events.len());
-    proof.events.push(GuardedProofEvent {
+    std::sync::Arc::make_mut(&mut proof.events).push(GuardedProofEvent {
         point,
         witness: GuardedWitness::Action(action),
     });

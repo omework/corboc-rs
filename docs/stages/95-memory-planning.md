@@ -1,5 +1,8 @@
 # 95 — Physical lifetimes and storage across calls
 
+[Stage 96](96-flow-memory-state.md) supersedes the separate preparation
+and lifetime projection steps. The saved evidence requirements still apply.
+
 [Stage 94](94-memory-flow-planning.md) describes the scope schedule and
 delayed reclamation. This stage connects the plan to the saved local
 ownership proofs. The driver still calls `MemoryPlanner::plan` once after

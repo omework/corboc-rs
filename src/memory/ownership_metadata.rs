@@ -4,13 +4,20 @@ use crate::ownership::*;
 use std::collections::{BTreeMap, BTreeSet};
 type MetadataFacts = BTreeMap<Place, Vec<SavedResourceValue<MetadataMode>>>;
 fn declared_output(proof: &GuardedBodyProof, address: AddressId) -> bool {
-    proof.resources.birth_coordinate(address).is_some_and(|(source, _)| {
-        source.instruction.is_none() && proof.calls.iter().any(|call| {
-            let mut prefix = call.source.calls.clone(); prefix.push(call.source.node);
-            call.declared_signature && source.body == call.key
-                && source.node == call.source.node && source.calls == prefix
+    proof
+        .resources
+        .birth_coordinate(address)
+        .is_some_and(|(source, _)| {
+            source.instruction.is_none()
+                && proof.calls.iter().any(|call| {
+                    let mut prefix = call.source.calls.clone();
+                    prefix.push(call.source.node);
+                    call.declared_signature
+                        && source.body == call.key
+                        && source.node == call.source.node
+                        && source.calls == prefix
+                })
         })
-    })
 }
 fn gap(error: impl std::fmt::Debug) -> String {
     format!("invalid saved ownership recipe: {error:?}")
@@ -91,7 +98,9 @@ fn record_metadata_position(
                             MetadataMode::Input(input.clone())
                         };
                     }
-                    if declared_output(proof, address) && matches!(predecessor, SavedPredecessor::Definitive) {
+                    if declared_output(proof, address)
+                        && matches!(predecessor, SavedPredecessor::Definitive)
+                    {
                         mode = MetadataMode::Produced(address);
                     }
                     let fact = SavedResourceValue {
@@ -119,10 +128,7 @@ fn metadata_facts(
     let namespace = r.points[point.ordinal()].namespace;
     let when = r.points[point.ordinal()].source.when;
     let mut values = MetadataFacts::new();
-    for &(scope, slot) in r.slots.keys() {
-        if scope != namespace {
-            continue;
-        }
+    for slot in r.slots.position_slots(namespace, point) {
         for value in r
             .descendants_at(namespace, &Place::whole(slot), point, when)
             .map_err(gap)?
@@ -173,7 +179,9 @@ fn metadata_after(
         for &(_, point) in &step.endings {
             for event in proof.events.iter().filter(|event| event.point == point) {
                 let GuardedWitness::Return {
-                    when, positions, output
+                    when,
+                    positions,
+                    output,
                 } = &event.witness
                 else {
                     continue;
@@ -181,7 +189,9 @@ fn metadata_after(
                 // A constant has no entry in the storage columns. An owned
                 // alternative alone cannot justify overwriting the actual
                 // returned descriptor's runtime disposition on both paths.
-                returns_constant |= output.iter().any(|(_, v)| matches!(v, Operand::Constant(_)));
+                returns_constant |= output
+                    .iter()
+                    .any(|(_, v)| matches!(v, Operand::Constant(_)));
                 for (under, root) in positions {
                     for position in proof.resources.descendants.get(root).into_iter().flatten() {
                         for (stored, address) in proof
@@ -231,7 +241,8 @@ fn metadata_after(
     // successful exit the saved root predecessor proves the result definitive,
     // including the path on which a local acquisition has just been settled.
     // This says nothing about synthetic components or parameterized returns.
-    if proof.entry.origins.is_empty() && !returns_constant
+    if proof.entry.origins.is_empty()
+        && !returns_constant
         && let Some(ProofOperation::Exit {
             value: Some(slot), ..
         }) = &step.operation
@@ -255,19 +266,34 @@ fn metadata_after(
 // address-tagged modes for finding a matching runtime witness, so two
 // unrelated produced values cannot become interchangeable.
 fn apply_proved_retentions(
-    proof: &GuardedBodyProof, step: &GuardedProofStep, facts: &mut MetadataFacts,
+    proof: &GuardedBodyProof,
+    step: &GuardedProofStep,
+    facts: &mut MetadataFacts,
 ) -> Result<(), String> {
     let retentions = proof.regional_actions(step);
     for values in facts.values_mut() {
         for value in values {
-            let MetadataMode::Produced(address) = value.value else { continue; };
-            if !proof.resources.birth_coordinate(address).is_some_and(|(_, path)| path.is_empty()) {
+            let MetadataMode::Produced(address) = value.value else {
+                continue;
+            };
+            if !proof
+                .resources
+                .birth_coordinate(address)
+                .is_some_and(|(_, path)| path.is_empty())
+            {
                 continue;
             }
-            let proved = retentions.iter().filter(|(_, action)|
-                action.kind == ActionKind::Retain && action.region == address)
-                .map(|(_, action)| action.when.terms().to_vec()).collect::<Vec<_>>();
-            if proof.resources.guards.all_imply_any_terms(value.condition.terms(), &proved).map_err(gap)? {
+            let proved = retentions
+                .iter()
+                .filter(|(_, action)| action.kind == ActionKind::Retain && action.region == address)
+                .map(|(_, action)| action.when.terms().to_vec())
+                .collect::<Vec<_>>();
+            if proof
+                .resources
+                .guards
+                .all_imply_any_terms(value.condition.terms(), &proved)
+                .map_err(gap)?
+            {
                 // Transport does not cancel an intervening, proved retain.
                 // The shared transition discharged this root's predecessor;
                 // its runtime binding must now record definitive possession.
@@ -376,8 +402,10 @@ impl MetadataCandidates {
     }
 }
 impl GuardedBodyProof {
-    pub(crate) fn save_backend_resources(
+    /// Intersect recipes across the visits of this one flow coordinate.
+    pub(crate) fn bind_metadata(
         &mut self,
+        visits: &[usize],
         ids: &OwnershipIdentities,
         types: &crate::types::TypeTable,
         effects: &EffectTable,
@@ -385,7 +413,8 @@ impl GuardedBodyProof {
         let mut metadata: BTreeMap<_, BTreeMap<Place, MetadataCandidates>> = BTreeMap::new();
         let mut callbacks: BTreeMap<_, Vec<_>> = BTreeMap::new();
         let mut errors: BTreeMap<_, String> = BTreeMap::new();
-        for step in &self.steps {
+        for &index in visits {
+            let step = &self.steps[index];
             if !step.calls.is_empty()
                 || step.source.body != self.key
                 || step.mode != EvolvingFlowMode::Running
@@ -421,16 +450,21 @@ impl GuardedBodyProof {
                     // carrier. Produced modes include storage identity, so an
                     // equal before/after mode proves the same transported
                     // evidence survives even when this slot contains a write.
-                    let same_produced = values.iter().all(|value| matches!(value.value, MetadataMode::Produced(_)));
-                    let unchanged = same_produced || (!overwritten
-                        && before.get(target).is_some_and(|old| {
-                            same_modes(self, values, old).unwrap_or(false)
-                                && same_modes(self, old, values).unwrap_or(false)
-                        }));
+                    let same_produced = values
+                        .iter()
+                        .all(|value| matches!(value.value, MetadataMode::Produced(_)));
+                    let unchanged = same_produced
+                        || (!overwritten
+                            && before.get(target).is_some_and(|old| {
+                                same_modes(self, values, old).unwrap_or(false)
+                                    && same_modes(self, old, values).unwrap_or(false)
+                            }));
                     let known = values
                         .first()
-                        .filter(|first| !matches!(first.value, MetadataMode::Produced(_))
-                            && values.iter().all(|v| v.value == first.value))
+                        .filter(|first| {
+                            !matches!(first.value, MetadataMode::Produced(_))
+                                && values.iter().all(|v| v.value == first.value)
+                        })
                         .map(|first| first.value.clone());
                     let candidates = MetadataCandidates {
                         known,
@@ -463,7 +497,8 @@ impl GuardedBodyProof {
         // Known modes require no runtime source search. Resolve witnesses only
         // for genuinely path-dependent recipes, intersecting every original
         // visit. Retain coordinates, never per-instruction ownership maps.
-        for step in &self.steps {
+        for &index in visits {
+            let step = &self.steps[index];
             if !step.calls.is_empty()
                 || step.source.body != self.key
                 || step.mode != EvolvingFlowMode::Running
@@ -512,6 +547,44 @@ impl GuardedBodyProof {
                 errors.insert(point, error);
             }
         }
+        self.metadata
+            .extend(metadata.into_iter().map(|(point, targets)| {
+                (
+                    point,
+                    targets
+                        .into_iter()
+                        .filter_map(|(target, candidate)| {
+                            candidate.needed.then(|| MetadataResource {
+                                target,
+                                selection: candidate
+                                    .known
+                                    .map(MetadataSelection::Known)
+                                    .unwrap_or_else(|| MetadataSelection::Witness {
+                                        candidates: candidate
+                                            .witnesses
+                                            .unwrap_or_default()
+                                            .into_iter()
+                                            .collect(),
+                                        transported: candidate.transported,
+                                    }),
+                            })
+                        })
+                        .collect(),
+                )
+            }));
+        let mut plans: BTreeMap<_, _> = callbacks
+            .into_iter()
+            .map(|(p, list)| (p, errors.remove(&p).map_or(Ok(list), Err)))
+            .collect();
+        plans.extend(errors.into_iter().map(|(p, e)| (p, Err(e))));
+        self.callbacks.extend(plans);
+    }
+
+    pub(crate) fn bind_cancellation(
+        &mut self,
+        types: &crate::types::TypeTable,
+        effects: &EffectTable,
+    ) {
         for suspension in &self.suspensions {
             if suspension.source.body != self.key || !suspension.source.calls.is_empty() {
                 continue;
@@ -536,39 +609,6 @@ impl GuardedBodyProof {
             self.cancellation_callbacks
                 .insert(suspension.source.node, plan);
         }
-        self.metadata = metadata
-            .into_iter()
-            .map(|(point, targets)| {
-                (
-                    point,
-                    targets
-                        .into_iter()
-                        .filter_map(|(target, candidate)| {
-                            candidate.needed.then(|| MetadataResource {
-                                target,
-                                selection: candidate
-                                    .known
-                                    .map(MetadataSelection::Known)
-                                    .unwrap_or_else(|| MetadataSelection::Witness {
-                                        candidates: candidate
-                                            .witnesses
-                                            .unwrap_or_default()
-                                            .into_iter()
-                                            .collect(),
-                                        transported: candidate.transported,
-                                    }),
-                            })
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
-        let mut plans: BTreeMap<_, _> = callbacks
-            .into_iter()
-            .map(|(p, list)| (p, errors.remove(&p).map_or(Ok(list), Err)))
-            .collect();
-        plans.extend(errors.into_iter().map(|(p, e)| (p, Err(e))));
-        self.callbacks = plans;
     }
     fn callback_plan(
         &self,
@@ -620,22 +660,37 @@ impl GuardedBodyProof {
                 .copied()
                 .filter(|root| {
                     let contained = action.position.is_within(root.position)
-                        || r.member_positions_at(root.position, boundary, step.when).is_ok_and(|members| {
-                            let matching = members.iter().filter(|member| action.position.is_within(&member.value))
-                                .map(|member| member.condition.terms().to_vec()).collect::<Vec<_>>();
-                            r.guards.all_imply_any_terms(action.when.terms(), &matching).unwrap_or(false)
-                        });
+                        || r.member_positions_at(root.position, boundary, step.when)
+                            .is_ok_and(|members| {
+                                let matching = members
+                                    .iter()
+                                    .filter(|member| action.position.is_within(&member.value))
+                                    .map(|member| member.condition.terms().to_vec())
+                                    .collect::<Vec<_>>();
+                                r.guards
+                                    .all_imply_any_terms(action.when.terms(), &matching)
+                                    .unwrap_or(false)
+                            });
                     // A held member also has an empty logical path, but no
                     // standalone executable slot. Finalize it through its
                     // containing value's typed runtime metadata. Path length
                     // alone cannot choose between these two kinds of root.
-                    contained && r.guards.all_imply_any_terms(action.when.terms(),
-                        &[root.when.terms().to_vec()]).unwrap_or(false)
-                        && r.sources_at(root.position, boundary, step.when).is_ok_and(|sources| {
-                        sources.iter().any(|source| source.value.0 == namespace
-                            && r.guards.all_imply_any_terms(action.when.terms(),
-                                &[source.condition.terms().to_vec()]).unwrap_or(false))
-                    })
+                    contained
+                        && r.guards
+                            .all_imply_any_terms(action.when.terms(), &[root.when.terms().to_vec()])
+                            .unwrap_or(false)
+                        && r.sources_at(root.position, boundary, step.when)
+                            .is_ok_and(|sources| {
+                                sources.iter().any(|source| {
+                                    source.value.0 == namespace
+                                        && r.guards
+                                            .all_imply_any_terms(
+                                                action.when.terms(),
+                                                &[source.condition.terms().to_vec()],
+                                            )
+                                            .unwrap_or(false)
+                                })
+                            })
                 })
                 .min_by_key(|root| root.position.path.len());
             let action = future.unwrap_or(action);
@@ -674,7 +729,10 @@ impl GuardedBodyProof {
                 }
             }
             if candidates.is_empty() {
-                return Err(format!("finalization {kind:?} for {position:?} at {:?}/{:?} has no saved executable source", step.block, step.instruction));
+                return Err(format!(
+                    "finalization {kind:?} for {position:?} at {:?}/{:?} has no saved executable source",
+                    step.block, step.instruction
+                ));
             }
             // Every candidate is a saved alias of this same checked position.
             // Prefer a binding that exists for this entire operation relation.

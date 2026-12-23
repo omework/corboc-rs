@@ -46,6 +46,23 @@ impl PointMembership {
         }
         self.ranges.push(point..point + 1);
     }
+    /// Link a late-selected caller reservation to an earlier activation.
+    /// Keep disjoint intervals ordered and coalesce both neighbours.
+    pub(crate) fn insert(&mut self, point: usize) -> bool {
+        let i = self.ranges.partition_point(|range| range.end <= point);
+        if self.ranges.get(i).is_some_and(|range| range.contains(&point)) {
+            return false;
+        }
+        let left = i > 0 && self.ranges[i - 1].end == point;
+        let right = self.ranges.get(i).is_some_and(|range| range.start == point + 1);
+        match (left, right) {
+            (true, true) => self.ranges[i-1].end = self.ranges.remove(i).end,
+            (true, false) => self.ranges[i-1].end += 1,
+            (false, true) => self.ranges[i].start = point,
+            (false, false) => self.ranges.insert(i, point..point+1),
+        }
+        true
+    }
     pub(crate) fn contains(&self, point: usize) -> bool {
         let index = self.ranges.partition_point(|range| range.end <= point);
         self.ranges
@@ -536,5 +553,18 @@ impl FlowResult {
             self.convergences.iter().map(|proof| proof.point).collect();
         resources.storage.seal();
         self.storage = resources.storage.clone();
+    }
+}
+
+#[test]
+fn late_holds_merge_adjacent_ranges_without_filling_unrelated_holes() {
+    let mut points = PointMembership::default();
+    for at in [4, 1, 0, 3, 8, 2] {
+        assert!(points.insert(at));
+    }
+    assert!(!points.insert(1));
+    assert_eq!(points.segment_count(), 2);
+    for at in 0..10 {
+        assert_eq!(points.contains(at), at <= 4 || at == 8);
     }
 }

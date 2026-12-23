@@ -1232,7 +1232,10 @@ it does not resolve STD-012's state budget or MEM-006's reservation placement.
 
 ## OWN-011 — Known empty input loses a guarding length predicate at a call
 
-**Status: open; binary std candidate not installed.**
+**Stage 96 verification** — The minimal guarded input and complete native
+codec client now pass. The unconditional empty access still fails. Both
+regressions run by default. The binary candidate remains outside installed
+std. The following diagnosis records the original failure.
 
 Reproducer: [the minimal client](reproducers/std-binary/empty.crb) calls
 read_u8 with known empty bytes. [The candidate](reproducers/std-binary/binary.crb)
@@ -3103,3 +3106,62 @@ Repeated coordinates conflict, including arithmetic collisions such as
 at compilation. The original rollback test now checks the specific error
 and still verifies frozen coordinates and identity rollback. Restitution
 releases only the selected acquisition. No runtime registry is needed.
+
+### PERF-008 — Planning rebuilt the same callable before placing it
+
+The hex profile showed two complete preparation steps after ownership
+validation. One populated executable views of all bodies. The other
+visited their storage observations to derive lifetimes. Both traversed
+facts that the planner would need again when handling instructions.
+
+[Stage 96](stages/96-flow-memory-state.md) indexes saved coordinates and
+applies mutations at the corresponding instruction or terminator.
+Each occurrence contributes its guarded operands, allocation sites and
+physical memberships directly. Reversing direction between branches
+invalidates crossed edits. Reaching a different guard reselects unchanged
+contributions. A pin and an ordinary position may both keep one address
+alive. Removing either contribution alone must preserve the address.
+The lifetime tests compare the new results against independent exhaustive
+queries for loops, branches, nested calls, cancellation and suspension.
+See the [paired hex measurement](measurements/100-flow-memory.md).
+
+### MEM-029 — Transporting a constructor result obscured its field source
+
+A call returned a deadline, a constructor retained it and an outer
+success variant carried the constructed timer. Later wrapper inputs
+were counted as candidates for the earlier field construction. This
+made a valid placement appear ambiguous and produced UnresolvedEscape.
+
+Identify the producing activation from the saved birth coordinate of
+a call-created result. Preserve all relevant choices in that invocation.
+A later transport still has its own binding and lifetime checks. The
+native regression retained_constructor_input_keeps_its_origin_through_a_result_wrapper
+checks both the propagated error and the actual deadline. The package
+tests exercise the std timer on success and clock failure.
+
+### OWN-093 — Mutable sequence calls left a stale initialized byte end
+
+An empty sequence initially has a known end of zero. Calling a helper
+that could append an element cleared the count but left zero as the
+byte limit. The next valid access failed during ownership validation.
+
+Direct insertion and a mutable call now invalidate the cached extent
+through the same guarded bounds edit. Fixed limits, derived bounds and
+read contracts remain intact. The runtime still checks the initialized
+length. The package tests check a native append followed by an index,
+an empty read-only input and an out-of-range index on a narrowed input.
+
+### TEST-001 — Package regressions still expected superseded ownership rules
+
+The package fixtures now check main-first ownership levels and a single
+memory walk. CORE-07 requires an owned field, so cleanup emits an observable
+byte per destruction. The retry fixture checks all seven marks as well as
+address stability and caller restitution. A temporary field fails before
+planning, while a separately valid ownership example reaches the repeated
+escape rejection in placement. Neither may publish a binary.
+
+The original broad return contract example remains a negative test while
+the result lives. The positive fixture reads the inputs after restitution
+and runs all four branch combinations. The guarded empty codec path
+returns its declared error. An unconditional access to an empty input
+still fails before planning.

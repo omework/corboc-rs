@@ -162,6 +162,22 @@ impl Engine<'_> {
         })
     }
 
+    /// Unknown initialized length invalidates the cached byte end of a
+    /// growing root. Neither a fixed address range nor a derived interval
+    /// grants permission to extend the existing bounds.
+    pub(super) fn forget_sequence_extent(
+        &self,
+        state: &mut EvolvingScopeState,
+        position: &OwnershipPosition,
+    ) -> Result<(), ValidationError> {
+        self.map_evolving_bounds(state, position, |mut bounds| {
+            if !bounds.derived && bounds.address_range.end.is_none() {
+                bounds.bounds.end = None;
+            }
+            Ok(bounds)
+        })
+    }
+
     fn map_evolving_bounds(
         &self,
         state: &mut EvolvingScopeState,

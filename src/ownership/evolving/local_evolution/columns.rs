@@ -169,35 +169,47 @@ impl LocalColumn<'_, OwnershipPosition, AddressId> {
 }
 
 impl LocalColumn<'_, OwnershipPosition, AddressId> {
-    /// Stream changes to the set of possible storage positions. This is only
-    /// a work list. The guarded reader still checks the entire ancestor path,
-    /// scope lifetime, alternatives, and the observation's reach condition.
-    pub(crate) fn storage_candidates(
-        &self,
-    ) -> impl Iterator<Item = (usize, &OwnershipPosition, bool)> {
-        self.ctx
-            .raw
-            .positions
-            .rows
-            .iter()
-            .flat_map(|(position, rows)| {
-                rows.iter().map(move |(point, facts)| {
-                    let possible = facts.as_ref().is_some_and(|facts| {
-                        facts.initialization.as_known() != Some(&Initialization::Ended)
-                    });
-                    (*point, position, possible)
-                })
-            })
-    }
-
-    pub(crate) fn in_activation(
-        &self,
-        position: &OwnershipPosition,
-        point: StoragePointId,
-    ) -> bool {
+    /// Invalidation keys for consumers of guarded storage. A structural write
+    /// can change the presence of every descendant. A stack can participate
+    /// in several owners, including a masked parent and its current holder.
+    /// The caller also accounts for changes of reach and frame ancestry.
+    pub(crate) fn storage_edits(&self) -> Vec<Vec<OwnerId>> {
         let raw = &self.ctx.raw;
-        raw.owner_origin(position.owner, point)
-            .is_some_and(|owner| raw.chain(point).contains(&owner))
+        let mut edits = vec![vec![]; raw.frames.len()];
+        for (position, rows) in &raw.positions.rows {
+            for &(at, _) in rows {
+                edits[at].push(position.owner);
+            }
+        }
+        for ((position, _), rows) in &raw.fields.rows {
+            for &(at, _) in rows {
+                edits[at].push(position.owner);
+            }
+        }
+        for (position, regions) in &raw.regions_by_position {
+            for region in regions {
+                if let Some(rows) = raw.stacks.rows.get(region) {
+                    for &(at, _) in rows {
+                        edits[at].push(position.owner);
+                    }
+                }
+            }
+        }
+        for (&owner, activation) in &raw.origins {
+            if let Some(rows) = raw.scopes.rows.get(activation) {
+                for &(at, _) in rows {
+                    edits[at].push(owner);
+                }
+            }
+        }
+        for row in &mut edits {
+            row.sort_unstable();
+            row.dedup();
+        }
+        edits
+    }
+    pub(crate) fn origin(&self, owner: OwnerId) -> Option<ActivationId> {
+        self.ctx.raw.origins.get(&owner).copied()
     }
 }
 
@@ -207,5 +219,46 @@ impl LocalColumn<'_, ActivationId, SavedScope> {
     pub(crate) fn scope_candidates(&self, point: StoragePointId) -> &[ActivationId] {
         assert_eq!(self.ctx.raw.domain, Some(point.domain()));
         self.ctx.raw.chain(point)
+    }
+}
+
+impl LocalColumn<'_, (ActivationId, SlotId), SavedSlotValue> {
+    /// A slot which cannot name any position has no physical descendants.
+    /// This inexpensive filter only narrows the work list. The guarded slot
+    /// and component queries still select the actual operands.
+    pub(crate) fn position_slots(
+        &self,
+        namespace: ActivationId,
+        point: StoragePointId,
+    ) -> impl Iterator<Item = SlotId> + '_ {
+        let raw = &self.ctx.raw;
+        self.keys.iter().filter_map(move |key| {
+            if key.0 != namespace {
+                return None;
+            }
+            let slot = raw.slots.at(key, point)?.as_ref()?;
+            if !raw.chain(point).contains(&slot.declaration)
+                && !raw
+                    .namespace_chain(namespace, point)
+                    .iter()
+                    .any(|&a| raw.exports.at(&(a, key.1), point).is_some())
+            {
+                return None;
+            }
+            match slot.raw.as_known() {
+                Some(SlotValue::Owned(label)) => {
+                    let binding = raw.bindings.at(label, point)?.as_ref()?;
+                    if matches!(
+                        binding.value.as_known(),
+                        Some(None | Some(SavedSlotValue::Constant(_)))
+                    ) {
+                        return None;
+                    }
+                }
+                Some(SlotValue::Constant(_) | SlotValue::Vacant) => return None,
+                None => {} // A guarded slot still needs the ordinary query.
+            }
+            Some(key.1)
+        })
     }
 }

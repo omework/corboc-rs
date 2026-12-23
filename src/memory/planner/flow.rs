@@ -258,22 +258,107 @@ fn executable_events(
     (before, after)
 }
 
-/// Enter child blocks immediately. Index only witnessed instructions, stopping
-/// at a non-returning call. A back-edge reuses the same schedule with a new
-/// runtime activation. A call target is a BodyKey, never an inlined proof.
-pub(super) fn prepare(
+#[cfg(test)]
+impl MemoryOwnership {
+    /// Tests of individual placement proofs stop before destination linking.
+    pub(crate) fn walked(program: &Program) -> Self {
+        let source = program.ownership_resource().unwrap();
+        let mut info = Self::new(source.clone());
+        let policies = AllocationPolicies::read(program).unwrap();
+        for body in source.bodies() {
+            let (body, _) = walk(program, &info, body, &policies).unwrap();
+            info.publish(body);
+        }
+        info
+    }
+}
+
+#[derive(Default)]
+struct Visits {
+    steps: Vec<usize>,
+    points: Vec<StoragePointId>,
+}
+
+/// Dispatch by the actual flow graph. Occurrences of a loop instruction share
+/// its mutation, but never its invocation, ending guard or address identity.
+/// Nested contract witnesses retain their original coordinates and cannot
+/// masquerade as an instruction in the invoking graph.
+pub(super) fn walk(
     program: &Program,
     info: &MemoryOwnership,
-    body: &BodyOwnership,
-) -> Result<Vec<BlockMemoryPlan>, (NodeId, MemoryErrorKind)> {
-    let graph = &body.effects.graph;
-    let executed = body
-        .proof
-        .steps
-        .iter()
-        .filter(|s| s.calls.is_empty() && s.source.body == body.effects.key)
-        .filter_map(|s| s.instruction.map(|i| (s.block, i)))
-        .collect::<HashSet<_>>();
+    source: &BodyOwnership,
+    policies: &AllocationPolicies,
+) -> Result<(BodyOwnership, state::FlowState), (NodeId, MemoryErrorKind)> {
+    let code = &source.effects;
+    let graph = &code.graph;
+    let ids = info.identities();
+    let mut proof = ownership_consumers::open_body(&source.proof, code, ids);
+    let mut state = state::FlowState::default();
+    let root = proof.steps.first().and_then(|s| {
+        frames(&proof.storage, s.before)
+            .into_iter()
+            .find(|f| f.scope == code.parameter_scope)
+    });
+    let local = |s: &crate::ownership::EvolvingFlowPoint| {
+        (s.body == code.key && s.calls.is_empty()).then_some((s.block, s.instruction))
+    };
+    let mut groups = BTreeMap::<_, Visits>::new();
+    let mut physical = vec![false; proof.resources.points.len()];
+    for (i, step) in proof.steps.iter().enumerate() {
+        let own = step.source.body == code.key
+            && frames(&proof.storage, step.before)
+                .into_iter()
+                .rev()
+                .find(|f| f.scope == code.parameter_scope)
+                == root;
+        state.own.push(own);
+        if own && (!step.actions.is_empty() || !step.endings.is_empty()) {
+            physical[step.before.ordinal()] = true;
+            for end in after_points(step) {
+                physical[end.ordinal()] = true;
+            }
+        }
+        groups.entry(local(&step.source)).or_default().steps.push(i);
+    }
+    for point in &proof.resources.points {
+        if point.runtime {
+            physical[point.id.ordinal()] = true;
+            state.lifetime_points.push(point.id);
+        }
+        groups
+            .entry(local(&point.source))
+            .or_default()
+            .points
+            .push(point.id);
+    }
+    let mut cursor = observations::Cursor::new(&source.proof.resources);
+    let mut apply = |visits: Visits, mutation: Option<&Update>| {
+        for &i in &visits.steps {
+            ownership_consumers::bind_step(&mut proof, i, ids, program.types());
+            let occurrence = state::Occurrence {
+                program,
+                info,
+                policies,
+                root,
+                parameter_scope: code.parameter_scope,
+                index: i,
+            };
+            state
+                .apply(&occurrence, &mut proof, mutation)
+                .map_err(|why| (proof.steps[i].node, why))?;
+        }
+        proof.bind_metadata(&visits.steps, ids, program.types(), info.effects());
+        for point in visits.points {
+            cursor.observe(
+                point,
+                &mut proof.storage,
+                &mut state.observations,
+                &mut state.parents,
+                physical[point.ordinal()],
+            );
+        }
+        Ok(())
+    };
     let mut blocks: Vec<_> = graph
         .blocks
         .iter()
@@ -288,19 +373,38 @@ pub(super) fn prepare(
         if std::mem::replace(&mut visited[block.0], true) {
             continue;
         }
-        let source = &graph.blocks[block.0];
-        for (index, loc) in source.instructions.iter().enumerate() {
-            let item = &mut blocks[block.0].instructions[index];
-            if !executed.contains(&(block, index)) {
+        let block_code = &graph.blocks[block.0];
+        for (index, loc) in block_code.instructions.iter().enumerate() {
+            let Some(visits) = groups.remove(&Some((block, Some(index)))) else {
                 continue;
+            };
+            let item = &mut blocks[block.0].instructions[index];
+            if !visits.steps.is_empty() {
+                item.mutation = loc
+                    .memory_scope_mutation(program, info, &code.key, block, index)
+                    .map_err(|e| (loc.node, e))?;
             }
-            item.mutation = loc
-                .memory_scope_mutation(program, info, &body.effects.key, block, index)
-                .map_err(|e| (loc.node, e))?;
+            apply(visits, item.mutation.as_ref())?;
         }
-        pending.extend(super::successors(&source.terminator).into_iter().rev());
+        if let Some(visits) = groups.remove(&Some((block, None))) {
+            apply(visits, None)?;
+        }
+        pending.extend(super::successors(&block_code.terminator).into_iter().rev());
     }
-    Ok(blocks)
+    // Entry, nested invocation, cancellation and synthetic settlement points
+    // have no separately executable instruction in this graph.
+    for visits in groups.into_values() {
+        apply(visits, None)?;
+    }
+    proof.bind_cancellation(program.types(), info.effects());
+    state.blocks = blocks;
+    Ok((
+        BodyOwnership {
+            effects: code.clone(),
+            proof: Arc::new(proof),
+        },
+        state,
+    ))
 }
 
 /// Resolve the symbolic schedule against all supplied slots after linking.

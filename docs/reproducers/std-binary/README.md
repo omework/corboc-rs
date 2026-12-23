@@ -1,40 +1,24 @@
 # Guarded byte access on known empty input
 
-Status: blocked std migration candidate, OWN-011. Not an installed std API.
+Both clients pass the normal source-to-binary pipeline in
+[Stage 96](../../stages/96-flow-memory-state.md). The codec remains a
+migration fixture outside installed std.
 
-[binary.crb](binary.crb) ports byte and canonical boolean reads/writes from the
-reference binary module using ordinary Corbo sequence primitives. It needs no
-native implementation or compiler-recognized type. Wider formats remain pending.
+[binary.crb](binary.crb) provides byte and canonical boolean reads and
+writes with ordinary sequence operations. [empty.crb](empty.crb)
+exercises the original OWN-011 failure. At zero length the operation
+must return BufferTooSmall before reading the first byte. A separate
+unconditional index on a known empty input must fail ownership
+validation and leave no executable.
 
-[empty.crb](empty.crb) is the minimal failing client. The read_u8 implementation
-returns BufferTooSmall when len is zero, before its read of index zero. Applying
-its saved contract to a known empty input nevertheless attempts the indexed path
-and reports ownership Bounds(OutOfBounds). The module itself checks successfully.
+[client.crb](client.crb) also checks nonempty reads and writes,
+invalid booleans, narrowed and empty intervals, and the original bytes
+after restitution. Both clients must exit with 42. These tests establish
+the behavior of those programs. They make no general claim about
+numeric predicate inference.
 
-The saved ordinary binary-expression primitive model currently treats this
-length comparison as an unknown boolean. Its requirement witnesses also do not
-carry a numeric length predicate controlling that access. This is a conservative
-proof gap; it is not evidence that the checked source must access an empty buffer
-at runtime. Neither a type-name special case nor weakening the static bounds
-rule is an authorized fix. A shared solution must carry guarded access
-requirements and saved length/comparison relationships, preserving unconditional
-invalid-index rejection and executable bounds checks. This further data-flow
-precision has not been implemented in the compact-storage batch.
+Run the regressions from the repository root.
 
-[client.crb](client.crb) preserves the complete attempted native regression:
-byte and bool round trips, trailing-byte preservation, caller input restitution,
-narrowed ranges, invalid boolean errors, empty reads/writes and unchanged output
-on errors. It first failed at ownership before emission. It has not been reduced
-to a smaller positive combination to claim migration completion.
-
-The default package regression checks the candidate module and confirms that the
-minimal client's normal build fails at ownership without publishing an artifact.
-The full native expectation remains explicitly ignored under OWN-011. Staging a
-temporary std with Result and this candidate uses the ordinary package driver;
-no alternate parser, checker or C++ lowering is provided.
-
-See [the issue ledger](../../ISSUES.md) and
-[Stage 78](../../stages/78-compact-ownership-evidence.md). This blocker was observed
-when std resumed after the full hex measurement; it does not invalidate the
-successful existing ownership/backend/runtime regression suite or establish that
-the full hex state-budget and placement blockers are repaired.
+```sh
+cargo test --test packages -- guarded_empty_binary migrated_std_binary_bytes
+```

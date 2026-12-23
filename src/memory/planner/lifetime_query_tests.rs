@@ -52,15 +52,18 @@ fn assert_deduplicated_parent_queries_preserve_evidence(source: &str) {
             .collect();
         intermediate_points += expected_points.difference(&boundaries).count();
 
-        let mut pass = Pass::new(&p, info, &memory.layouts, &memory.policies, body, true);
-        // Collecting a coordinate must not run a parent query. Reverse/repeat
-        // references deliberately; insertion order and multiplicity add no proof.
-        for &point in observations.iter().rev() {
-            pass.add_lifetime_point(point);
-        }
-        assert!(pass.parents.is_empty());
-        let mut blocks = flow::prepare(&p, info, body).unwrap();
-        pass.collect(&mut blocks).unwrap();
+        let source = p.ownership().unwrap().body(&body.effects.key).unwrap();
+        let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
+        let mut pass = Pass::new(
+            &p,
+            info,
+            &memory.layouts,
+            &memory.policies,
+            body,
+            true,
+            state,
+        );
+        pass.settle().unwrap();
         assert_eq!(pass.lifetime_points.len(), expected_points.len());
         assert_eq!(
             pass.lifetime_points.iter().copied().collect::<HashSet<_>>(),
@@ -112,9 +115,18 @@ fn direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_sus
     let info = memory.prepared_ownership();
     let mut observed_holds = 0;
     for body in info.bodies() {
-        let mut pass = Pass::new(&p, info, &memory.layouts, &memory.policies, body, true);
-        let mut blocks = flow::prepare(&p, info, body).unwrap();
-        pass.collect(&mut blocks).unwrap();
+        let source = p.ownership().unwrap().body(&body.effects.key).unwrap();
+        let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
+        let mut pass = Pass::new(
+            &p,
+            info,
+            &memory.layouts,
+            &memory.policies,
+            body,
+            true,
+            state,
+        );
+        pass.settle().unwrap();
         observed_holds += pass.hold_frames.len();
         let plan = memory.body(&body.effects.key).unwrap();
         let addresses: BTreeSet<_> = body
@@ -164,9 +176,18 @@ fn edge_mutations_match_exhaustive_liveness_in_both_directions() {
     let info = memory.prepared_ownership();
     let mut edges = 0;
     for body in info.bodies() {
-        let mut pass = Pass::new(&p, info, &memory.layouts, &memory.policies, body, true);
-        let mut blocks = flow::prepare(&p, info, body).unwrap();
-        pass.collect(&mut blocks).unwrap();
+        let source = p.ownership().unwrap().body(&body.effects.key).unwrap();
+        let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
+        let mut pass = Pass::new(
+            &p,
+            info,
+            &memory.layouts,
+            &memory.policies,
+            body,
+            true,
+            state,
+        );
+        pass.settle().unwrap();
         let index = &pass.observations;
         let mut previous = None;
         for &point in &pass.lifetime_points {
@@ -200,4 +221,64 @@ fn edge_mutations_match_exhaustive_liveness_in_both_directions() {
         }
     }
     assert!(edges > 0);
+}
+
+#[test]
+fn flow_cursor_preserves_storage_and_slot_guards_across_branch_and_loop_seeks() {
+    use crate::ownership::{Place, SavedSlotValue};
+    let p = super::super::tests::planned(concat!(
+        "struct Pair{a:i64;b:i64;new(){self.a=1;self.b=2;}}",
+        "fn work(p:Pair,n:i64,flag:read bool){while n>0{",
+        "if flag {let x:=p.a;x+=1;}else{let y:=p.b;y+=1;}n-=1;}}",
+        "fn main(){let p=Pair::new();work(p,2,true);}"
+    ));
+    let memory = p.memory().unwrap();
+    let info = memory.prepared_ownership();
+    let mut backward = false;
+    let mut selected = false;
+    for body in info.bodies() {
+        let source = p.ownership().unwrap().body(&body.effects.key).unwrap();
+        let (walked, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
+        assert!(Arc::ptr_eq(&source.proof.events, &walked.proof.events));
+        let r = &source.proof.resources;
+        let mut previous = None;
+        for &point in &state.lifetime_points {
+            let at = state.observations.id(point);
+            backward |= previous.is_some_and(|prior| at.0 < prior);
+            previous = Some(at.0);
+            let actual = &state.observations.storage;
+            let expected = occupancy(&body.proof.storage, point);
+            assert_eq!(actual.live(at).collect::<BTreeSet<_>>(), expected.live);
+            let links = actual
+                .parent_relations()
+                .map(|(c, p, k)| (c, (p, k)))
+                .filter(|&link| actual.has_link(at, link))
+                .collect::<BTreeSet<_>>();
+            assert_eq!(links, expected.parents);
+            let saved = &r.points[point.ordinal()];
+            let candidates = r
+                .slots
+                .position_slots(saved.namespace, point)
+                .collect::<BTreeSet<_>>();
+            for &(namespace, slot) in r.slots.keys() {
+                if namespace != saved.namespace {
+                    continue;
+                }
+                let roots = r
+                    .place_at(namespace, &Place::whole(slot), point, saved.source.when)
+                    .unwrap();
+                if roots
+                    .iter()
+                    .any(|root| matches!(root.value, SavedSlotValue::Owned(_)))
+                {
+                    selected = true;
+                    assert!(candidates.contains(&slot));
+                }
+            }
+        }
+    }
+    assert!(
+        backward && selected,
+        "exercise non-linear order and active slots"
+    );
 }

@@ -455,7 +455,7 @@ impl ContractEquations {
         let mut observations = BTreeMap::new();
         let reach = r.returns(&mut observations)?;
         let mut requirements = BTreeMap::new();
-        for event in &proof.events {
+        for event in proof.events.iter() {
             if let GuardedWitness::Action(action) = &event.witness {
                 for (g, position) in &action.position {
                     for (stored, address) in proof

@@ -229,7 +229,7 @@ fn source_push_uses_saved_typed_calls_and_common_ownership_effects() {
             .all(|body| { body.proof.steps.iter().all(|row| row.insertions.is_none()) })
     );
     let prepared =
-        crate::memory::MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types());
+        crate::memory::MemoryOwnership::walked(&p);
     assert!(
         prepared
             .bodies()

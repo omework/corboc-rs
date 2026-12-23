@@ -821,3 +821,40 @@ fn prepared_rhs_mutations_reach_native_with_named_copies_fields_and_returned_deb
         42,
     );
 }
+
+#[test]
+fn retained_constructor_input_keeps_its_origin_through_a_result_wrapper() {
+    let output = run(r#"
+        enum Outcome<T,E> { Ok(T), #(?)Err(E) }
+        enum Failure { Clock }
+        struct Instant {
+            n:i64;
+            new(n:i64) { self.n=n; }
+            fn now(fail:read bool) Outcome<Instant,Failure> {
+                if fail { return Outcome::Err(Failure::Clock); }
+                return Outcome::Ok(Instant::new(41));
+            }
+            fn after(self:read) Instant { return Instant::new(self.n+1); }
+        }
+        struct Timer {
+            deadline:Instant;
+            new(deadline:retain Instant) #(return:deadline) { self.deadline=deadline; }
+            fn after(fail:read bool) Outcome<Timer,Failure> {
+                let now=Instant::now(fail)?;
+                let deadline=now.after();
+                return Outcome::Ok(Timer::new(deadline));
+            }
+        }
+        fn main() i64 {
+            let fail=true;
+            if let unexpected=Timer::after(fail) { return 1; }
+            let success=false;
+            if let timer=Timer::after(success) {
+                let value=timer.deadline.n;
+                return value;
+            }
+            return 2;
+        }
+    "#);
+    assert_eq!(output.status.code(), Some(42));
+}

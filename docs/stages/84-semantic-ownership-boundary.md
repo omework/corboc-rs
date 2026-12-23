@@ -1,5 +1,8 @@
 # 84 — Semantic ownership and physical consumer preparation
 
+[Stage 96](96-flow-memory-state.md) supersedes the separate preparation
+and lifetime projection steps. The saved evidence requirements still apply.
+
 The user requested removing memory-planning information gathering from ownership
 analysis, retaining the state and its evolution, then profiling full hex again.
 

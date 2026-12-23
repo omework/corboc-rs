@@ -571,7 +571,7 @@ fn physical_lifetime_reader_keeps_masked_storage_and_conditional_coexistence_exa
         continuing: all,
         visited: 0,
         resources,
-        events: vec![],
+        events: Default::default(),
         steps: vec![],
         descriptors,
         calls: vec![],

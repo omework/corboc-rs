@@ -10,6 +10,7 @@ mod observations;
 mod owned;
 mod reuse;
 mod scope;
+mod state;
 mod sequences;
 use crate::{
     Program,
@@ -73,7 +74,7 @@ impl MemoryPlanner {
         })?;
         let policies = AllocationPolicies::read(program).map_err(|error| vec![error])?;
         let semantic_ownership = ownership;
-        let ownership = MemoryOwnership::prepare(semantic_ownership.clone(), program.types());
+        let mut ownership = MemoryOwnership::new(semantic_ownership.clone());
         let mut builder = layout::Builder::new(program, ownership.shapes(), self.abi)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         for (ty, _) in ownership.shapes().iter() {
@@ -105,7 +106,7 @@ impl MemoryPlanner {
         let constants = LayoutConstantTable::build(program, &layouts)
             .map_err(|(node, e)| vec![error(None, node, e)])?;
         let mut bodies = HashMap::new();
-        let mut ordered: Vec<_> = ownership.bodies().collect();
+        let mut ordered: Vec<_> = semantic_ownership.bodies().collect();
         ordered.sort_by(|a, b| {
             a.effects
                 .key
@@ -113,10 +114,22 @@ impl MemoryPlanner {
                 .cmp(&b.effects.key.declaration)
                 .then(a.effects.key.arguments.cmp(&b.effects.key.arguments))
         });
-        for body in ordered {
-            let key = body.effects.key.clone();
-            let blocks = flow::prepare(program, &ownership, body)
-                .map_err(|(node, e)| vec![error(Some(key.clone()), node, e)])?;
+        // A loop site can depend on a different callable's result choices.
+        // Resolve physical destinations once every CFG has its symbolic plan.
+        let mut drafts = Vec::with_capacity(ordered.len());
+        {
+            let _span = crate::timing::Span::new("memory.flow");
+            for source in ordered {
+                let key = source.effects.key.clone();
+                let (body, state) = flow::walk(program, &ownership, source, &policies)
+                    .map_err(|(node, e)| vec![error(Some(key.clone()), node, e)])?;
+                ownership.publish(body);
+                drafts.push((key, state));
+            }
+        }
+        let placement = crate::timing::Span::new("memory.placement");
+        for (key, state) in drafts {
+            let body = ownership.body(&key).expect("walked body");
             let plan = Pass::new(
                 program,
                 &ownership,
@@ -124,11 +137,14 @@ impl MemoryPlanner {
                 &policies,
                 body,
                 self.optimize,
+                state,
             )
-            .run(blocks)
+            .run()
             .map_err(|e| vec![error(Some(key.clone()), key.declaration, e)])?;
             bodies.insert(key, plan);
         }
+        drop(placement);
+        let linking = crate::timing::Span::new("memory.linking");
         deferred::reserve_results(program, &ownership, &layouts, &mut bodies)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         deferred::route_outputs(&ownership, &mut bodies)
@@ -172,6 +188,8 @@ impl MemoryPlanner {
                 .map_err(|(node, e)| vec![error(Some(plan.key.clone()), node, e)])?;
         }
         flow::link_returns(&ownership, &mut bodies);
+        drop(linking);
+        let _addresses = crate::timing::Span::new("memory.addresses");
         let addresses = AddressResource::build(&ownership, &layouts, &bodies, program.types())
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         program.install_memory(MemoryInfo {
@@ -212,7 +230,11 @@ struct Pass<'a> {
     policies: &'a AllocationPolicies,
     body: &'a BodyOwnership,
     optimize: bool,
+    blocks: Vec<BlockMemoryPlan>,
+    invocations: BTreeSet<usize>,
     births: BTreeMap<AddressId, Birth>,
+    initialized: BTreeSet<AddressId>,
+    scopes: BTreeMap<ScopeInstance, ScopeRange>,
     lifetime_points: Vec<StoragePointId>,
     observations: observations::Observations,
     input: BTreeMap<AddressId, StoragePlace>,
@@ -267,6 +289,7 @@ impl<'a> Pass<'a> {
         policies: &'a AllocationPolicies,
         body: &'a BodyOwnership,
         optimize: bool,
+        state: state::FlowState,
     ) -> Self {
         Self {
             program,
@@ -275,18 +298,22 @@ impl<'a> Pass<'a> {
             policies,
             body,
             optimize,
-            births: BTreeMap::new(),
-            lifetime_points: vec![],
-            observations: Default::default(),
+            blocks: state.blocks,
+            invocations: state.invocations,
+            births: state.births,
+            initialized: state.initialized,
+            scopes: state.scopes,
+            lifetime_points: state.lifetime_points,
+            observations: state.observations,
             input: BTreeMap::new(),
-            parents: BTreeMap::new(),
-            own: vec![],
+            parents: state.parents,
+            own: state.own,
             cyclic: HashSet::new(),
             call_holds: vec![],
             hold_frames: BTreeMap::new(),
-            region_policies: BTreeMap::new(),
+            region_policies: state.region_policies,
             proof_aliases: BTreeMap::new(),
-            creation_origins: BTreeMap::new(),
+            creation_origins: state.creation_origins,
             reuse_proofs: std::cell::RefCell::new(HashMap::new()),
         }
     }
@@ -302,28 +329,7 @@ impl<'a> Pass<'a> {
         node: NodeId,
         instruction: &FlowInstruction,
     ) -> Result<(crate::ownership::BlockId, usize), MemoryErrorKind> {
-        let code =
-            self.info.effects().get(body).ok_or_else(|| {
-                MemoryErrorKind::MissingEvidence("missing saved caller graph".into())
-            })?;
-        let mut points = code.graph.blocks.iter().enumerate().flat_map(|(block, b)| {
-            b.instructions
-                .iter()
-                .enumerate()
-                .filter_map(move |(index, i)| {
-                    (i.node == node && &i.instruction == instruction)
-                        .then_some((crate::ownership::BlockId(block), index))
-                })
-        });
-        let point = points.next().ok_or_else(|| {
-            MemoryErrorKind::MissingEvidence("missing saved source instruction".into())
-        })?;
-        if points.next().is_some() {
-            return Err(MemoryErrorKind::MissingEvidence(
-                "ambiguous saved source instruction".into(),
-            ));
-        }
-        Ok(point)
+        state::source_point(self.info, body, node, instruction)
     }
     fn site_repeated(&self, key: &SiteKey) -> bool {
         if key.body == self.body.effects.key {
@@ -432,7 +438,10 @@ impl<'a> Pass<'a> {
         if let Some(id) = self.observations.lookup(point) {
             return self.observations.storage.is_live(id, address);
         }
-        // Call-result births are classified before projecting physical holds.
+        self.held_at(address, point)
+    }
+    // A previous invocation may already have selected this same resource.
+    fn held_at(&self, address: AddressId, point: StoragePointId) -> bool {
         let evidence = &self.body.proof.storage;
         evidence.is_live(address, point)
             || self
@@ -514,180 +523,12 @@ impl<'a> Pass<'a> {
         }
         common
     }
-    fn add_lifetime_point(&mut self, point: StoragePointId) {
-        if !self.body.proof.storage.is_runtime_observation(point) {
-            return;
-        }
-        self.lifetime_points.push(point);
-    }
-    fn collect(&mut self, blocks: &mut [BlockMemoryPlan]) -> Result<(), MemoryErrorKind> {
-        let root = self.body.proof.steps.first().and_then(|s| {
-            frames(&self.body.proof.storage, before_point(s))
-                .into_iter()
-                .find(|f| f.scope == self.body.effects.parameter_scope)
-        });
-        for (i, step) in self.body.proof.steps.iter().enumerate() {
-            let fs = frames(&self.body.proof.storage, before_point(step));
-            let last = fs
-                .iter()
-                .rev()
-                .find(|f| f.scope == self.body.effects.parameter_scope);
-            let own = step.source.body == self.body.effects.key && last == root.as_ref();
-            self.own.push(own);
-            for (node, action) in self.body.proof.regional_actions(step) {
-                if let Some(kind) = creation(action.kind) {
-                    let fs = frames(&self.body.proof.storage, action.point);
-                    let actual = &self.body.proof.resources.points[action.point.ordinal()].source;
-                    let own = actual.body == self.body.effects.key
-                        && fs
-                            .iter()
-                            .rev()
-                            .find(|f| f.scope == self.body.effects.parameter_scope)
-                            == root.as_ref();
-                    let context = actual.body.clone();
-                    // Replay ordinals identify witnesses, not static CFG sites.
-                    let point = if let Some(birth) = self.births.get(&action.region) {
-                        birth.key.point
-                    } else {
-                        match step.operation.as_ref() {
-                            Some(ProofOperation::Unwind { .. }) => None,
-                            Some(ProofOperation::Instruction(loc)) => {
-                                Some(self.source_point(&context, loc.node, &loc.instruction)?)
-                            }
-                            _ => step.instruction.map(|index| (step.block, index)),
-                        }
-                    };
-                    let origin = self
-                        .info
-                        .identities()
-                        .owner_label(action.position.owner)
-                        .and_then(|label| self.info.identities().label_origin(label))
-                        .ok_or_else(|| {
-                            MemoryErrorKind::MissingEvidence("missing saved owner origin".into())
-                        })?;
-                    let source = match origin {
-                        LabelOrigin::Temporary(n) => n,
-                        LabelOrigin::Binding(s) => self
-                            .program
-                            .symbols()
-                            .symbol(s)
-                            .map(|s| s.declaration)
-                            .unwrap_or(node),
-                    };
-                    // A primitive can create an internal temporary without an AST
-                    // declaration (e.g. scalar constant materialization). Its
-                    // synthetic owner origin is not its construction location.
-                    // Keep the origin, but use the saved instruction's source node
-                    // when the origin lies outside this callable.
-                    let source =
-                        if enclosing_body(self.program, source) == Some(context.declaration) {
-                            source
-                        } else if let Some(ProofOperation::Unwind { block, .. }) =
-                            step.operation.as_ref()
-                        {
-                            *self
-                                .info
-                                .effects()
-                                .get(&context)
-                                .and_then(|code| code.origins.get(block))
-                                .ok_or_else(|| {
-                                    MemoryErrorKind::MissingEvidence(
-                                        "missing saved boundary origin".into(),
-                                    )
-                                })?
-                        } else {
-                            node
-                        };
-                    if matches!(
-                        self.program.types().get(action.ty),
-                        Some(crate::types::Type::Sequence(_) | crate::types::Type::Future(_))
-                    ) {
-                        if let Some(setting) = fs
-                            .iter()
-                            .rev()
-                            .find_map(|frame| self.policies.blocks.get(&frame.scope))
-                            .copied()
-                            .or_else(|| self.policies.block_at(self.program, node))
-                        {
-                            self.region_policies.entry(action.region).or_insert(setting);
-                        }
-                    }
-                    let key = SiteKey {
-                        body: context,
-                        node: source,
-                        origin,
-                        ty: action.ty,
-                        kind,
-                        slot: instruction_slot(step.operation.as_ref()),
-                        path: step
-                            .created_paths
-                            .as_ref()
-                            .map_err(|why| MemoryErrorKind::MissingEvidence(why.clone()))?
-                            .get(&action.region)
-                            .cloned()
-                            .unwrap_or_else(|| action.position.path.clone()),
-                        point,
-                    };
-                    self.creation_origins
-                        .entry(action.region)
-                        .or_insert(StorageOrigin {
-                            site: key.clone(),
-                            calls: step.calls.clone(),
-                        });
-                    self.births.entry(action.region).or_insert(Birth {
-                        key,
-                        step: i,
-                        frames: fs.clone(),
-                        // The saved primitive body/activation owns this birth.
-                        // An internal temporary need not be an AST child (a
-                        // closure's declaration node also names its descriptor).
-                        local: own,
-                        call_frame: None,
-                        calls: step.calls.clone(),
-                    });
-                }
-            }
-            self.add_lifetime_point(before_point(step));
-            for point in after_points(step) {
-                self.add_lifetime_point(point);
-            }
-        }
-        // Intermediate action/settlement coordinates also witness coexistence
-        // inside a primitive or an unwind, without retaining its current state.
-        for point in &self.body.proof.resources.points {
-            self.add_lifetime_point(point.id);
-        }
-        let exit_points = self
-            .body
-            .proof
-            .storage
-            .exits
-            .iter()
-            .map(|e| e.point)
-            .collect::<Vec<_>>();
-        for point in exit_points {
-            self.add_lifetime_point(point);
-        }
-        let suspension_points = self
-            .body
-            .proof
-            .storage
-            .suspensions
-            .iter()
-            .flat_map(|s| std::iter::once(s.point).chain(s.destruction.iter().copied()))
-            .collect::<Vec<_>>();
-        for point in suspension_points {
-            self.add_lifetime_point(point);
-        }
-
-        // Each identity names one immutable successful resource observation.
-        // Repeated references to it add no lifetime proof.
-        self.lifetime_points.sort_by_key(|point| point.ordinal());
-        self.lifetime_points.dedup();
+    fn settle(&mut self) -> Result<(), MemoryErrorKind> {
         let mut call_results = vec![];
         // A new owned return uses caller-provided storage. Returning an acquisition
         // of an already live input never creates a new reservation.
-        for (i, step) in self.body.proof.steps.iter().enumerate() {
+        for &i in &self.invocations {
+            let step = &self.body.proof.steps[i];
             if let Some(ProofOperation::Call {
                 node,
                 instruction: call @ FlowInstruction::Invoke { output, callee, .. },
@@ -722,7 +563,7 @@ impl<'a> Pass<'a> {
                 }
                 for selected in &invocation.outputs {
                     let address = selected.value;
-                    if !self.live_at(address, before_point(step)) {
+                    if !self.held_at(address, before_point(step)) {
                         let context = step.source.body.clone();
                         let point = self.source_point(&context, *node, call)?;
                         if let Some(birth) = self.births.get_mut(&address) {
@@ -795,7 +636,20 @@ impl<'a> Pass<'a> {
                 );
             }
         }
-        self.observations = observations::Observations::project(self);
+        let mut held = BTreeMap::<ScopeInstance, BTreeSet<AddressId>>::new();
+        for (&address, birth) in &self.births {
+            if let Some(frame) = birth.call_frame {
+                held.entry(frame).or_default().insert(address);
+            }
+        }
+        for (&address, frames) in &self.hold_frames {
+            for &frame in frames {
+                held.entry(frame).or_default().insert(address);
+            }
+        }
+        for (frame, addresses) in held {
+            self.observations.hold(&self.body.proof.storage, frame, &addresses);
+        }
         // Static cycles conservatively block hoisting across their allocation scope.
         let graph = &self.body.effects.graph;
         for (index, block) in graph.blocks.iter().enumerate() {
@@ -814,7 +668,7 @@ impl<'a> Pass<'a> {
                 }
             }
             if repeated {
-                blocks[index].repeated = true;
+                self.blocks[index].repeated = true;
                 self.cyclic
                     .extend(block.instructions.iter().map(|i| i.node));
             }
@@ -1085,8 +939,9 @@ impl<'a> Pass<'a> {
         }
         nodes
     }
-    fn run(mut self, mut blocks: Vec<BlockMemoryPlan>) -> Result<BodyMemoryPlan, MemoryErrorKind> {
-        self.collect(&mut blocks)?;
+    fn run(mut self) -> Result<BodyMemoryPlan, MemoryErrorKind> {
+        self.settle()?;
+        let blocks = std::mem::take(&mut self.blocks);
         let mut returned = self.returned();
         // An uninitialized binding position replaced by an acquired/produced value
         // never becomes value storage. Do not allocate merely for a new owner label.
@@ -1097,12 +952,9 @@ impl<'a> Pass<'a> {
                 if b.key.kind != AllocationKind::Reserve {
                     return None;
                 }
-                let explicit_phase = self.body.proof.steps.iter().any(|s| {
-                    self.body.proof.actions(s).any(|op| {
-                        op.region.iter().any(|(_, region)| *region == a)
-                            && op.kind == ActionKind::BeginInitialization
-                    })
-                });
+                if self.initialized.contains(&a) {
+                    return None;
+                }
                 let children: Vec<_> = self
                     .parents
                     .iter()
@@ -1115,12 +967,12 @@ impl<'a> Pass<'a> {
                     .collect();
                 let payload = self.lifetime_points.iter().any(|&point| {
                     let proof = &self.body.proof.storage;
-                    proof.is_initialized(a, point)
+                    (self.live_at(a, point) && proof.is_initialized(a, point))
                         || children.iter().any(|&child| {
-                            proof.is_initialized(child, point) && proof.has_parent(child, a, point)
+                            self.live_at(child, point) && proof.is_initialized(child, point) && proof.has_parent(child, a, point)
                         })
                 });
-                (b.key.kind == AllocationKind::Reserve && !explicit_phase && !payload).then_some(a)
+                (!payload).then_some(a)
             })
             .collect();
         let mut included: BTreeSet<_> = self
@@ -1804,7 +1656,7 @@ impl<'a> Pass<'a> {
                 ));
             }
         }
-        let mut scopes: BTreeMap<ScopeInstance, ScopeRange> = BTreeMap::new();
+        let mut scopes = std::mem::take(&mut self.scopes);
         let mut steps = vec![];
         let record = |point| self.observations.id(point);
         let stack = scope::ScopeStack::new(&self, &reservations, &addresses);

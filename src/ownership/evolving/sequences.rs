@@ -391,15 +391,7 @@ impl Engine<'_> {
                     .update_structural(receiver.clone(), key, ConditionalFact::known(value))
                     .map_err(invalid)?;
             }
-            let mut facts = state.position(receiver).unwrap().clone();
-            facts.bounds = facts.bounds.map(|b| {
-                let mut b = *b;
-                b.bounds.end = None;
-                b
-            });
-            state
-                .update_position(receiver.clone(), facts)
-                .map_err(invalid)?;
+            engine.forget_sequence_extent(state, receiver)?;
             let value = ConditionalFact::select(
                 &state.guards,
                 when,

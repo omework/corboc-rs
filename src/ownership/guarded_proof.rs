@@ -188,7 +188,7 @@ pub struct GuardedBodyProof {
     pub continuing: GuardId,
     pub visited: usize,
     pub resources: std::sync::Arc<EvolvingResourceProof>,
-    pub events: Vec<GuardedProofEvent>,
+    pub events: std::sync::Arc<Vec<GuardedProofEvent>>,
     pub steps: Vec<GuardedProofStep>,
     pub descriptors: std::sync::Arc<Vec<DescriptorLifetime>>,
     pub calls: Vec<GuardedCallResource>,
@@ -563,7 +563,7 @@ impl GuardedProofRecorder {
             continuing: execution.continuing,
             visited: execution.visited,
             resources,
-            events: self.events,
+            events: self.events.into(),
             steps: self.steps,
             descriptors,
             calls: self.calls,
@@ -819,7 +819,7 @@ impl GuardedBodyProof {
                 }
             }
         }
-        for event in &self.events {
+        for event in self.events.iter() {
             let GuardedWitness::Action(action) = &event.witness else {
                 continue;
             };

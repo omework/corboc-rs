@@ -635,6 +635,14 @@ claim signature-only caller enforcement or main-first cutover is complete.
 
 ## Semantic ownership / memory consumer boundary
 
+Apply resolved memory mutations to evolving state during the execution-flow
+walk. Use saved ownership facts directly and produce executable operands and
+physical memberships at their original coordinates. Do not restore separate
+ownership-consumer preparation or lifetime projection passes. Physical placement
+and linking may need all symbolic plans first. Preserve guarded interference,
+activation-specific holds and every cleanup, cancellation and reset obligation.
+See [Stage 96](docs/stages/96-flow-memory-state.md).
+
 The user subsequently requested removing memory-planning information gathering
 from ownership analysis and profiling only its state/validation work. Preserve
 semantic guarded evolution, original events/identities and all return, recursive,

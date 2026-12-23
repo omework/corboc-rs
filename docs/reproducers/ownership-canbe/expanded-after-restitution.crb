@@ -1,0 +1,28 @@
+
+struct Item { value:i64; new(value:read i64){self.value=value;} }
+fn choose(flag:read bool,a:Item,b:Item)Item #(return: a | b) { if flag{return a;}return b; }
+fn scenario(g:read bool,h:read bool)i64 {
+    let a=Item::new(10);let b=Item::new(20);let c=Item::new(30);let d=Item::new(40);
+    {
+        let x=choose(g,a,b);let y=choose(h,c,d);
+        x.value+=5;y.value+=7;
+    }
+    if g {let available=b.value;}else{let available=a.value;}
+    if h {let available=d.value;}else{let available=c.value;}
+    if g {if a.value!=15 || b.value!=20{return 1;}}
+    else {if a.value!=10 || b.value!=25{return 2;}}
+    if h {if c.value!=37 || d.value!=40{return 3;}}
+    else {if c.value!=30 || d.value!=47{return 4;}}
+    return 42;
+}
+fn main()i64 {
+    let g=false;let h=false;
+    unchecked {
+        let gp=addrof(g);let hp=addrof(h);
+        @c++(includes={"stdlib.h"}) {
+            *static_cast<bool*>(${gp})=getenv("CORBO_CHOICE_G")!=nullptr;
+            *static_cast<bool*>(${hp})=getenv("CORBO_CHOICE_H")!=nullptr;
+        }
+    }
+    return scenario(g,h);
+}

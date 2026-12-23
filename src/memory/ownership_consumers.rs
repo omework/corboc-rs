@@ -1,4 +1,4 @@
-//! Consumer preparation from immutable successful ownership evolution.
+//! Execution operands attached to memory mutations at their original coordinates.
 //! No AST traversal, ownership transition or earlier pass runs here.
 use crate::body_typer::BodyKey;
 use crate::ownership::*;
@@ -19,35 +19,17 @@ impl Deref for MemoryOwnership {
     }
 }
 impl MemoryOwnership {
-    pub(crate) fn prepare(source: Arc<OwnershipInfo>, types: &TypeTable) -> Self {
-        let _span = crate::timing::Span::new("memory.ownership_consumers");
-        let mut bodies = HashMap::new();
-        let mut ordered: Vec<_> = source.bodies().collect();
-        ordered.sort_by(|a, b| {
-            a.effects
-                .key
-                .declaration
-                .cmp(&b.effects.key.declaration)
-                .then(a.effects.key.arguments.cmp(&b.effects.key.arguments))
-        });
-        for body in ordered {
-            let proof = prepare_proof(
-                &body.proof,
-                &body.effects,
-                source.identities(),
-                types,
-                source.effects(),
-            );
-            bodies.insert(
-                body.effects.key.clone(),
-                BodyOwnership {
-                    effects: body.effects.clone(),
-                    proof: Arc::new(proof),
-                },
-            );
+    pub(super) fn new(source: Arc<OwnershipInfo>) -> Self {
+        Self {
+            source,
+            bodies: HashMap::new(),
         }
-        Self { source, bodies }
     }
+
+    pub(super) fn publish(&mut self, body: BodyOwnership) {
+        self.bodies.insert(body.effects.key.clone(), body);
+    }
+
     pub fn body(&self, key: &BodyKey) -> Option<&BodyOwnership> {
         self.bodies.get(key)
     }
@@ -56,6 +38,8 @@ impl MemoryOwnership {
     }
 }
 
+/// Unit-test fixtures can exercise the operand reader without a Program.
+#[cfg(test)]
 pub(crate) fn prepare_proof(
     source: &GuardedBodyProof,
     code: &CallableEffects,
@@ -63,101 +47,25 @@ pub(crate) fn prepare_proof(
     types: &TypeTable,
     effects: &EffectTable,
 ) -> GuardedBodyProof {
+    let mut proof = open_body(source, code, ids);
+    for i in 0..proof.steps.len() {
+        bind_step(&mut proof, i, ids, types);
+        bind_destination(&mut proof, i);
+    }
+    let indices: Vec<_> = (0..proof.steps.len()).collect();
+    proof.bind_metadata(&indices, ids, types, effects);
+    proof.bind_cancellation(types, effects);
+    proof
+}
+
+pub(super) fn open_body(
+    source: &GuardedBodyProof,
+    code: &CallableEffects,
+    ids: &OwnershipIdentities,
+) -> GuardedBodyProof {
     let mut proof = source.clone();
     let resources = proof.resources.clone();
     proof.entry.metadata = prepare_entry_metadata(&proof.entry, code);
-    for step in &mut proof.steps {
-        step.save_operands(
-            &resources,
-            &proof.calls,
-            &proof.descriptors,
-            &proof.events,
-            ids,
-            types,
-        );
-    }
-    for step in &mut proof.steps {
-        let Some(ProofOperation::Instruction(LocatedInstruction {
-            instruction:
-                FlowInstruction::Assign {
-                    target,
-                    acquired: true,
-                    ..
-                },
-            ..
-        })) = &step.operation
-        else {
-            continue;
-        };
-        let namespace = resources.points[step.before.ordinal()].namespace;
-        let predecessors =
-            (|| -> Result<Vec<SavedResourceValue<(ActivationId, Place)>>, String> {
-                let mut candidates = vec![];
-                for receipt in resources
-                    .place_at(namespace, target, step.before, step.when)
-                    .map_err(|error| format!("invalid assignment receipt evidence: {error:?}"))?
-                {
-                    let SavedSlotValue::Owned(position) = receipt.value else {
-                        return Err("assignment receipt is not owned".into());
-                    };
-                    for (under, predecessor) in resources
-                        .predecessor
-                        .at(&resources.guards, &position, step.before, step.when)
-                        .map_err(|error| {
-                            format!("invalid assignment predecessor evidence: {error:?}")
-                        })?
-                    {
-                        let Some(condition) = receipt
-                            .condition
-                            .and(&resources.guards, under)
-                            .map_err(|error| format!("invalid assignment condition: {error:?}"))?
-                        else {
-                            continue;
-                        };
-                        let SavedPredecessor::Owner(predecessor) = predecessor else {
-                            return Err("assignment predecessor is not a callable position".into());
-                        };
-                        let sources = resources
-                            .sources_at(predecessor, step.before, step.when)
-                            .map_err(|error| {
-                                format!("invalid assignment source evidence: {error:?}")
-                            })?;
-                        if sources.is_empty() {
-                            return Err("assignment predecessor has no executable binding".into());
-                        }
-                        for source in sources {
-                            let mut joint = Some(condition.clone());
-                            for &term in source.condition.terms() {
-                                joint = match joint {
-                                    Some(condition) => {
-                                        condition.and(&resources.guards, term).map_err(|error| {
-                                            format!(
-                                                "invalid assignment source condition: {error:?}"
-                                            )
-                                        })?
-                                    }
-                                    None => None,
-                                };
-                            }
-                            if let Some(condition) = joint {
-                                candidates.push(SavedResourceValue {
-                                    condition,
-                                    value: source.value,
-                                });
-                            }
-                        }
-                    }
-                }
-                if candidates.is_empty() {
-                    return Err("assignment has no saved predecessor source".into());
-                }
-                Ok(candidates)
-            })();
-        step.assignment = Some(GuardedAssignmentResource {
-            receipt: target.clone(),
-            predecessors,
-        });
-    }
     for cleanup in &mut proof.cleanups {
         cleanup.operands = resources
             .sources_at(&cleanup.source, cleanup.entered, cleanup.when)
@@ -178,8 +86,105 @@ pub(crate) fn prepare_proof(
         &proof.suspensions,
         ids,
     );
-    proof.save_backend_resources(ids, types, effects);
     proof
+}
+
+pub(super) fn bind_step(
+    proof: &mut GuardedBodyProof,
+    index: usize,
+    ids: &OwnershipIdentities,
+    types: &TypeTable,
+) {
+    let resources = &proof.resources;
+    let step = &mut proof.steps[index];
+    step.save_operands(
+        resources,
+        &proof.calls,
+        &proof.descriptors,
+        &proof.events,
+        ids,
+        types,
+    );
+}
+
+/// Bind an acquired destination to its actual predecessor, including the
+/// caller's position when the current slot is only a receipt.
+pub(super) fn bind_destination(proof: &mut GuardedBodyProof, index: usize) {
+    let resources = &proof.resources;
+    let step = &mut proof.steps[index];
+    let Some(ProofOperation::Instruction(LocatedInstruction {
+        instruction:
+            FlowInstruction::Assign {
+                target,
+                acquired: true,
+                ..
+            },
+        ..
+    })) = &step.operation
+    else {
+        return;
+    };
+    let namespace = resources.points[step.before.ordinal()].namespace;
+    let predecessors = (|| -> Result<Vec<SavedResourceValue<(ActivationId, Place)>>, String> {
+        let mut candidates = vec![];
+        for receipt in resources
+            .place_at(namespace, target, step.before, step.when)
+            .map_err(|error| format!("invalid assignment receipt evidence: {error:?}"))?
+        {
+            let SavedSlotValue::Owned(position) = receipt.value else {
+                return Err("assignment receipt is not owned".into());
+            };
+            for (under, predecessor) in resources
+                .predecessor
+                .at(&resources.guards, &position, step.before, step.when)
+                .map_err(|error| format!("invalid assignment predecessor evidence: {error:?}"))?
+            {
+                let Some(condition) = receipt
+                    .condition
+                    .and(&resources.guards, under)
+                    .map_err(|error| format!("invalid assignment condition: {error:?}"))?
+                else {
+                    continue;
+                };
+                let SavedPredecessor::Owner(predecessor) = predecessor else {
+                    return Err("assignment predecessor is not a callable position".into());
+                };
+                let sources = resources
+                    .sources_at(predecessor, step.before, step.when)
+                    .map_err(|error| format!("invalid assignment source evidence: {error:?}"))?;
+                if sources.is_empty() {
+                    return Err("assignment predecessor has no executable binding".into());
+                }
+                for source in sources {
+                    let mut joint = Some(condition.clone());
+                    for &term in source.condition.terms() {
+                        joint = match joint {
+                            Some(condition) => {
+                                condition.and(&resources.guards, term).map_err(|error| {
+                                    format!("invalid assignment source condition: {error:?}")
+                                })?
+                            }
+                            None => None,
+                        };
+                    }
+                    if let Some(condition) = joint {
+                        candidates.push(SavedResourceValue {
+                            condition,
+                            value: source.value,
+                        });
+                    }
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return Err("assignment has no saved predecessor source".into());
+        }
+        Ok(candidates)
+    })();
+    step.assignment = Some(GuardedAssignmentResource {
+        receipt: target.clone(),
+        predecessors,
+    });
 }
 
 /// Executable entry metadata is derived from saved logical input identities.

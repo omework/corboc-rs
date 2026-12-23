@@ -236,7 +236,7 @@ fn prove_body(
     }
     // An induction cutoff is explicit in the ordered witness graph. Losing
     // its equation must never turn sampled reentry rows into a reuse proof.
-    for event in &body.proof.events {
+    for event in body.proof.events.iter() {
         let crate::ownership::GuardedWitness::Flow(
             crate::ownership::EvolvingFlowEvent::CycleClosed { closure }
         ) = &event.witness else { continue; };
@@ -329,7 +329,7 @@ mod tests {
     fn retry_proof_covers_construction_reentry_and_convergence_without_revalidation() {
         let p = crate::memory::tests::typed(RETRY);
         let site = site(&p);
-        let info = MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types());
+        let info = MemoryOwnership::walked(&p);
         let body = info.body(&site.body).unwrap();
         let proof = prove(&info, &site).unwrap();
         assert!(!proof.storage.is_empty());
@@ -355,7 +355,7 @@ mod tests {
     fn missing_or_incomplete_loop_equation_declines_reuse() {
         let p = crate::memory::tests::typed(RETRY);
         let site = site(&p);
-        let info = MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types());
+        let info = MemoryOwnership::walked(&p);
         let original = info.body(&site.body).unwrap();
         assert!(prove_body(original, info.identities(), &site).is_some());
         for remove in [false, true] {
@@ -372,7 +372,7 @@ mod tests {
     fn missing_successor_or_construction_evidence_declines_reuse() {
         let p = crate::memory::tests::typed(RETRY);
         let site = site(&p);
-        let info = MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types());
+        let info = MemoryOwnership::walked(&p);
         let mut body = info.body(&site.body).unwrap().clone();
         let row = std::sync::Arc::make_mut(&mut body.proof)
             .steps
@@ -394,7 +394,7 @@ mod tests {
             "fn repeat(holder:Holder,n:i64){while n>0{if n>1{holder.leaf=leaf();}n-=1;}}"
         ));
         let site = site(&p);
-        assert!(prove(&MemoryOwnership::prepare(p.ownership_resource().unwrap(), p.types()), &site).is_none());
+        assert!(prove(&MemoryOwnership::walked(&p), &site).is_none());
         let mut p = p;
         assert!(
             MemoryPlanner::new()

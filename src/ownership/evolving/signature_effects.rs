@@ -151,6 +151,7 @@ impl Engine<'_> {
                 }
             }
             Some(Type::Sequence(_)) => {
+                self.forget_sequence_extent(state, position)?;
                 // Stored children and insertion IDs are ownership facts. The
                 // counts are value facts and a mutable call can change them.
                 for field in [

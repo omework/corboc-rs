@@ -114,11 +114,8 @@ passing byte comparison does not imply encoding or collection completion.
 
 Migration resumed after [Stage 78](78-compact-ownership-evidence.md)'s unchanged
 full hex measurement. The byte and canonical boolean read/write candidate uses
-ordinary sequence calls and scalar assignments. Its module checks, but a guarded
-read on known empty input is rejected at ownership: length/comparison relationships
-are not retained with its indexed access requirement. OWN-011 records this shared
-proof gap. The candidate and complete failed client remain in
-[the reproduction directory](../reproducers/std-binary/README.md), outside installed
-std. A default driver test preserves the diagnostic/no-artifact boundary; the full
-native expectation is explicitly ignored. No source-to-binary API completion is
-claimed for this candidate.
+ordinary sequence calls and scalar assignments. The guarded empty client and full
+[codec fixture](../reproducers/std-binary/README.md) both execute
+successfully through the normal driver as verified in Stage 96.
+An unguarded constant index on empty storage is still rejected.
+These fixtures remain outside installed std.

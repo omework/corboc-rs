@@ -80,6 +80,17 @@ impl Pass<'_> {
                     ) {
                         continue;
                     }
+                    // A later wrapper may carry an already constructed
+                    // component. Its input alternatives describe transport,
+                    // not competing origins of that earlier construction.
+                    // Keep every outcome of the producing activation.
+                    if let Some((birth, _)) = self.body.proof.resources.birth_coordinate(storage)
+                        && birth.instruction.is_none()
+                        && !birth.calls.is_empty()
+                        && birth.activation != link.call.activation
+                    {
+                        continue;
+                    }
                     let options = choices.entry(storage).or_default();
                     let Some(input) = self.forwarded_input(link, row, &mut BTreeSet::new()) else {
                         options.insert(None);

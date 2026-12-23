@@ -1028,6 +1028,13 @@ dependent reservations keep their established lifetime schedules.
 
 ### 7.1 Physical lifetime changes and call bindings
 
+The [execution-flow walker](docs/stages/96-flow-memory-state.md) applies
+resolved memory mutations to one evolving state per concrete body. Assume
+validated ownership and use its saved guarded identities and effects directly.
+Produce executable bindings and physical memberships at their coordinates
+during this walk. No separate consumer preparation or lifetime projection is
+required. Placement can wait for related bodies' symbolic reservations.
+
 The [physical lifetime index](docs/stages/95-memory-planning.md) records
 scope membership, live addresses and structural relationships once for each
 saved observation. On an edge, changed addresses and new reservations identify
@@ -1052,8 +1059,8 @@ slots. A single logical await result may select any of the proved bindings.
 ```text
 Type and contract validation
     -> Ownership validation
-    -> Validated trajectories and scope finalization effects
-    -> Baseline memory allocation planning
+    -> Flow mutations and validated scope effects
+    -> Symbolic storage plans and physical placement
     -> Final-destination allocation optimization
     -> C++ generation (or another backend)
 ```

@@ -61,6 +61,9 @@ impl PhysicalLifetimes {
         }
         MemoryPointId(point)
     }
+    pub(super) fn extend_live(&mut self, point: usize, address: AddressId) -> bool {
+        self.live.entry(address).or_default().insert(point)
+    }
     pub fn points(&self) -> impl ExactSizeIterator<Item = MemoryPointId> + '_ {
         (0..self.points.len()).map(MemoryPointId)
     }
