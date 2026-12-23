@@ -514,3 +514,129 @@ fn nested_interval_holes_are_relative_to_the_derived_binding() {
             })
     );
 }
+
+#[test]
+fn nodes_and_component_paths_select_the_same_guarded_bytes_as_the_slot() {
+    let program = super::tests::planned(
+        "struct Pair{a:i64;b:i64;new(){self.a=1;self.b=2;}}fn read_a(pair:Pair){let value=pair.a;{let loan:=pair.b;}let again=pair.a;}",
+    );
+    let pair = program
+        .symbols()
+        .symbols()
+        .iter()
+        .find(|s| s.name == "pair")
+        .unwrap();
+    let a = Component::Field(symbol(&program, "a"));
+    let b = Component::Field(symbol(&program, "b"));
+    let mut masked = false;
+    let mut restored = false;
+    let mut projected = false;
+    for body in program.memory().unwrap().bodies() {
+        let table = program.addresses().unwrap().body(&body.key).unwrap();
+        let coverage = table.coverage();
+        for loc in coverage.locations() {
+            let [place] = coverage.node_places(loc, pair.declaration) else {
+                continue;
+            };
+            let Some(root) = coverage.at_node(loc, CoverageSide::After, pair.declaration) else {
+                continue;
+            };
+            assert_eq!(
+                Some(&root),
+                coverage.at(loc, CoverageSide::After, place.slot).as_ref()
+            );
+            for field in [a, b] {
+                let part = coverage
+                    .component_at(loc, CoverageSide::After, place.slot, &[field])
+                    .unwrap();
+                assert_eq!(part.position, root.position);
+                assert_eq!(
+                    part.regions,
+                    root.regions
+                        .iter()
+                        .filter(|r| r.path == [field])
+                        .cloned()
+                        .collect::<Vec<_>>()
+                );
+                for region in &part.regions {
+                    assert!(table.get(region.address).is_some());
+                }
+            }
+            if root.regions.len() == 1 && root.regions[0].path == [a] {
+                masked = true;
+                assert_eq!(
+                    table.resolve_symbol(pair.id, loc, CoverageSide::After),
+                    Err(AddressError::Unavailable)
+                );
+            }
+            restored |= masked && root.regions.len() == 2;
+            for node in program.node_ids() {
+                if let [operand] = coverage.node_places(loc, node)
+                    && operand.slot == place.slot
+                    && operand.path == [crate::ownership::Projection::Static(a)]
+                {
+                    let part = coverage.at_node(loc, CoverageSide::After, node).unwrap();
+                    assert!(part.regions.iter().all(|r| r.path == [a]));
+                    projected |= !part.regions.is_empty();
+                }
+            }
+            let mut absent = loc.clone();
+            absent.visit = usize::MAX;
+            assert!(coverage.node_places(&absent, pair.declaration).is_empty());
+            assert!(
+                coverage
+                    .at_node(&absent, CoverageSide::After, pair.declaration)
+                    .is_none()
+            );
+        }
+    }
+    assert!(masked && restored && projected);
+}
+
+#[test]
+fn index_occurrences_use_only_the_selection_at_the_current_visit() {
+    let p = super::tests::planned("fn inspect(data:[i64]){let first:=data[1];let other=data[3];}");
+    let body = p.execution_flow().unwrap().bodies.values().next().unwrap();
+    let coverage = p
+        .addresses()
+        .unwrap()
+        .body(&body.effects.key)
+        .unwrap()
+        .coverage();
+    let mut seen = 0;
+    for loc in coverage.locations() {
+        let Some(index) = loc.instruction else {
+            continue;
+        };
+        let inst = &body.effects.graph.blocks[loc.block.0].instructions[index].instruction;
+        if let FlowInstruction::SequenceIndex {
+            selection, source, ..
+        } = inst
+        {
+            let [place] = coverage.node_places(loc, *selection) else {
+                panic!("missing index operand")
+            };
+            assert_eq!(place.slot, source.slot);
+            assert_eq!(
+                place.path.last(),
+                Some(&crate::ownership::Projection::Saved(*selection))
+            );
+            assert!(
+                coverage
+                    .at_node(loc, CoverageSide::Before, *selection)
+                    .is_none()
+            );
+            let selected = coverage
+                .at_node(loc, CoverageSide::After, *selection)
+                .unwrap();
+            assert!(
+                selected
+                    .regions
+                    .iter()
+                    .all(|region| !region.path.is_empty())
+            );
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 2);
+}

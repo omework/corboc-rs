@@ -323,7 +323,16 @@ The detailed rows partition work already inside the normal stage timer.
 Keep them separate from the `corboc-timing` span stream. Fine-grained clock
 reads have a cost, so use ordinary timing alone for comparisons with older
 builds. [Measurement 104](../measurements/104-address-coverage.md) describes
-the query counts and the paired hex measurements.
+the original query counts and the paired hex measurements.
+
+[Measurement 105](../measurements/105-direct-bindings.md) uses the same
+driver. `BindingIndex` counts per-body index construction. A candidate
+slot now contributes either one `BindingHits` event or one `Roots` query.
+The hit timer counts accesses and does not estimate the time saved.
+`RepeatedRoots` and `SymbolStorage` remain visible with zero calls.
+Their former work uses the selected roots and guarded storage rows directly.
+`Geometry` now spans the visit including publication, so compare the outer
+`memory.addresses` timer and individual query counts across versions.
 
 The [full hex timing script](../measurements/80-time-hex-stages.py) invokes this
 same driver on the original hash-verified fixture. It records compiler/source

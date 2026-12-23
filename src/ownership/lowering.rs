@@ -53,6 +53,7 @@ pub(super) struct Lowerer<'a> {
     construction: Option<Value>,
     loops: Vec<LoopTarget>,
     rhs_mutations: BodyRhsMutations,
+    places: effects::BodyPlaces,
     /// Produced immutable operands already resolved by the upper value/type
     /// stages. This selects scalar return materialization without inspecting a
     /// callee body or pretending that an input possession is a constant.
@@ -65,7 +66,7 @@ impl<'a> Lowerer<'a> {
         shapes: &'a mut ShapeTable,
         key: BodyKey,
     ) -> Result<CallableEffects, ValidationError> {
-        Self::compile_with_mutations(program, types, shapes, key).map(|(code, _)| code)
+        Self::compile_with_mutations(program, types, shapes, key).map(|(code, _, _)| code)
     }
 
     pub fn compile_with_mutations(
@@ -73,7 +74,7 @@ impl<'a> Lowerer<'a> {
         types: &'a mut TypeTable,
         shapes: &'a mut ShapeTable,
         key: BodyKey,
-    ) -> Result<(CallableEffects, BodyRhsMutations), ValidationError> {
+    ) -> Result<(CallableEffects, BodyRhsMutations, effects::BodyPlaces), ValidationError> {
         let context = program.body_types().get(&key).or_else(|| {
             program.body_types().contexts().find(|c| {
                 c.key.arguments == key.arguments && c.node_types.contains_key(&key.declaration)
@@ -101,6 +102,7 @@ impl<'a> Lowerer<'a> {
             construction: None,
             loops: vec![],
             rhs_mutations: BodyRhsMutations::new(),
+            places: HashMap::new(),
             constant_slots: HashSet::new(),
         };
         let entry = l.block(key.declaration);
@@ -120,7 +122,7 @@ impl<'a> Lowerer<'a> {
                         .ok_or_else(|| gap("unresolved parameter shape"))?,
                 )?;
                 let slot = l.slot();
-                l.env.insert(p.symbol, Place::whole(slot));
+                l.declare_place(p.symbol, Place::whole(slot));
                 parameters.push(EffectParameter {
                     slot,
                     origin: LabelOrigin::Binding(p.symbol),
@@ -146,8 +148,7 @@ impl<'a> Lowerer<'a> {
                     id(c),
                     FlowInstruction::BeginInitialization(value.place.clone()),
                 );
-                l.env
-                    .insert(signature.self_value.symbol, value.place.clone());
+                l.declare_place(signature.self_value.symbol, value.place.clone());
                 l.construction = Some(value);
                 &c.body
             } else if let Some(m) = component.as_any().downcast_ref::<ast::MethodDefinition>() {
@@ -164,7 +165,7 @@ impl<'a> Lowerer<'a> {
             for (index, (p, &ty)) in c.parameters.iter().zip(&callable.parameters).enumerate() {
                 let symbol = l.declared(id(p))?;
                 let slot = l.slot();
-                l.env.insert(symbol, Place::whole(slot));
+                l.declare_place(symbol, Place::whole(slot));
                 parameters.push(EffectParameter {
                     slot,
                     origin: LabelOrigin::Binding(symbol),
@@ -183,8 +184,7 @@ impl<'a> Lowerer<'a> {
                 descriptor: true,
             });
             for &s in &captures {
-                l.env
-                    .insert(s, Place::whole(descriptor).component(Component::Field(s)));
+                l.declare_place(s, Place::whole(descriptor).component(Component::Field(s)));
             }
             body = &c.body;
         } else if component.as_any().is::<ast::EnumVariant>() {
@@ -254,6 +254,7 @@ impl<'a> Lowerer<'a> {
                     return_contract: None,
                 },
                 l.rhs_mutations,
+                l.places,
             ));
         } else {
             return Err(gap("callable kind has no compiled effect program"));
@@ -282,6 +283,7 @@ impl<'a> Lowerer<'a> {
                 return_contract,
             },
             l.rhs_mutations,
+            l.places,
         ))
     }
     fn substitute(&mut self, ty: TypeId) -> Result<TypeId, ValidationError> {
@@ -570,7 +572,7 @@ impl<'a> Lowerer<'a> {
             request,
         )?;
         self.finish_assignment_source(n, &source, effect, std::slice::from_ref(&target.place));
-        self.env.insert(symbol, target.place.clone());
+        self.declare_place(symbol, target.place.clone());
         Ok(target.place)
     }
     fn body(&mut self, b: &ast::Block, return_tail: bool) -> Result<(), ValidationError> {
@@ -631,7 +633,29 @@ impl<'a> Lowerer<'a> {
         });
         Ok(())
     }
+    fn record_place(&mut self, node: NodeId, place: &Place) {
+        let places = self.places.entry(node).or_default();
+        if !places.contains(place) {
+            places.push(place.clone());
+        }
+    }
+
+    /// Keep a declaration's exact place even after leaving its lexical
+    /// environment. Only the live binding can grant access to this slot.
+    fn declare_place(&mut self, symbol: SymbolId, place: Place) {
+        if let Some(binding) = self.program.symbols().symbol(symbol) {
+            self.record_place(binding.declaration, &place);
+        }
+        self.env.insert(symbol, place);
+    }
+
     fn expr(&mut self, e: &ast::Expression) -> Result<Value, ValidationError> {
+        let value = self.lower_expr(e)?;
+        self.record_place(id(e), &value.place);
+        Ok(value)
+    }
+
+    fn lower_expr(&mut self, e: &ast::Expression) -> Result<Value, ValidationError> {
         let n = id(e);
         let ty = self.ty(n)?;
         if let Some(mut query) = self
@@ -1442,6 +1466,7 @@ impl<'a> Lowerer<'a> {
             .or_else(|| self.program.type_of_symbol(s))
             .ok_or_else(|| gap("missing place base type"))?;
         let mut ty = self.substitute(ty)?;
+        self.record_place(id(&p.base), &place);
         let mut temporaries = vec![];
         for projection in &p.projections {
             match projection {
@@ -1460,6 +1485,7 @@ impl<'a> Lowerer<'a> {
                         },
                     );
                     place = place.component(Component::Field(s));
+                    self.record_place(id(f), &place);
                     ty = self.ty(id(f))?;
                 }
                 ast::PlaceProjection::Index(i) => {
@@ -1482,6 +1508,7 @@ impl<'a> Lowerer<'a> {
                             saved.result,
                         )?;
                         place = result.place;
+                        self.record_place(id(i), &place);
                         ty = result.ty;
                         continue;
                     }
@@ -1506,11 +1533,13 @@ impl<'a> Lowerer<'a> {
                     let index = self.expr(&i.index)?;
                     let result = self.method(id(i), symbol, receiver, vec![index])?;
                     place = result.place;
+                    self.record_place(id(i), &place);
                     ty = result.ty;
                     temporaries.push(place.slot);
                 }
             }
         }
+        self.record_place(id(p), &place);
         Ok((place, temporaries))
     }
 }

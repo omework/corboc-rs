@@ -231,13 +231,15 @@ impl BindingState<'_> {
         Vec<SavedResourceValue<(Vec<Component>, OwnershipPosition, AddressId)>>,
         GuardedResourceError,
     > {
-        self.measured_descendants_at(namespace, source, point, when, None)
+        let roots = self.place_at(namespace, source, point, when)?;
+        self.descendants_from(&roots, point, when, None)
     }
 
-    pub(crate) fn measured_descendants_at(
+    /// Expand the already selected alternatives. Re-resolving a slot for each
+    /// possible root repeats its ancestry, presence and guard checks.
+    pub(crate) fn descendants_from(
         &self,
-        namespace: ActivationId,
-        source: &Place,
+        roots: &[SavedResourceValue<SavedSlotValue>],
         point: StoragePointId,
         when: GuardId,
         timings: Option<&AddressProfile>,
@@ -246,14 +248,11 @@ impl BindingState<'_> {
         GuardedResourceError,
     > {
         let mut result = vec![];
-        let query = timings.and_then(|t| t.start(Phase::RepeatedRoots));
-        let roots = self.place_at(namespace, source, point, when)?;
-        drop(query);
         for root in roots {
-            let SavedSlotValue::Owned(root_position) = root.value else {
+            let SavedSlotValue::Owned(root_position) = &root.value else {
                 continue;
             };
-            for position in self.descendants.get(&root_position).into_iter().flatten() {
+            for position in self.descendants.get(root_position).into_iter().flatten() {
                 let query = timings.and_then(|t| t.start(Phase::ComponentStorage));
                 let storage = self.storage.at(&self.guards, position, point, when)?;
                 drop(query);

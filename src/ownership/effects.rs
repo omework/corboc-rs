@@ -90,8 +90,13 @@ impl CallableEffects {
     }
 }
 
+/// One syntax occurrence can be lowered in several blocks. Never silently
+/// substitute the last place for the others, or mix specializations.
+pub(crate) type BodyPlaces = HashMap<NodeId, Vec<Place>>;
+
 #[derive(Clone, Debug, Default)]
 pub struct EffectTable {
+    pub(super) places: HashMap<BodyKey, Arc<BodyPlaces>>,
     /// Only the prepared argument receipt can carry an incomplete selection parent.
     pub(super) selection_arguments: std::collections::HashSet<(BodyKey, SlotId)>,
     /// Concrete acquisition keys proved from saved typed actuals at this exact call.

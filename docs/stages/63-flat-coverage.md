@@ -32,6 +32,10 @@ Absence from the list represents a hole; it is not allocator free space.
 
 ## Saved coverage and lookup
 
+[Stage 100](100-direct-bindings.md) adds direct lookups by source occurrence
+and component path. They return the same guarded region permissions as the
+slot query below, restricted to the selected path.
+
 `CoverageTable::at(&location, side, slot)` returns the saved
 `PositionCoverageTemplate` for the active binding before or after a flow visit.
 [Stage 98](98-callable-memory-flow.md) defines the body, block, instruction,

@@ -70,7 +70,7 @@ impl Lowerer<'_> {
                 value: ValueInit::Move(value.place),
             },
         );
-        self.env.insert(symbol, Place::whole(slot));
+        self.declare_place(symbol, Place::whole(slot));
         Ok(())
     }
     pub(super) fn if_let(
@@ -476,7 +476,7 @@ impl Lowerer<'_> {
                     contract,
                 )
             };
-            self.env.insert(symbol, v.place);
+            self.declare_place(symbol, v.place);
         }
         for statement in &w.body.statements {
             if self.current.is_some() && self.program.is_active(id(statement)) != Some(false) {

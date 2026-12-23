@@ -300,11 +300,14 @@ fn pipeline_timings_are_opt_in_and_preserve_emitted_cpp_and_failure_boundaries()
         "Geometry",
         "Roots",
         "Descendants",
+        "BindingIndex",
         "Regions",
     ] {
         assert!(samples[phase].0 > 0, "missing {phase}");
     }
     assert!(samples["Coverage"].1 >= samples["Geometry"].1);
+    assert_eq!(samples["RepeatedRoots"].0, 0);
+    assert_eq!(samples["SymbolStorage"].0, 0);
     let stages = timing_stages(&timed.stderr);
     for name in [
         "compilation",

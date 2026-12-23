@@ -152,7 +152,8 @@ scope and unresolved native interface decisions.
 - [x] Apply memory mutations and guarded storage changes directly during the execution-flow walk. See [Stage 96](docs/stages/96-flow-memory-state.md) and [the hex profile](docs/measurements/100-flow-memory.md).
 - [x] Enter concrete callees from execution flow, link their result slots and query storage by execution location. See [Stage 98](docs/stages/98-callable-memory-flow.md).
 - [x] Keep memory events limited to storage changes, including cancellation. Step and sequence lookups use execution locations.
-- [x] Plan storage from execution flow, committed state and mutations with the ownership proofs detached. See [Stage 99](docs/stages/99-independent-memory-flow.md) and [the full hex profile](docs/measurements/103-independent-memory-flow.md).
+- [x] Plan storage from execution flow, committed state and mutations with the ownership proofs detached. See [Stage 99](docs/stages/99-independent-memory-flow.md).
+- [x] Map source nodes to slots and typed components. Reuse unchanged guarded bindings during address construction. See [direct lookups](docs/stages/100-direct-bindings.md) and [the full hex profile](docs/measurements/105-direct-bindings.md).
 - [x] Plan releases from lifetime changes, link retained insertions across helpers and preserve deferred result choices, component bindings and conditional enum coverage. See [Stage 95](docs/stages/95-memory-planning.md).
 - [x] Apply prepared AST ownership batches atomically to the shared evolving ledger, with exact field restitution and rollback, without resource-history recording. Write authorization belongs to the separate Permission pass.
 - [x] Complete AST RHS requests from saved concrete type/disposition facts and consume the resulting direct updates in the normal assignment dispatcher, with no missing-batch fallback. See [Stage 89](docs/stages/89-rhs-mutation-completion.md).

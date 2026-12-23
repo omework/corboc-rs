@@ -208,6 +208,91 @@ impl LocalColumn<'_, OwnershipPosition, AddressId> {
         }
         edits
     }
+    /// Reverse edges from committed mutations to the slots whose geometry
+    /// can change. Edges include old and new targets of every guarded rebind.
+    /// They authorize invalidation only, never selection of a live alternative.
+    /// None denotes an ancestry or visibility boundary.
+    pub(crate) fn binding_edits(&self) -> Vec<Option<BTreeSet<(ActivationId, SlotId)>>> {
+        let raw = &self.ctx.raw;
+        let mut edits = vec![Some(BTreeSet::new()); raw.frames.len()];
+        let mut labels = BTreeMap::<LabelId, BTreeSet<_>>::new();
+        for (&slot, rows) in &raw.slots.rows {
+            for (at, row) in rows {
+                edits[*at].as_mut().unwrap().insert(slot);
+                if let Some(row) = row {
+                    for value in row.raw.values() {
+                        if let SlotValue::Owned(label) = value {
+                            labels.entry(*label).or_default().insert(slot);
+                        }
+                    }
+                }
+            }
+        }
+        let mut observers = BTreeMap::<OwnerId, BTreeSet<_>>::new();
+        for (label, rows) in &raw.bindings.rows {
+            let Some(slots) = labels.get(label) else {
+                continue;
+            };
+            for (at, row) in rows {
+                edits[*at].as_mut().unwrap().extend(slots);
+                if let Some(row) = row {
+                    for value in row.value.values() {
+                        if let Some(SavedSlotValue::Owned(position)) = value {
+                            observers
+                                .entry(position.owner)
+                                .or_default()
+                                .extend(slots.iter().copied());
+                        }
+                    }
+                }
+            }
+        }
+
+        // A carrier's availability depends transitively on its members.
+        // Include nested carriers and shared stacks without unfolding cases.
+        let mut carriers = BTreeMap::<OwnerId, BTreeSet<OwnerId>>::new();
+        for ((position, field), rows) in &raw.fields.rows {
+            if !matches!(field, StructuralField::Resource(_)) {
+                continue;
+            }
+            for (_, row) in rows {
+                for value in row.values() {
+                    if let StructuralValue::Resource(Some(member)) = value {
+                        carriers
+                            .entry(member.owner)
+                            .or_default()
+                            .insert(position.owner);
+                    }
+                }
+            }
+        }
+        for (at, mut pending) in self.storage_edits().into_iter().enumerate() {
+            let mut seen = BTreeSet::new();
+            while let Some(owner) = pending.pop() {
+                if seen.insert(owner) {
+                    if let Some(slots) = observers.get(&owner) {
+                        edits[at].as_mut().unwrap().extend(slots);
+                    }
+                    if let Some(parents) = carriers.get(&owner) {
+                        pending.extend(parents);
+                    }
+                }
+            }
+        }
+        for (at, _) in raw.scopes.rows.values().flatten() {
+            edits[*at] = None;
+        }
+        for (at, _) in raw.exports.rows.values().flatten() {
+            edits[*at] = None;
+        }
+        for (at, pair) in raw.frames.windows(2).enumerate() {
+            if pair[0] != pair[1] {
+                edits[at + 1] = None;
+            }
+        }
+        edits
+    }
+
     pub(crate) fn origin(&self, owner: OwnerId) -> Option<ActivationId> {
         self.ctx.raw.origins.get(&owner).copied()
     }
@@ -232,33 +317,32 @@ impl LocalColumn<'_, (ActivationId, SlotId), SavedSlotValue> {
         point: StoragePointId,
     ) -> impl Iterator<Item = SlotId> + '_ {
         let raw = &self.ctx.raw;
-        self.keys.iter().filter_map(move |key| {
-            if key.0 != namespace {
-                return None;
-            }
-            let slot = raw.slots.at(key, point)?.as_ref()?;
-            if !raw.chain(point).contains(&slot.declaration)
-                && !raw
-                    .namespace_chain(namespace, point)
-                    .iter()
-                    .any(|&a| raw.exports.at(&(a, key.1), point).is_some())
-            {
-                return None;
-            }
-            match slot.raw.as_known() {
-                Some(SlotValue::Owned(label)) => {
-                    let binding = raw.bindings.at(label, point)?.as_ref()?;
-                    if matches!(
-                        binding.value.as_known(),
-                        Some(None | Some(SavedSlotValue::Constant(_)))
-                    ) {
-                        return None;
-                    }
+        self.keys
+            .range((namespace, SlotId(0))..=(namespace, SlotId(usize::MAX)))
+            .filter_map(move |key| {
+                let slot = raw.slots.at(key, point)?.as_ref()?;
+                if !raw.chain(point).contains(&slot.declaration)
+                    && !raw
+                        .namespace_chain(namespace, point)
+                        .iter()
+                        .any(|&a| raw.exports.at(&(a, key.1), point).is_some())
+                {
+                    return None;
                 }
-                Some(SlotValue::Constant(_) | SlotValue::Vacant) => return None,
-                None => {} // A guarded slot still needs the ordinary query.
-            }
-            Some(key.1)
-        })
+                match slot.raw.as_known() {
+                    Some(SlotValue::Owned(label)) => {
+                        let binding = raw.bindings.at(label, point)?.as_ref()?;
+                        if matches!(
+                            binding.value.as_known(),
+                            Some(None | Some(SavedSlotValue::Constant(_)))
+                        ) {
+                            return None;
+                        }
+                    }
+                    Some(SlotValue::Constant(_) | SlotValue::Vacant) => return None,
+                    None => {} // A guarded slot still needs the ordinary query.
+                }
+                Some(key.1)
+            })
     }
 }

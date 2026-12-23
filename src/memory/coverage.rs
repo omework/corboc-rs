@@ -1,10 +1,11 @@
 //! Flat physical coverage from guarded binding state at flow locations. These are
 //! access resources, not another ownership/initialization/restitution validator.
+mod bindings;
 use super::*;
 use crate::ownership::{
-    BindingState, BlockId, ByteRange, CoverageLength, CoveragePieceKind, GuardProof,
-    GuardedCoverageHole, OwnershipPosition, ResourceCondition, SelectionRegion, SlotId,
-    StoragePointId,
+    BindingState, BlockId, BodyPlaces, ByteRange, CoverageLength, CoveragePieceKind, GuardProof,
+    GuardedCoverageHole, OwnershipPosition, Place, Projection, ResourceCondition, SelectionRegion,
+    SlotId, StoragePointId,
 };
 use crate::timing::addresses::{AddressProfile, Phase};
 
@@ -251,6 +252,11 @@ impl MemoryLocation {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CoverageTable {
     guards: Option<GuardProof>,
+    places: HashMap<BodyKey, Arc<BodyPlaces>>,
+    selections: HashMap<NodeId, Vec<CoverageMember<Component>>>,
+    /// Prefix to indices in the existing region column. Region values,
+    /// conditions and location memberships are never copied into this index.
+    components: HashMap<SlotId, HashMap<Vec<Component>, Vec<usize>>>,
     conditional: BTreeMap<SlotId, Vec<CoverageMember<ConditionalCoverageRegion>>>,
     roots: BTreeMap<SlotId, Vec<CoverageMember<(OwnershipPosition, TypeId)>>>,
     regions: BTreeMap<SlotId, Vec<CoverageMember<RegionTemplate>>>,
@@ -307,6 +313,84 @@ impl CoverageTable {
         side: CoverageSide,
         slot: SlotId,
     ) -> Option<PositionCoverageTemplate> {
+        self.component_at(location, side, slot, &[])
+    }
+
+    /// The lowering's slot and projections, scoped to this concrete body.
+    /// These identify operands, including ones no longer available.
+    pub fn node_places(&self, location: &MemoryLocation, node: NodeId) -> &[Place] {
+        if !self.index.contains_key(location) {
+            return &[];
+        }
+        self.places
+            .get(&location.body)
+            .and_then(|places| places.get(&node))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Select only the regions of this occurrence. Multiple lowered places
+    /// or differing guarded index selections have no single answer. A saved
+    /// selection must cover the entire root reach before it can be used.
+    pub fn at_node(
+        &self,
+        location: &MemoryLocation,
+        side: CoverageSide,
+        node: NodeId,
+    ) -> Option<PositionCoverageTemplate> {
+        let [place] = self.node_places(location, node) else {
+            return None;
+        };
+        let point = self.point(location, side)?;
+        let mut path = Vec::with_capacity(place.path.len());
+        for projection in &place.path {
+            path.push(match *projection {
+                Projection::Static(component) => component,
+                Projection::Saved(id) => {
+                    let mut selected = None;
+                    let mut conditions = Vec::new();
+                    for entry in self
+                        .selections
+                        .get(&id)?
+                        .iter()
+                        .filter(|r| r.points.contains(point))
+                    {
+                        if selected.is_some_and(|prior| prior != entry.value) {
+                            return None;
+                        }
+                        selected = Some(entry.value);
+                        conditions.push(entry.condition.terms().to_vec());
+                    }
+                    let guards = self.guards.as_ref()?;
+                    for root in self
+                        .roots
+                        .get(&place.slot)?
+                        .iter()
+                        .filter(|r| r.points.contains(point))
+                    {
+                        if !guards
+                            .all_imply_any_terms(root.condition.terms(), &conditions)
+                            .ok()?
+                        {
+                            return None;
+                        }
+                    }
+                    selected?
+                }
+            });
+        }
+        self.component_at(location, side, place.slot, &path)
+    }
+
+    /// Keep the containing position and full typed paths. An empty set of
+    /// regions grants no bytes, even if a sibling or the parent is present.
+    pub fn component_at(
+        &self,
+        location: &MemoryLocation,
+        side: CoverageSide,
+        slot: SlotId,
+        path: &[Component],
+    ) -> Option<PositionCoverageTemplate> {
         let point = self.point(location, side)?;
         let roots: Vec<_> = self
             .roots
@@ -320,13 +404,23 @@ impl CoverageTable {
         }
         let proof = self.guards.as_ref()?;
         let mut regions = vec![];
-        let candidates: Vec<_> = self
+        let column = self
             .regions
             .get(&slot)
-            .into_iter()
-            .flatten()
-            .filter(|r| r.points.contains(point))
-            .collect();
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let candidates: Vec<_> = if path.is_empty() {
+            column.iter().filter(|r| r.points.contains(point)).collect()
+        } else {
+            self.components
+                .get(&slot)
+                .and_then(|paths| paths.get(path))
+                .into_iter()
+                .flatten()
+                .map(|&index| &column[index])
+                .filter(|r| r.points.contains(point))
+                .collect()
+        };
         for candidate in &candidates {
             if regions.contains(&candidate.value) {
                 continue;
@@ -417,11 +511,21 @@ impl CoverageTable {
                 ..Self::default()
             },
         };
+        let mut bindings = timings.measure(Phase::BindingIndex, || {
+            bindings::Bindings::new(&body.bindings)
+        });
         let mut counts = HashMap::new();
         let mut previous = None;
         let mut next = 0;
         for step in &body.updates.visits {
             let location = MemoryLocation::visit(&step.source, &mut counts);
+            if let Some(places) = info.code.places.get(&location.body) {
+                builder
+                    .table
+                    .places
+                    .entry(location.body.clone())
+                    .or_insert_with(|| Arc::clone(places));
+            }
             // Along an uninterrupted basic block the state at the end of one
             // instruction is already the state at entry to its successor.
             // A join, a suspension, a change of guard or an intervening event
@@ -449,13 +553,25 @@ impl CoverageTable {
             } else {
                 let at = next;
                 next += 1;
-                builder.state(&body.bindings, &info.identities, step.before, at)?;
+                builder.state(
+                    &mut bindings,
+                    &body.bindings,
+                    &info.identities,
+                    step.before,
+                    at,
+                )?;
                 at
             };
             let after = next;
             next += 1;
             for &(_, point) in &step.endings {
-                builder.state(&body.bindings, &info.identities, point, after)?;
+                builder.state(
+                    &mut bindings,
+                    &body.bindings,
+                    &info.identities,
+                    point,
+                    after,
+                )?;
             }
             previous = match step.endings.as_slice() {
                 [(_, point)] if step.instruction.is_some() => Some((*point, after)),
@@ -466,6 +582,20 @@ impl CoverageTable {
                 .index
                 .insert(location.clone(), [before, after]);
             builder.table.locations.push(location);
+        }
+        for (&slot, column) in &builder.table.regions {
+            for (index, row) in column.iter().enumerate() {
+                for length in 1..=row.value.path.len() {
+                    builder
+                        .table
+                        .components
+                        .entry(slot)
+                        .or_default()
+                        .entry(row.value.path[..length].to_vec())
+                        .or_default()
+                        .push(index);
+                }
+            }
         }
         Ok(builder.table)
     }
@@ -480,273 +610,264 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn state(
         &mut self,
+        cursor: &mut bindings::Bindings,
         bindings: &BindingState<'_>,
         ids: &crate::ownership::OwnershipIdentities,
         point: StoragePointId,
         membership: usize,
     ) -> Result<(), MemoryErrorKind> {
-        for coverage in self
-            .timings
-            .measure(Phase::Geometry, || {
-                bindings.measured_coverage_at(point, ids, self.types, self.timings)
-            })
-            .map_err(|e| {
-                MemoryErrorKind::MissingEvidence(format!("invalid saved coverage: {e:?}"))
-            })?
-        {
-            let slot = coverage.slot;
-            let root = &coverage.root.value;
-            CoverageTable::add(
-                self.table.roots.entry(slot).or_default(),
-                (root.position.clone(), root.ty),
-                coverage.root.condition.clone(),
-                membership,
-            );
-            if let Some(LabelOrigin::Binding(symbol)) = ids
-                .owner_label(root.position.owner)
-                .and_then(|label| ids.label_origin(label))
+        let _geometry = self.timings.start(Phase::Geometry);
+        cursor.seek(bindings, point);
+        let saved = &bindings.points[point.ordinal()];
+        for &node in cursor.projections(saved.namespace) {
+            let when = saved.source.when;
+            let invalid = |e| MemoryErrorKind::MissingEvidence(format!("invalid selection: {e:?}"));
+            for (under, &selection) in bindings
+                .projections
+                .at(&bindings.guards, &(saved.namespace, node), point, when)
+                .map_err(invalid)?
             {
-                let _symbols = self.timings.start(Phase::Symbols);
-                let r = bindings;
-                let invalid =
-                    |e| MemoryErrorKind::MissingEvidence(format!("invalid symbol binding: {e:?}"));
-                let when = r.points[point.ordinal()].source.when;
-                let available = self
-                    .timings
-                    .measure(Phase::SymbolAvailability, || {
-                        r.available.at(&r.guards, &root.position, point, when)
-                    })
+                if let Some(condition) = bindings
+                    .point_condition(point, when)
                     .map_err(invalid)?
-                    .into_iter()
-                    .map(|(g, _)| g)
-                    .collect::<Vec<_>>();
-                let ready = coverage
-                    .root
-                    .condition
-                    .covered_by(&r.guards, &available)
-                    .map_err(invalid)?;
-                let names = self.table.names.entry(symbol).or_default();
-                for (under, &address) in self
-                    .timings
-                    .measure(Phase::SymbolStorage, || {
-                        r.storage.at(&r.guards, &root.position, point, when)
-                    })
+                    .and(&bindings.guards, under)
                     .map_err(invalid)?
                 {
-                    if coverage
-                        .root
-                        .condition
-                        .and(&r.guards, under)
-                        .map_err(invalid)?
-                        .is_none()
-                    {
-                        continue;
-                    }
-                    let binding = if ready {
-                        Ok(address)
-                    } else {
-                        Err(AddressError::Unavailable)
-                    };
-                    let index = names
-                        .iter()
-                        .position(|(existing, _)| *existing == binding)
-                        .unwrap_or_else(|| {
-                            let index = names.len();
-                            names.push((binding, Default::default()));
-                            index
-                        });
-                    names[index].1.add(membership);
+                    CoverageTable::add(
+                        self.table.selections.entry(node).or_default(),
+                        selection,
+                        condition,
+                        membership,
+                    );
                 }
             }
-            for fact in &coverage.pieces {
-                let _regions = self.timings.start(Phase::Regions);
-                let piece = &fact.value;
-                let mut regions = vec![];
-                let layout = self
-                    .layouts
-                    .get(piece.ty)
-                    .ok_or(MemoryErrorKind::MissingLayout(piece.ty))?;
-                match &piece.kind {
-                    CoveragePieceKind::Leaf => {
-                        let address = if let Some(address) = self.addresses.value(piece.storage) {
-                            address.id
-                        } else if layout.layout.size == 0 {
-                            let address = self
-                                .addresses
-                                .declare(
-                                    StoragePlace {
-                                        base: StorageBase::Vacant,
-                                        offset: 0,
-                                    },
-                                    AddressSize::Known(0),
-                                    layout.layout.align,
-                                )
-                                .map_err(|_| MemoryErrorKind::InvalidLayout)?;
-                            self.addresses.bind_value(piece.storage, address);
-                            address
-                        } else {
-                            continue;
-                        };
+        }
+        let mut slots = bindings
+            .slots
+            .position_slots(bindings.points[point.ordinal()].namespace, point);
+        while let Some(slot) = self.timings.measure(Phase::SlotScan, || slots.next()) {
+            for binding in cursor.get(bindings, slot, ids, self.types, self.timings)? {
+                self.publish(binding, membership)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn publish(
+        &mut self,
+        resolved: &bindings::Binding,
+        membership: usize,
+    ) -> Result<(), MemoryErrorKind> {
+        let coverage = &resolved.operand;
+        let slot = coverage.slot;
+        let root = &coverage.root.value;
+        CoverageTable::add(
+            self.table.roots.entry(slot).or_default(),
+            (root.position.clone(), root.ty),
+            coverage.root.condition.clone(),
+            membership,
+        );
+        if let Some(symbol) = resolved.symbol {
+            let names = self.table.names.entry(symbol).or_default();
+            for binding in &resolved.storage {
+                let index = names
+                    .iter()
+                    .position(|(existing, _)| existing == binding)
+                    .unwrap_or_else(|| {
+                        let index = names.len();
+                        names.push((binding.clone(), Default::default()));
+                        index
+                    });
+                names[index].1.add(membership);
+            }
+        }
+        for fact in &coverage.pieces {
+            let _regions = self.timings.start(Phase::Regions);
+            let piece = &fact.value;
+            let mut regions = vec![];
+            let layout = self
+                .layouts
+                .get(piece.ty)
+                .ok_or(MemoryErrorKind::MissingLayout(piece.ty))?;
+            match &piece.kind {
+                CoveragePieceKind::Leaf => {
+                    let address = if let Some(address) = self.addresses.value(piece.storage) {
+                        address.id
+                    } else if layout.layout.size == 0 {
+                        let address = self
+                            .addresses
+                            .declare(
+                                StoragePlace {
+                                    base: StorageBase::Vacant,
+                                    offset: 0,
+                                },
+                                AddressSize::Known(0),
+                                layout.layout.align,
+                            )
+                            .map_err(|_| MemoryErrorKind::InvalidLayout)?;
+                        self.addresses.bind_value(piece.storage, address);
+                        address
+                    } else {
+                        continue;
+                    };
+                    regions.push(RegionTemplate {
+                        path: piece.path.clone(),
+                        address,
+                        start: 0,
+                        end: Some(layout.layout.size),
+                    });
+                }
+                CoveragePieceKind::Tag => {
+                    let enumeration = layout.enumeration.as_ref().ok_or_else(|| {
+                        MemoryErrorKind::MissingEvidence(
+                            "missing saved enum coverage layout".into(),
+                        )
+                    })?;
+                    if let Some(address) = self.addresses.value(piece.storage).map(|a| a.id) {
                         regions.push(RegionTemplate {
                             path: piece.path.clone(),
                             address,
-                            start: 0,
-                            end: Some(layout.layout.size),
-                        });
-                    }
-                    CoveragePieceKind::Tag => {
-                        let enumeration = layout.enumeration.as_ref().ok_or_else(|| {
-                            MemoryErrorKind::MissingEvidence(
-                                "missing saved enum coverage layout".into(),
-                            )
-                        })?;
-                        if let Some(address) = self.addresses.value(piece.storage).map(|a| a.id) {
-                            regions.push(RegionTemplate {
-                                path: piece.path.clone(),
-                                address,
-                                start: enumeration.tag_offset,
-                                end: Some(
-                                    enumeration
-                                        .tag_offset
-                                        .checked_add(enumeration.tag_layout.size)
-                                        .ok_or(MemoryErrorKind::Overflow)?,
-                                ),
-                            });
-                        }
-                    }
-                    CoveragePieceKind::Sequence(length) => {
-                        let cell = match self.types.get(piece.ty) {
-                            Some(crate::types::Type::Sequence(element)) => {
-                                super::regions::sequence_cell_layout(
-                                    *element,
-                                    self.layouts,
-                                    self.types,
-                                )?
-                            }
-                            Some(crate::types::Type::Builtin(crate::ast::BuiltinTypeKind::Str)) => {
-                                Layout { size: 1, align: 1 }
-                            }
-                            _ => {
-                                return Err(MemoryErrorKind::MissingEvidence(
-                                    "sequence coverage has no saved sequence type".into(),
-                                ));
-                            }
-                        };
-                        let Some(descriptor) = self.addresses.value(piece.storage).map(|a| a.id)
-                        else {
-                            continue;
-                        };
-                        let address = self.addresses.sequence_data_address(descriptor, cell);
-                        let length = match length {
-                            CoverageLength::Bytes(bytes) => Some(*bytes),
-                            CoverageLength::Items(items) => Some(
-                                items
-                                    .checked_mul(cell.size)
+                            start: enumeration.tag_offset,
+                            end: Some(
+                                enumeration
+                                    .tag_offset
+                                    .checked_add(enumeration.tag_layout.size)
                                     .ok_or(MemoryErrorKind::Overflow)?,
                             ),
-                            CoverageLength::Initialized => None,
-                        };
-                        CoverageTable::add(
-                            self.table.conditional.entry(slot).or_default(),
-                            ConditionalCoverageRegion {
-                                position: root.position.clone(),
-                                ty: root.ty,
-                                region: RegionTemplate {
-                                    path: piece.path.clone(),
-                                    address,
-                                    start: 0,
-                                    end: length,
-                                },
-                                holes: coverage
-                                    .holes
-                                    .iter()
-                                    .filter(|h| {
-                                        h.hole.path == piece.path
-                                            && h.hole.descriptor == piece.storage
-                                    })
-                                    .cloned()
-                                    .collect(),
+                        });
+                    }
+                }
+                CoveragePieceKind::Sequence(length) => {
+                    let cell = match self.types.get(piece.ty) {
+                        Some(crate::types::Type::Sequence(element)) => {
+                            super::regions::sequence_cell_layout(
+                                *element,
+                                self.layouts,
+                                self.types,
+                            )?
+                        }
+                        Some(crate::types::Type::Builtin(crate::ast::BuiltinTypeKind::Str)) => {
+                            Layout { size: 1, align: 1 }
+                        }
+                        _ => {
+                            return Err(MemoryErrorKind::MissingEvidence(
+                                "sequence coverage has no saved sequence type".into(),
+                            ));
+                        }
+                    };
+                    let Some(descriptor) = self.addresses.value(piece.storage).map(|a| a.id) else {
+                        continue;
+                    };
+                    let address = self.addresses.sequence_data_address(descriptor, cell);
+                    let length = match length {
+                        CoverageLength::Bytes(bytes) => Some(*bytes),
+                        CoverageLength::Items(items) => Some(
+                            items
+                                .checked_mul(cell.size)
+                                .ok_or(MemoryErrorKind::Overflow)?,
+                        ),
+                        CoverageLength::Initialized => None,
+                    };
+                    CoverageTable::add(
+                        self.table.conditional.entry(slot).or_default(),
+                        ConditionalCoverageRegion {
+                            position: root.position.clone(),
+                            ty: root.ty,
+                            region: RegionTemplate {
+                                path: piece.path.clone(),
+                                address,
+                                start: 0,
+                                end: length,
                             },
-                            fact.condition.clone(),
-                            membership,
-                        );
-                        let mut holes = vec![];
-                        let mut unknown = false;
-                        for saved in coverage.holes.iter().filter(|h| {
-                            h.hole.path == piece.path && h.hole.descriptor == piece.storage
-                        }) {
-                            let hole = &saved.hole;
-                            match hole.coordinates {
-                                Some(SelectionRegion::Bytes(Some(range))) => {
-                                    if !range.is_empty() {
-                                        holes.push(range);
-                                    }
-                                }
-                                Some(SelectionRegion::Element(Some(index))) => {
-                                    let start = index
-                                        .checked_mul(cell.size)
-                                        .ok_or(MemoryErrorKind::Overflow)?;
-                                    holes.push(ByteRange {
-                                        start,
-                                        end: start
-                                            .checked_add(cell.size)
-                                            .ok_or(MemoryErrorKind::Overflow)?,
-                                    });
-                                }
-                                _ => {
-                                    unknown = true;
-                                    break;
+                            holes: coverage
+                                .holes
+                                .iter()
+                                .filter(|h| {
+                                    h.hole.path == piece.path && h.hole.descriptor == piece.storage
+                                })
+                                .cloned()
+                                .collect(),
+                        },
+                        fact.condition.clone(),
+                        membership,
+                    );
+                    let mut holes = vec![];
+                    let mut unknown = false;
+                    for saved in coverage
+                        .holes
+                        .iter()
+                        .filter(|h| h.hole.path == piece.path && h.hole.descriptor == piece.storage)
+                    {
+                        let hole = &saved.hole;
+                        match hole.coordinates {
+                            Some(SelectionRegion::Bytes(Some(range))) => {
+                                if !range.is_empty() {
+                                    holes.push(range);
                                 }
                             }
-                        }
-                        if unknown {
-                            continue;
-                        }
-                        holes.sort();
-                        let mut start = 0;
-                        for hole in holes {
-                            if hole.start > start {
-                                regions.push(RegionTemplate {
-                                    path: piece.path.clone(),
-                                    address,
+                            Some(SelectionRegion::Element(Some(index))) => {
+                                let start = index
+                                    .checked_mul(cell.size)
+                                    .ok_or(MemoryErrorKind::Overflow)?;
+                                holes.push(ByteRange {
                                     start,
-                                    end: Some(hole.start),
+                                    end: start
+                                        .checked_add(cell.size)
+                                        .ok_or(MemoryErrorKind::Overflow)?,
                                 });
                             }
-                            start = start.max(hole.end);
+                            _ => {
+                                unknown = true;
+                                break;
+                            }
                         }
-                        if length.is_none_or(|end| start < end) || (start == 0 && length == Some(0))
-                        {
+                    }
+                    if unknown {
+                        continue;
+                    }
+                    holes.sort();
+                    let mut start = 0;
+                    for hole in holes {
+                        if hole.start > start {
                             regions.push(RegionTemplate {
                                 path: piece.path.clone(),
                                 address,
                                 start,
-                                end: length,
+                                end: Some(hole.start),
                             });
                         }
+                        start = start.max(hole.end);
+                    }
+                    if length.is_none_or(|end| start < end) || (start == 0 && length == Some(0)) {
+                        regions.push(RegionTemplate {
+                            path: piece.path.clone(),
+                            address,
+                            start,
+                            end: length,
+                        });
                     }
                 }
-                for region in regions {
-                    if !matches!(piece.kind, CoveragePieceKind::Sequence(_)) {
-                        CoverageTable::add(
-                            self.table.conditional.entry(slot).or_default(),
-                            ConditionalCoverageRegion {
-                                position: root.position.clone(),
-                                ty: root.ty,
-                                region: region.clone(),
-                                holes: vec![],
-                            },
-                            fact.condition.clone(),
-                            membership,
-                        );
-                    }
+            }
+            for region in regions {
+                if !matches!(piece.kind, CoveragePieceKind::Sequence(_)) {
                     CoverageTable::add(
-                        self.table.regions.entry(slot).or_default(),
-                        region,
+                        self.table.conditional.entry(slot).or_default(),
+                        ConditionalCoverageRegion {
+                            position: root.position.clone(),
+                            ty: root.ty,
+                            region: region.clone(),
+                            holes: vec![],
+                        },
                         fact.condition.clone(),
                         membership,
                     );
                 }
+                CoverageTable::add(
+                    self.table.regions.entry(slot).or_default(),
+                    region,
+                    fact.condition.clone(),
+                    membership,
+                );
             }
         }
         Ok(())

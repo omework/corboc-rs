@@ -119,3 +119,8 @@ must include backend IR and total compilation to account for this change.
 reservation setup and bounds checks from the guarded state queries used
 to build coverage. The [driver timing options](54-package-driver.md#address-construction-detail)
 enable these counters without changing which addresses are published.
+
+[Stage 100](100-direct-bindings.md) explains how the memory cursor reuses
+bindings across visits and how flow mutations invalidate dependent lookups.
+[Measurement 105](../measurements/105-direct-bindings.md) compares the
+result with the same full client.

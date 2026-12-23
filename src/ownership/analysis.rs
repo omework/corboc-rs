@@ -588,7 +588,8 @@ pub(super) fn prepare(
             &mut shapes,
             key.clone(),
         ) {
-            Ok((mut code, mutations)) => {
+            Ok((mut code, mutations, places)) => {
+                effects.places.insert(key.clone(), std::sync::Arc::new(places));
                 if code.return_contract.is_none() && interfaces::independent_scalar_closure(&code, &types) {
                     code.return_contract = Some(crate::types::ReturnContract::default());
                 }

@@ -3203,7 +3203,7 @@ includes graph compilation, CST parity and native execution.
 
 ## PERF-010 — Address and coverage time increased on the full hex client
 
-**Open profiling observation.** Reproduce with the [measurement 103 commands](measurements/103-independent-memory-flow.md#reproduction-and-verification).
+**Original observation.** Reproduce with the [measurement 103 commands](measurements/103-independent-memory-flow.md#reproduction-and-verification).
 Median `memory.addresses` increased from 3.534 s to 4.157 s while flow
 traversal became shorter and backend operand preparation moved later.
 The combined timer does not identify which address or coverage operation
@@ -3218,4 +3218,17 @@ root resolution. Descendant enumeration resolves the current slot again
 with the same namespace, location and guard. Preserve the full guarded
 root set when evaluating reuse. This identifies work in the current build.
 Attributing the difference from measurement 102 would require profiling
-that version with the same counters. Optimization remains open.
+that version with the same counters.
+
+**Fix.** [Direct binding lookups](stages/100-direct-bindings.md) now expand
+the selected root set once and use its zero-depth storage for symbol
+resolution. A per-body cursor retains current guarded answers. Committed
+changes invalidate slots through their labels, owners, stacks and containing
+resources. Context changes clear the working set. Immediate children and
+published component paths have separate direct indexes.
+
+**Verification.** Test builds compare reused and fresh answers, including
+masked roots and every hole. Forward, reverse and skipped visits exercise
+the invalidations. [Measurement 105](measurements/105-direct-bindings.md)
+compares the unchanged full client, query counts and generated binary
+with measurement 104.

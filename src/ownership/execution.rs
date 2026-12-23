@@ -21,12 +21,14 @@ pub(crate) struct ExecutionFlow {
 pub(crate) struct FlowCode {
     entries: HashMap<BodyKey, Arc<CallableEffects>>,
     rhs: HashMap<BodyKey, BodyRhsMutations>,
+    pub places: HashMap<BodyKey, Arc<effects::BodyPlaces>>,
 }
 impl FlowCode {
     pub fn from_typed(effects: &EffectTable) -> Self {
         Self {
             entries: effects.entries.clone(),
             rhs: effects.rhs_mutations.clone(),
+            places: effects.places.clone(),
         }
     }
     pub fn get(&self, key: &BodyKey) -> Option<&CallableEffects> {

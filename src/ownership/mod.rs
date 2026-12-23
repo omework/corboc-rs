@@ -150,6 +150,7 @@ pub use constants::{ConstantOrigin, ConstantValue, Operand};
 #[cfg(test)]
 mod deferred;
 mod effects;
+pub(crate) use effects::BodyPlaces;
 mod finalizers;
 mod recursive;
 mod recursive_interface;
