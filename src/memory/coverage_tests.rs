@@ -17,33 +17,24 @@ fn named<'a>(
     table: &'a AddressTable,
     body: &crate::ownership::BodyOwnership,
     name: &str,
-) -> Vec<(usize, SlotId, PositionCoverageTemplate)> {
+) -> Vec<(MemoryLocation, SlotId, PositionCoverageTemplate)> {
     let mut result = vec![];
-    for (i, row) in body.proof.steps.iter().enumerate() {
-        for &(_, point) in &row.endings {
-        for operand in body.proof.coverage_at(point, p.ownership().unwrap().identities(),p.types()).unwrap() {
-            let slot = operand.slot;
-            let root = operand.root.value;
-            let label = p
-                .ownership()
-                .unwrap()
-                .identities()
-                .owner_label(root.position.owner)
-                .unwrap();
-            if let Some(LabelOrigin::Binding(s)) = p
-                .memory()
-                .unwrap()
-                .ownership()
-                .identities()
-                .label_origin(label)
+    let ids = p.ownership().unwrap().identities();
+    for location in table
+        .coverage()
+        .locations()
+        .filter(|loc| loc.body == body.effects.key)
+    {
+        for slot in table.coverage().slots() {
+            let Some(template) = table.coverage().at(location, CoverageSide::After, slot) else {
+                continue;
+            };
+            let label = ids.owner_label(template.position.owner).unwrap();
+            if let Some(LabelOrigin::Binding(s)) = ids.label_origin(label)
+                && p.symbols().symbol(s).unwrap().name == name
             {
-                if p.symbols().symbol(s).unwrap().name == name {
-                    if let Some(c) = table.coverage().at(i, CoverageSide::After, slot) {
-                        result.push((i, slot, c));
-                    }
-                }
+                result.push((location.clone(), slot, template));
             }
-        }
         }
     }
     result
@@ -236,19 +227,18 @@ fn slice_coverage_resolves_runtime_extents_and_excludes_the_acquired_interval() 
     let plan = p.memory().unwrap().bodies().next().unwrap();
     let body = p.ownership().unwrap().body(&plan.key).unwrap();
     let table = p.addresses().unwrap().body(&plan.key).unwrap();
-    let (i, source, output) = body
-        .proof
-        .steps
-        .iter()
-        .enumerate()
-        .find_map(|(i, row)| {
-            let index = row.instruction?;
-            if row.source.body != plan.key {
+    let (i, source, output) = table
+        .coverage()
+        .locations()
+        .find_map(|location| {
+            if location.body != plan.key || !location.calls.is_empty() {
                 return None;
             }
-            match &body.effects.graph.blocks[row.block.0].instructions[index].instruction {
+            match &body.effects.graph.blocks[location.block.0].instructions[location.instruction?]
+                .instruction
+            {
                 FlowInstruction::ByteRange { source, output, .. } => {
-                    Some((i, source.slot, *output))
+                    Some((location, source.slot, *output))
                 }
                 _ => None,
             }
@@ -341,7 +331,7 @@ fn enum_coverage_keeps_variant_guards_and_excludes_inactive_payload_and_padding(
         for (i, slot, cov) in named(&p, table, body, "value") {
             let entries = table
                 .coverage()
-                .conditional_regions(i, CoverageSide::After, slot)
+                .conditional_regions(&i, CoverageSide::After, slot)
                 .filter(|(_, row)| row.position == cov.position)
                 .filter_map(|(guard, row)| match row.region.path.first() {
                     Some(Component::Alternative(tag, _)) => Some((*tag, guard, &row.region)),

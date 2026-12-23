@@ -1,9 +1,10 @@
-//! Flat physical coverage published from saved ownership witnesses. These are
+//! Flat physical coverage from guarded binding state at flow locations. These are
 //! access resources, not another ownership/initialization/restitution validator.
 use super::*;
 use crate::ownership::{
-    ByteRange, GuardedBodyProof, GuardedCoverageHole, GuardProof, ResourceCondition, CoverageLength, CoveragePieceKind, OwnershipPosition,
-    SelectionRegion, SlotId, StoragePointId,
+    BindingState, BlockId, ByteRange, CoverageLength, CoveragePieceKind, GuardProof,
+    GuardedCoverageHole, OwnershipPosition, ResourceCondition, SelectionRegion, SlotId,
+    StoragePointId,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -209,37 +210,138 @@ pub struct ConditionalCoverageRegion {
     pub region: RegionTemplate,
     pub holes: Vec<GuardedCoverageHole>,
 }
+/// One visit of an execution coordinate. Repeated visits and invocations
+/// share code, but can have different storage. The visit is local to this
+/// coordinate, so unrelated instructions do not renumber it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MemoryLocation {
+    pub body: BodyKey,
+    pub block: BlockId,
+    /// None selects the terminator, including a return or unwinding edge.
+    pub instruction: Option<usize>,
+    pub calls: Vec<NodeId>,
+    pub cancellation: Option<NodeId>,
+    pub visit: usize,
+}
+
+impl MemoryLocation {
+    pub(crate) fn visit(
+        source: &crate::ownership::EvolvingFlowPoint,
+        counts: &mut HashMap<Self, usize>,
+    ) -> Self {
+        let mut location = Self {
+            body: source.body.clone(),
+            block: source.block,
+            instruction: source.instruction,
+            calls: source.calls.clone(),
+            cancellation: match source.mode {
+                crate::ownership::EvolvingFlowMode::Running => None,
+                crate::ownership::EvolvingFlowMode::Cancellation(node) => Some(node),
+            },
+            visit: 0,
+        };
+        let count = counts.entry(location.clone()).or_insert(0);
+        location.visit = *count;
+        *count += 1;
+        location
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CoverageTable {
     guards: Option<GuardProof>,
     conditional: BTreeMap<SlotId, Vec<CoverageMember<ConditionalCoverageRegion>>>,
     roots: BTreeMap<SlotId, Vec<CoverageMember<(OwnershipPosition, TypeId)>>>,
     regions: BTreeMap<SlotId, Vec<CoverageMember<RegionTemplate>>>,
-    step_count: usize,
+    locations: Vec<MemoryLocation>,
+    index: HashMap<MemoryLocation, [usize; 2]>,
+    names: BTreeMap<
+        crate::symbol::SymbolId,
+        Vec<(
+            Result<AddressId, AddressError>,
+            crate::ownership::PointMembership,
+        )>,
+    >,
 }
 impl CoverageTable {
+    pub fn slots(&self) -> impl Iterator<Item = SlotId> + '_ {
+        self.roots.keys().copied()
+    }
+
+    pub fn locations(&self) -> impl ExactSizeIterator<Item = &MemoryLocation> {
+        self.locations.iter()
+    }
+
+    pub(super) fn symbol(
+        &self,
+        symbol: crate::symbol::SymbolId,
+        location: &MemoryLocation,
+        side: CoverageSide,
+    ) -> Result<AddressId, AddressError> {
+        let point = self
+            .point(location, side)
+            .ok_or(AddressError::UnknownAddress)?;
+        let mut selected = None;
+        for (binding, visits) in self.names.get(&symbol).into_iter().flatten() {
+            if visits.contains(point) {
+                let address = binding.clone()?;
+                if selected.is_some_and(|prior| prior != address) {
+                    return Err(AddressError::Unbound);
+                }
+                selected = Some(address);
+            }
+        }
+        selected.ok_or(AddressError::UnknownAddress)
+    }
+
+    fn point(&self, location: &MemoryLocation, side: CoverageSide) -> Option<usize> {
+        Some(self.index.get(location)?[usize::from(side == CoverageSide::After)])
+    }
+
     /// Resolve one requested physical permission from saved geometry columns.
     /// This does not reconstruct a scope, owner stack or ownership checkpoint.
     pub fn at(
         &self,
-        step: usize,
+        location: &MemoryLocation,
         side: CoverageSide,
         slot: SlotId,
     ) -> Option<PositionCoverageTemplate> {
-        if step >= self.step_count {
+        let point = self.point(location, side)?;
+        let roots: Vec<_> = self
+            .roots
+            .get(&slot)?
+            .iter()
+            .filter(|r| r.points.contains(point))
+            .collect();
+        let root = &roots.first()?.value;
+        if roots.iter().any(|r| &r.value != root) {
             return None;
         }
-        let point = step * 2 + usize::from(side == CoverageSide::After);
-        let roots: Vec<_> = self.roots.get(&slot)?.iter().filter(|r| r.points.contains(point)).collect();
-        let root = &roots.first()?.value;
-        if roots.iter().any(|r| &r.value != root) { return None; }
         let proof = self.guards.as_ref()?;
         let mut regions = vec![];
-        let candidates: Vec<_> = self.regions.get(&slot).into_iter().flatten().filter(|r| r.points.contains(point)).collect();
+        let candidates: Vec<_> = self
+            .regions
+            .get(&slot)
+            .into_iter()
+            .flatten()
+            .filter(|r| r.points.contains(point))
+            .collect();
         for candidate in &candidates {
-            if regions.contains(&candidate.value) { continue; }
-            let conditions = candidates.iter().filter(|r| r.value == candidate.value).map(|r| r.condition.terms().to_vec()).collect::<Vec<_>>();
-            if roots.iter().all(|r| proof.all_imply_any_terms(r.condition.terms(), &conditions).unwrap_or(false)) { regions.push(candidate.value.clone()); }
+            if regions.contains(&candidate.value) {
+                continue;
+            }
+            let conditions = candidates
+                .iter()
+                .filter(|r| r.value == candidate.value)
+                .map(|r| r.condition.terms().to_vec())
+                .collect::<Vec<_>>();
+            if roots.iter().all(|r| {
+                proof
+                    .all_imply_any_terms(r.condition.terms(), &conditions)
+                    .unwrap_or(false)
+            }) {
+                regions.push(candidate.value.clone());
+            }
         }
         Some(PositionCoverageTemplate {
             position: root.0.clone(),
@@ -248,46 +350,119 @@ impl CoverageTable {
         })
     }
     pub fn iter(&self) -> impl Iterator<Item = PositionCoverageTemplate> + '_ {
-        (0..self.step_count).flat_map(move |step| {
+        self.locations().flat_map(move |location| {
             [CoverageSide::Before, CoverageSide::After]
                 .into_iter()
                 .flat_map(move |side| {
                     self.roots
                         .keys()
-                        .filter_map(move |&slot| self.at(step, side, slot))
+                        .filter_map(move |&slot| self.at(location, side, slot))
                 })
         })
     }
-    pub fn conditional_regions(&self, step: usize, side: CoverageSide, slot: SlotId) -> impl Iterator<Item=(&ResourceCondition, &ConditionalCoverageRegion)> {
-        let point = step * 2 + usize::from(side == CoverageSide::After);
-        self.conditional.get(&slot).into_iter().flatten().filter(move |r| r.points.contains(point)).map(|r| (&r.condition, &r.value))
+    pub fn conditional_regions(
+        &self,
+        location: &MemoryLocation,
+        side: CoverageSide,
+        slot: SlotId,
+    ) -> impl Iterator<Item = (&ResourceCondition, &ConditionalCoverageRegion)> {
+        let point = self.point(location, side);
+        self.conditional
+            .get(&slot)
+            .into_iter()
+            .flatten()
+            .filter(move |r| point.is_some_and(|point| r.points.contains(point)))
+            .map(|r| (&r.condition, &r.value))
     }
-    fn add<T: PartialEq>(column: &mut Vec<CoverageMember<T>>, value: T, condition: ResourceCondition, point: usize) {
-        let index = column.iter().position(|old| old.value == value && old.condition == condition).unwrap_or_else(|| {
-            let index = column.len(); column.push(CoverageMember { value, condition, points: Default::default() }); index
-        });
+    fn add<T: PartialEq>(
+        column: &mut Vec<CoverageMember<T>>,
+        value: T,
+        condition: ResourceCondition,
+        point: usize,
+    ) {
+        let index = column
+            .iter()
+            .position(|old| old.value == value && old.condition == condition)
+            .unwrap_or_else(|| {
+                let index = column.len();
+                column.push(CoverageMember {
+                    value,
+                    condition,
+                    points: Default::default(),
+                });
+                index
+            });
         column[index].points.add(point);
     }
     pub(super) fn build(
-        info: &OwnershipInfo,
+        info: &ExecutionFlow,
         layouts: &LayoutTable,
         types: &crate::types::TypeTable,
         plan: &BodyMemoryPlan,
         addresses: &mut AddressTable,
     ) -> Result<Self, MemoryErrorKind> {
-        let body = info.body(&plan.key).ok_or_else(|| {
-            MemoryErrorKind::MissingEvidence("missing coverage ownership proof".into())
-        })?;
+        let body = info
+            .bodies
+            .get(&plan.key)
+            .ok_or_else(|| MemoryErrorKind::MissingEvidence("missing coverage flow".into()))?;
         let mut builder = Builder {
             layouts,
             types,
             addresses,
-            table: Self { guards: Some(body.proof.resources.guards.clone()), ..Self::default() },
+            table: Self {
+                guards: Some(body.bindings.guards.clone()),
+                ..Self::default()
+            },
         };
-        for (index, step) in body.proof.steps.iter().enumerate() {
-            builder.state(&body.proof, info.identities(), step.before, index * 2)?;
-            for &(_, point) in &step.endings { builder.state(&body.proof, info.identities(), point, index * 2 + 1)?; }
-            builder.table.step_count += 1;
+        let mut counts = HashMap::new();
+        let mut previous = None;
+        let mut next = 0;
+        for step in &body.updates.visits {
+            let location = MemoryLocation::visit(&step.source, &mut counts);
+            // Along an uninterrupted basic block the state at the end of one
+            // instruction is already the state at entry to its successor.
+            // A join, a suspension, a change of guard or an intervening event
+            // breaks that continuity. Keep every visit addressable separately.
+            let entry = &body.bindings.points[step.before.ordinal()];
+            let shared = previous.and_then(|(end, membership): (StoragePointId, usize)| {
+                let prior = &body.bindings.points[end.ordinal()];
+                (end.ordinal() + 1 == step.before.ordinal()
+                    && prior.source.body == entry.source.body
+                    && prior.source.calls == entry.source.calls
+                    && prior.source.block == entry.source.block
+                    && prior.source.instruction?.checked_add(1) == entry.source.instruction
+                    && entry.source.instruction.is_some()
+                    && prior.namespace == entry.namespace
+                    && prior.source.activation == entry.source.activation
+                    && prior.source.when == entry.source.when
+                    && prior.runtime
+                    && entry.runtime
+                    && prior.source.mode == crate::ownership::EvolvingFlowMode::Running
+                    && prior.source.mode == entry.source.mode)
+                    .then_some(membership)
+            });
+            let before = if let Some(at) = shared {
+                at
+            } else {
+                let at = next;
+                next += 1;
+                builder.state(&body.bindings, &info.identities, step.before, at)?;
+                at
+            };
+            let after = next;
+            next += 1;
+            for &(_, point) in &step.endings {
+                builder.state(&body.bindings, &info.identities, point, after)?;
+            }
+            previous = match step.endings.as_slice() {
+                [(_, point)] if step.instruction.is_some() => Some((*point, after)),
+                _ => None,
+            };
+            builder
+                .table
+                .index
+                .insert(location.clone(), [before, after]);
+            builder.table.locations.push(location);
         }
         Ok(builder.table)
     }
@@ -301,15 +476,73 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn state(
         &mut self,
-        proof: &GuardedBodyProof,
+        bindings: &BindingState<'_>,
         ids: &crate::ownership::OwnershipIdentities,
         point: StoragePointId,
         membership: usize,
     ) -> Result<(), MemoryErrorKind> {
-        for coverage in proof.coverage_at(point, ids, self.types).map_err(|e| MemoryErrorKind::MissingEvidence(format!("invalid saved coverage: {e:?}")))? {
+        for coverage in bindings.coverage_at(point, ids, self.types).map_err(|e| {
+            MemoryErrorKind::MissingEvidence(format!("invalid saved coverage: {e:?}"))
+        })? {
             let slot = coverage.slot;
             let root = &coverage.root.value;
-            CoverageTable::add(self.table.roots.entry(slot).or_default(), (root.position.clone(), root.ty), coverage.root.condition.clone(), membership);
+            CoverageTable::add(
+                self.table.roots.entry(slot).or_default(),
+                (root.position.clone(), root.ty),
+                coverage.root.condition.clone(),
+                membership,
+            );
+            if let Some(LabelOrigin::Binding(symbol)) = ids
+                .owner_label(root.position.owner)
+                .and_then(|label| ids.label_origin(label))
+            {
+                let r = bindings;
+                let invalid =
+                    |e| MemoryErrorKind::MissingEvidence(format!("invalid symbol binding: {e:?}"));
+                let when = r.points[point.ordinal()].source.when;
+                let available = r
+                    .available
+                    .at(&r.guards, &root.position, point, when)
+                    .map_err(invalid)?
+                    .into_iter()
+                    .map(|(g, _)| g)
+                    .collect::<Vec<_>>();
+                let ready = coverage
+                    .root
+                    .condition
+                    .covered_by(&r.guards, &available)
+                    .map_err(invalid)?;
+                let names = self.table.names.entry(symbol).or_default();
+                for (under, &address) in r
+                    .storage
+                    .at(&r.guards, &root.position, point, when)
+                    .map_err(invalid)?
+                {
+                    if coverage
+                        .root
+                        .condition
+                        .and(&r.guards, under)
+                        .map_err(invalid)?
+                        .is_none()
+                    {
+                        continue;
+                    }
+                    let binding = if ready {
+                        Ok(address)
+                    } else {
+                        Err(AddressError::Unavailable)
+                    };
+                    let index = names
+                        .iter()
+                        .position(|(existing, _)| *existing == binding)
+                        .unwrap_or_else(|| {
+                            let index = names.len();
+                            names.push((binding, Default::default()));
+                            index
+                        });
+                    names[index].1.add(membership);
+                }
+            }
             for fact in &coverage.pieces {
                 let piece = &fact.value;
                 let mut regions = vec![];
@@ -397,14 +630,35 @@ impl Builder<'_> {
                             ),
                             CoverageLength::Initialized => None,
                         };
-                        CoverageTable::add(self.table.conditional.entry(slot).or_default(), ConditionalCoverageRegion {
-                            position: root.position.clone(), ty: root.ty,
-                            region: RegionTemplate { path: piece.path.clone(), address, start: 0, end: length },
-                            holes: coverage.holes.iter().filter(|h| h.hole.path == piece.path && h.hole.descriptor == piece.storage).cloned().collect(),
-                        }, fact.condition.clone(), membership);
+                        CoverageTable::add(
+                            self.table.conditional.entry(slot).or_default(),
+                            ConditionalCoverageRegion {
+                                position: root.position.clone(),
+                                ty: root.ty,
+                                region: RegionTemplate {
+                                    path: piece.path.clone(),
+                                    address,
+                                    start: 0,
+                                    end: length,
+                                },
+                                holes: coverage
+                                    .holes
+                                    .iter()
+                                    .filter(|h| {
+                                        h.hole.path == piece.path
+                                            && h.hole.descriptor == piece.storage
+                                    })
+                                    .cloned()
+                                    .collect(),
+                            },
+                            fact.condition.clone(),
+                            membership,
+                        );
                         let mut holes = vec![];
                         let mut unknown = false;
-                        for saved in coverage.holes.iter().filter(|h| h.hole.path == piece.path && h.hole.descriptor == piece.storage) {
+                        for saved in coverage.holes.iter().filter(|h| {
+                            h.hole.path == piece.path && h.hole.descriptor == piece.storage
+                        }) {
                             let hole = &saved.hole;
                             match hole.coordinates {
                                 Some(SelectionRegion::Bytes(Some(range))) => {
@@ -458,9 +712,24 @@ impl Builder<'_> {
                 }
                 for region in regions {
                     if !matches!(piece.kind, CoveragePieceKind::Sequence(_)) {
-                        CoverageTable::add(self.table.conditional.entry(slot).or_default(), ConditionalCoverageRegion { position: root.position.clone(), ty: root.ty, region: region.clone(), holes: vec![] }, fact.condition.clone(), membership);
+                        CoverageTable::add(
+                            self.table.conditional.entry(slot).or_default(),
+                            ConditionalCoverageRegion {
+                                position: root.position.clone(),
+                                ty: root.ty,
+                                region: region.clone(),
+                                holes: vec![],
+                            },
+                            fact.condition.clone(),
+                            membership,
+                        );
                     }
-                    CoverageTable::add(self.table.regions.entry(slot).or_default(), region, fact.condition.clone(), membership);
+                    CoverageTable::add(
+                        self.table.regions.entry(slot).or_default(),
+                        region,
+                        fact.condition.clone(),
+                        membership,
+                    );
                 }
             }
         }

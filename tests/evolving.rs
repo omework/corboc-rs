@@ -40,11 +40,6 @@ fn body<'a>(program: &'a Program, name: &str) -> &'a GuardedBodyProof {
         .unwrap()
         .proof
 }
-fn physical_body<'a>(program: &'a Program, name: &str) -> &'a GuardedBodyProof {
-    &program.memory().unwrap().prepared_ownership()
-        .body(&body(program, name).key).unwrap().proof
-}
-
 #[test]
 fn acyclic_bodies_are_checked_once_and_keep_all_four_call_bindings() {
     let program = checked(
@@ -382,7 +377,10 @@ fn one_declared_result_keeps_both_independent_construction_witnesses() {
     );
     let caller = body(&program, "run");
     let callee = body(&program, "choose");
-    let link = program.ownership().unwrap().call_bindings()
+    let link = program
+        .ownership()
+        .unwrap()
+        .call_bindings()
         .find(|b| b.call.caller == caller.key && b.call.callee == callee.key)
         .unwrap();
     assert_eq!(link.call.results.len(), 1);
@@ -390,10 +388,18 @@ fn one_declared_result_keeps_both_independent_construction_witnesses() {
     assert_eq!(callee.root_returns.len(), 2);
     let mut origins = vec![];
     for exit in &link.callee_results {
-        let binding = link.output_regions.iter()
-            .find(|r| r.callee_event == *exit && r.path.is_empty()).unwrap();
+        let binding = link
+            .output_regions
+            .iter()
+            .find(|r| r.callee_event == *exit && r.path.is_empty())
+            .unwrap();
         assert!(matches!(binding.origin, OutputOrigin::Constructed { .. }));
-        assert!(binding.actuals.iter().any(|(event, _)| event == &link.call.results[0]));
+        assert!(
+            binding
+                .actuals
+                .iter()
+                .any(|(event, _)| event == &link.call.results[0])
+        );
         origins.push(&binding.origin);
     }
     assert_ne!(origins[0], origins[1]);
@@ -405,20 +411,26 @@ fn physical_interference_preserves_exclusive_return_constructions() {
         "fn choose(flag:bool)i64{if flag{return 11;}return 22;}fn run(flag:bool)i64{return choose(flag);}",
     );
     memory::MemoryPlanner::new().plan(&mut p).unwrap();
-    let proof = physical_body(&p, "run");
+    let proof = body(&p, "run");
+    let callee = body(&p, "choose");
+    let caller = p.memory().unwrap().body(&proof.key).unwrap();
+    let [call] = caller.calls.as_slice() else {
+        panic!("expected one call")
+    };
+    assert_eq!(call.callee, callee.key);
     let row = proof
         .steps
         .iter()
-        .find(|s| s.calls.is_empty() && s.invocation.is_some())
+        .find(|s| {
+            s.calls.is_empty() && (s.block, s.instruction) == (call.point.0, Some(call.point.1))
+        })
         .unwrap();
-    let call = row.invocation.as_ref().unwrap().as_ref().unwrap();
-    // The caller observes one result. Each construction and its guard
-    // belong to the callee, whose two exits can share the supplied slot.
-    assert_eq!(call.outputs.len(), 1);
-    let point = row.endings[0].1;
-    assert!(proof.storage.is_initialized(call.outputs[0].value, point));
+    assert!(
+        proof
+            .storage
+            .is_initialized(call.output.unwrap(), row.endings[0].1)
+    );
 
-    let callee = physical_body(&p, "choose");
     let plan = p.memory().unwrap().body(&callee.key).unwrap();
     let [a, b] = plan.candidates.as_slice() else {
         panic!("expected both physical construction witnesses");
@@ -428,12 +440,16 @@ fn physical_interference_preserves_exclusive_return_constructions() {
     assert_eq!(a.storage.base, memory::StorageBase::Result);
     for candidate in [a, b] {
         assert_eq!(candidate.exits.len(), 1);
-        let exit = &callee.storage.exits[candidate.exits[0]];
-        assert_eq!(exit.value, Some(candidate.value));
-        assert!(callee.storage.is_initialized(candidate.value, exit.point));
+        let (_, point, value) = plan.returns[candidate.exits[0]];
+        assert_eq!(value, Some(candidate.value));
+        assert!(plan.storage.is_live(point, candidate.value));
     }
     for observation in &callee.resources.points {
-        assert!(!callee.storage.coexist(a.value, b.value, observation.id, true));
+        assert!(
+            !callee
+                .storage
+                .coexist(a.value, b.value, observation.id, true)
+        );
     }
     assert_eq!(body(&p, "choose").root_returns.len(), 2);
 }
@@ -489,9 +505,14 @@ fn a_nonreturning_callee_settles_proof_contexts_without_a_fake_return() {
     assert!(proof.calls.iter().any(|call| call.returns.is_empty()));
     let spin = body(&p, "spin");
     assert!(!spin.loop_closures.is_empty());
-    assert!(p.ownership().unwrap().call_bindings().any(|binding|
-        binding.call.caller == proof.key && binding.call.callee == spin.key
-        && binding.callee_namespace == spin.identity_namespace));
+    assert!(
+        p.ownership()
+            .unwrap()
+            .call_bindings()
+            .any(|binding| binding.call.caller == proof.key
+                && binding.call.callee == spin.key
+                && binding.callee_namespace == spin.identity_namespace)
+    );
 }
 
 #[test]
@@ -594,34 +615,55 @@ fn nested_partial_descriptors_keep_disjoint_live_storage() {
         .key
         .clone();
     memory::MemoryPlanner::new().plan(&mut p).unwrap();
-    let proof = physical_body(&p, "main");
-    let row = proof
+    let proof = body(&p, "main");
+    let plan = p.memory().unwrap().body(&key).unwrap();
+    let (row, descriptors) = proof
         .steps
         .iter()
-        .find(|r| {
-            r.calls.is_empty()
-                && r.view.as_ref().is_some_and(|v| {
-                    v.descriptors
-                        .as_ref()
-                        .unwrap()
-                        .keys()
-                        .filter(|path| path.len() == 1)
-                        .count()
-                        == 2
+        .filter(|row| row.calls.is_empty())
+        .find_map(|row| {
+            let Some(ProofOperation::Instruction(LocatedInstruction {
+                instruction:
+                    FlowInstruction::Bind {
+                        slot,
+                        value: ValueInit::View { .. },
+                        ..
+                    }
+                    | FlowInstruction::Rebind {
+                        slot,
+                        value: ValueInit::View { .. },
+                        ..
+                    },
+                ..
+            })) = &row.operation
+            else {
+                return None;
+            };
+            let (when, point) = row.endings[0];
+            let namespace = proof
+                .resources
+                .points
+                .iter()
+                .find(|p| p.id == row.before)
+                .unwrap()
+                .namespace;
+            let descriptors = proof
+                .resources
+                .descendants_at(namespace, &Place::whole(*slot), point, when)
+                .unwrap()
+                .into_iter()
+                .filter(|v| {
+                    v.value.0.len() == 1
+                        && matches!(
+                            p.types().get(plan.value_types[&v.value.2]),
+                            Some(types::Type::Partial { .. })
+                        )
                 })
+                .map(|v| v.value.2)
+                .collect::<Vec<_>>();
+            (descriptors.len() == 2).then_some((row, descriptors))
         })
         .unwrap();
-    let descriptors = row
-        .view
-        .as_ref()
-        .unwrap()
-        .descriptors
-        .as_ref()
-        .unwrap()
-        .iter()
-        .filter(|(path, _)| path.len() == 1)
-        .map(|(_, v)| v[0].value)
-        .collect::<Vec<_>>();
     assert_ne!(descriptors[0], descriptors[1]);
     assert!(
         proof
@@ -650,8 +692,12 @@ fn recursive_contracts_publish_correlated_origins_and_a_discharged_equation() {
     );
     let proof = body(&p, "run");
     let cycle = body(&p, "choose");
-    assert!(info.call_bindings().any(|binding| binding.call.caller == proof.key
-        && binding.call.callee == cycle.key && binding.callee_namespace == cycle.identity_namespace));
+    assert!(
+        info.call_bindings()
+            .any(|binding| binding.call.caller == proof.key
+                && binding.call.callee == cycle.key
+                && binding.callee_namespace == cycle.identity_namespace)
+    );
     assert!(!cycle.models.is_empty());
     assert!(cycle.events.iter().any(|e| matches!(
         e.witness,
@@ -836,11 +882,24 @@ fn nonreturn_proof_settlement_keeps_live_frontiers_without_fabricating_scope_exi
     memory::MemoryPlanner::new().plan(&mut p).unwrap();
     let plan = p.memory().unwrap().body(&key).unwrap();
     let proof = body(&p, "run");
-    assert!(plan.steps.iter().all(|step| {
-        proof
-            .storage
-            .is_runtime_observation(proof.steps[step.proof_step].before)
-    }));
+    assert!(!plan.steps.is_empty());
+    for step in &plan.steps {
+        let loc = &step.location;
+        let row = proof
+            .steps
+            .iter()
+            .filter(|row| {
+                let src = &row.source;
+                src.body == loc.body
+                    && src.block == loc.block
+                    && src.instruction == loc.instruction
+                    && src.calls == loc.calls
+                    && matches!(src.mode, EvolvingFlowMode::Running)
+            })
+            .nth(loc.visit)
+            .unwrap();
+        assert!(proof.storage.is_runtime_observation(row.before));
+    }
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 ## Shared placement principle
 
-The optimization consumes the same ownership trajectories as the baseline. It
+The optimization consumes the same flow and binding changes as the baseline. It
 operates on newly created storage and structural containment, independently of
 which AST construct produced them. Functions, constructors, captures and
 assignments do not receive separate ownership rules.
@@ -77,7 +77,7 @@ for a std container.
 
 [Tests](../../src/memory/tests.rs) compare baseline and optimized planning for
 owned returns, direct constructor fields and nested retained components. They
-verify early containing reservations, preserve original action indices and order,
+verify early containing reservations, check cleanup before reclamation,
 reject live destination overlap, place composite replacements in separate stable
 linked storage, preserve ordinary scalar in-place mutation and temporary input storage,
 and distinguish repeated instances.

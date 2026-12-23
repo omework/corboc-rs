@@ -146,13 +146,12 @@ fn source_names_resolve_to_saved_bounded_addresses_in_the_current_state() {
         .find(|s| s.name == "value")
         .unwrap()
         .id;
-    let proof = &memory.ownership().body(&body.key).unwrap().proof;
-    let resolved = proof
-        .steps
-        .iter()
-        .find_map(|s| {
+    let resolved = table
+        .coverage()
+        .locations()
+        .find_map(|location| {
             table
-                .resolve_symbol(symbol, &proof.resources, s.endings[0].1)
+                .resolve_symbol(symbol, location, CoverageSide::After)
                 .ok()
         })
         .unwrap();
@@ -244,17 +243,14 @@ fn async_owned_regions_are_instantiated_before_the_future_and_use_normal_events(
             .position(|e| *e == MemoryEvent::Reserve(backing.id))
             .unwrap();
         assert!(a < b);
-        assert!(
-            memory
-                .body(&binding.body)
-                .unwrap()
-                .cancellations
-                .iter()
-                .any(|c| c
-                    .events
-                    .iter()
-                    .any(|e| matches!(e, MemoryEvent::CancellationAction { .. })))
-        );
+        let body = memory.body(&binding.body).unwrap();
+        assert!(!body.cancellations.is_empty());
+        assert!(body.cancellations.iter().all(|c| {
+            c.suspension < body.suspension_live.len()
+                && c.events.iter().all(|event| {
+                    matches!(event, MemoryEvent::Release(_) | MemoryEvent::Reset { .. })
+                })
+        }));
     }
     assert!(p.types().iter().any(|(_, t)| matches!(t, Type::Future(_))));
 }
@@ -300,12 +296,15 @@ fn unavailable_source_names_do_not_fall_back_to_an_older_owner() {
         .find(|s| s.name == "value")
         .unwrap()
         .id;
-    let proof = &memory.ownership().body(&body.key).unwrap().proof;
-    assert!(proof.steps.iter().any(|s| table.resolve_symbol(
-        symbol,
-        &proof.resources,
-        s.endings[0].1
-    ) == Err(AddressError::Unavailable)));
+    assert!(
+        table
+            .coverage()
+            .locations()
+            .any(
+                |location| table.resolve_symbol(symbol, location, CoverageSide::After)
+                    == Err(AddressError::Unavailable)
+            )
+    );
 }
 
 #[test]
@@ -658,5 +657,74 @@ fn independent_datastacks_and_divergent_snapshots_cannot_reuse_address_tokens() 
     assert_eq!(
         snapshot.access_address(first.bounded_address(later).unwrap(), 0, 1, 1),
         Err(AddressError::DeadAllocation)
+    );
+}
+
+#[test]
+fn memory_locations_keep_calls_exits_and_specializations_separate() {
+    let program = super::tests::planned(concat!(
+        "#(type:T)fn id(value:T)T #(return:value){return value;}",
+        "fn main(){let a=id<i64>(1);let b=id<i64>(2);let c=id<u8>(3);}"
+    ));
+    let memory = program.memory().unwrap();
+    let main = memory.bodies().find(|plan| plan.calls.len() >= 3).unwrap();
+    let calls = main
+        .calls
+        .iter()
+        .map(|call| call.point)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(calls.len(), 3);
+    let coverage = program
+        .addresses()
+        .unwrap()
+        .body(&main.key)
+        .unwrap()
+        .coverage();
+    for (block, index) in calls {
+        assert!(coverage.locations().any(|loc| loc.body == main.key
+            && loc.block == block
+            && loc.instruction == Some(index)
+            && loc.calls.is_empty()));
+    }
+    let symbol = program
+        .symbols()
+        .symbols()
+        .iter()
+        .find(|s| s.name == "value")
+        .unwrap()
+        .id;
+    let mut instances = memory
+        .bodies()
+        .filter(|plan| !plan.key.arguments.is_empty());
+    let first = instances.next().unwrap();
+    let second = instances.next().unwrap();
+    assert_eq!(first.key.declaration, second.key.declaration);
+    assert_ne!(first.key.arguments, second.key.arguments);
+    let table = program.addresses().unwrap().body(&first.key).unwrap();
+    let point = table
+        .coverage()
+        .locations()
+        .find(|loc| {
+            table
+                .resolve_symbol(symbol, loc, CoverageSide::Before)
+                .is_ok()
+        })
+        .unwrap();
+    let foreign = program.addresses().unwrap().body(&second.key).unwrap();
+    assert_eq!(
+        foreign.resolve_symbol(symbol, point, CoverageSide::Before),
+        Err(AddressError::UnknownAddress)
+    );
+    let mut absent = point.clone();
+    absent.visit = usize::MAX;
+    assert_eq!(
+        table.resolve_symbol(symbol, &absent, CoverageSide::Before),
+        Err(AddressError::UnknownAddress)
+    );
+    assert!(
+        table
+            .coverage()
+            .locations()
+            .any(|loc| loc.instruction.is_none())
     );
 }

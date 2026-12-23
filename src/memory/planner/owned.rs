@@ -22,7 +22,6 @@ impl From<&Reservation> for Holder {
 
 fn external_place(
     plan: &BodyMemoryPlan,
-    info: &MemoryOwnership,
     place: &StoragePlace,
     visited: &mut BTreeSet<AddressId>,
 ) -> Option<StoragePlace> {
@@ -32,8 +31,8 @@ fn external_place(
     if !visited.insert(parent) {
         return None;
     }
-    let source = external_place(plan, info, plan.place(parent)?, visited)?;
-    let ty = info.identities().address(parent)?.ty;
+    let source = external_place(plan, plan.place(parent)?, visited)?;
+    let ty = *plan.value_types.get(&parent)?;
     Some(StoragePlace {
         base: StorageBase::Component(Box::new(source), ty, component),
         offset: place.offset,
@@ -62,7 +61,7 @@ fn local_input<'a>(plan: &'a BodyMemoryPlan, call: &CallStorage, i: usize) -> Op
 
 pub(super) fn instantiate(
     program: &Program,
-    ownership: &MemoryOwnership,
+    effects: &crate::ownership::execution::FlowCode,
     policies: &AllocationPolicies,
     pointer_size: u64,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
@@ -76,8 +75,8 @@ pub(super) fn instantiate(
     // Propagate requirements along finite stored-future schemas. Recursive schemas
     // must converge; an incomplete dependency expansion is never published.
     for round in 0..=keys.len() {
-        super::deferred::resolve_transferred(program, ownership, pointer_size, bodies)?;
-        super::deferred::route_outputs(ownership, bodies)?;
+        super::deferred::resolve_transferred(program, effects, pointer_size, bodies)?;
+        super::deferred::route_outputs(bodies)?;
         let snapshot = bodies.clone();
         let mut required_inputs = HashMap::new();
         for (key, schema) in &snapshot {
@@ -187,19 +186,13 @@ pub(super) fn instantiate(
                     prefix,
                 ));
             }
-            changed |= super::calls::prepare(program, plan, &snapshot)?;
+            changed |= super::calls::prepare(effects, plan, &snapshot)?;
             let mut points = BTreeSet::new();
             for call in &plan.calls {
                 if !points.insert(call.point) {
                     continue;
                 }
-                if program
-                    .ownership()
-                    .unwrap()
-                    .effects()
-                    .get(&call.callee)
-                    .is_some_and(|e| e.is_async)
-                {
+                if effects.get(&call.callee).is_some_and(|e| e.is_async) {
                     continue;
                 }
                 // A callee can leave a newly constructed component in an
@@ -227,8 +220,7 @@ pub(super) fn instantiate(
                         {
                             (Holder::from(&plan.reservations[root.0]), place.clone())
                         } else {
-                            let Some(place) =
-                                external_place(plan, ownership, place, &mut BTreeSet::new())
+                            let Some(place) = external_place(plan, place, &mut BTreeSet::new())
                             else {
                                 return Err(MemoryErrorKind::UnresolvedEscape(actual));
                             };

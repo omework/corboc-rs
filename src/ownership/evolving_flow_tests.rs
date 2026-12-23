@@ -726,7 +726,7 @@ fn cleanup_during_opening_cannot_release_the_pending_execution_descriptor() {
         .body_entry_evolving(&main, &ShapeTable::default())
         .unwrap();
     let body = GuardedBodyProof::run(&mut engine, &effects, &main, entry).unwrap();
-    let body = crate::memory::ownership_consumers::prepare_proof(
+    let body = crate::backend::operands::prepare_proof(
         &body, &main, engine.ids, engine.types, &effects);
     let descriptor = &body.descriptors[0];
     assert_eq!(descriptor.releases.len(), 1);
@@ -752,7 +752,7 @@ fn cleanup_during_opening_cannot_release_the_pending_execution_descriptor() {
         GuardedWitness::Flow(EvolvingFlowEvent::CallEnd { key, .. }) if key == &clean.key)
         })
         .unwrap();
-    let query = crate::memory::GuardedLifetimes::new(&body);
+    let query = crate::ownership::guarded_lifetimes::GuardedLifetimes::new(&body);
     assert!(
         query
             .may_live(

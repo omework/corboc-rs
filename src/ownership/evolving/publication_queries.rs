@@ -46,6 +46,9 @@ impl EvolvingResourceView<'_> {
         Some((source, &birth.site.path))
     }
 
+}
+
+impl BindingState<'_> {
     pub fn point_condition(
         &self,
         point: StoragePointId,
@@ -149,6 +152,8 @@ impl EvolvingResourceView<'_> {
         }
         Ok(result)
     }
+}
+impl EvolvingResourceView<'_> {
     /// Locate an executable operand for this saved position at the original
     /// operation boundary. The reverse index is immutable name metadata; each
     /// candidate is checked against that point's actual saved slot membership.
@@ -213,7 +218,7 @@ impl EvolvingResourceView<'_> {
     }
 }
 
-impl EvolvingResourceView<'_> {
+impl BindingState<'_> {
     /// Typed descendants of one operand at its saved operation boundary. Each
     /// row is a component fact with its own conjunction, never an object case.
     pub fn descendants_at(

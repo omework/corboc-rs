@@ -107,6 +107,7 @@ pub struct Program {
     resolution_complete: bool,
     typing: TypeInfo,
     ownership: Option<std::sync::Arc<crate::ownership::OwnershipInfo>>,
+    execution: Option<std::sync::Arc<crate::ownership::execution::ExecutionFlow>>,
     memory: Option<std::sync::Arc<crate::memory::MemoryInfo>>,
     constants: Option<std::sync::Arc<crate::constant_eval::ConstantInfo>>,
     backend: Option<std::sync::Arc<crate::backend::BackendInfo>>,
@@ -166,6 +167,7 @@ impl Program {
             resolution_complete: false,
             typing: TypeInfo::new(),
             ownership: None,
+            execution: None,
             memory: None,
             constants: None,
             backend: None,
@@ -193,11 +195,21 @@ impl Program {
         &mut self,
         types: crate::types::TypeTable,
         mut info: crate::ownership::OwnershipInfo,
+        flow: Option<crate::ownership::execution::ExecutionFlow>,
     ) {
         self.typing.install_type_extension(types);
         info.type_generation = self.typing.generation().clone();
         self.memory = None;
+        self.execution = flow.map(|mut flow| {
+            flow.type_generation = self.typing.generation().clone();
+            std::sync::Arc::new(flow)
+        });
         self.ownership = Some(std::sync::Arc::new(info));
+    }
+    pub(crate) fn execution_flow(&self) -> Option<&std::sync::Arc<crate::ownership::execution::ExecutionFlow>> {
+        self.execution.as_ref().filter(|flow| {
+            self.has_type_resolution() && std::sync::Arc::ptr_eq(&flow.type_generation, self.typing.generation())
+        })
     }
     /// Compiler-computed layout constants from the current successful memory pass.
     pub fn layout_constants(&self) -> Option<&crate::memory::LayoutConstantTable> {
@@ -207,8 +219,7 @@ impl Program {
     /// Reading this resource never invokes an earlier compilation stage.
     pub fn memory(&self) -> Option<&crate::memory::MemoryInfo> {
         self.memory.as_deref().filter(|memory| {
-            self.ownership()
-                .is_some_and(|ownership| std::ptr::eq(memory.ownership.as_ref(), ownership))
+            self.execution_flow().is_some_and(|flow| std::sync::Arc::ptr_eq(&memory.flow,flow))
         })
     }
     /// Compiler-owned bounded addresses for the current immutable memory plan.

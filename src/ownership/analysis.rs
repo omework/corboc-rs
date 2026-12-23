@@ -136,6 +136,7 @@ impl OwnershipAnalyzer {
             mut shapes,
             mut effects,
             keys,
+            ..
         } = prepare(program, &report)?;
         let mut errors = vec![];
         let setup_timing = crate::timing::Span::new("ownership.contract_setup");
@@ -354,13 +355,14 @@ impl OwnershipAnalyzer {
             types,
             OwnershipInfo {
                 type_generation: Arc::new(()),
-                identities,
+                identities: Arc::new(identities),
                 shapes,
                 effects,
                 bodies,
                 complete: true,
                 declared_calls: None,
             },
+            None,
         );
         Ok(())
     }
@@ -374,6 +376,7 @@ pub(super) struct PreparedOwnership {
     pub shapes: ShapeTable,
     pub effects: EffectTable,
     pub keys: Vec<BodyKey>,
+    pub flow: HashMap<BodyKey, execution::BodyFlow>,
 }
 
 pub(super) fn prepare(
@@ -704,6 +707,7 @@ pub(super) fn prepare(
         shapes,
         effects,
         keys,
+        flow: HashMap::new(),
     })
 }
 

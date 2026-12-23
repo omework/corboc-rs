@@ -1,6 +1,7 @@
 //! Ordered operation witnesses plus independently versioned resources. Recording
 //! never stores current scopes, slots, owner stacks or ownership environments.
 use super::*;
+use super::execution::StepKey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedOwnershipAction {
@@ -92,25 +93,6 @@ impl std::ops::Deref for GuardedProofStep {
         &self.source
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct StepKey {
-    body: crate::body_typer::BodyKey,
-    block: BlockId,
-    instruction: Option<usize>,
-    calls: Vec<crate::ast::NodeId>,
-    mode: EvolvingFlowMode,
-}
-impl From<&EvolvingFlowPoint> for StepKey {
-    fn from(point: &EvolvingFlowPoint) -> Self {
-        Self {
-            body: point.body.clone(),
-            block: point.block,
-            instruction: point.instruction,
-            calls: point.calls.clone(),
-            mode: point.mode.clone(),
-        }
-    }
-}
 #[derive(Clone, Debug)]
 pub struct GuardedAssignmentResource {
     pub receipt: Place,
@@ -147,18 +129,6 @@ pub struct GuardedCallResource {
     /// This receipt is discharged by the independently checked local body.
     pub declared_signature: bool,
     pub result_requires_position: bool,
-}
-/// The executable code descriptor must outlive opening its stored captures,
-/// even if ordinary unpack/finalization has already ended its ownership slot.
-#[derive(Clone, Debug)]
-pub struct DescriptorLifetime {
-    pub source: EvolvingFlowPoint,
-    pub namespace: ActivationId,
-    pub creator: ActivationId,
-    pub opened: StoragePointId,
-    pub storage: Vec<(GuardId, AddressId)>,
-    pub releases: Vec<(GuardId, StoragePointId)>,
-    pub live: Vec<(StoragePointId, GuardId)>,
 }
 #[derive(Clone, Debug)]
 pub struct GuardedSuspension {
@@ -546,7 +516,7 @@ impl GuardedProofRecorder {
         }
     }
         let descriptors = std::sync::Arc::new(execution.descriptors);
-        let storage = GuardedStorage::unprepared(resources.clone(), descriptors.clone());
+        let storage = GuardedStorage::open(resources.bindings.clone(), descriptors.clone());
         GuardedBodyProof {
             identity_namespace: ids.namespace(),
             models: execution.models,
@@ -584,7 +554,7 @@ impl GuardedBodyProof {
         code: &CallableEffects,
         entry: EvolvingBodyEntry,
     ) -> Result<Self, FlowError> {
-        Self::run_with_models(engine, effects, code, entry, None, false, None)
+        Self::run_with_models(engine, effects, code, entry, None, false, None, None)
     }
     pub(super) fn run_equation(
         engine: &mut Engine<'_>,
@@ -593,7 +563,7 @@ impl GuardedBodyProof {
         entry: EvolvingBodyEntry,
         models: std::sync::Arc<ContractModels>,
     ) -> Result<Self, FlowError> {
-        Self::run_with_models(engine, effects, code, entry, Some(models), false, None)
+        Self::run_with_models(engine, effects, code, entry, Some(models), false, None, None)
     }
     pub(super) fn run_contract_frontier(
         engine: &mut Engine<'_>,
@@ -601,7 +571,7 @@ impl GuardedBodyProof {
         code: &CallableEffects,
         entry: EvolvingBodyEntry,
     ) -> Result<Self, FlowError> {
-        Self::run_with_models(engine, effects, code, entry, None, true, None)
+        Self::run_with_models(engine, effects, code, entry, None, true, None, None)
     }
     /// Save downstream witnesses during the local signature/mutation run. This
     /// is not a second validation or an invocation of the old equation solver.
@@ -611,8 +581,9 @@ impl GuardedBodyProof {
         code: &CallableEffects,
         entry: EvolvingBodyEntry,
         shapes: &ShapeTable,
+        export: Option<&mut std::collections::HashMap<crate::body_typer::BodyKey, execution::BodyFlow>>,
     ) -> Result<Self, FlowError> {
-        Self::run_with_models(engine, effects, code, entry, None, false, Some(shapes))
+        Self::run_with_models(engine, effects, code, entry, None, false, Some(shapes), export)
     }
     fn run_with_models(
         engine: &mut Engine<'_>,
@@ -622,6 +593,7 @@ impl GuardedBodyProof {
         models: Option<std::sync::Arc<ContractModels>>,
         contracts_only: bool,
         mutation_shapes: Option<&ShapeTable>,
+        export: Option<&mut std::collections::HashMap<crate::body_typer::BodyKey, execution::BodyFlow>>,
     ) -> Result<Self, FlowError> {
         let mut recorder = GuardedProofRecorder::default();
         let mut runner = EvolvingFlowRunner::new(
@@ -674,11 +646,22 @@ impl GuardedBodyProof {
         if contracts_only {
             runner = runner.with_contract_frontier();
         }
+        runner.dispatch = export.as_ref().map(|_| execution::Dispatch::default());
         let inputs = entry.resources.clone();
         let execution = match mutation_shapes {
             Some(shapes) => runner.run_recorded_mutations(engine, code, entry, shapes)?,
             None => runner.run(engine, code, entry.state)?,
         };
+        if let Some(bodies) = export {
+            let code = effects.entries[&code.key].clone();
+            let updates = runner.dispatch.take().unwrap().updates;
+            bodies.insert(code.key.clone(), execution::BodyFlow {
+                effects: code, inputs: inputs.roots.clone(),
+                bindings: execution.resources.bindings.clone(),
+                descriptors: std::sync::Arc::new(execution.descriptors.clone()),
+                updates,
+            });
+        }
         drop(runner);
         Ok(recorder.finish(
             inputs,

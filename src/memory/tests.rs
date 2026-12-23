@@ -5,7 +5,7 @@ use crate::{
     program::{Architecture, OperatingSystem, Target},
     types::Type,
 };
-pub(super) fn typed(source: &str) -> Program {
+pub(crate) fn typed(source: &str) -> Program {
     typed_with_target(
         source,
         Some(Target {
@@ -290,7 +290,7 @@ fn cursor_instances_alignment_capacity_and_projection_are_checked() {
     m.reset(parent).unwrap();
 }
 
-pub(super) fn planned(source: &str) -> Program {
+pub(crate) fn planned(source: &str) -> Program {
     let mut p = typed(source);
     MemoryPlanner::new().plan(&mut p).unwrap();
     p
@@ -314,19 +314,13 @@ fn baseline_reserves_on_demand_and_resets_only_finalized_scope_ranges() {
             .all(|r| r.point == ReservationPoint::AtConstruction)
     );
     for step in &body.steps {
-        let events = &step.events;
-        if let Some(reset) = events
-            .iter()
-            .position(|e| matches!(e, MemoryEvent::Reset { .. }))
-        {
-            assert!(
-                events[..reset]
-                    .iter()
-                    .any(|e| matches!(e, MemoryEvent::OwnershipAction { .. }))
-                    || m.ownership().body(&body.key).unwrap().proof.steps[step.proof_step]
-                        .actions
-                        .is_empty()
-            );
+        for event in &step.events {
+            if let MemoryEvent::Reset { dead, .. } = event {
+                for id in dead {
+                    let root = body.reservations[id.0].witness;
+                    assert!(!body.storage.is_live(step.after, root));
+                }
+            }
         }
     }
 }
@@ -361,20 +355,16 @@ fn owned_returns_use_pre_reserved_caller_destinations_and_preserve_actions() {
             .iter()
             .any(|p| p.reason == PlacementReason::ResultDestination)
     }));
-    for body in m.bodies() {
-        for step in &body.steps {
-            for event in &step.events {
-                if let MemoryEvent::OwnershipAction { step, action } = event {
-                    assert!(
-                        *action
-                            < m.ownership().body(&body.key).unwrap().proof.steps[*step]
-                                .actions
-                                .len()
-                    );
-                }
-            }
-        }
-    }
+    let caller = m.bodies().find(|b| !b.calls.is_empty()).unwrap();
+    let call = &caller.calls[0];
+    let (block, index) = call.point;
+    let scheduled = &caller.blocks[block.0].instructions[index];
+    let destination = call.destination.as_ref().unwrap();
+    let StorageBase::Reservation(slot) = destination.base else {
+        panic!("caller must supply the return slot");
+    };
+    assert!(scheduled.reserve.contains(&caller.roots[slot.0]));
+    assert!(!scheduled.release.contains(&caller.roots[slot.0]));
 }
 #[test]
 fn constructor_components_are_placed_directly_in_one_result_reservation() {
@@ -698,19 +688,17 @@ fn emitted_baseline_events_execute_with_finalization_before_storage_release() {
         }
     }
     assert_eq!(model.cursor, 0);
+    let mut releases = 0;
     for step in &plan.steps {
-        if let Some(release) = step
-            .events
-            .iter()
-            .position(|e| matches!(e, MemoryEvent::Release(_)))
-        {
-            assert!(
-                step.events[release..]
-                    .iter()
-                    .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. }))
-            );
+        for event in &step.events {
+            if let MemoryEvent::Release(id) = event {
+                releases += 1;
+                let root = plan.reservations[id.0].witness;
+                assert!(!plan.storage.is_live(step.after, root));
+            }
         }
     }
+    assert!(releases > 0);
 }
 
 #[test]
@@ -731,8 +719,7 @@ fn initialized_destinations_are_not_overwritten_during_early_construction() {
                 .is::<ast::ConstructorDefinition>()
         })
         .unwrap();
-    let mutation = info
-        .ownership()
+    let mutation = p.ownership().unwrap()
         .body(&constructor.key)
         .unwrap()
         .proof
@@ -778,26 +765,24 @@ fn nested_owned_construction_keeps_one_containing_reservation_and_original_effec
             .iter()
             .any(|r| matches!(r.point, ReservationPoint::BeforeSite(_)))
     );
-    for step in &run.steps {
-        let saved = &info.ownership().body(&run.key).unwrap().proof.steps[step.proof_step];
-        let actions: Vec<_> = step
-            .events
-            .iter()
-            .filter_map(|e| {
-                if let MemoryEvent::OwnershipAction { step, action } = e {
-                    Some((*step, *action))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(
-            actions,
-            (0..saved.actions.len())
-                .map(|i| (step.proof_step, i))
-                .collect::<Vec<_>>()
-        );
+    let call = run
+        .calls
+        .iter()
+        .find(|call| !call.inputs.is_empty())
+        .unwrap();
+    let (block, index) = call.point;
+    let instruction = &run.blocks[block.0].instructions[index];
+    assert!(!instruction.steps.is_empty());
+    for &step in &instruction.steps {
+        let location = &run.steps[step].location;
+        assert_eq!(location.body, run.key);
+        assert_eq!((location.block, location.instruction), (block, Some(index)));
     }
+    let input = call.inputs[0].iter().next().unwrap();
+    assert_eq!(
+        run.place(*input).unwrap().base,
+        call.destination.as_ref().unwrap().base
+    );
 }
 
 #[test]
@@ -867,7 +852,7 @@ fn composite_replacement_uses_distinct_linked_storage_without_live_inline_overla
     let ownership = p.ownership_resource().unwrap();
     MemoryPlanner::new().plan(&mut p).unwrap();
     let memory = p.memory().unwrap();
-    assert!(std::ptr::eq(memory.ownership(), ownership.as_ref()));
+    assert!(std::ptr::eq(p.ownership().unwrap(), ownership.as_ref()));
     assert!(memory.bodies().any(|b| {
         b.reservations
             .iter()
@@ -882,45 +867,34 @@ fn composite_replacement_uses_distinct_linked_storage_without_live_inline_overla
 }
 
 #[test]
-fn saved_cancellation_events_keep_original_destruction_order() {
-    let p = planned("async fn work(){let value=1;yield;}fn run(){let task=work();}");
+fn cancellation_settles_storage_for_every_completed_destruction_path() {
+    let mut p = typed("async fn work(){let value=1;yield;}fn run(){let task=work();}");
+    let ownership = p.ownership_resource().unwrap();
+    MemoryPlanner::new().plan(&mut p).unwrap();
     let info = p.memory().unwrap();
+    assert!(std::ptr::eq(p.ownership().unwrap(), ownership.as_ref()));
+    let mut checked = 0;
     for plan in info.bodies() {
-        let proof = &info.ownership().body(&plan.key).unwrap().proof;
-        for cancellation in &plan.cancellations {
-            let saved = &proof.suspensions[cancellation.suspension].destruction;
-            let indices: Vec<_> = cancellation
-                .events
-                .iter()
-                .filter_map(|event| match event {
-                    MemoryEvent::CancellationAction {
-                        suspension,
-                        outcome,
-                        action,
-                    } => {
-                        assert_eq!(
-                            (*suspension, *outcome),
-                            (cancellation.suspension, cancellation.outcome)
-                        );
-                        Some(*action)
-                    }
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(indices, (0..saved.len()).collect::<Vec<_>>());
-            if let Some(reset) = cancellation
-                .events
-                .iter()
-                .position(|e| matches!(e, MemoryEvent::Reset { .. }))
-            {
+        let proof = &ownership.body(&plan.key).unwrap().proof;
+        let mut outcomes = plan.cancellations.iter();
+        for (suspension, saved) in proof.suspensions.iter().enumerate() {
+            for outcome in 0..saved.endings.len() {
+                let cancel = outcomes.next().unwrap();
+                assert_eq!((cancel.suspension, cancel.outcome), (suspension, outcome));
                 assert!(
-                    cancellation.events[reset..]
+                    cancel
+                        .events
                         .iter()
-                        .all(|e| !matches!(e, MemoryEvent::CancellationAction { .. }))
+                        .all(|e| matches!(e, MemoryEvent::Release(_) | MemoryEvent::Reset { .. }))
                 );
+                if !saved.destruction.is_empty() {
+                    checked += 1;
+                }
             }
         }
+        assert!(outcomes.next().is_none());
     }
+    assert!(checked > 0);
 }
 
 #[test]
@@ -1134,7 +1108,6 @@ fn backing_region_events_execute_as_whole_exclusive_reservations() {
                 .is::<ast::FunctionDefinition>()
         })
         .unwrap();
-    let proof = &info.ownership().body(&plan.key).unwrap().proof;
     let mut model = CursorModel::new(8192);
     let mut marks = BTreeMap::new();
     let mut instances = BTreeMap::new();
@@ -1168,18 +1141,10 @@ fn backing_region_events_execute_as_whole_exclusive_reservations() {
     // callable witnesses describe their own workspace, not a second invocation.
     let mut visited = BTreeSet::new();
     for step in &plan.steps {
-        let saved = &proof.steps[step.proof_step];
-        if saved.calls.is_empty()
-            && saved.source.body == *&plan.key
-            && visited.insert((
-                saved.block,
-                saved.instruction,
-                saved
-                    .edges
-                    .iter()
-                    .map(|(_, target, _)| *target)
-                    .collect::<Vec<_>>(),
-            ))
+        let loc = &step.location;
+        if loc.calls.is_empty()
+            && loc.body == plan.key
+            && visited.insert((loc.block, loc.instruction))
         {
             apply(&step.events);
         }

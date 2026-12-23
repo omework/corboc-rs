@@ -18,17 +18,17 @@ does not authorize unsafe reclamation. Async persistent-frame placement is a
 correctness requirement in either mode.
 
 [MemoryInfo](../../src/memory/mod.rs) owns layouts and BodyMemoryPlans keyed by
-the existing concrete BodyKey, retaining the exact immutable OwnershipInfo used
-as evidence. A failed rerun preserves an earlier valid plan. Upstream invalidation
-makes stale plans inaccessible; no previous stage is called to refresh them.
+the existing concrete BodyKey. Its input generation identifies the exact
+execution flow. Upstream invalidation hides stale plans. A failed rerun
+preserves an earlier valid plan.
 
 ## Storage identities
 
-The adapter consumes saved creation/reservation/copy/materialization actions,
-AddressIds, owner origins, structural relationships and reachable proof states.
-`OwnershipIdentities::owner_label` retains an owner's origin after finalization;
-`PathState::next_activation_id` correlates saved invocation frames. These are
-metadata accessors, not another ownership analysis.
+[Stage 99](99-independent-memory-flow.md) describes the current planner.
+The walker applies creation, reservation, scalar copy and materialization
+edits at the actual flow location. The shared identity table retains an
+owner's origin after finalization. Each activation distinguishes its slots
+from the same callable's slots in a different invocation.
 
 | Record | Purpose |
 | --- | --- |
@@ -64,9 +64,10 @@ ending a component does not independently release the container.
 
 Body plans retain entry events, step annotations, scope ranges, placement
 explanations, result references, suspension-live places and cancellation plans.
-Events distinguish reserve, saved ownership action, component binding, release,
-pin/unpin and cursor reset. Clean/destroy order remains in the retained ownership
-resource; memory events refer to the original action indices.
+Events record scope entry, reservation, component binding, release, pin,
+unpin and cursor reset. Ownership keeps the ordered actions. An instruction
+can have an empty physical event list and still execute cleanup. See
+[Stage 98](98-callable-memory-flow.md) for the execution location and ordering.
 
 A consumed future descriptor stays pinned through its invocation, including
 nested suspension. A pending result buffer stays required while the invocation
@@ -75,12 +76,10 @@ invocation share that output destination; genuinely co-live values cannot.
 
 ## Consuming the plan
 
-The ownership worklist is a collection of reachable proof witnesses, **not an
-executable instruction list**. StepPlan and Reservation rows annotate those
-witnesses for auditing and all-path lifetime checks. A backend traverses the
-saved effect CFG, associates local sites with their CFG points and slots, and
-instantiates the selected storage strategy on each runtime visit. It must not
-emit all proof rows consecutively as independent allocations.
+StepPlan and Reservation records describe possible executions of each CFG
+location. The backend follows the original control flow and instantiates the
+applicable storage strategy on each runtime visit. Alternative visits at one
+location remain separate during planning.
 
 Foreign callee/cleanup observations retain provenance and help prove lifetime
 coverage. They are not emitted again as caller-local source sites. Callees use

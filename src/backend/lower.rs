@@ -65,7 +65,7 @@ impl Backend {
                 )]
             })?;
         let declaration = program.symbols().symbol(symbol).unwrap().declaration;
-        let ownership = memory.prepared_ownership();
+        let ownership = &super::operands::BackendOperands::prepare(program);
         let entry = ownership
             .bodies()
             .find(|b| {

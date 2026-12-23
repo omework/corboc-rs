@@ -8,30 +8,31 @@ not establish that condition. Reserved-but-uninitialized storage, inline
 components, external acquisitions, pending results and pinned execution frames
 all participate in storage liveness.
 
-[The planner](../../src/memory/planner.rs) reads the saved ownership paths and
-finalization effects. It does not choose which values to clean, destroy or
-restitute. For each independent reservation it computes lifetime coverage across
-all relevant snapshots, including suspension and cancellation outcomes. A
+[The planner](../../src/memory/planner.rs) uses committed binding changes
+and flow locations. It computes physical lifetime coverage for each reservation,
+including suspension and cancellation outcomes. Executable cleanup and
+restitution remain the responsibility of the backend. A
 component projection conservatively keeps its containing allocation required.
 
 ## Scope ranges and event order
 
 `ScopeRange` records a lexical start mark, its activation, dynamic CurrentTop
-and proof exits. Start/top are runtime cursor boundaries on an execution path;
+and reached exits. Start/top are runtime cursor boundaries on an execution path;
 there is no single compile-time byte address for a lexical scope. Enter records
 the cursor before local allocation, including empty scopes.
 
 Ending scopes are processed from inner to outer:
 
-1. Execute the saved ownership actions in their existing order.
+1. Complete the instruction and its validated cleanup in their original order.
 2. Release storage that no remaining value or reservation relationship requires.
 3. Verify that every independent reservation assigned to the ended interval is dead.
 4. Emit one Reset for that scope's interval.
 
 Suspension does not end a scope and emits no reset merely because execution
 pauses. Live local storage must already have a proved state-frame destination.
-Cancellation refers to the ownership validator's saved destruction outcomes and
-uses the same release/reset checks. Result and state-frame buffers are external
+Cancellation keeps one physical settlement per destruction outcome and
+uses the same release/reset checks. Its events contain only the storage
+changes permitted once destruction completes. Result and state-frame buffers are external
 to the ending body's local cursor; their enclosing owners control their lifetime.
 
 If a reservation must survive an ending child scope, it must actually be

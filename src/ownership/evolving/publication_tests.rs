@@ -580,7 +580,7 @@ fn physical_lifetime_reader_keeps_masked_storage_and_conditional_coexistence_exa
         contract_frontier: false,
     };
     let resources = &body.resources;
-    let query = crate::memory::GuardedLifetimes::new(&body);
+    let query = crate::ownership::guarded_lifetimes::GuardedLifetimes::new(&body);
     assert!(
         resources
             .available

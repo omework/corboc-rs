@@ -1,7 +1,9 @@
 # 95 — Physical lifetimes and storage across calls
 
 [Stage 96](96-flow-memory-state.md) supersedes the separate preparation
-and lifetime projection steps. The saved evidence requirements still apply.
+and lifetime projection steps. [Stage 99](99-independent-memory-flow.md)
+replaces the historical ownership input described here with execution flow,
+state and mutations. Executable operands are now prepared in the backend.
 
 [Stage 94](94-memory-flow-planning.md) describes the scope schedule and
 delayed reclamation. This stage connects the plan to the saved local
@@ -83,7 +85,7 @@ If accepted, the containing reservation can start before its constructor.
 A temporary input keeps its original location. Bindings follow final
 placement changes, including linked fallback. There is no payload relocation.
 
-The [metadata pass](../../src/memory/ownership_metadata.rs) checks the
+The [metadata pass](../../src/backend/ownership_metadata.rs) checks the
 written path before invalidating an ancestor's disposition. An unchanged
 ancestor requires equivalent guarded modes in both directions. A successful
 return from a closed activation with no incoming owners can settle a local
@@ -170,7 +172,7 @@ A typed whole-value finalizer walks the contents visible before the
 instruction. Calling it for a dismantled wrapper would finalize the children
 that are about to survive in new bindings.
 
-[Callback preparation](../../src/memory/ownership_metadata.rs) checks the
+[Callback preparation](../../src/backend/ownership_metadata.rs) checks the
 saved source positions of moves in the same step. If a move leaves a strict
 descendant of the ending position under a compatible guard, preparation
 keeps the individual cleanup actions for that wrapper and its remaining
@@ -260,7 +262,7 @@ value before either is constructed.
    witness must agree. Cycles, missing identities and conflicting choices
    yield no static source. The existing placement checks still decide
    whether a retained root can use the destination.
-3. [Runtime metadata](../../src/memory/ownership_metadata.rs) uses covered
+3. [Runtime metadata](../../src/backend/ownership_metadata.rs) uses covered
    retain actions to determine whether a disposition update is needed.
    For a conditional update it compares the original address-tagged modes
    to find the runtime witness, preserving the selected producer. An enum

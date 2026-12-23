@@ -1,6 +1,6 @@
 //! Compile the physical schedule against the original flow graph. A block
 //! has one schedule even when it has several incoming edges or a back-edge.
-//! Conditional proof rows stay indexed separately at the same coordinate.
+//! Conditional resolved rows stay indexed separately at the same coordinate.
 use super::*;
 use crate::{
     ast,
@@ -38,7 +38,7 @@ impl LocatedInstruction {
     pub(crate) fn memory_scope_mutation(
         &self,
         program: &Program,
-        info: &MemoryOwnership,
+        effects: &crate::ownership::execution::FlowCode,
         body: &BodyKey,
         block: BlockId,
         index: usize,
@@ -63,8 +63,7 @@ impl LocatedInstruction {
             .as_any();
         let delta = match &self.instruction {
             F::Assign { .. } => {
-                let rhs = info
-                    .effects()
+                let rhs = effects
                     .rhs_mutation(body, block, index)
                     .ok_or_else(|| missing("assignment lacks a concrete RHS binding"))?;
                 let (source, destination) = (rhs.source, rhs.receiver);
@@ -86,7 +85,7 @@ impl LocatedInstruction {
                     Ownership::PushOwner { .. }
                     | Ownership::ReplaceTopOwner { .. }
                     | Ownership::ReplaceDefinitiveTopOwner { .. } => false,
-                    _ => return Err(missing("invalid assignment proof")),
+                    _ => return Err(missing("invalid assignment resolved")),
                 };
                 match request {
                     Some(Update::Unresolved(ref need)) => match need.input {
@@ -150,7 +149,7 @@ impl LocatedInstruction {
             }
             | F::Compute { .. }
             | F::AddressOf { .. } => {
-                // Implicit compiler temporaries have proof events but no second
+                // Implicit compiler temporaries have resolved events but no second
                 // source expression. Only operate on the exact producing occurrence.
                 macro_rules! result {
                     ($($ty:ty),*) => { None$(.or_else(|| node.downcast_ref::<$ty>().and_then(|v|v.memory_scope_mutation())))* };
@@ -180,7 +179,7 @@ impl LocatedInstruction {
     }
 }
 
-// A physical slot can have several proof witnesses. Preserve attachment
+// A physical slot can have several resolved witnesses. Preserve attachment
 // origin, lexical invocation path and layout when grouping those witnesses.
 fn same_reservation_role(a: &Reservation, b: &Reservation) -> bool {
     match (&a.kind, &b.kind) {
@@ -259,13 +258,13 @@ fn executable_events(
 }
 
 #[cfg(test)]
-impl MemoryOwnership {
+impl Planning {
     /// Tests of individual placement proofs stop before destination linking.
     pub(crate) fn walked(program: &Program) -> Self {
-        let source = program.ownership_resource().unwrap();
+        let source = program.execution_flow().unwrap();
         let mut info = Self::new(source.clone());
         let policies = AllocationPolicies::read(program).unwrap();
-        for body in source.bodies() {
+        for body in source.bodies.values() {
             let (body, _) = walk(program, &info, body, &policies).unwrap();
             info.publish(body);
         }
@@ -275,151 +274,342 @@ impl MemoryOwnership {
 
 #[derive(Default)]
 struct Visits {
+    returns: Vec<usize>,
+    suspensions: Vec<usize>,
     steps: Vec<usize>,
     points: Vec<StoragePointId>,
 }
 
-/// Dispatch by the actual flow graph. Occurrences of a loop instruction share
-/// its mutation, but never its invocation, ending guard or address identity.
-/// Nested contract witnesses retain their original coordinates and cannot
-/// masquerade as an instruction in the invoking graph.
-pub(super) fn walk(
-    program: &Program,
-    info: &MemoryOwnership,
-    source: &BodyOwnership,
-    policies: &AllocationPolicies,
-) -> Result<(BodyOwnership, state::FlowState), (NodeId, MemoryErrorKind)> {
-    let code = &source.effects;
-    let graph = &code.graph;
-    let ids = info.identities();
-    let mut proof = ownership_consumers::open_body(&source.proof, code, ids);
-    let mut state = state::FlowState::default();
-    let root = proof.steps.first().and_then(|s| {
-        frames(&proof.storage, s.before)
-            .into_iter()
-            .find(|f| f.scope == code.parameter_scope)
-    });
-    let local = |s: &crate::ownership::EvolvingFlowPoint| {
-        (s.body == code.key && s.calls.is_empty()).then_some((s.block, s.instruction))
-    };
-    let mut groups = BTreeMap::<_, Visits>::new();
-    let mut physical = vec![false; proof.resources.points.len()];
-    for (i, step) in proof.steps.iter().enumerate() {
-        let own = step.source.body == code.key
-            && frames(&proof.storage, step.before)
+/// A suspended caller keeps its own cursor and state. A call to an active
+/// specialization records an ordinary call site and leaves the back edge for
+/// linking. In particular recursion never unrolls the compiler's host stack.
+struct Frame<'a> {
+    source: &'a BodyFlow,
+    resolved: BodyState,
+    root: Option<ScopeInstance>,
+    state: state::FlowState,
+    groups: BTreeMap<Option<(BlockId, Option<usize>)>, Visits>,
+    physical: Vec<bool>,
+    cursor: observations::Cursor<'a>,
+    pending: Vec<BlockId>,
+    visited: Vec<bool>,
+    position: Option<(BlockId, usize)>,
+}
+
+impl<'a> Frame<'a> {
+    fn new(source: &'a BodyFlow, info: &Planning) -> Self {
+        let code = &source.effects;
+        let graph = &code.graph;
+        let resolved = BodyState::open(source, info);
+        let mut state = state::FlowState::default();
+        let root = resolved.steps.first().and_then(|s| {
+            frames(&resolved.storage, s.before)
                 .into_iter()
-                .rev()
                 .find(|f| f.scope == code.parameter_scope)
-                == root;
-        state.own.push(own);
-        if own && (!step.actions.is_empty() || !step.endings.is_empty()) {
-            physical[step.before.ordinal()] = true;
-            for end in after_points(step) {
-                physical[end.ordinal()] = true;
+        });
+        let local = |s: &crate::ownership::EvolvingFlowPoint| {
+            (s.body == code.key && s.calls.is_empty()).then_some((s.block, s.instruction))
+        };
+        let mut groups = BTreeMap::<_, Visits>::new();
+        let mut physical = vec![false; resolved.bindings.points.len()];
+        for (i, step) in resolved.steps.iter().enumerate() {
+            let own = step.source.body == code.key
+                && frames(&resolved.storage, step.before)
+                    .into_iter()
+                    .rev()
+                    .find(|f| f.scope == code.parameter_scope)
+                    == root;
+            state.own.push(own);
+            if own && (!step.creations.is_empty() || !step.endings.is_empty()) {
+                physical[step.before.ordinal()] = true;
+                for end in after_points(step) {
+                    physical[end.ordinal()] = true;
+                }
+            }
+            groups.entry(local(&step.source)).or_default().steps.push(i);
+        }
+        // Index control locations only. A return does not select storage
+        // until its own terminator is visited.
+        for (index, exit) in source.updates.returns.iter().enumerate() {
+            let at = &resolved.bindings.points[exit.point.ordinal()].source;
+            groups.entry(local(at)).or_default().returns.push(index);
+        }
+        for (index, suspension) in source.updates.suspensions.iter().enumerate() {
+            groups
+                .entry(local(&suspension.source))
+                .or_default()
+                .suspensions
+                .push(index);
+        }
+        for point in &resolved.bindings.points {
+            if point.runtime {
+                physical[point.id.ordinal()] = true;
+                state.lifetime_points.push(point.id);
+            }
+            groups
+                .entry(local(&point.source))
+                .or_default()
+                .points
+                .push(point.id);
+        }
+        let blocks: Vec<_> = graph
+            .blocks
+            .iter()
+            .map(|b| BlockMemoryPlan {
+                instructions: vec![InstructionMemoryPlan::default(); b.instructions.len()],
+                ..Default::default()
+            })
+            .collect();
+
+        let visited = vec![false; blocks.len()];
+        state.blocks = blocks;
+        Self {
+            source,
+            resolved,
+            root,
+            state,
+            groups,
+            physical,
+            cursor: observations::Cursor::new(&source.bindings),
+            pending: vec![graph.entry],
+            visited,
+            position: None,
+        }
+    }
+
+    /// Yield each instruction and terminator once, in execution graph order.
+    /// The caller resumes at the instruction following the invocation.
+    fn next(&mut self) -> Option<(BlockId, Option<usize>)> {
+        let graph = &self.source.effects.graph;
+        loop {
+            if let Some((block, index)) = self.position {
+                let code = &graph.blocks[block.0];
+                if index < code.instructions.len() {
+                    self.position = Some((block, index + 1));
+                    return Some((block, Some(index)));
+                }
+                self.position = None;
+                self.pending
+                    .extend(super::successors(&code.terminator).into_iter().rev());
+                return Some((block, None));
+            }
+            let block = self.pending.pop()?;
+            if !std::mem::replace(&mut self.visited[block.0], true) {
+                self.position = Some((block, 0));
             }
         }
-        groups.entry(local(&step.source)).or_default().steps.push(i);
     }
-    for point in &proof.resources.points {
-        if point.runtime {
-            physical[point.id.ordinal()] = true;
-            state.lifetime_points.push(point.id);
-        }
-        groups
-            .entry(local(&point.source))
-            .or_default()
-            .points
-            .push(point.id);
-    }
-    let mut cursor = observations::Cursor::new(&source.proof.resources);
-    let mut apply = |visits: Visits, mutation: Option<&Update>| {
+
+    fn apply(
+        &mut self,
+        program: &Program,
+        info: &Planning,
+        policies: &AllocationPolicies,
+        point: Option<(BlockId, Option<usize>)>,
+    ) -> Result<(), (NodeId, MemoryErrorKind)> {
+        let code = &self.source.effects;
+        let ids = info.identities();
+        let Some(visits) = self.groups.remove(&point) else {
+            return Ok(());
+        };
+        let mutation = match point {
+            Some((block, Some(index))) if !visits.steps.is_empty() => {
+                let loc = &code.graph.blocks[block.0].instructions[index];
+                loc.memory_scope_mutation(program, info.effects(), &code.key, block, index)
+                    .map_err(|why| (loc.node, why))?
+            }
+            _ => None,
+        };
+        let Self {
+            resolved,
+            state,
+            cursor,
+            physical,
+            ..
+        } = self;
         for &i in &visits.steps {
-            ownership_consumers::bind_step(&mut proof, i, ids, program.types());
+            resolved.steps[i].resolve(&resolved.bindings, &self.source.descriptors, ids);
             let occurrence = state::Occurrence {
                 program,
                 info,
                 policies,
-                root,
+                root: self.root,
                 parameter_scope: code.parameter_scope,
+                body_key: &code.key,
                 index: i,
             };
             state
-                .apply(&occurrence, &mut proof, mutation)
-                .map_err(|why| (proof.steps[i].node, why))?;
+                .apply(&occurrence, resolved, mutation.as_ref())
+                .map_err(|why| (resolved.steps[i].node, why))?;
         }
-        proof.bind_metadata(&visits.steps, ids, program.types(), info.effects());
+
+        for index in visits.returns {
+            let exit = &self.source.updates.returns[index];
+            resolved
+                .storage
+                .bind_return(exit.point, exit.when, &exit.positions);
+        }
+        for index in visits.suspensions {
+            let suspension = &self.source.updates.suspensions[index];
+            resolved
+                .storage
+                .bind_suspension(suspension.point, &suspension.endings, ids);
+        }
         for point in visits.points {
             cursor.observe(
                 point,
-                &mut proof.storage,
+                &mut resolved.storage,
                 &mut state.observations,
                 &mut state.parents,
                 physical[point.ordinal()],
             );
         }
+
+        if let Some((block, Some(index))) = point {
+            state.blocks[block.0].instructions[index].mutation = mutation;
+        }
         Ok(())
-    };
-    let mut blocks: Vec<_> = graph
-        .blocks
-        .iter()
-        .map(|b| BlockMemoryPlan {
-            instructions: vec![InstructionMemoryPlan::default(); b.instructions.len()],
-            ..Default::default()
-        })
-        .collect();
-    let mut pending = vec![graph.entry];
-    let mut visited = vec![false; blocks.len()];
-    while let Some(block) = pending.pop() {
-        if std::mem::replace(&mut visited[block.0], true) {
+    }
+
+    fn finish(
+        mut self,
+        program: &Program,
+        info: &Planning,
+        policies: &AllocationPolicies,
+    ) -> Result<(PlannedFlow, state::FlowState), (NodeId, MemoryErrorKind)> {
+        while let Some(&point) = self.groups.keys().next() {
+            self.apply(program, info, policies, point)?;
+        }
+
+        // CFG visitation order may differ from the execution coordinates.
+        // Keep alternatives at one location in their original guard order.
+        self.resolved
+            .storage
+            .exits
+            .sort_by_key(|exit| exit.point.ordinal());
+        self.resolved
+            .storage
+            .suspensions
+            .sort_by_key(|s| s.point.ordinal());
+
+        Ok((
+            PlannedFlow {
+                effects: self.source.effects.clone(),
+                state: Arc::new(self.resolved),
+            },
+            self.state,
+        ))
+    }
+}
+
+#[cfg(test)]
+pub(super) fn walk(
+    program: &Program,
+    info: &Planning,
+    source: &BodyFlow,
+    policies: &AllocationPolicies,
+) -> Result<(PlannedFlow, state::FlowState), (NodeId, MemoryErrorKind)> {
+    let mut frame = Frame::new(source, info);
+    while let Some(point) = frame.next() {
+        frame.apply(program, info, policies, Some(point))?;
+    }
+    frame.finish(program, info, policies)
+}
+
+/// Enter main first. A library may also have concrete roots that are never
+/// invoked by main. Their flow must be planned with the same machinery.
+pub(super) fn traverse(
+    program: &Program,
+    source: &ExecutionFlow,
+    info: &mut Planning,
+    policies: &AllocationPolicies,
+    layouts: &LayoutTable,
+    optimize: bool,
+) -> Result<HashMap<BodyKey, BodyMemoryPlan>, (BodyKey, NodeId, MemoryErrorKind)> {
+    let main = program
+        .symbols()
+        .lookup(
+            program.entry_scope().unwrap_or(program.root_scope()),
+            "main",
+        )
+        .and_then(|id| program.symbols().symbol(id))
+        .map(|s| s.declaration);
+    let mut roots: Vec<_> = source.code.iter().map(|code| &code.key).collect();
+    roots.sort_by_key(|key| {
+        (
+            Some(key.declaration) != main,
+            key.declaration,
+            &key.arguments,
+        )
+    });
+    let mut entered = HashSet::new();
+    let mut done = HashMap::with_capacity(roots.len());
+    let mut stack = Vec::new();
+    for key in roots {
+        if !entered.insert(key.clone()) {
             continue;
         }
-        let block_code = &graph.blocks[block.0];
-        for (index, loc) in block_code.instructions.iter().enumerate() {
-            let Some(visits) = groups.remove(&Some((block, Some(index)))) else {
+        let body = source.bodies.get(key).ok_or_else(|| {
+            (
+                key.clone(),
+                key.declaration,
+                missing("missing callable flow"),
+            )
+        })?;
+        stack.push(Frame::new(body, info));
+        while let Some(frame) = stack.last_mut() {
+            let code = &frame.source.effects;
+            let key = &code.key;
+            let Some(point) = frame.next() else {
+                let (body, state) = stack
+                    .pop()
+                    .unwrap()
+                    .finish(program, info, policies)
+                    .map_err(|(node, why)| (key.clone(), node, why))?;
+                info.publish(body);
+                let _placement = crate::timing::Span::new("memory.placement");
+                let local = info.body(key).expect("just published the body");
+                let plan = Pass::new(program, info, layouts, policies, local, optimize, state)
+                    .run(&done)
+                    .map_err(|why| (key.clone(), key.declaration, why))?;
+                done.insert(key.clone(), plan);
                 continue;
             };
-            let item = &mut blocks[block.0].instructions[index];
-            if !visits.steps.is_empty() {
-                item.mutation = loc
-                    .memory_scope_mutation(program, info, &code.key, block, index)
-                    .map_err(|e| (loc.node, e))?;
+            if let (block, Some(index)) = point {
+                let loc = &code.graph.blocks[block.0].instructions[index];
+                if let FlowInstruction::Invoke { callee, .. } = &loc.instruction
+                    && entered.insert(callee.clone())
+                {
+                    let child = source.bodies.get(callee).ok_or_else(|| {
+                        (key.clone(), loc.node, missing("missing invocation flow"))
+                    })?;
+                    // The next visit resumes exactly this instruction with
+                    // the completed callee plan available.
+                    frame.position = Some((block, index));
+                    stack.push(Frame::new(child, info));
+                    continue;
+                }
             }
-            apply(visits, item.mutation.as_ref())?;
+            frame
+                .apply(program, info, policies, Some(point))
+                .map_err(|(node, why)| (key.clone(), node, why))?;
         }
-        if let Some(visits) = groups.remove(&Some((block, None))) {
-            apply(visits, None)?;
-        }
-        pending.extend(super::successors(&block_code.terminator).into_iter().rev());
     }
-    // Entry, nested invocation, cancellation and synthetic settlement points
-    // have no separately executable instruction in this graph.
-    for visits in groups.into_values() {
-        apply(visits, None)?;
-    }
-    proof.bind_cancellation(program.types(), info.effects());
-    state.blocks = blocks;
-    Ok((
-        BodyOwnership {
-            effects: code.clone(),
-            proof: Arc::new(proof),
-        },
-        state,
-    ))
+    Ok(done)
 }
 
 /// Resolve the symbolic schedule against all supplied slots after linking.
-/// Every alternative retains its proof index. Each runtime point executes once.
+/// Every alternative retains its resolved index. Each runtime point executes once.
 pub(super) fn schedule(
     program: &Program,
-    body: &BodyOwnership,
     plan: &mut BodyMemoryPlan,
 ) -> Result<(), (NodeId, MemoryErrorKind)> {
     plan.roots = roots(plan);
     let root = plan.key.declaration;
     let mut blocks = std::mem::take(&mut plan.blocks);
     for (index, row) in plan.steps.iter().enumerate() {
-        let step = &body.proof.steps[row.proof_step];
-        if !step.calls.is_empty() || step.source.body != plan.key {
+        let step = &row.location;
+        if !step.calls.is_empty() || step.body != plan.key {
             continue;
         }
         let block = &mut blocks[step.block.0];
@@ -427,7 +617,7 @@ pub(super) fn schedule(
             Some(i) => block
                 .instructions
                 .get_mut(i)
-                .ok_or_else(|| (step.node, missing("unknown instruction point")))?,
+                .ok_or_else(|| (row.node, missing("unknown instruction point")))?,
             None => &mut block.terminator,
         };
         let (reserve, release) = executable_events(program, plan, row);
@@ -436,7 +626,7 @@ pub(super) fn schedule(
             point.release = release;
         } else if point.reserve != reserve || point.release != release {
             return Err((
-                step.node,
+                row.node,
                 MemoryErrorKind::IncompatiblePlacement(
                     "inconsistent reservation order at a shared execution point".into(),
                 ),
@@ -458,9 +648,8 @@ pub(super) fn schedule(
         item.calls.push(index);
     }
     let mut candidates = BTreeMap::<AddressId, ReturnCandidate>::new();
-    for (witness, exit) in body.proof.storage.exits.iter().enumerate() {
-        let point = &body.proof.resources.points[exit.point.ordinal()].source;
-        let selected = if let Some(value) = exit.value {
+    for (witness, &(block_id, _, value)) in plan.returns.iter().enumerate() {
+        let selected = if let Some(value) = value {
             let storage = plan
                 .returned
                 .get(&value)
@@ -479,7 +668,7 @@ pub(super) fn schedule(
             None
         };
         let block = blocks
-            .get_mut(point.block.0)
+            .get_mut(block_id.0)
             .ok_or_else(|| (root, missing("unknown return block")))?;
         block.exits.push(ExitMemoryPlan { witness, selected });
     }
@@ -582,22 +771,22 @@ fn local_slots(
     Some(slots)
 }
 
-pub(super) fn link_returns(info: &MemoryOwnership, bodies: &mut HashMap<BodyKey, BodyMemoryPlan>) {
+pub(super) fn link_returns(
+    effects: &crate::ownership::execution::FlowCode,
+    bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
+) {
     let mut linked = vec![];
     for plan in bodies.values() {
         let mut decisions = BTreeMap::new();
         for call in &plan.calls {
-            // Even one alternative lacking this proof rules out a release
+            // Even one alternative lacking this resolved rules out a release
             // at the common call point.
-            let slots = info
-                .effects()
+            // The executed body determines its actual candidates. An
+            // annotation can admit sources never used by any return.
+            // local_slots requires every exit to select a supplied root.
+            let slots = effects
                 .get(&call.callee)
-                .filter(|f| {
-                    !f.is_async
-                        && f.return_contract
-                            .as_ref()
-                            .is_none_or(|c| c.alternatives.is_empty())
-                })
+                .filter(|f| !f.is_async)
                 .and_then(|_| bodies.get(&call.callee))
                 .and_then(|callee| local_slots(plan, call, callee));
             decisions
@@ -618,4 +807,66 @@ pub(super) fn link_returns(info: &MemoryOwnership, bodies: &mut HashMap<BodyKey,
     for (key, (block, index), slots) in linked {
         bodies.get_mut(&key).unwrap().blocks[block.0].instructions[index].result_slots = slots;
     }
+}
+
+#[test]
+fn assignment_updates_the_open_frame_before_the_next_instruction() {
+    let program = crate::memory::tests::typed("fn main(){let a=42;let b=a;}");
+    let source = program.execution_flow().unwrap();
+    let info = Planning::new(source.clone());
+    let policies = AllocationPolicies::read(&program).unwrap();
+    let body = source.bodies.values().next().unwrap();
+    let mut frame = Frame::new(body, &info);
+    assert!(frame.state.births.is_empty());
+    assert!(frame.state.initialized.is_empty());
+
+    while let Some(point @ (block, index)) = frame.next() {
+        frame
+            .apply(&program, &info, &policies, Some(point))
+            .unwrap();
+        let Some(i) = index else { continue };
+        let instructions = &frame.state.blocks[block.0].instructions;
+        if matches!(instructions[i].mutation, Some(Update::Batch(_))) {
+            // Stop before advancing the cursor, finishing the frame or placing slots.
+            assert!(instructions[i + 1..].iter().all(|p| p.mutation.is_none()));
+            assert!(frame.state.births.iter().any(|(address, birth)| {
+                birth.key.point == Some((block, i)) && frame.state.initialized.contains(address)
+            }));
+            return;
+        }
+    }
+    panic!("expected a scalar initialization batch");
+}
+
+#[test]
+fn return_storage_is_selected_at_the_reached_terminator() {
+    let program =
+        crate::memory::tests::typed("fn choose(flag:bool)i64{if flag{return 11;}return 22;}");
+    let source = program.execution_flow().unwrap();
+    let info = Planning::new(source.clone());
+    let policies = AllocationPolicies::read(&program).unwrap();
+    let body = source.bodies.values().next().unwrap();
+    let mut frame = Frame::new(body, &info);
+    assert!(frame.resolved.storage.exits.is_empty());
+    let mut exits = 0;
+    while let Some(point) = frame.next() {
+        frame
+            .apply(&program, &info, &policies, Some(point))
+            .unwrap();
+        let storage = &frame.resolved.storage;
+        if storage.exits.len() > exits {
+            assert!(point.1.is_none());
+            assert_eq!(storage.exits.len(), exits + 1);
+            let exit = &storage.exits[exits];
+            assert_eq!(
+                frame.resolved.bindings.points[exit.point.ordinal()]
+                    .source
+                    .block,
+                point.0
+            );
+            assert!(storage.is_initialized(exit.value.unwrap(), exit.point));
+            exits += 1;
+        }
+    }
+    assert_eq!(exits, 2);
 }

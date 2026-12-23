@@ -1,128 +1,155 @@
 //! Translate a result's logical component into the storage already supplied
 //! by this invocation. Keep ambiguous choices as dynamic projections.
 use super::*;
-use crate::ownership::{
-    BoundValue, InputRegion, OutputOrigin, OutputRegionBinding, ResolvedCallProofBinding,
-};
 
-impl Pass<'_> {
-    /// Follow a forwarded component through the saved invocation that
-    /// produced it. A wrapper can return another constructor's result without
-    /// naming the physical field in its own signature. Only an unambiguous
-    /// chain of actual storage identities proves the caller's destination.
-    fn forwarded_input(
-        &self,
-        link: &ResolvedCallProofBinding,
-        row: &OutputRegionBinding,
-        visiting: &mut BTreeSet<AddressId>,
-    ) -> Option<InputRegion> {
-        match &row.origin {
-            OutputOrigin::Input(input) => Some(input.clone()),
-            OutputOrigin::Constructed { .. } => None,
-            OutputOrigin::CallResult { invocation, path } => {
-                let BoundValue::Owned { storage, .. } = row.formal.value else {
-                    return None;
-                };
-                if !visiting.insert(storage) {
-                    return None;
+/// Resolve a component at the instant a value crosses a call boundary.
+/// The set includes every possible live occupant, never an old field that
+/// was overwritten before this point. Only an inactive enum alternative
+/// can legitimately have no child at a particular exit.
+fn components(
+    storage: &PhysicalLifetimes,
+    mut parents: BTreeSet<(MemoryPointId, AddressId)>,
+    path: &[Component],
+) -> Option<BTreeSet<(MemoryPointId, AddressId)>> {
+    for &part in path {
+        let mut children = BTreeSet::new();
+        for &(at, value) in &parents {
+            let mut found = false;
+            for (child, parent, key) in storage.parent_relations() {
+                if parent == value && key == part && storage.has_link(at, (child, (parent, key))) {
+                    children.insert((at, child));
+                    found = true;
                 }
-                let nested = self.info.call_bindings().find(|candidate| {
-                    candidate.call.caller == link.call.callee
-                        && candidate.call.invocation == *invocation
-                })?;
-                let body = self.info.body(&link.call.callee)?;
-                let mut unique = None;
-                for child in nested.output_regions.iter().filter(|child| {
-                    !child.resource_membership && child.path == *path &&
-                    child.logical_components.iter().any(|(_, logical)|
-                        matches!(logical.value, BoundValue::Owned { storage: id, .. } if id == storage))
-                }) {
-                    let source = self.forwarded_input(nested, child, visiting)?;
-                    let region = nested.input_regions.iter().find(|r| r.input == source)?;
-                    if region.actuals.is_empty() { return None; }
-                    for value in &region.actuals {
-                        let BoundValue::Owned { storage, .. } = value.value else { return None };
-                        let input = body.proof.entry.origins.get(&storage)?;
-                        if unique.as_ref().is_some_and(|prior| prior != input) { return None; }
-                        unique = Some(input.clone());
-                    }
-                }
-                visiting.remove(&storage);
-                unique
+            }
+            if !found && !matches!(part, Component::Alternative(..)) {
+                return None;
             }
         }
+        if children.is_empty() {
+            return None;
+        }
+        parents = children;
     }
+    Some(parents)
+}
 
+/// An exact field of an input is distinct from its enclosing argument.
+/// Resolve through physical projections until reaching the formal root.
+fn input_path(plan: &BodyMemoryPlan, mut child: AddressId) -> Option<(usize, Vec<Component>)> {
+    let mut path = vec![];
+    let mut visited = BTreeSet::new();
+    while visited.insert(child) {
+        let place = plan.place(child)?;
+        if place.offset != 0 {
+            return None;
+        }
+        match place.base {
+            StorageBase::Input(index) => {
+                path.reverse();
+                return Some((index, path));
+            }
+            StorageBase::Projection(parent, component) => {
+                path.push(component);
+                child = parent;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn supplied_input(plan: &BodyMemoryPlan, path: &[Component]) -> Option<(usize, Vec<Component>)> {
+    let parents = plan
+        .returns
+        .iter()
+        .filter_map(|&(_, at, root)| Some((at, root?)))
+        .collect();
+    let mut input = None;
+    for (_, child) in components(&plan.storage, parents, path)? {
+        let origin = input_path(plan, child)?;
+        if input.as_ref().is_some_and(|prior| prior != &origin) {
+            return None;
+        }
+        input = Some(origin);
+    }
+    input
+}
+
+impl Pass<'_> {
     pub(super) fn component_sources(
         &mut self,
         places: &BTreeMap<AddressId, StoragePlace>,
+        callees: &HashMap<BodyKey, BodyMemoryPlan>,
     ) -> BTreeMap<AddressId, AddressId> {
         let mut choices = BTreeMap::<AddressId, BTreeSet<Option<(AddressId, bool)>>>::new();
-        for link in self
-            .info
-            .call_bindings()
-            .filter(|l| l.call.caller == self.body.effects.key)
-        {
-            let Some(effect) = self.info.effects().get(&link.call.callee) else {
+        for &index in &self.invocations {
+            let step = &self.body.state.steps[index];
+            if !step.calls.is_empty() || step.source.body != self.body.effects.key {
+                continue;
+            }
+            let Some(point) = step.instruction else {
                 continue;
             };
-            for row in &link.output_regions {
-                if row.resource_membership || row.path.is_empty() {
+            let FlowInstruction::Invoke { callee, .. } =
+                &self.body.effects.graph.blocks[step.block.0].instructions[point].instruction
+            else {
+                continue;
+            };
+            let Some(Ok(call)) = &step.invocation else {
+                continue;
+            };
+            for node in &call.output_nodes {
+                let storage = node.value;
+                let mut parent = storage;
+                let mut path = vec![];
+                while let Some(StoragePlace {
+                    base: StorageBase::Projection(root, component),
+                    ..
+                }) = places.get(&parent)
+                {
+                    path.push(*component);
+                    parent = *root;
+                    if path.len() > places.len() {
+                        break;
+                    }
+                }
+                if path.is_empty() || !call.outputs.iter().any(|out| out.value == parent) {
                     continue;
                 }
-                for (_, component) in &row.logical_components {
-                    let BoundValue::Owned { storage, .. } = component.value else {
-                        continue;
-                    };
-                    if !matches!(
-                        places.get(&storage).map(|p| &p.base),
-                        Some(StorageBase::Projection(..))
-                    ) {
-                        continue;
-                    }
-                    // A later wrapper may carry an already constructed
-                    // component. Its input alternatives describe transport,
-                    // not competing origins of that earlier construction.
-                    // Keep every outcome of the producing activation.
-                    if let Some((birth, _)) = self.body.proof.resources.birth_coordinate(storage)
-                        && birth.instruction.is_none()
-                        && !birth.calls.is_empty()
-                        && birth.activation != link.call.activation
-                    {
-                        continue;
-                    }
-                    let options = choices.entry(storage).or_default();
-                    let Some(input) = self.forwarded_input(link, row, &mut BTreeSet::new()) else {
-                        options.insert(None);
-                        continue;
-                    };
-                    let retained_root =
-                        input.path.is_empty() && effect.parameters[input.parameter].contract.retain;
-                    let actuals = if matches!(row.origin, OutputOrigin::Input(_)) {
-                        row.actuals
-                            .iter()
-                            .map(|(_, actual)| actual)
-                            .collect::<Vec<_>>()
-                    } else {
-                        link.input_regions
-                            .iter()
-                            .filter(|region| region.input == input)
-                            .flat_map(|region| &region.actuals)
-                            .collect()
-                    };
-                    if actuals.is_empty() {
-                        options.insert(None);
-                    }
-                    for actual in actuals {
-                        options.insert(match actual.value {
-                            BoundValue::Owned {
-                                storage: source, ..
-                            } if source != storage && places.contains_key(&source) => {
-                                Some((source, retained_root))
-                            }
-                            _ => None,
-                        });
-                    }
+                path.reverse();
+                let options = choices.entry(storage).or_default();
+                let Some((input, source_path)) = callees
+                    .get(callee)
+                    .and_then(|plan| supplied_input(plan, &path))
+                else {
+                    options.insert(None);
+                    continue;
+                };
+                let Some(actuals) = call.inputs.get(input).filter(|v| !v.is_empty()) else {
+                    options.insert(None);
+                    continue;
+                };
+                let retained = source_path.is_empty()
+                    && self.info.effects().get(callee).is_some_and(|code| {
+                        code.parameters
+                            .get(input)
+                            .is_some_and(|p| p.contract.retain)
+                    });
+                let Some(at) = self.observations.lookup(step.before) else {
+                    options.insert(None);
+                    continue;
+                };
+                let roots = actuals.iter().map(|actual| (at, actual.value)).collect();
+                let Some(inputs) = components(&self.observations.storage, roots, &source_path)
+                else {
+                    options.insert(None);
+                    continue;
+                };
+                for (_, source) in inputs {
+                    options.insert(
+                        (source != storage && places.contains_key(&source))
+                            .then_some((source, retained)),
+                    );
                 }
             }
         }
@@ -146,7 +173,7 @@ impl Pass<'_> {
             // Only definitive input roots can supply new inline destinations.
             // Temporary components keep their input's original location.
             if retained && self.births.contains_key(&source) && self.births.contains_key(&parent) {
-                let parent = canonical_address(parent, &self.proof_aliases);
+                let parent = canonical_address(parent, &self.aliases);
                 self.parents
                     .entry(source)
                     .or_default()

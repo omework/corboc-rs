@@ -1,16 +1,16 @@
 //! Physical output reservations for deferred activations. These are compiler
 //! resources: reserving output bytes never creates an initialized value/owner.
 use super::*;
-use crate::ownership::BoundValue;
+use crate::ownership::execution::FlowCode;
 
 pub(super) fn reserve_results(
     program: &Program,
-    ownership: &MemoryOwnership,
+    effects: &FlowCode,
     layouts: &LayoutTable,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
     for plan in bodies.values_mut() {
-        let captures = capture_inventory(ownership, plan);
+        let captures = capture_inventory(plan);
         let values: Vec<_> = plan
             .reservations
             .iter()
@@ -58,14 +58,9 @@ pub(super) fn reserve_results(
                 declaration: future.declaration,
                 arguments: future.arguments.clone(),
             };
-            let code = program
-                .ownership()
-                .unwrap()
-                .effects()
-                .get(&body)
-                .ok_or_else(|| {
-                    MemoryErrorKind::MissingEvidence("missing deferred result signature".into())
-                })?;
+            let code = effects.get(&body).ok_or_else(|| {
+                MemoryErrorKind::MissingEvidence("missing deferred result signature".into())
+            })?;
             let output = code.return_type;
             if matches!(program.types().get(output), Some(crate::types::Type::Unit)) {
                 plan.deferred_results.push(DeferredResult {
@@ -206,7 +201,6 @@ fn origin_family(plan: &BodyMemoryPlan, root: AddressId) -> BTreeSet<AddressId> 
 }
 
 pub(super) fn route_outputs(
-    ownership: &MemoryOwnership,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
     let returned: HashMap<_, _> = bodies
@@ -505,32 +499,21 @@ pub(super) fn route_outputs(
                     .copied()
                     .chain(std::iter::once(invocation.node))
                     .collect();
-                // A main-first proof records this invocation explicitly; its
-                // logical result birth is not the callee's construction site.
-                // Consult all saved root return bindings instead of comparing
-                // those different coordinates as if the callee were inlined.
-                // Only an identical place on every candidate is a static route.
-                let declared_places = ownership.call_bindings().filter(|binding| {
-                    binding.call.caller == plan.key
-                        && binding.call.callee == deferred.body
-                        && binding.call.source.node == invocation.node
-                        && binding.call.source.calls == invocation.calls
-                }).flat_map(|binding| &binding.output_regions).filter(|region| {
-                    region.path.is_empty() && !region.resource_membership
-                        && region.logical_components.iter().any(|(_, value)|
-                            matches!(value.value, BoundValue::Owned { storage, .. } if storage == output))
-                }).filter_map(|region| {
-                    let BoundValue::Owned { storage, .. } = region.formal.value else { return None; };
-                    returned.get(&deferred.body)?.get(&storage).cloned()
-                }).collect::<BTreeSet<_>>();
-                let declared_place = (declared_places.len() == 1)
-                    .then(|| declared_places.into_iter().next().unwrap());
-                let expected = declared_place.as_ref().or_else(|| {
-                    schemas
-                        .get(&deferred.body)
-                        .into_iter()
-                        .flatten()
-                        .find(|(candidate, _)| {
+                // Forward the producer's actual result slots. Multiple
+                // independent exits can select the same physical place.
+                // Distinct places must stay dynamic unless the construction
+                // site and its invocation path identify a unique route.
+                let mut candidates = producer.values().filter(|place| {
+                    matches!(place.base, StorageBase::Result | StorageBase::Attached(_))
+                });
+                let common = candidates
+                    .next()
+                    .filter(|first| candidates.all(|p| p == *first));
+                let expected = common.or_else(|| {
+                    let mut origins = schemas
+                        .get(&deferred.body)?
+                        .iter()
+                        .filter(|(candidate, _)| {
                             candidate.site == origin.site
                                 && origin
                                     .calls
@@ -538,7 +521,9 @@ pub(super) fn route_outputs(
                                     .copied()
                                     .eq(output_prefix.iter().chain(&candidate.calls).copied())
                         })
-                        .map(|(_, place)| place)
+                        .map(|(_, place)| place);
+                    let first = origins.next()?;
+                    origins.all(|p| p == first).then_some(first)
                 });
                 let target = supply(expected)?;
                 if let (Some(target), Some(old)) = (target, plan.addresses.get(&output)) {
@@ -635,12 +620,12 @@ pub(super) fn route_outputs(
 /// publishes a binding; it never creates another output reservation.
 pub(super) fn resolve_transferred(
     program: &Program,
-    ownership: &MemoryOwnership,
+    effects: &FlowCode,
     pointer_size: u64,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
     for plan in bodies.values_mut() {
-        let captures = capture_inventory(ownership, plan);
+        let captures = capture_inventory(plan);
         for holder in plan.reservations.iter().filter(|r| {
             matches!(
                 r.kind,
@@ -682,10 +667,7 @@ pub(super) fn resolve_transferred(
                 declaration: future.declaration,
                 arguments: future.arguments.clone(),
             };
-            let output = program
-                .ownership()
-                .unwrap()
-                .effects()
+            let output = effects
                 .get(&body)
                 .ok_or_else(|| {
                     MemoryErrorKind::MissingEvidence(
@@ -711,12 +693,21 @@ pub(super) fn resolve_transferred(
     Ok(())
 }
 
+/// A stored activation carries the actual indexed components attached
+/// to its descriptor. Their storage can outlive the creating stack frame.
 fn capture_inventory(
-    ownership: &MemoryOwnership,
     plan: &BodyMemoryPlan,
 ) -> BTreeMap<AddressId, BTreeMap<usize, BTreeSet<AddressId>>> {
-    ownership
-        .body(&plan.key)
-        .map(|body| body.proof.storage.indexed_children.clone())
-        .unwrap_or_default()
+    let mut inputs = BTreeMap::<AddressId, BTreeMap<usize, BTreeSet<AddressId>>>::new();
+    for (child, parent, component) in plan.storage.parent_relations() {
+        if let Component::Index(index) = component {
+            inputs
+                .entry(parent)
+                .or_default()
+                .entry(index as usize)
+                .or_default()
+                .insert(child);
+        }
+    }
+    inputs
 }

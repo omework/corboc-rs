@@ -2,15 +2,12 @@
 //! Destruction/restitution remain at their original validated boundaries.
 use super::*;
 
-pub(super) fn normalize(
-    plan: &mut BodyMemoryPlan,
-    body: &BodyOwnership,
-) -> Result<(), MemoryErrorKind> {
+pub(super) fn normalize(plan: &mut BodyMemoryPlan) -> Result<(), MemoryErrorKind> {
     let mut at: BTreeMap<(_, Option<usize>), Vec<BTreeSet<(bool, ReservationId)>>> =
         BTreeMap::new();
     for row in &plan.steps {
-        let proof = &body.proof.steps[row.proof_step];
-        if !proof.calls.is_empty() || proof.source.body != plan.key {
+        let location = &row.location;
+        if !location.calls.is_empty() || location.body != plan.key {
             continue;
         }
         let mut schedule = BTreeSet::new();
@@ -25,7 +22,7 @@ pub(super) fn normalize(
                 schedule.insert((reserve, id));
             }
         }
-        at.entry((proof.block, proof.instruction))
+        at.entry((location.block, location.instruction))
             .or_default()
             .push(schedule);
     }

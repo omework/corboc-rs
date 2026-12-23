@@ -155,7 +155,7 @@ pub struct BodyOwnership {
 #[derive(Debug)]
 pub struct OwnershipInfo {
     pub(crate) type_generation: Arc<()>,
-    pub(super) identities: OwnershipIdentities,
+    pub(super) identities: Arc<OwnershipIdentities>,
     pub(super) shapes: ShapeTable,
     pub(super) effects: EffectTable,
     pub(super) bodies: HashMap<BodyKey, BodyOwnership>,

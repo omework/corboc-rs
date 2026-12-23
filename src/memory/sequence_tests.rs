@@ -20,6 +20,20 @@ fn named<'a>(p: &'a Program, name: &str) -> &'a BodyMemoryPlan {
         .unwrap()
 }
 
+// Cross-check the two published stages by execution location. Only this
+// test needs to inspect the validator's own action and restitution records.
+fn at<'a>(
+    proof: &'a crate::ownership::GuardedBodyProof,
+    location: &MemoryLocation,
+) -> &'a crate::ownership::GuardedProofStep {
+    let mut visits = std::collections::HashMap::new();
+    proof
+        .steps
+        .iter()
+        .find(|row| MemoryLocation::visit(&row.source, &mut visits) == *location)
+        .unwrap()
+}
+
 fn returned_store() -> Program {
     let mut p = super::tests::typed(&format!(
         "#(datastack:region_size=1K){ITEM}{STORE}fn pack(counter:i64)Store{{let store=Store::new();store.items.push(Item::new(counter));return store;}}fn main(){{let counter=0;{{let store=pack(counter);}}let restored=counter;}}"
@@ -40,7 +54,7 @@ fn returned_insertions_retain_existing_storage_without_field_debts() {
     let inserted = plan
         .sequence_insertions
         .iter()
-        .find(|i| i.calls.is_empty())
+        .find(|i| i.location.calls.is_empty())
         .unwrap();
     assert_eq!(inserted.component, Component::Index(0));
     assert_eq!(inserted.field.as_ref().unwrap().link_offset, 0);
@@ -62,7 +76,7 @@ fn returned_insertions_retain_existing_storage_without_field_debts() {
         && matches!(p.reason, PlacementReason::RetainedReservation { .. })));
 
     let proof = &p.ownership().unwrap().body(&plan.key).unwrap().proof;
-    let row = &proof.steps[inserted.proof_step];
+    let row = at(proof, &inserted.location);
     let points = crate::ownership::StorageTransition {
         before: row.before,
         after: {
@@ -118,7 +132,7 @@ fn caller_bound_item_address_survives_child_reset_without_payload_commitment() {
     let insertion = callee
         .sequence_insertions
         .iter()
-        .find(|i| i.calls.is_empty())
+        .find(|i| i.location.calls.is_empty())
         .unwrap();
     let StorageBase::Attached(required) = callee.place(insertion.item).unwrap().base else {
         panic!()
@@ -213,7 +227,7 @@ fn child_scope_insertions_keep_storage_until_container_cleanup() {
     let insertion = plan
         .sequence_insertions
         .iter()
-        .find(|i| i.calls.is_empty())
+        .find(|i| i.location.calls.is_empty())
         .unwrap();
     let reservation = plan
         .reservations
@@ -238,7 +252,10 @@ fn child_scope_insertions_keep_storage_until_container_cleanup() {
         }
         if step.events.contains(&MemoryEvent::Release(reservation.id)) {
             assert!(
-                proof.regional_actions(&proof.steps[step.proof_step]).iter().any(|(_, a)| a.kind == ActionKind::Clean && a.region == insertion.item)
+                proof
+                    .regional_actions(at(proof, &step.location))
+                    .iter()
+                    .any(|(_, a)| a.kind == ActionKind::Clean && a.region == insertion.item)
             );
         }
     }
@@ -304,7 +321,7 @@ fn multiple_returned_items_keep_distinct_storage_and_owned_fields() {
     let insertions: Vec<_> = plan
         .sequence_insertions
         .iter()
-        .filter(|i| i.calls.is_empty())
+        .filter(|i| i.location.calls.is_empty())
         .collect();
     assert_eq!(insertions.len(), 2);
     assert_ne!(
@@ -313,7 +330,7 @@ fn multiple_returned_items_keep_distinct_storage_and_owned_fields() {
     );
     let proof = &p.ownership().unwrap().body(&plan.key).unwrap().proof;
     for insertion in &insertions {
-        let row = &proof.steps[insertion.proof_step];
+        let row = at(proof, &insertion.location);
         assert!(
             proof
                 .owner_restitutions_at(row.before)
@@ -365,7 +382,7 @@ fn inserted_payload_coverage_keeps_actual_storage_and_typed_paths() {
     let proof = &p.ownership().unwrap().body(&plan.key).unwrap().proof;
     let last = plan.sequence_insertions.last().unwrap();
     let Some(crate::ownership::ProofOperation::Instruction(loc)) =
-        proof.steps[last.proof_step].operation.as_ref()
+        at(proof, &last.location).operation.as_ref()
     else {
         panic!()
     };
@@ -374,7 +391,7 @@ fn inserted_payload_coverage_keeps_actual_storage_and_typed_paths() {
     };
     let coverage = table
         .coverage()
-        .at(last.proof_step, CoverageSide::After, sequence.slot)
+        .at(&last.location, CoverageSide::After, sequence.slot)
         .unwrap();
     for insertion in &plan.sequence_insertions {
         let address = table.value(insertion.item).unwrap().id;
@@ -499,7 +516,7 @@ fn sequence_scalar_initialization_reuses_copy_for_all_builtin_scalar_kinds() {
     let mut alternatives: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
     for insertion in &branch.sequence_insertions {
         alternatives
-            .entry(insertion.point)
+            .entry((insertion.location.block, insertion.location.instruction))
             .or_default()
             .insert(insertion.component);
     }
@@ -575,7 +592,7 @@ fn externally_held_insertions_use_the_shared_input_and_frame_lifetimes() {
         let insertion = callee
             .sequence_insertions
             .iter()
-            .find(|i| i.calls.is_empty())
+            .find(|i| i.location.calls.is_empty())
             .unwrap();
         let StorageBase::Attached(id) = callee.place(insertion.item).unwrap().base else {
             panic!("external holder must carry the item requirement")

@@ -29,12 +29,14 @@ fn caller_supplies_disjoint_slots_before_call_and_forwarding_preserves_their_add
     let mut cursor = CursorModel::new(4096);
     let mut supplied = AddressBindings::default();
     let mut instances = std::collections::BTreeMap::new();
-    let ownership = p.ownership().unwrap().body(&caller.key).unwrap();
     let mut events = caller.entry.clone();
     for row in &caller.steps {
-        let proof = &ownership.proof.steps[row.proof_step];
+        let location = &row.location;
         events.extend(row.events.clone());
-        if proof.block == call.point.0 && proof.instruction == Some(call.point.1) {
+        if location.body == caller.key
+            && location.calls.is_empty()
+            && (location.block, location.instruction) == (call.point.0, Some(call.point.1))
+        {
             break;
         }
     }
@@ -330,4 +332,68 @@ fn forwarding_preserves_the_outer_slots_through_inner_scope_exit() {
             .iter()
             .any(|r| matches!(r.place.base, StorageBase::Attached(_)))
     );
+}
+
+#[test]
+fn same_signature_different_storage_is_decided_by_the_body() {
+    let p = super::tests::planned(concat!(
+        "struct Item{n:i64;new(n:i64){self.n=n;}}",
+        "fn existing(flag:read bool,a:Item,b:Item)Item #(return:a|b){if flag{return a;}return b;}",
+        "fn fresh(flag:read bool,a:Item,b:Item)Item #(return:a|b){",
+        "let left=Item::new(1);let right=Item::new(2);if flag{return left;}return right;}",
+        "fn main(){let a=Item::new(1);let b=Item::new(2);",
+        "{let x=existing(true,a,b);}{let y=fresh(false,a,b);}}"
+    ));
+    let caller = by_name(&p, "main");
+    for (name, count) in [("existing", 0), ("fresh", 2)] {
+        let callee = by_name(&p, name);
+        assert_eq!(callee.candidates.len(), 2);
+        let call = caller
+            .calls
+            .iter()
+            .find(|call| call.callee == callee.key)
+            .unwrap();
+        let instruction = &caller.blocks[call.point.0.0].instructions[call.point.1];
+        assert_eq!(instruction.result_slots.len(), count, "{name}");
+    }
+}
+
+#[test]
+fn scalar_copy_keeps_semantic_actions_without_physical_events_on_assignment() {
+    use crate::ownership::{ActionKind, FlowInstruction};
+    let p = super::tests::planned("fn main()i64{let n=42;return n;}");
+    let plan = by_name(&p, "main");
+    let body = p.ownership().unwrap().body(&plan.key).unwrap();
+    let assign = body
+        .proof
+        .steps
+        .iter()
+        .find(|row| {
+            let src = &row.source;
+            src.instruction.is_some_and(|i| {
+                matches!(
+                    body.effects.graph.blocks[src.block.0].instructions[i].instruction,
+                    FlowInstruction::Assign { .. }
+                )
+            })
+        })
+        .unwrap();
+    assert_eq!(
+        body.proof
+            .actions(assign)
+            .map(|a| a.kind)
+            .collect::<Vec<_>>(),
+        [ActionKind::Read, ActionKind::Copy, ActionKind::Move]
+    );
+    let src = &assign.source;
+    let point = &plan.blocks[src.block.0].instructions[src.instruction.unwrap()];
+    assert!(matches!(
+        point.mutation,
+        Some(MemoryScopeMutation::Batch(_))
+    ));
+    assert_eq!(point.steps.len(), 1);
+    let step = &plan.steps[point.steps[0]];
+    assert_eq!(step.location.instruction, src.instruction);
+    assert!(step.events.is_empty());
+    assert!(point.reserve.is_empty() && point.release.is_empty());
 }

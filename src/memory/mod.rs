@@ -1,18 +1,14 @@
-//! Physical storage planning over saved layouts and validated ownership evidence.
+//! Physical storage planning over execution flow, binding mutations and typed layouts.
 //! No parser, resolver, inference or ownership validator is invoked by this pass.
-pub(crate) mod ownership_consumers;
-mod ownership_metadata;
-pub use ownership_consumers::MemoryOwnership;
+use crate::ownership::execution::{BodyFlow, ExecutionFlow, FlowCode, Visit};
 mod address;
 mod coverage;
-mod guarded_lifetimes;
 mod storage_evidence;
-pub use guarded_lifetimes::GuardedLifetimes;
 pub use storage_evidence::{MemoryPointId, PhysicalLifetimes};
 
 pub use coverage::{
-    BoundedRegion, CoverageSide, CoverageTable, PositionCoverage, PositionCoverageTemplate,
-    RegionTemplate,
+    BoundedRegion, CoverageSide, CoverageTable, MemoryLocation, PositionCoverage,
+    PositionCoverageTemplate, RegionTemplate,
 };
 mod cursor;
 mod pages;
@@ -42,7 +38,7 @@ pub use regions::{
 use crate::{
     ast::{NodeId, ScopeId, Span},
     body_typer::BodyKey,
-    ownership::{ActionKind, ActivationId, AddressId, Component, LabelOrigin, OwnershipInfo},
+    ownership::{ActivationId, AddressId, Component, LabelOrigin, execution::CreationKind},
     program::Target,
     types::TypeId,
 };
@@ -263,16 +259,6 @@ pub enum MemoryEvent {
     Pin(AddressId),
     Unpin(AddressId),
     Reserve(ReservationId),
-    /// Original action order/source remains in the immutable ownership resource.
-    OwnershipAction {
-        step: usize,
-        action: usize,
-    },
-    CancellationAction {
-        suspension: usize,
-        outcome: usize,
-        action: usize,
-    },
     BindComponent {
         parent: AddressId,
         component: Component,
@@ -286,7 +272,8 @@ pub enum MemoryEvent {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepPlan {
-    pub proof_step: usize,
+    pub location: MemoryLocation,
+    pub node: NodeId,
     pub events: Vec<MemoryEvent>,
     pub before: MemoryPointId,
     pub after: MemoryPointId,
@@ -315,16 +302,15 @@ impl Default for AllocationContext {
         }
     }
 }
-/// A finite shared-slot proof over one saved callable CFG. Row indices refer
-/// to ownership().body(site.body).proof, never to a caller's replay ordinals.
+/// A finite shared-slot proof over one callable CFG. All witnesses use
+/// the same location keys as site lookup and physical coverage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepeatReuseProof {
     pub site: SiteKey,
     pub storage: BTreeSet<AddressId>,
-    pub constructions: Vec<usize>,
-    pub reentries: Vec<usize>,
-    /// Indices into GuardedBodyProof::loop_closures, with complete resource equations.
-    pub loop_equations: Vec<usize>,
+    pub constructions: Vec<MemoryLocation>,
+    pub reentries: Vec<MemoryLocation>,
+    pub back_edges: Vec<MemoryLocation>,
 }
 
 /// A saved append witness. Scalar initialization copies into a fresh bounded
@@ -335,11 +321,8 @@ pub struct SequenceInsertion {
     /// Original resource conjunction; independent receiver/item alternatives
     /// remain correlated through later physical and executable consumers.
     pub condition: crate::ownership::ResourceCondition,
-    pub proof_step: usize,
-    pub context: BodyKey,
-    pub calls: Vec<NodeId>,
+    pub location: MemoryLocation,
     pub node: NodeId,
-    pub point: (crate::ownership::BlockId, usize),
     pub sequence: AddressId,
     pub source: AddressId,
     pub item: AddressId,
@@ -368,8 +351,7 @@ pub struct ExitMemoryPlan {
     pub selected: Option<StoragePlace>,
 }
 
-/// Instructions point into the shared evidence and site tables. A proof row
-/// may represent an alternative to another row at the same coordinate.
+/// Each instruction can have several visits at the same coordinate.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InstructionMemoryPlan {
     pub steps: Vec<usize>,
@@ -401,13 +383,18 @@ pub struct BodyMemoryPlan {
     /// Same indices as the saved flow graph. No duplicate graph or unrolled loops.
     pub blocks: Vec<BlockMemoryPlan>,
     pub candidates: Vec<ReturnCandidate>,
-    /// Map proof alternatives at one site to their shared physical resource.
+    /// Live storage at each physical return, before any forwarding changes
+    /// the caller's destinations. A previous occupant of a field is excluded.
+    pub returns: Vec<(crate::ownership::BlockId, MemoryPointId, Option<AddressId>)>,
+    /// Map construction alternatives at one site to their shared physical resource.
     pub roots: Vec<ReservationId>,
     pub key: BodyKey,
     pub sites: Vec<AllocationSite>,
     pub repeat_reuse: Vec<RepeatReuseProof>,
     pub reservations: Vec<Reservation>,
     pub addresses: BTreeMap<AddressId, StoragePlace>,
+    /// Concrete type of each storage binding, including projected inputs.
+    pub value_types: BTreeMap<AddressId, TypeId>,
     pub scopes: Vec<ScopeRange>,
     pub frame: Option<FrameLayout>,
     pub entry: Vec<MemoryEvent>,
@@ -429,7 +416,7 @@ pub struct BodyMemoryPlan {
     pub finalization_contexts:
         BTreeMap<(crate::ownership::BlockId, Option<usize>), AllocationContext>,
     pub deferred_results: Vec<DeferredResult>,
-    /// Physical liveness already established from the saved ownership proof.
+    /// Physical liveness from guarded flow mutations at the visited locations.
     pub storage: PhysicalLifetimes,
     pub deferred_invocations: Vec<DeferredInvocation>,
     /// Original call boundaries and storage supplied before execution. These
@@ -535,8 +522,7 @@ pub struct CancellationPlan {
 }
 #[derive(Debug)]
 pub struct MemoryInfo {
-    pub(crate) ownership: Arc<OwnershipInfo>,
-    pub(crate) prepared: MemoryOwnership,
+    pub(crate) flow: Arc<ExecutionFlow>,
     pub target: Target,
     pub layouts: LayoutTable,
     pub constants: LayoutConstantTable,
@@ -551,7 +537,7 @@ impl MemoryInfo {
             fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 let x = self.0;
                 out.debug_struct("MemoryOutput")
-                    .field("upstream", &"ownership output")
+                    .field("upstream", &"execution flow")
                     .field("target", &x.target)
                     .field("layouts", &x.layouts)
                     .field("constants", &x.constants)
@@ -568,10 +554,6 @@ impl MemoryInfo {
     }
     pub fn bodies(&self) -> impl ExactSizeIterator<Item = &BodyMemoryPlan> {
         self.bodies.values()
-    }
-    pub fn prepared_ownership(&self) -> &MemoryOwnership { &self.prepared }
-    pub fn ownership(&self) -> &OwnershipInfo {
-        &self.ownership
     }
 }
 
@@ -653,7 +635,7 @@ mod page_tests;
 #[cfg(test)]
 mod result_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod constant_tests;

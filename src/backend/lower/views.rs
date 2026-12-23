@@ -10,7 +10,14 @@ impl Lowerer<'_> {
         types: &BTreeMap<SlotId, TypeId>,
     ) -> Result<Instruction, Error> {
         let mut selected = None;
-        for (row_index, row) in self.body.proof.steps.iter().enumerate() {
+        let geometry = self
+            .program
+            .addresses()
+            .and_then(|resource| resource.body(&self.body.effects.key))
+            .ok_or_else(|| self.gap("missing body address table"))?
+            .coverage();
+        let mut visits = std::collections::HashMap::new();
+        for row in &self.body.proof.steps {
             if (row.block, row.instruction) != point
                 || !row.calls.is_empty()
                 || row.source.body != self.body.effects.key
@@ -26,15 +33,8 @@ impl Lowerer<'_> {
                 .descriptors
                 .as_ref()
                 .map_err(|why| self.gap(why.clone()))?;
-            let coverage = self
-                .program
-                .addresses()
-                .unwrap()
-                .body(&self.body.effects.key)
-                .and_then(|a| {
-                    a.coverage()
-                        .at(row_index, crate::memory::CoverageSide::After, target)
-                })
+            let location = crate::memory::MemoryLocation::visit(&row.source, &mut visits);
+            let coverage = geometry.at(&location, crate::memory::CoverageSide::After, target)
                 .ok_or_else(|| self.gap("missing saved partial coverage"))?;
             let mut parts = vec![];
             let root = self.view_part(

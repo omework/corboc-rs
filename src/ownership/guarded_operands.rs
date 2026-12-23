@@ -91,6 +91,7 @@ pub struct GuardedViewResource {
     >,
 }
 impl GuardedProofStep {
+    #[cfg(test)]
     pub(crate) fn save_operands(
         &mut self,
         resources: &EvolvingResourceProof,
@@ -101,6 +102,7 @@ impl GuardedProofStep {
         types: &crate::types::TypeTable,
     ) {
         let namespace = resources.points[self.before.ordinal()].namespace;
+        self.bind_view(resources, types);
         let read = |source: &Place, at, when| {
             resources
                 .storage_at(namespace, source, at, when)
@@ -224,51 +226,6 @@ impl GuardedProofStep {
         }
         if let Some(ProofOperation::Instruction(LocatedInstruction {
             instruction:
-                FlowInstruction::Bind {
-                    slot,
-                    value: ValueInit::View { .. },
-                    ..
-                }
-                | FlowInstruction::Rebind {
-                    slot,
-                    value: ValueInit::View { .. },
-                    ..
-                },
-            ..
-        })) = &self.operation
-        {
-            let descriptors = (|| {
-                let mut descriptors = std::collections::BTreeMap::<_, Vec<_>>::new();
-                for &(when, point) in &self.endings {
-                    for value in resources
-                        .descendants_at(namespace, &Place::whole(*slot), point, when)
-                        .map_err(|e| format!("invalid saved view operand: {e:?}"))?
-                    {
-                        if matches!(
-                            types.get(resources.types[&value.value.1]),
-                            Some(crate::types::Type::Partial { .. })
-                        ) {
-                            descriptors.entry(value.value.0).or_default().push(
-                                SavedResourceValue {
-                                    condition: value.condition,
-                                    value: value.value.2,
-                                },
-                            );
-                        }
-                    }
-                }
-                if descriptors.is_empty() {
-                    return Err("partial construction has no saved descriptor".into());
-                }
-                Ok(descriptors)
-            })();
-            self.view = Some(GuardedViewResource {
-                target: *slot,
-                descriptors,
-            });
-        }
-        if let Some(ProofOperation::Instruction(LocatedInstruction {
-            instruction:
                 FlowInstruction::AppendSequence {
                     sequence,
                     item,
@@ -369,6 +326,55 @@ impl GuardedProofStep {
                 Ok(inserted)
             })());
         }
+    }
+    pub(crate) fn bind_view(&mut self, resources:&BindingState<'_>,types:&crate::types::TypeTable) {
+        let namespace=resources.points[self.before.ordinal()].namespace;
+        if let Some(ProofOperation::Instruction(LocatedInstruction {
+            instruction:
+                FlowInstruction::Bind {
+                    slot,
+                    value: ValueInit::View { .. },
+                    ..
+                }
+                | FlowInstruction::Rebind {
+                    slot,
+                    value: ValueInit::View { .. },
+                    ..
+                },
+            ..
+        })) = &self.operation
+        {
+            let descriptors = (|| {
+                let mut descriptors = std::collections::BTreeMap::<_, Vec<_>>::new();
+                for &(when, point) in &self.endings {
+                    for value in resources
+                        .descendants_at(namespace, &Place::whole(*slot), point, when)
+                        .map_err(|e| format!("invalid saved view operand: {e:?}"))?
+                    {
+                        if matches!(
+                            types.get(resources.types[&value.value.1]),
+                            Some(crate::types::Type::Partial { .. })
+                        ) {
+                            descriptors.entry(value.value.0).or_default().push(
+                                SavedResourceValue {
+                                    condition: value.condition,
+                                    value: value.value.2,
+                                },
+                            );
+                        }
+                    }
+                }
+                if descriptors.is_empty() {
+                    return Err("partial construction has no saved descriptor".into());
+                }
+                Ok(descriptors)
+            })();
+            self.view = Some(GuardedViewResource {
+                target: *slot,
+                descriptors,
+            });
+        }
+
     }
 }
 

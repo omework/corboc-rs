@@ -647,14 +647,15 @@ identify, directly or through existing analysis resources:
 
 - The abstract storage identity.
 - Construction point and resolved layout requirements.
-- Validated ownership transitions along reachable paths.
+- Binding changes along reachable paths of the validated execution flow.
 - Structural storage relationships and any required destination.
 - Potential final destinations and destruction points.
 - Existing restitution obligations and lifetime constraints.
 
-Use the ownership analysis and resolved contracts already available in
-Program. Add planning metadata only where required. Do not reconstruct
-the ownership proof from syntax.
+Use the execution flow and binding changes published in Program after
+validation. Read the actual exits of each callable. Do not consume semantic
+proofs, reconstruct ownership from syntax or infer physical choices from
+permitted return sources.
 
 A final storage destination is an abstract place where the value can
 ultimately reside for the required lifetime. It is not necessarily the
@@ -866,8 +867,10 @@ lexical scopes. Every return has the same declared result layout for that
 specialization. The executed path selects one result binding. Its storage
 can differ between paths.
 
-Identify candidates from the saved return and construction witnesses.
-Track the identity of the value reaching each exit, including through
+Derive candidates from the callable's execution flow. Its signature
+describes permitted sources and the output type. Only the body tells the
+planner which values are constructed together and which one each exit
+selects. Track the identity of the value reaching each exit, including through
 renaming and forwarding. Counting return statements or collecting identifier
 spellings is insufficient. Several exits can return the same value, and one
 exit can select among several values.
@@ -940,7 +943,7 @@ lifetime. This is the same ordinary reservation/address model used by backing
 regions; no relocation of an initialized value or hidden allocator is introduced.
 
 Use saved structural parent/component relationships, typed link offsets,
-allocation origins and live proof states. A local dependency requires an already
+allocation origins and live storage at each flow location. A local dependency requires an already
 available containing reservation whose physical lifetime covers the component
 on every saved path. Reserve the dependency with its owner; release it after
 the owner's validated finalization. The dependency may remain physically
@@ -961,10 +964,10 @@ creation-time capacity; duplicated call-history observations cannot replace it
 with the policy of a later scope.
 
 Allocation provenance includes the resolved source instruction and saved lexical
-invocation path. Distinguish two uses of one helper, and correlate alternative
-proof witnesses without treating witness ordinals as source CFG coordinates.
-The ownership stage saves invocation boundaries during contract replay as well
-as ordinary traversal; memory planning never reruns it to recover missing data.
+invocation path. Distinguish two uses of one helper by their actual flow
+locations and correlate alternative exits with the appropriate invocation.
+The flow dispatcher supplies call boundaries and binding mutations. A missing
+binding stops planning without invoking a previous pass.
 
 A repeated site cannot be collapsed into one pre-reserved owner cell without a
 finite storage proof. Cyclic/ambiguous requirements, a value that outlives the
@@ -1006,8 +1009,8 @@ describes the direct storage updates of each occurrence. Inputs that depend on
 validated ownership, selected flow edges or concrete types stay explicit.
 The [flow planner](docs/stages/94-memory-flow-planning.md) indexes storage
 actions by body, block and instruction or terminator. It visits child scopes
-in the same graph. Each exit identifies its surviving storage from the saved
-ownership evidence. A release can end a reservation below the cursor. Only a
+in the same graph. Each exit identifies its surviving storage in the
+current memory state. A release can end a reservation below the cursor. Only a
 proven dead suffix can move the cursor back.
 
 Keep the common prefix of a conditional once. Associate the path-specific
@@ -1028,12 +1031,39 @@ dependent reservations keep their established lifetime schedules.
 
 ### 7.1 Physical lifetime changes and call bindings
 
-The [execution-flow walker](docs/stages/96-flow-memory-state.md) applies
-resolved memory mutations to one evolving state per concrete body. Assume
-validated ownership and use its saved guarded identities and effects directly.
-Produce executable bindings and physical memberships at their coordinates
-during this walk. No separate consumer preparation or lifetime projection is
-required. Placement can wait for related bodies' symbolic reservations.
+The [callable traversal](docs/stages/98-callable-memory-flow.md) starts at
+the entry point and follows invocations as it encounters them. Suspend the
+caller cursor, plan the concrete callee and resume with its storage
+requirements. A repeated call instantiates those requirements at its own
+site. Keep recursive edges finite by linking back to the active body.
+Validate the resulting storage dependencies before publishing the plan.
+
+Ownership success gates publication of the typed execution flow. The planner
+consumes that flow, committed binding changes and memory mutations. It shares
+the identity space, predicate graph and state fields directly with the flow
+dispatcher. It must remain possible to discard the semantic proof objects
+after validation and compute the same physical plan. The executable backend
+still requires its own saved semantic operands.
+The declaration can admit unused alternatives or an independent result.
+Neither fact identifies a physical slot. Resolve component bindings at the
+actual return, excluding earlier occupants of the same field. Preserve
+dynamic selection when the available exits disagree.
+
+Look up storage by concrete body, block, instruction or terminator, call
+path and visit. Keep cancellation separate from ordinary execution.
+Apply a resolved storage mutation at its instruction, including the ordered
+members of a batch. A completed body supplies the placement constraints
+for its caller. Finalize cross-body bindings when the plans are linked.
+
+Memory events record only changes to storage. Preserve the order of
+construction, restitution and cleanup in their owning stage. The memory
+plan must keep storage live through the instruction and its cleanup,
+including cancellation, without copying ownership action numbers into
+the event stream. A step can have no storage events at all.
+[Stage 99](docs/stages/99-independent-memory-flow.md) defines the current
+resource boundary. Return selections, suspension roots and loop boundaries
+are evaluated at their own flow locations. A loop can reuse a slot only if
+its dependencies are dead at every relevant boundary and incoming edge.
 
 The [physical lifetime index](docs/stages/95-memory-planning.md) records
 scope membership, live addresses and structural relationships once for each

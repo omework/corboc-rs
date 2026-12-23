@@ -63,7 +63,7 @@ impl Pass<'_> {
         });
         let persistent = self
             .body
-            .proof
+            .state
             .storage
             .suspensions
             .iter()
@@ -73,7 +73,7 @@ impl Pass<'_> {
             done.insert(id);
             return Ok(());
         }
-        let parent = common_parent(r.witness, &self.parents, &self.proof_aliases);
+        let parent = common_parent(r.witness, &self.parents, &self.aliases);
         // A stored sequence item has a cell in separate backing, not a static
         // field of the descriptor. Keep its existing reservation through the
         // common retention proof instead of inventing a descriptor byte offset.
@@ -202,7 +202,7 @@ impl Pass<'_> {
             // virtual reservation can cover construction, without initialization.
             let values = self.reservation_values(id, addresses);
             let owner_values = self.reservation_values(owner, addresses);
-            let owner_boundary = before_point(&self.body.proof.steps[owner_birth.step]);
+            let owner_boundary = before_point(&self.body.state.steps[owner_birth.step]);
             if self.lifetime_points.iter().any(|&point| {
                 point.ordinal() >= owner_boundary.ordinal()
                     && self.any_live_at(point, &values)
@@ -243,7 +243,7 @@ impl Pass<'_> {
         record.point = point;
         record.place = place.clone();
         for (&value, mapped) in addresses.iter_mut() {
-            if canonical_address(value, &self.proof_aliases) == r.witness {
+            if canonical_address(value, &self.aliases) == r.witness {
                 *mapped = place.clone();
             } else if mapped.base == StorageBase::Reservation(id) {
                 // Inline descendants are views of these same bytes. Forward
@@ -291,7 +291,7 @@ impl Pass<'_> {
                 // aggregate. Retain the old allocation through the outgoing
                 // root, not through an arbitrary interior byte offset.
                 let mut holder = None;
-                let all = self.body.proof.storage.exits.iter().all(|exit| {
+                let all = self.body.state.storage.exits.iter().all(|exit| {
                     if !self.any_live_at(exit.point, &values) {
                         return true;
                     }
@@ -336,7 +336,7 @@ impl Pass<'_> {
                 continue;
             }
             let owner_values = self.reservation_values(owner, addresses);
-            let birth_boundary = before_point(&self.body.proof.steps[birth.step]);
+            let birth_boundary = before_point(&self.body.state.steps[birth.step]);
             if self
                 .lifetime_points
                 .iter()

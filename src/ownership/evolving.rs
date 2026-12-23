@@ -57,7 +57,7 @@ pub use finalization::{EvolvingFinalization, FinalizationEvent};
 pub use instruction_cursor::{EvolvingInstruction, InstructionEvent, InstructionRequest};
 pub use operation::{EvolvingOperation, OperationEvent};
 pub use publication::{
-    BoundaryEquation, BoundaryRelation, EvolvingResourceProof, EvolvingResourcePublisher,
+    BindingState, BoundaryEquation, BoundaryRelation, EvolvingResourceProof, EvolvingResourcePublisher,
     GuardedResourcePoint, ResourceCondition, SavedPredecessor, SavedResourceValue, SavedScope,
     SavedSlotPhase, SavedSlotValue,
 };

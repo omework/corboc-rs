@@ -80,7 +80,7 @@ fn saved_parameter_schemas_seed_concrete_caller_shadows_and_input_resources() {
     assert_eq!(resources.roots.len(), 1);
     assert_eq!(resources.origins.len(), 3);
     assert!(resources.metadata.is_empty());
-    let metadata = crate::memory::ownership_consumers::prepare_entry_metadata(&resources, &code);
+    let metadata = crate::backend::operands::prepare_entry_metadata(&resources, &code);
     assert_eq!(metadata.len(), 3);
     assert!(metadata[0].temporary);
     assert!(
@@ -382,7 +382,7 @@ fn parametric_return_keeps_external_field_debts_and_runtime_dispositions() {
         .unwrap();
     let effects = EffectTable::default();
     assert!(entry.resources.metadata.is_empty());
-    let metadata = crate::memory::ownership_consumers::prepare_entry_metadata(&entry.resources, &code);
+    let metadata = crate::backend::operands::prepare_entry_metadata(&entry.resources, &code);
     for value in metadata.iter()
         .filter(|value| !value.place.path.is_empty())
     {

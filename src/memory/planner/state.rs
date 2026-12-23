@@ -1,7 +1,7 @@
 //! Symbolic storage decisions made while walking a callable. Physical offsets
 //! wait for all possible result destinations and invocation links.
 use super::*;
-use crate::ownership::{GuardedBodyProof, Place};
+use crate::ownership::Place;
 
 #[derive(Default)]
 pub(super) struct FlowState {
@@ -18,43 +18,35 @@ pub(super) struct FlowState {
     pub creation_origins: BTreeMap<AddressId, StorageOrigin>,
 }
 
+/// The graph already supplied the occurrence. Two identical instructions
+/// at different sites must never be disambiguated by comparing their syntax.
 pub(super) fn source_point(
-    info: &MemoryOwnership,
-    body: &BodyKey,
+    effects: &crate::ownership::execution::FlowCode,
+    source: &crate::ownership::EvolvingFlowPoint,
     node: NodeId,
     instruction: &FlowInstruction,
 ) -> Result<(crate::ownership::BlockId, usize), MemoryErrorKind> {
-    let code = info
-        .effects()
-        .get(body)
-        .ok_or_else(|| MemoryErrorKind::MissingEvidence("missing saved caller graph".into()))?;
-    let mut points = code.graph.blocks.iter().enumerate().flat_map(|(block, b)| {
-        b.instructions
-            .iter()
-            .enumerate()
-            .filter_map(move |(index, i)| {
-                (i.node == node && &i.instruction == instruction)
-                    .then_some((crate::ownership::BlockId(block), index))
-            })
+    let point = source.instruction.and_then(|index| {
+        let block = effects
+            .get(&source.body)?
+            .graph
+            .blocks
+            .get(source.block.0)?;
+        let located = block.instructions.get(index)?;
+        (located.node == node && &located.instruction == instruction)
+            .then_some((source.block, index))
     });
-    let point = points.next().ok_or_else(|| {
-        MemoryErrorKind::MissingEvidence("missing saved source instruction".into())
-    })?;
-    if points.next().is_some() {
-        return Err(MemoryErrorKind::MissingEvidence(
-            "ambiguous saved source instruction".into(),
-        ));
-    }
-    Ok(point)
+    point.ok_or_else(|| MemoryErrorKind::MissingEvidence("invalid execution coordinate".into()))
 }
 
 /// Evidence for the current instruction only. No state is copied at an edge.
 pub(super) struct Occurrence<'a> {
     pub program: &'a Program,
-    pub info: &'a MemoryOwnership,
+    pub info: &'a Planning,
     pub policies: &'a AllocationPolicies,
     pub root: Option<ScopeInstance>,
     pub parameter_scope: ScopeId,
+    pub body_key: &'a BodyKey,
     pub index: usize,
 }
 
@@ -62,32 +54,27 @@ impl FlowState {
     pub(super) fn apply(
         &mut self,
         current: &Occurrence<'_>,
-        proof: &mut GuardedBodyProof,
+        body: &BodyState,
         mutation: Option<&MemoryScopeMutation>,
     ) -> Result<(), MemoryErrorKind> {
         let i = current.index;
-        if matches!(proof.steps[i].operation, Some(ProofOperation::Call { .. })) {
+        if matches!(
+            body.steps[i].operation,
+            Some(LocatedInstruction {
+                instruction: FlowInstruction::Invoke { .. },
+                ..
+            })
+        ) {
             self.invocations.insert(i);
         }
         // An implicit temporary, a nested construction and a source value
         // use the same reservation primitive. Consume each address once.
         let mut reserved = false;
-        let mut bound = false;
         if let Some(update) = mutation {
-            self.mutate(current, proof, update, &mut reserved, &mut bound)?;
+            self.mutate(current, body, update, &mut reserved)?;
         }
-        if !reserved
-            && proof
-                .actions(&proof.steps[i])
-                .any(|a| creation(a.kind).is_some() || a.kind == ActionKind::BeginInitialization)
-        {
-            self.reserve(current, proof)?;
-        }
-        if !bound
-            && matches!(&proof.steps[i].operation,Some(ProofOperation::Instruction(loc))
-            if matches!(loc.instruction, FlowInstruction::Assign {acquired:true,..}))
-        {
-            ownership_consumers::bind_destination(proof, i);
+        if !reserved && !body.steps[i].creations.is_empty() {
+            self.reserve(current, body)?;
         }
         Ok(())
     }
@@ -95,31 +82,30 @@ impl FlowState {
     fn mutate(
         &mut self,
         current: &Occurrence<'_>,
-        proof: &mut GuardedBodyProof,
+        body: &BodyState,
         update: &MemoryScopeMutation,
         reserved: &mut bool,
-        bound: &mut bool,
     ) -> Result<(), MemoryErrorKind> {
         use MemoryScopeMutation as M;
         let i = current.index;
-        let step = &proof.steps[i];
+        let step = &body.steps[i];
         match update {
             M::Batch(items) => {
                 for item in items {
-                    self.mutate(current, proof, item, reserved, bound)?;
+                    self.mutate(current, body, item, reserved)?;
                 }
             }
             M::Reserve { .. } => {
                 if !*reserved {
-                    self.reserve(current, proof)?;
+                    self.reserve(current, body)?;
                     *reserved = true;
                 }
             }
             M::EnterScope { .. } => {
                 if self.own[i] {
-                    let before = frames(&proof.storage, step.before);
+                    let before = frames(&body.storage, step.before);
                     for end in after_points(step) {
-                        for frame in frames(&proof.storage, end) {
+                        for frame in frames(&body.storage, end) {
                             if !before.contains(&frame) {
                                 self.scopes.entry(frame).or_insert(ScopeRange {
                                     instance: frame,
@@ -132,16 +118,11 @@ impl FlowState {
                     }
                 }
             }
-            M::SetBinding { .. } => {
-                // Transport the original storage. A receipt can bind a
-                // caller's place without allocating a local value.
-                ownership_consumers::bind_destination(proof, i);
-                *bound = true;
-            }
-            M::SetInitialized { .. } => {
-                // Initializing a reserved inline destination does not create
-                // another allocation. Resolve the saved target on each exit.
-                let Some(ProofOperation::Instruction(loc)) = &step.operation else {
+            M::SetBinding { .. } | M::SetInitialized { .. } => {
+                // Both mutations install a destination. A transfer keeps the
+                // address while a scalar write can initialize reserved storage.
+                // Neither allocates a second copy of the destination.
+                let Some(loc) = &step.operation else {
                     return Ok(());
                 };
                 let destination = match &loc.instruction {
@@ -151,9 +132,9 @@ impl FlowState {
                     | FlowInstruction::AddressOf { output: slot, .. } => Place::whole(*slot),
                     _ => return Ok(()),
                 };
-                let r = &proof.resources;
+                let r = &body.bindings;
                 for &(guard, end) in &step.endings {
-                    if !proof.storage.is_runtime_observation(end) {
+                    if !body.storage.is_runtime_observation(end) {
                         continue;
                     }
                     for target in r
@@ -164,7 +145,7 @@ impl FlowState {
                             ))
                         })?
                     {
-                        if proof.storage.is_initialized(target.value, end) {
+                        if body.storage.is_initialized(target.value, end) {
                             self.initialized.insert(target.value);
                         }
                     }
@@ -183,7 +164,7 @@ impl FlowState {
     fn reserve(
         &mut self,
         current: &Occurrence<'_>,
-        proof: &GuardedBodyProof,
+        body: &BodyState,
     ) -> Result<(), MemoryErrorKind> {
         let Occurrence {
             program,
@@ -192,36 +173,40 @@ impl FlowState {
             root,
             parameter_scope,
             index: i,
+            ..
         } = *current;
-        let step = &proof.steps[i];
-        // The instruction gives the static request. The saved action gives
+        let step = &body.steps[i];
+        // The instruction gives the static request. Its storage edits give
         // each concrete address, including implicit construction and cleanup.
-        for (node, action) in proof.regional_actions(step) {
-            if action.kind == ActionKind::BeginInitialization {
-                self.initialized.insert(action.region);
+        let node = step.node;
+        for edit in &step.creations {
+            if edit.kind == CreationKind::BeginInitialization {
+                self.initialized.insert(edit.region);
             }
-            if let Some(kind) = creation(action.kind) {
-                let fs = frames(&proof.storage, action.point);
-                let actual = &proof.resources.points[action.point.ordinal()].source;
-                let own = actual.body == proof.key
+            if let Some(kind) = creation(edit.kind) {
+                let fs = frames(&body.storage, edit.point);
+                let actual = &body.bindings.points[edit.point.ordinal()].source;
+                let own = &actual.body == current.body_key
                     && fs.iter().rev().find(|f| f.scope == parameter_scope) == root.as_ref();
                 let context = actual.body.clone();
-                // Replay ordinals identify witnesses, not static CFG sites.
-                if self.births.get(&action.region).is_some_and(|b| b.step <= i) {
+                // The first creation fixes the storage site across visits.
+                if self.births.get(&edit.region).is_some_and(|b| b.step <= i) {
                     continue;
                 }
                 let point = {
                     match step.operation.as_ref() {
-                        Some(ProofOperation::Unwind { .. }) => None,
-                        Some(ProofOperation::Instruction(loc)) => {
-                            Some(source_point(info, &context, loc.node, &loc.instruction)?)
-                        }
+                        Some(loc) => Some(source_point(
+                            info.effects(),
+                            &step.source,
+                            loc.node,
+                            &loc.instruction,
+                        )?),
                         _ => step.instruction.map(|index| (step.block, index)),
                     }
                 };
                 let origin = info
                     .identities()
-                    .owner_label(action.position.owner)
+                    .owner_label(edit.position.owner)
                     .and_then(|label| info.identities().label_origin(label))
                     .ok_or_else(|| {
                         MemoryErrorKind::MissingEvidence("missing saved owner origin".into())
@@ -241,19 +226,11 @@ impl FlowState {
                 // when the origin lies outside this callable.
                 let source = if enclosing_body(program, source) == Some(context.declaration) {
                     source
-                } else if let Some(ProofOperation::Unwind { block, .. }) = step.operation.as_ref() {
-                    *info
-                        .effects()
-                        .get(&context)
-                        .and_then(|code| code.origins.get(block))
-                        .ok_or_else(|| {
-                            MemoryErrorKind::MissingEvidence("missing saved boundary origin".into())
-                        })?
                 } else {
                     node
                 };
                 if matches!(
-                    program.types().get(action.ty),
+                    program.types().get(edit.ty),
                     Some(crate::types::Type::Sequence(_) | crate::types::Type::Future(_))
                 ) {
                     if let Some(setting) = fs
@@ -263,34 +240,37 @@ impl FlowState {
                         .copied()
                         .or_else(|| policies.block_at(program, node))
                     {
-                        self.region_policies.entry(action.region).or_insert(setting);
+                        self.region_policies.entry(edit.region).or_insert(setting);
                     }
                 }
                 let key = SiteKey {
                     body: context,
                     node: source,
                     origin,
-                    ty: action.ty,
+                    ty: edit.ty,
                     kind,
-                    slot: instruction_slot(step.operation.as_ref()),
+                    slot: step
+                        .operation
+                        .as_ref()
+                        .and_then(|op| op.instruction.construction_slot()),
                     path: step
                         .created_paths
                         .as_ref()
                         .map_err(|why| MemoryErrorKind::MissingEvidence(why.clone()))?
-                        .get(&action.region)
+                        .get(&edit.region)
                         .cloned()
-                        .unwrap_or_else(|| action.position.path.clone()),
+                        .unwrap_or_else(|| edit.position.path.clone()),
                     point,
                 };
                 self.creation_origins.insert(
-                    action.region,
+                    edit.region,
                     StorageOrigin {
                         site: key.clone(),
                         calls: step.calls.clone(),
                     },
                 );
                 self.births.insert(
-                    action.region,
+                    edit.region,
                     Birth {
                         key,
                         step: i,

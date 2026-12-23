@@ -36,6 +36,8 @@ pub use scope_mutation::{
     OwnershipBindingState, OwnershipScopeMutation, RhsMutationInput, UnresolvedOwnershipMutation,
 };
 
+pub(crate) mod execution;
+pub use execution::DescriptorLifetime;
 mod evolving;
 pub use evolving::{
     AssignmentEvent, CancellationEvent, EncounteredBinding, EndingInstructionEvent,
@@ -50,7 +52,7 @@ pub use evolving::{
     StackRegion, StructuralField, StructuralValue, UnpackEvent, ValuePredicateOrigin,
     ValuePredicateSource, ValueTest,
 };
-pub use evolving::{BoundaryEquation, BoundaryRelation};
+pub use evolving::{BindingState, BoundaryEquation, BoundaryRelation};
 
 mod conditional_stack;
 pub use conditional_stack::{ConditionalStacks, ConditionalTop, StackError, StackId};
@@ -80,6 +82,8 @@ mod proof_stream;
 pub use guarded_operands::RestitutionWitness;
 mod guarded_coverage;
 mod guarded_proof;
+#[cfg(test)]
+mod guarded_lifetimes;
 pub use guarded_coverage::{GuardedCoverageHole, GuardedCoverageOperand};
 mod guarded_operands;
 pub use guarded_operands::{
@@ -89,7 +93,7 @@ mod guarded_storage;
 pub use guarded_storage::GuardedStorage;
 mod guarded_resources;
 pub use guarded_proof::{
-    DescriptorLifetime, GuardedAssignmentResource, GuardedBodyProof, GuardedCallResource,
+    GuardedAssignmentResource, GuardedBodyProof, GuardedCallResource,
     GuardedCleanupResource, GuardedProofEvent, GuardedProofRecorder, GuardedProofStep,
     GuardedSuspension, GuardedWitness, SavedOwnershipAction,
 };
@@ -107,7 +111,7 @@ pub use coverage_evidence::{
     NameAddressResource,
 };
 pub use metadata::{MetadataMode, MetadataResource, MetadataSelection, MetadataValue};
-pub use resources::EntryResources;
+pub use resources::{EntryResources, InsertionResource};
 #[cfg(test)]
 pub use resources::{AssignmentResource, StepResources};
 pub use storage_evidence::{

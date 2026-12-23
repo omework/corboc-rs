@@ -14,6 +14,8 @@ pub use access::{AccessContract, Acquisition};
 mod cpp;
 mod finalization;
 mod lower;
+pub(crate) mod operands;
+mod ownership_metadata;
 #[cfg(test)]
 mod tests;
 pub use lower::Backend;

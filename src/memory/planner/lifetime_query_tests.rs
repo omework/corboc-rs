@@ -4,15 +4,15 @@ use super::*;
 
 /// Reference the original observation lists, including repeated mentions, so
 /// this oracle detects lost intermediate, exit or cancellation coordinates.
-fn repeated_observations(body: &BodyOwnership) -> Vec<StoragePointId> {
-    body.proof
+fn repeated_observations(body: &PlannedFlow) -> Vec<StoragePointId> {
+    body.state
         .steps
         .iter()
         .flat_map(|step| std::iter::once(before_point(step)).chain(after_points(step)))
-        .chain(body.proof.resources.points.iter().map(|point| point.id))
-        .chain(body.proof.storage.exits.iter().map(|exit| exit.point))
+        .chain(body.state.bindings.points.iter().map(|point| point.id))
+        .chain(body.state.storage.exits.iter().map(|exit| exit.point))
         .chain(
-            body.proof
+            body.state
                 .storage
                 .suspensions
                 .iter()
@@ -20,7 +20,7 @@ fn repeated_observations(body: &BodyOwnership) -> Vec<StoragePointId> {
                     std::iter::once(suspension.point).chain(suspension.destruction.iter().copied())
                 }),
         )
-        .filter(|&point| body.proof.storage.is_runtime_observation(point))
+        .filter(|&point| body.state.storage.is_runtime_observation(point))
         .collect()
 }
 
@@ -28,7 +28,7 @@ fn assert_deduplicated_parent_queries_preserve_evidence(source: &str) {
     let mut p = super::super::tests::typed(source);
     MemoryPlanner::new().plan(&mut p).unwrap();
     let memory = p.memory().unwrap();
-    let info = memory.prepared_ownership();
+    let info = &Planning::walked(&p);
     let mut relationships = 0;
     let mut intermediate_points = 0;
     for body in info.bodies() {
@@ -39,20 +39,20 @@ fn assert_deduplicated_parent_queries_preserve_evidence(source: &str) {
         // Finite test-only oracle: the old calculation queried parents for
         // every occurrence before deduplicating the observation IDs.
         for &point in &observations {
-            for (child, parent) in body.proof.storage.parents(point) {
+            for (child, parent) in body.state.storage.parents(point) {
                 expected_parents.entry(child).or_default().insert(parent);
             }
         }
         relationships += expected_parents.values().map(BTreeSet::len).sum::<usize>();
         let boundaries: HashSet<_> = body
-            .proof
+            .state
             .steps
             .iter()
             .flat_map(|step| std::iter::once(before_point(step)).chain(after_points(step)))
             .collect();
         intermediate_points += expected_points.difference(&boundaries).count();
 
-        let source = p.ownership().unwrap().body(&body.effects.key).unwrap();
+        let source = &info.source.bodies[&body.effects.key];
         let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
         let mut pass = Pass::new(
             &p,
@@ -112,10 +112,10 @@ fn direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_sus
     ));
     MemoryPlanner::new().plan(&mut p).unwrap();
     let memory = p.memory().unwrap();
-    let info = memory.prepared_ownership();
+    let info = &Planning::walked(&p);
     let mut observed_holds = 0;
     for body in info.bodies() {
-        let source = p.ownership().unwrap().body(&body.effects.key).unwrap();
+        let source = &info.source.bodies[&body.effects.key];
         let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
         let mut pass = Pass::new(
             &p,
@@ -130,7 +130,7 @@ fn direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_sus
         observed_holds += pass.hold_frames.len();
         let plan = memory.body(&body.effects.key).unwrap();
         let addresses: BTreeSet<_> = body
-            .proof
+            .state
             .storage
             .resource_ids()
             .chain(pass.births.keys().copied())
@@ -144,7 +144,7 @@ fn direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_sus
                     expected.live.contains(&address)
                 );
                 for &(child, (parent, _)) in &expected.parents {
-                    assert!(body.proof.storage.has_parent(child, parent, point));
+                    assert!(body.state.storage.has_parent(child, parent, point));
                 }
             }
             for reservation in &plan.reservations {
@@ -173,10 +173,10 @@ fn edge_mutations_match_exhaustive_liveness_in_both_directions() {
         "fn run(flag:bool){let a=choose(flag);{let b:=a;}if flag{let c=Item::new(3);}}"
     ));
     let memory = p.memory().unwrap();
-    let info = memory.prepared_ownership();
+    let info = &Planning::walked(&p);
     let mut edges = 0;
     for body in info.bodies() {
-        let source = p.ownership().unwrap().body(&body.effects.key).unwrap();
+        let source = &info.source.bodies[&body.effects.key];
         let (_, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
         let mut pass = Pass::new(
             &p,
@@ -233,21 +233,21 @@ fn flow_cursor_preserves_storage_and_slot_guards_across_branch_and_loop_seeks() 
         "fn main(){let p=Pair::new();work(p,2,true);}"
     ));
     let memory = p.memory().unwrap();
-    let info = memory.prepared_ownership();
+    let info = &Planning::walked(&p);
     let mut backward = false;
     let mut selected = false;
     for body in info.bodies() {
-        let source = p.ownership().unwrap().body(&body.effects.key).unwrap();
+        let source = &info.source.bodies[&body.effects.key];
         let (walked, state) = flow::walk(&p, info, source, &memory.policies).unwrap();
-        assert!(Arc::ptr_eq(&source.proof.events, &walked.proof.events));
-        let r = &source.proof.resources;
+        assert!(Arc::ptr_eq(&source.bindings, &walked.state.bindings));
+        let r = &source.bindings;
         let mut previous = None;
         for &point in &state.lifetime_points {
             let at = state.observations.id(point);
             backward |= previous.is_some_and(|prior| at.0 < prior);
             previous = Some(at.0);
             let actual = &state.observations.storage;
-            let expected = occupancy(&body.proof.storage, point);
+            let expected = occupancy(&body.state.storage, point);
             assert_eq!(actual.live(at).collect::<BTreeSet<_>>(), expected.live);
             let links = actual
                 .parent_relations()

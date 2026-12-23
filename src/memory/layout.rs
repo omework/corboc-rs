@@ -207,7 +207,7 @@ impl<'a> Builder<'a> {
             declaration: future.declaration,
             arguments: future.arguments.clone(),
         };
-        if let Some(body) = self.program.ownership().and_then(|o| o.body(&key)) {
+        if let Some(body) = self.program.execution_flow().and_then(|f| f.bodies.get(&key)) {
             for block in &body.effects.graph.blocks {
                 for loc in &block.instructions {
                     if let crate::ownership::FlowInstruction::Invoke { callee, .. } =
@@ -215,8 +215,8 @@ impl<'a> Builder<'a> {
                     {
                         if let Some(code) = self
                             .program
-                            .ownership()
-                            .and_then(|o| o.effects().get(callee))
+                            .execution_flow()
+                            .and_then(|f| f.code.get(callee))
                             .filter(|c| c.is_async)
                         {
                             state.insert(loc.node, code.return_type);

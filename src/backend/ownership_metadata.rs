@@ -428,6 +428,54 @@ impl GuardedBodyProof {
                     Some(ProofOperation::Call { instruction, .. }) => Some(instruction),
                     _ => None,
                 };
+                // Some instructions have no binding effect. A scalar
+                // computation always produces its own definitive value.
+                // Neither operation can change another slot's disposition.
+                // Callbacks are planned separately even at these points.
+                let direct = match op {
+                    Some(
+                        FlowInstruction::Access { .. }
+                        | FlowInstruction::CheckTemporarySource(_)
+                        | FlowInstruction::CaptureRegion { .. }
+                        | FlowInstruction::EnterScope(_)
+                        | FlowInstruction::Bind {
+                            value: ValueInit::Constant(_),
+                            ..
+                        },
+                    ) => Some(None),
+                    Some(
+                        FlowInstruction::Compute { output, .. }
+                        | FlowInstruction::SequenceQuery { output, .. }
+                        | FlowInstruction::AddressOf { output, .. }
+                        | FlowInstruction::Bind {
+                            slot: output,
+                            value: ValueInit::Boolean(..) | ValueInit::Copy(_),
+                            ..
+                        },
+                    ) => Some(Some(*output)),
+                    _ => None,
+                };
+                if let Some(slot) = direct {
+                    if let Some(slot) = slot {
+                        metadata.entry(point).or_default().insert(
+                            Place::whole(slot),
+                            MetadataCandidates {
+                                needed: true,
+                                known: Some(MetadataMode::Definitive(true)),
+                                transported: false,
+                                witnesses: None,
+                            },
+                        );
+                    }
+                    let list = self.callback_plan(step, step.before, types, effects)?;
+                    let combined = callbacks.entry(point).or_default();
+                    for callback in list {
+                        if !combined.contains(&callback) {
+                            combined.push(callback);
+                        }
+                    }
+                    return Ok(());
+                }
                 let before = metadata_facts(self, step.before, ids, effects, true)?;
                 let mut after = metadata_after(self, step, ids, effects)?;
                 apply_proved_retentions(self, step, &mut after)?;

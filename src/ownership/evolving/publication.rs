@@ -49,45 +49,59 @@ pub struct GuardedResourcePoint {
     pub source: EvolvingFlowPoint,
 }
 pub type EvolvingResourceProof = EvolvingResourceView<'static>;
-pub struct EvolvingResourceView<'a> {
+/// Direct read access to the shared, committed binding edits. The flow
+/// walker and the validator use the same coordinate domain. Contracts,
+/// validation hypotheses and operation witnesses are deliberately absent.
+#[derive(Debug)]
+pub struct BindingState<'a> {
     pub guards: GuardProof,
     pub points: Vec<GuardedResourcePoint>,
     pub scopes: LocalColumn<'a, ActivationId, SavedScope>,
     pub slots: LocalColumn<'a, (ActivationId, SlotId), SavedSlotValue>,
-    pub declarations: LocalColumn<'a, (ActivationId, SlotId), SavedSlotPhase>,
-    pub initializing: LocalColumn<'a, OwnershipPosition, ()>,
-    pub ownership_regions: LocalColumn<'a, OwnershipPosition, StackRegion>,
-    pub opaque: LocalColumn<'a, OwnershipPosition, ()>,
     pub insertions: LocalColumn<'a, (OwnershipPosition, SelectionId), Component>,
     pub projections: LocalColumn<'a, (ActivationId, crate::ast::NodeId), Component>,
-    pub receiver_regions: LocalColumn<'a, (ActivationId, crate::ast::NodeId), Region>,
-    pub receiver_positions: LocalColumn<'a, (ActivationId, crate::ast::NodeId), OwnershipPosition>,
-    pub receiver_storage: LocalColumn<'a, (ActivationId, crate::ast::NodeId), AddressId>,
     pub storage: LocalColumn<'a, OwnershipPosition, AddressId>,
     pub storage_positions: BTreeMap<AddressId, BTreeSet<OwnershipPosition>>,
-    pub sources: BTreeMap<OwnershipPosition, BTreeSet<(ActivationId, SlotId)>>,
     pub named_positions: BTreeMap<crate::symbol::SymbolId, BTreeSet<OwnershipPosition>>,
     pub descendants: BTreeMap<OwnershipPosition, BTreeSet<OwnershipPosition>>,
     pub bounds: LocalColumn<'a, OwnershipPosition, PositionBounds>,
     pub initialized: LocalColumn<'a, OwnershipPosition, ()>,
     pub active: LocalColumn<'a, OwnershipPosition, ()>,
     pub available: LocalColumn<'a, OwnershipPosition, ()>,
-    pub read: LocalColumn<'a, OwnershipPosition, ()>,
     pub predecessor: LocalColumn<'a, OwnershipPosition, SavedPredecessor>,
     pub children: LocalColumn<'a, (OwnershipPosition, Component), ()>,
+    pub lengths: LocalColumn<'a, OwnershipPosition, Option<u64>>,
+    pub types: BTreeMap<OwnershipPosition, crate::types::TypeId>,
+}
+
+pub struct EvolvingResourceView<'a> {
+    pub(crate) bindings: std::sync::Arc<BindingState<'a>>,
+    pub declarations: LocalColumn<'a, (ActivationId, SlotId), SavedSlotPhase>,
+    pub initializing: LocalColumn<'a, OwnershipPosition, ()>,
+    pub ownership_regions: LocalColumn<'a, OwnershipPosition, StackRegion>,
+    pub opaque: LocalColumn<'a, OwnershipPosition, ()>,
+    pub receiver_regions: LocalColumn<'a, (ActivationId, crate::ast::NodeId), Region>,
+    pub receiver_positions: LocalColumn<'a, (ActivationId, crate::ast::NodeId), OwnershipPosition>,
+    pub receiver_storage: LocalColumn<'a, (ActivationId, crate::ast::NodeId), AddressId>,
+    pub sources: BTreeMap<OwnershipPosition, BTreeSet<(ActivationId, SlotId)>>,
+    pub read: LocalColumn<'a, OwnershipPosition, ()>,
     pub memberships: LocalColumn<'a, (OwnershipPosition, StackRegion), OwnershipPosition>,
     pub alternatives: LocalColumn<'a, (OwnershipPosition, crate::symbol::SymbolId), ()>,
     pub constants: LocalColumn<'a, (OwnershipPosition, Component), ConstantValue>,
-    pub lengths: LocalColumn<'a, OwnershipPosition, Option<u64>>,
     pub incoming: LocalColumn<'a, OwnershipPosition, Option<u64>>,
     pub contents: LocalColumn<'a, OwnershipPosition, bool>,
     pub booleans: LocalColumn<'a, AddressId, GuardId>,
     pub tags: LocalColumn<'a, (AddressId, crate::symbol::SymbolId), ()>,
     pub constant_values: BTreeMap<ConstantValue, GuardId>,
     pub owner_origins: BTreeMap<OwnerId, ActivationId>,
-    pub types: BTreeMap<OwnershipPosition, crate::types::TypeId>,
     pub(super) births: BTreeMap<AddressId, StorageBirth>,
     pub(super) owner_births: BTreeMap<OwnerId, (StoragePointId, LabelOrigin)>,
+}
+impl<'a> std::ops::Deref for EvolvingResourceView<'a> {
+    type Target = BindingState<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.bindings
+    }
 }
 impl std::fmt::Debug for EvolvingResourceView<'_> {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -115,22 +129,44 @@ impl EvolvingResourceView<'_> {
     /// keep their existing typed paths; abstract membership edges never enter
     /// the physical descendant index or become invented storage components.
     pub fn member_positions_at(
-        &self, root: &OwnershipPosition, point: StoragePointId, when: GuardId,
+        &self,
+        root: &OwnershipPosition,
+        point: StoragePointId,
+        when: GuardId,
     ) -> Result<Vec<SavedResourceValue<OwnershipPosition>>, GuardedResourceError> {
         let context = self.point_condition(point, when)?;
         let mut pending = vec![(context, root.clone())];
         let mut seen = std::collections::BTreeSet::new();
         let mut output = vec![];
         while let Some((condition, parent)) = pending.pop() {
-            let mut terms = condition.terms().to_vec(); terms.sort(); terms.dedup();
-            if !seen.insert((parent.clone(), terms)) { continue; }
-            let physical = std::iter::once(&parent).chain(self.descendants.get(&parent).into_iter().flatten().filter(|p| **p != parent));
+            let mut terms = condition.terms().to_vec();
+            terms.sort();
+            terms.dedup();
+            if !seen.insert((parent.clone(), terms)) {
+                continue;
+            }
+            let physical = std::iter::once(&parent).chain(
+                self.descendants
+                    .get(&parent)
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| **p != parent),
+            );
             for position in physical {
                 for key in self.memberships.keys().filter(|(p, _)| p == position) {
                     for (under, member) in self.memberships.at(&self.guards, key, point, when)? {
                         if let Some(condition) = condition.and(&self.guards, under)? {
-                            for held in std::iter::once(member).chain(self.descendants.get(member).into_iter().flatten().filter(|p| *p != member)) {
-                                output.push(SavedResourceValue { condition: condition.clone(), value: held.clone() });
+                            for held in std::iter::once(member).chain(
+                                self.descendants
+                                    .get(member)
+                                    .into_iter()
+                                    .flatten()
+                                    .filter(|p| *p != member),
+                            ) {
+                                output.push(SavedResourceValue {
+                                    condition: condition.clone(),
+                                    value: held.clone(),
+                                });
                             }
                             pending.push((condition, member.clone()));
                         }

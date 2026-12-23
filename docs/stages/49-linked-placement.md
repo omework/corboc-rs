@@ -83,22 +83,16 @@ Storage can remain reserved conservatively until its owner's storage ends even
 when its contained value was finalized earlier. Reserve/release do not initialize
 the value or execute clean. No ordinary interior-hole allocator is introduced.
 
-## Source identity and saved proof contract
+## Source identity and call bindings
 
-FlowStep now records its lexical invocation path as resolved NodeIds. Contract
-replay saves the same explicit invocation outcome rows as ordinary traversal:
-resolved input/output/descriptor identities, resource lifetime points, ordered
-actions and source context. These additions
-are metadata observations, not extra engine executions or altered ownership rules.
-
-Memory planning normalizes source coordinates by matching the saved located
-instruction against its already built callable graph. Replay ordinals identify
-witness positions, not static CFG locations. A hoist proof never compares a
-foreign body's coordinates against the current body's graph.
+[Stage 99](99-independent-memory-flow.md) uses the resolved body, node,
+block, instruction, visit and call path. The current binding state supplies
+the input, output and descriptor identities. A hoist always uses the graph
+for the body containing the creation.
 
 SiteKey plus the saved call path distinguish two calls to the same helper that
 construct the same type for the same field. They also correlate tuple/composed
-creation and constructor results across standalone and replayed proofs. The
+creation and constructor results across callable and caller plans. The
 planner preserves the first creation's capacity policy; duplicated call-history
 observations cannot apply a later scope's override to an existing region.
 
@@ -129,8 +123,8 @@ expansion is never published as a successful plan.
 
 ## Construction, cleanup and pages
 
-Every saved ownership action remains in its original order, referenced by its
-original proof-step/action indices. BindComponent follows the corresponding saved
+Ownership retains the original action order. The physical plan uses the
+execution location of each transition. BindComponent follows the corresponding
 state transition. The planner does not decide when to restitute, clean or destroy.
 Releasing linked bytes does not cause a second finalization of an ended value.
 
@@ -161,7 +155,7 @@ input forwarding, nested scopes and results, persistent async frames, nested
 sequence regions with caller/body capacity overrides, guard preservation,
 transactional undersized/overlapping bindings and unbounded-repeat rejection.
 Numeric executions exercise ordinary reserve/release, bounded accesses and page
-reclamation; event assertions preserve saved action and link-update order.
+reclamation; tests check link updates before reclamation and release dependents before their owner.
 
 The original rejected-replacement regression in
 [memory tests](../../src/memory/tests.rs) now requires a successful linked plan

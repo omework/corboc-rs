@@ -12,6 +12,7 @@ impl Program {
     pub(crate) fn install_error_sets(&mut self, sets: crate::types::ErrorSets) {
         self.typing.install_error_sets(sets);
         self.ownership = None;
+        self.execution = None;
         self.memory = None;
         self.constants = None;
         self.backend = None;

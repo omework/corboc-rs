@@ -135,6 +135,7 @@ struct SettlementResult {
 pub struct EvolvingFlowRunner<'a, O> {
     effects: &'a EffectTable,
     observer: O,
+    pub(super) dispatch: Option<execution::Dispatch>,
     resources: EvolvingResourcePublisher,
     // Diagnostics only: aggregate observation cost instead of emitting a timer
     // for every primitive event. No state/fact snapshot is retained.
@@ -187,6 +188,7 @@ where
         Self {
             effects,
             observer,
+            dispatch: None,
             resources: EvolvingResourcePublisher::default(),
             observations: 0,
             evolution_ns: 0,
@@ -446,6 +448,13 @@ where
             self.observations += 1;
         }
         let started = crate::timing::enabled().then(std::time::Instant::now);
+        if let Some(dispatch) = &mut self.dispatch {
+            let operation = observed.instruction.and_then(|index| {
+                self.effects.get(&observed.body)?.graph.blocks.get(observed.block.0)?
+                    .instructions.get(index).map(|op| &op.instruction)
+            });
+            dispatch.record(state, &observed, saved, &event, operation)?;
+        }
         let result = (self.observer)(engine, state, &observed, saved, event);
         if let Some(started) = started {
             self.witness_ns += started.elapsed().as_nanos();
@@ -1492,6 +1501,13 @@ where
                                                     )?;
                                             }
                                             if let Some(equation) = equation {
+                                                if let Some(dispatch) = &mut self.dispatch {
+                                                    dispatch.updates.loops.push(execution::LoopEdge {
+                                                        source: point.clone(),
+                                                        entry, reentry: boundary,
+                                                        incoming: arrivals.iter().map(|(_,_,p)| *p).collect(),
+                                                    });
+                                                }
                                                 self.loop_closures.push(GuardedLoopClosure {
                                                     source: point.clone(),
                                                     equation,

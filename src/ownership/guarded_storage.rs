@@ -9,7 +9,7 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub struct GuardedStorage {
-    resources: Arc<EvolvingResourceProof>,
+    resources: Arc<BindingState<'static>>,
     descriptors: Arc<Vec<DescriptorLifetime>>,
     pub exits: Vec<StorageExit>,
     pub suspensions: Vec<StorageSuspension>,
@@ -17,8 +17,8 @@ pub struct GuardedStorage {
 }
 impl GuardedStorage {
     /// A saved semantic view; physical lifetime/index preparation belongs to memory.
-    pub(crate) fn unprepared(
-        resources: Arc<EvolvingResourceProof>,
+    pub(crate) fn open(
+        resources: Arc<BindingState<'static>>,
         descriptors: Arc<Vec<DescriptorLifetime>>,
     ) -> Self {
         Self {
@@ -29,6 +29,7 @@ impl GuardedStorage {
             indexed_children: BTreeMap::new(),
         }
     }
+    #[cfg(test)]
     pub(crate) fn new(
         resources: Arc<EvolvingResourceProof>,
         descriptors: Arc<Vec<DescriptorLifetime>>,
@@ -37,80 +38,93 @@ impl GuardedStorage {
         suspensions: &[GuardedSuspension],
         ids: &OwnershipIdentities,
     ) -> Self {
-        let mut result = Self {
-            resources,
-            descriptors,
-            exits: vec![],
-            suspensions: vec![],
-            indexed_children: BTreeMap::new(),
-        };
-        for &index in returns {
+        let exits = returns.iter().map(|&index| {
             let event = &events[index];
-            if let GuardedWitness::Return {
+            let GuardedWitness::Return {
                 when, positions, ..
             } = &event.witness
-            {
-                if positions.is_empty() {
-                    result.exits.push(StorageExit {
-                        point: event.point,
-                        value: None,
-                        nodes: vec![],
-                    });
-                }
-                for (under, position) in positions {
-                    for (stored, address) in result
-                        .resources
-                        .storage
-                        .at(&result.resources.guards, position, event.point, *when)
-                        .expect("sealed storage domain")
-                    {
-                        if result.possible(event.point, &[*under, stored]) {
-                            let nodes =
-                                result.descendants(position, event.point, &[*under, stored]);
-                            result.exits.push(StorageExit {
-                                point: event.point,
-                                value: Some(*address),
-                                nodes,
-                            });
-                        }
-                    }
-                }
-            }
+            else {
+                unreachable!("return must identify a return event")
+            };
+            (event.point, *when, positions.as_slice())
+        });
+        let mut storage = Self::open(resources.bindings.clone(), descriptors);
+        for (point, when, positions) in exits {
+            storage.bind_return(point, when, positions);
         }
         for suspension in suspensions {
-            let mut roots = BTreeSet::new();
-            for position in result
+            storage.bind_suspension(suspension.point, &suspension.endings, ids);
+        }
+        storage
+    }
+
+    /// The caller needs only the components still present at this exit.
+    pub(crate) fn bind_return(
+        &mut self,
+        point: StoragePointId,
+        when: GuardId,
+        positions: &[(GuardId, OwnershipPosition)],
+    ) {
+        if positions.is_empty() {
+            self.exits.push(StorageExit {
+                point,
+                value: None,
+                nodes: vec![],
+            });
+        }
+        for (under, position) in positions {
+            for (stored, address) in self
                 .resources
                 .storage
-                .keys()
-                .filter(|p| p.path.is_empty())
+                .at(&self.resources.guards, position, point, when)
+                .expect("sealed storage domain")
             {
-                for (under, &address) in result
-                    .resources
-                    .storage
-                    .at(
-                        &result.resources.guards,
-                        position,
-                        suspension.point,
-                        result.resources.guards.truth(),
-                    )
-                    .expect("sealed storage domain")
-                {
-                    if result.possible(suspension.point, &[under]) {
-                        if let Some(label) = ids.owner_label(position.owner) {
-                            roots.insert((address, label));
-                        }
+                if self.possible(point, &[*under, stored]) {
+                    let nodes = self.descendants(position, point, &[*under, stored]);
+                    self.exits.push(StorageExit {
+                        point,
+                        value: Some(*address),
+                        nodes,
+                    });
+                }
+            }
+        }
+    }
+
+    /// A suspension pins the live roots. Cancellation has its own endings.
+    pub(crate) fn bind_suspension(
+        &mut self,
+        point: StoragePointId,
+        endings: &[StoragePointId],
+        ids: &OwnershipIdentities,
+    ) {
+        let mut roots = BTreeSet::new();
+        for position in self.resources.storage.keys().filter(|p| p.path.is_empty()) {
+            for (under, &address) in self
+                .resources
+                .storage
+                .at(
+                    &self.resources.guards,
+                    position,
+                    point,
+                    self.resources.guards.truth(),
+                )
+                .expect("sealed storage domain")
+            {
+                if self.possible(point, &[under]) {
+                    if let Some(label) = ids.owner_label(position.owner) {
+                        roots.insert((address, label));
                     }
                 }
             }
-            result.suspensions.push(StorageSuspension {
-                point: suspension.point,
-                destruction: suspension.endings.clone(),
-                roots: roots.into_iter().collect(),
-            });
         }
-        result
+        self.suspensions.push(StorageSuspension {
+            point,
+            destruction: endings.to_vec(),
+            roots: roots.into_iter().collect(),
+        });
     }
+
     fn possible(&self, point: StoragePointId, terms: &[GuardId]) -> bool {
         let mut reach = self
             .resources

@@ -1,0 +1,948 @@
+{
+  "profile": "Cargo dev compiler, normal native build",
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "arch": "arm64",
+  "inputs": {
+    "docs/reproducers/std-hex/client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "docs/reproducers/std-hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d",
+    "stdlib/src/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915"
+  },
+  "baseline": "1789e8bcb5ed5d6566315c34ee5160f332cdb5c9",
+  "comparison": "The baseline includes the uncommitted Stage 98 changes recorded in measurement 102.",
+  "baseline_runs": "102-callable-memory-flow.json 1 to 3",
+  "runs": {
+    "1": {
+      "native_sha256": "a91363f82d9b80b35a384234d214b7ee7553e2793a4d5f380ab467af14255ac1",
+      "native_exit": 42,
+      "stages": {
+        "compilation": {
+          "calls": 1,
+          "inclusive_ns": 17535064209,
+          "self_ns": 12180794
+        },
+        "package_graph": {
+          "calls": 1,
+          "inclusive_ns": 860916,
+          "self_ns": 860916
+        },
+        "source_loading": {
+          "calls": 1,
+          "inclusive_ns": 203925833,
+          "self_ns": 1869711
+        },
+        "grammar": {
+          "calls": 1,
+          "inclusive_ns": 9928292,
+          "self_ns": 9928292
+        },
+        "grammar.network": {
+          "calls": 1,
+          "inclusive_ns": 4613291,
+          "self_ns": 4613291
+        },
+        "source_read": {
+          "calls": 3,
+          "inclusive_ns": 155916,
+          "self_ns": 155916
+        },
+        "cst": {
+          "calls": 3,
+          "inclusive_ns": 184462041,
+          "self_ns": 184462041
+        },
+        "ast": {
+          "calls": 3,
+          "inclusive_ns": 1228207,
+          "self_ns": 1228207
+        },
+        "program": {
+          "calls": 1,
+          "inclusive_ns": 1668375,
+          "self_ns": 1668375
+        },
+        "symbols": {
+          "calls": 1,
+          "inclusive_ns": 4215875,
+          "self_ns": 4215875
+        },
+        "types": {
+          "calls": 1,
+          "inclusive_ns": 60995875,
+          "self_ns": 341083
+        },
+        "types.program_draft": {
+          "calls": 1,
+          "inclusive_ns": 338500,
+          "self_ns": 338500
+        },
+        "types.declarations": {
+          "calls": 1,
+          "inclusive_ns": 1502792,
+          "self_ns": 1502792
+        },
+        "types.generics": {
+          "calls": 1,
+          "inclusive_ns": 858791,
+          "self_ns": 858791
+        },
+        "types.partial fields": {
+          "calls": 1,
+          "inclusive_ns": 61875,
+          "self_ns": 61875
+        },
+        "types.features": {
+          "calls": 1,
+          "inclusive_ns": 275209,
+          "self_ns": 275209
+        },
+        "types.expressions": {
+          "calls": 1,
+          "inclusive_ns": 4933875,
+          "self_ns": 4933875
+        },
+        "types.operators": {
+          "calls": 1,
+          "inclusive_ns": 4266750,
+          "self_ns": 4266750
+        },
+        "types.members": {
+          "calls": 1,
+          "inclusive_ns": 4919875,
+          "self_ns": 4919875
+        },
+        "types.callables": {
+          "calls": 1,
+          "inclusive_ns": 5634333,
+          "self_ns": 5634333
+        },
+        "types.calls": {
+          "calls": 1,
+          "inclusive_ns": 12936292,
+          "self_ns": 12936292
+        },
+        "types.values": {
+          "calls": 1,
+          "inclusive_ns": 23536042,
+          "self_ns": 23536042
+        },
+        "types.numeric values": {
+          "calls": 1,
+          "inclusive_ns": 755500,
+          "self_ns": 755500
+        },
+        "types.generic_bodies": {
+          "calls": 1,
+          "inclusive_ns": 123625,
+          "self_ns": 123625
+        },
+        "types.send": {
+          "calls": 1,
+          "inclusive_ns": 492583,
+          "self_ns": 492583
+        },
+        "types.completion": {
+          "calls": 1,
+          "inclusive_ns": 18750,
+          "self_ns": 18750
+        },
+        "ownership": {
+          "calls": 1,
+          "inclusive_ns": 2775335458,
+          "self_ns": 52763374
+        },
+        "ownership.inputs": {
+          "calls": 1,
+          "inclusive_ns": 761000,
+          "self_ns": 761000
+        },
+        "ownership.shapes": {
+          "calls": 1,
+          "inclusive_ns": 368292,
+          "self_ns": 368292
+        },
+        "ownership.lowering": {
+          "calls": 1,
+          "inclusive_ns": 7398125,
+          "self_ns": 7398125
+        },
+        "ownership.mutations.level.0": {
+          "calls": 1,
+          "inclusive_ns": 2459018834,
+          "self_ns": 66375
+        },
+        "ownership.mutations.body.130": {
+          "calls": 1,
+          "inclusive_ns": 2458952459,
+          "self_ns": 2458952459
+        },
+        "ownership.mutations.level.1": {
+          "calls": 1,
+          "inclusive_ns": 222103542,
+          "self_ns": 218083
+        },
+        "ownership.mutations.body.26": {
+          "calls": 1,
+          "inclusive_ns": 982292,
+          "self_ns": 982292
+        },
+        "ownership.mutations.body.31": {
+          "calls": 1,
+          "inclusive_ns": 17745542,
+          "self_ns": 17745542
+        },
+        "ownership.mutations.body.937": {
+          "calls": 1,
+          "inclusive_ns": 59650375,
+          "self_ns": 59650375
+        },
+        "ownership.mutations.body.1104": {
+          "calls": 1,
+          "inclusive_ns": 143507250,
+          "self_ns": 143507250
+        },
+        "ownership.mutations.level.2": {
+          "calls": 1,
+          "inclusive_ns": 31576041,
+          "self_ns": 161916
+        },
+        "ownership.mutations.body.777": {
+          "calls": 1,
+          "inclusive_ns": 1702333,
+          "self_ns": 1702333
+        },
+        "ownership.mutations.body.783": {
+          "calls": 1,
+          "inclusive_ns": 1940292,
+          "self_ns": 1940292
+        },
+        "ownership.mutations.body.805": {
+          "calls": 1,
+          "inclusive_ns": 5272000,
+          "self_ns": 5272000
+        },
+        "ownership.mutations.body.842": {
+          "calls": 1,
+          "inclusive_ns": 22499500,
+          "self_ns": 22499500
+        },
+        "ownership.mutations.level.3": {
+          "calls": 1,
+          "inclusive_ns": 1346250,
+          "self_ns": 67958
+        },
+        "ownership.mutations.body.799": {
+          "calls": 1,
+          "inclusive_ns": 435709,
+          "self_ns": 435709
+        },
+        "ownership.mutations.body.801": {
+          "calls": 1,
+          "inclusive_ns": 416958,
+          "self_ns": 416958
+        },
+        "ownership.mutations.body.803": {
+          "calls": 1,
+          "inclusive_ns": 425625,
+          "self_ns": 425625
+        },
+        "memory": {
+          "calls": 1,
+          "inclusive_ns": 5650276291,
+          "self_ns": 1065583
+        },
+        "memory.flow": {
+          "calls": 1,
+          "inclusive_ns": 1437357000,
+          "self_ns": 719513541
+        },
+        "memory.placement": {
+          "calls": 12,
+          "inclusive_ns": 717843459,
+          "self_ns": 717843459
+        },
+        "memory.linking": {
+          "calls": 1,
+          "inclusive_ns": 4063916,
+          "self_ns": 4063916
+        },
+        "memory.addresses": {
+          "calls": 1,
+          "inclusive_ns": 4207789792,
+          "self_ns": 4207789792
+        },
+        "constants": {
+          "calls": 1,
+          "inclusive_ns": 4080542,
+          "self_ns": 4080542
+        },
+        "backend_ir": {
+          "calls": 1,
+          "inclusive_ns": 2874401750,
+          "self_ns": 2874401750
+        },
+        "cpp_emission": {
+          "calls": 1,
+          "inclusive_ns": 1286042,
+          "self_ns": 1286042
+        },
+        "native": {
+          "calls": 1,
+          "inclusive_ns": 5947504833,
+          "self_ns": 6054331
+        },
+        "native.setup": {
+          "calls": 1,
+          "inclusive_ns": 9868583,
+          "self_ns": 9868583
+        },
+        "native.program": {
+          "calls": 4,
+          "inclusive_ns": 1185736916,
+          "self_ns": 1185736916
+        },
+        "native.runtime.platform": {
+          "calls": 4,
+          "inclusive_ns": 910067500,
+          "self_ns": 910067500
+        },
+        "native.runtime.memory": {
+          "calls": 4,
+          "inclusive_ns": 1818641375,
+          "self_ns": 1818641375
+        },
+        "native.runtime.async": {
+          "calls": 4,
+          "inclusive_ns": 1521926002,
+          "self_ns": 1521926002
+        },
+        "native.link": {
+          "calls": 4,
+          "inclusive_ns": 495210126,
+          "self_ns": 495210126
+        }
+      }
+    },
+    "2": {
+      "native_sha256": "a91363f82d9b80b35a384234d214b7ee7553e2793a4d5f380ab467af14255ac1",
+      "native_exit": 42,
+      "stages": {
+        "compilation": {
+          "calls": 1,
+          "inclusive_ns": 17287386792,
+          "self_ns": 10648461
+        },
+        "package_graph": {
+          "calls": 1,
+          "inclusive_ns": 184500,
+          "self_ns": 184500
+        },
+        "source_loading": {
+          "calls": 1,
+          "inclusive_ns": 186059958,
+          "self_ns": 867336
+        },
+        "grammar": {
+          "calls": 1,
+          "inclusive_ns": 4143958,
+          "self_ns": 4143958
+        },
+        "grammar.network": {
+          "calls": 1,
+          "inclusive_ns": 3897708,
+          "self_ns": 3897708
+        },
+        "source_read": {
+          "calls": 3,
+          "inclusive_ns": 126083,
+          "self_ns": 126083
+        },
+        "cst": {
+          "calls": 3,
+          "inclusive_ns": 174556374,
+          "self_ns": 174556374
+        },
+        "ast": {
+          "calls": 3,
+          "inclusive_ns": 1117166,
+          "self_ns": 1117166
+        },
+        "program": {
+          "calls": 1,
+          "inclusive_ns": 1351333,
+          "self_ns": 1351333
+        },
+        "symbols": {
+          "calls": 1,
+          "inclusive_ns": 4049958,
+          "self_ns": 4049958
+        },
+        "types": {
+          "calls": 1,
+          "inclusive_ns": 58523708,
+          "self_ns": 380999
+        },
+        "types.program_draft": {
+          "calls": 1,
+          "inclusive_ns": 315000,
+          "self_ns": 315000
+        },
+        "types.declarations": {
+          "calls": 1,
+          "inclusive_ns": 1394625,
+          "self_ns": 1394625
+        },
+        "types.generics": {
+          "calls": 1,
+          "inclusive_ns": 749209,
+          "self_ns": 749209
+        },
+        "types.partial fields": {
+          "calls": 1,
+          "inclusive_ns": 51500,
+          "self_ns": 51500
+        },
+        "types.features": {
+          "calls": 1,
+          "inclusive_ns": 131042,
+          "self_ns": 131042
+        },
+        "types.expressions": {
+          "calls": 1,
+          "inclusive_ns": 4646208,
+          "self_ns": 4646208
+        },
+        "types.operators": {
+          "calls": 1,
+          "inclusive_ns": 4114250,
+          "self_ns": 4114250
+        },
+        "types.members": {
+          "calls": 1,
+          "inclusive_ns": 4729875,
+          "self_ns": 4729875
+        },
+        "types.callables": {
+          "calls": 1,
+          "inclusive_ns": 5441416,
+          "self_ns": 5441416
+        },
+        "types.calls": {
+          "calls": 1,
+          "inclusive_ns": 12477667,
+          "self_ns": 12477667
+        },
+        "types.values": {
+          "calls": 1,
+          "inclusive_ns": 22979084,
+          "self_ns": 22979084
+        },
+        "types.numeric values": {
+          "calls": 1,
+          "inclusive_ns": 736500,
+          "self_ns": 736500
+        },
+        "types.generic_bodies": {
+          "calls": 1,
+          "inclusive_ns": 111875,
+          "self_ns": 111875
+        },
+        "types.send": {
+          "calls": 1,
+          "inclusive_ns": 238541,
+          "self_ns": 238541
+        },
+        "types.completion": {
+          "calls": 1,
+          "inclusive_ns": 25917,
+          "self_ns": 25917
+        },
+        "ownership": {
+          "calls": 1,
+          "inclusive_ns": 2742228333,
+          "self_ns": 50005457
+        },
+        "ownership.inputs": {
+          "calls": 1,
+          "inclusive_ns": 765375,
+          "self_ns": 765375
+        },
+        "ownership.shapes": {
+          "calls": 1,
+          "inclusive_ns": 124333,
+          "self_ns": 124333
+        },
+        "ownership.lowering": {
+          "calls": 1,
+          "inclusive_ns": 6623458,
+          "self_ns": 6623458
+        },
+        "ownership.mutations.level.0": {
+          "calls": 1,
+          "inclusive_ns": 2432921834,
+          "self_ns": 72251
+        },
+        "ownership.mutations.body.130": {
+          "calls": 1,
+          "inclusive_ns": 2432849583,
+          "self_ns": 2432849583
+        },
+        "ownership.mutations.level.1": {
+          "calls": 1,
+          "inclusive_ns": 219137459,
+          "self_ns": 112792
+        },
+        "ownership.mutations.body.26": {
+          "calls": 1,
+          "inclusive_ns": 926542,
+          "self_ns": 926542
+        },
+        "ownership.mutations.body.31": {
+          "calls": 1,
+          "inclusive_ns": 17719542,
+          "self_ns": 17719542
+        },
+        "ownership.mutations.body.937": {
+          "calls": 1,
+          "inclusive_ns": 57904458,
+          "self_ns": 57904458
+        },
+        "ownership.mutations.body.1104": {
+          "calls": 1,
+          "inclusive_ns": 142474125,
+          "self_ns": 142474125
+        },
+        "ownership.mutations.level.2": {
+          "calls": 1,
+          "inclusive_ns": 31311959,
+          "self_ns": 82918
+        },
+        "ownership.mutations.body.777": {
+          "calls": 1,
+          "inclusive_ns": 1610708,
+          "self_ns": 1610708
+        },
+        "ownership.mutations.body.783": {
+          "calls": 1,
+          "inclusive_ns": 1873250,
+          "self_ns": 1873250
+        },
+        "ownership.mutations.body.805": {
+          "calls": 1,
+          "inclusive_ns": 5211583,
+          "self_ns": 5211583
+        },
+        "ownership.mutations.body.842": {
+          "calls": 1,
+          "inclusive_ns": 22533500,
+          "self_ns": 22533500
+        },
+        "ownership.mutations.level.3": {
+          "calls": 1,
+          "inclusive_ns": 1338458,
+          "self_ns": 52375
+        },
+        "ownership.mutations.body.799": {
+          "calls": 1,
+          "inclusive_ns": 436792,
+          "self_ns": 436792
+        },
+        "ownership.mutations.body.801": {
+          "calls": 1,
+          "inclusive_ns": 430750,
+          "self_ns": 430750
+        },
+        "ownership.mutations.body.803": {
+          "calls": 1,
+          "inclusive_ns": 418541,
+          "self_ns": 418541
+        },
+        "memory": {
+          "calls": 1,
+          "inclusive_ns": 5593472166,
+          "self_ns": 944457
+        },
+        "memory.flow": {
+          "calls": 1,
+          "inclusive_ns": 1431256084,
+          "self_ns": 715675459
+        },
+        "memory.placement": {
+          "calls": 12,
+          "inclusive_ns": 715580625,
+          "self_ns": 715580625
+        },
+        "memory.linking": {
+          "calls": 1,
+          "inclusive_ns": 4024958,
+          "self_ns": 4024958
+        },
+        "memory.addresses": {
+          "calls": 1,
+          "inclusive_ns": 4157246667,
+          "self_ns": 4157246667
+        },
+        "constants": {
+          "calls": 1,
+          "inclusive_ns": 4153500,
+          "self_ns": 4153500
+        },
+        "backend_ir": {
+          "calls": 1,
+          "inclusive_ns": 2827898792,
+          "self_ns": 2827898792
+        },
+        "cpp_emission": {
+          "calls": 1,
+          "inclusive_ns": 1249375,
+          "self_ns": 1249375
+        },
+        "native": {
+          "calls": 1,
+          "inclusive_ns": 5858918041,
+          "self_ns": 5933499
+        },
+        "native.setup": {
+          "calls": 1,
+          "inclusive_ns": 9699417,
+          "self_ns": 9699417
+        },
+        "native.program": {
+          "calls": 4,
+          "inclusive_ns": 1175151332,
+          "self_ns": 1175151332
+        },
+        "native.runtime.platform": {
+          "calls": 4,
+          "inclusive_ns": 897082958,
+          "self_ns": 897082958
+        },
+        "native.runtime.memory": {
+          "calls": 4,
+          "inclusive_ns": 1789344876,
+          "self_ns": 1789344876
+        },
+        "native.runtime.async": {
+          "calls": 4,
+          "inclusive_ns": 1493969167,
+          "self_ns": 1493969167
+        },
+        "native.link": {
+          "calls": 4,
+          "inclusive_ns": 487736792,
+          "self_ns": 487736792
+        }
+      }
+    },
+    "3": {
+      "native_sha256": "a91363f82d9b80b35a384234d214b7ee7553e2793a4d5f380ab467af14255ac1",
+      "native_exit": 42,
+      "stages": {
+        "compilation": {
+          "calls": 1,
+          "inclusive_ns": 17244620625,
+          "self_ns": 11025499
+        },
+        "package_graph": {
+          "calls": 1,
+          "inclusive_ns": 318208,
+          "self_ns": 318208
+        },
+        "source_loading": {
+          "calls": 1,
+          "inclusive_ns": 182690500,
+          "self_ns": 878752
+        },
+        "grammar": {
+          "calls": 1,
+          "inclusive_ns": 4405791,
+          "self_ns": 4405791
+        },
+        "grammar.network": {
+          "calls": 1,
+          "inclusive_ns": 3951792,
+          "self_ns": 3951792
+        },
+        "source_read": {
+          "calls": 3,
+          "inclusive_ns": 164082,
+          "self_ns": 164082
+        },
+        "cst": {
+          "calls": 3,
+          "inclusive_ns": 171029749,
+          "self_ns": 171029749
+        },
+        "ast": {
+          "calls": 3,
+          "inclusive_ns": 1081209,
+          "self_ns": 1081209
+        },
+        "program": {
+          "calls": 1,
+          "inclusive_ns": 1179125,
+          "self_ns": 1179125
+        },
+        "symbols": {
+          "calls": 1,
+          "inclusive_ns": 3936959,
+          "self_ns": 3936959
+        },
+        "types": {
+          "calls": 1,
+          "inclusive_ns": 57727333,
+          "self_ns": 371124
+        },
+        "types.program_draft": {
+          "calls": 1,
+          "inclusive_ns": 292250,
+          "self_ns": 292250
+        },
+        "types.declarations": {
+          "calls": 1,
+          "inclusive_ns": 1368625,
+          "self_ns": 1368625
+        },
+        "types.generics": {
+          "calls": 1,
+          "inclusive_ns": 759458,
+          "self_ns": 759458
+        },
+        "types.partial fields": {
+          "calls": 1,
+          "inclusive_ns": 43333,
+          "self_ns": 43333
+        },
+        "types.features": {
+          "calls": 1,
+          "inclusive_ns": 108000,
+          "self_ns": 108000
+        },
+        "types.expressions": {
+          "calls": 1,
+          "inclusive_ns": 4590333,
+          "self_ns": 4590333
+        },
+        "types.operators": {
+          "calls": 1,
+          "inclusive_ns": 4036750,
+          "self_ns": 4036750
+        },
+        "types.members": {
+          "calls": 1,
+          "inclusive_ns": 4684625,
+          "self_ns": 4684625
+        },
+        "types.callables": {
+          "calls": 1,
+          "inclusive_ns": 5406333,
+          "self_ns": 5406333
+        },
+        "types.calls": {
+          "calls": 1,
+          "inclusive_ns": 12248000,
+          "self_ns": 12248000
+        },
+        "types.values": {
+          "calls": 1,
+          "inclusive_ns": 22684334,
+          "self_ns": 22684334
+        },
+        "types.numeric values": {
+          "calls": 1,
+          "inclusive_ns": 739708,
+          "self_ns": 739708
+        },
+        "types.generic_bodies": {
+          "calls": 1,
+          "inclusive_ns": 114209,
+          "self_ns": 114209
+        },
+        "types.send": {
+          "calls": 1,
+          "inclusive_ns": 241042,
+          "self_ns": 241042
+        },
+        "types.completion": {
+          "calls": 1,
+          "inclusive_ns": 39209,
+          "self_ns": 39209
+        },
+        "ownership": {
+          "calls": 1,
+          "inclusive_ns": 2740827459,
+          "self_ns": 49530833
+        },
+        "ownership.inputs": {
+          "calls": 1,
+          "inclusive_ns": 749209,
+          "self_ns": 749209
+        },
+        "ownership.shapes": {
+          "calls": 1,
+          "inclusive_ns": 130167,
+          "self_ns": 130167
+        },
+        "ownership.lowering": {
+          "calls": 1,
+          "inclusive_ns": 6575333,
+          "self_ns": 6575333
+        },
+        "ownership.mutations.level.0": {
+          "calls": 1,
+          "inclusive_ns": 2431505750,
+          "self_ns": 66083
+        },
+        "ownership.mutations.body.130": {
+          "calls": 1,
+          "inclusive_ns": 2431439667,
+          "self_ns": 2431439667
+        },
+        "ownership.mutations.level.1": {
+          "calls": 1,
+          "inclusive_ns": 219804667,
+          "self_ns": 151875
+        },
+        "ownership.mutations.body.26": {
+          "calls": 1,
+          "inclusive_ns": 954292,
+          "self_ns": 954292
+        },
+        "ownership.mutations.body.31": {
+          "calls": 1,
+          "inclusive_ns": 17660375,
+          "self_ns": 17660375
+        },
+        "ownership.mutations.body.937": {
+          "calls": 1,
+          "inclusive_ns": 57222875,
+          "self_ns": 57222875
+        },
+        "ownership.mutations.body.1104": {
+          "calls": 1,
+          "inclusive_ns": 143815250,
+          "self_ns": 143815250
+        },
+        "ownership.mutations.level.2": {
+          "calls": 1,
+          "inclusive_ns": 31167583,
+          "self_ns": 118748
+        },
+        "ownership.mutations.body.777": {
+          "calls": 1,
+          "inclusive_ns": 1627334,
+          "self_ns": 1627334
+        },
+        "ownership.mutations.body.783": {
+          "calls": 1,
+          "inclusive_ns": 1898959,
+          "self_ns": 1898959
+        },
+        "ownership.mutations.body.805": {
+          "calls": 1,
+          "inclusive_ns": 5147667,
+          "self_ns": 5147667
+        },
+        "ownership.mutations.body.842": {
+          "calls": 1,
+          "inclusive_ns": 22374875,
+          "self_ns": 22374875
+        },
+        "ownership.mutations.level.3": {
+          "calls": 1,
+          "inclusive_ns": 1363917,
+          "self_ns": 74209
+        },
+        "ownership.mutations.body.799": {
+          "calls": 1,
+          "inclusive_ns": 449625,
+          "self_ns": 449625
+        },
+        "ownership.mutations.body.801": {
+          "calls": 1,
+          "inclusive_ns": 414125,
+          "self_ns": 414125
+        },
+        "ownership.mutations.body.803": {
+          "calls": 1,
+          "inclusive_ns": 425958,
+          "self_ns": 425958
+        },
+        "memory": {
+          "calls": 1,
+          "inclusive_ns": 5573029000,
+          "self_ns": 985251
+        },
+        "memory.flow": {
+          "calls": 1,
+          "inclusive_ns": 1422309833,
+          "self_ns": 710834417
+        },
+        "memory.placement": {
+          "calls": 12,
+          "inclusive_ns": 711475416,
+          "self_ns": 711475416
+        },
+        "memory.linking": {
+          "calls": 1,
+          "inclusive_ns": 4022958,
+          "self_ns": 4022958
+        },
+        "memory.addresses": {
+          "calls": 1,
+          "inclusive_ns": 4145710958,
+          "self_ns": 4145710958
+        },
+        "constants": {
+          "calls": 1,
+          "inclusive_ns": 4065166,
+          "self_ns": 4065166
+        },
+        "backend_ir": {
+          "calls": 1,
+          "inclusive_ns": 2823305125,
+          "self_ns": 2823305125
+        },
+        "cpp_emission": {
+          "calls": 1,
+          "inclusive_ns": 1238959,
+          "self_ns": 1238959
+        },
+        "native": {
+          "calls": 1,
+          "inclusive_ns": 5846456417,
+          "self_ns": 6077126
+        },
+        "native.setup": {
+          "calls": 1,
+          "inclusive_ns": 9765083,
+          "self_ns": 9765083
+        },
+        "native.program": {
+          "calls": 4,
+          "inclusive_ns": 1180938333,
+          "self_ns": 1180938333
+        },
+        "native.runtime.platform": {
+          "calls": 4,
+          "inclusive_ns": 890097041,
+          "self_ns": 890097041
+        },
+        "native.runtime.memory": {
+          "calls": 4,
+          "inclusive_ns": 1785530166,
+          "self_ns": 1785530166
+        },
+        "native.runtime.async": {
+          "calls": 4,
+          "inclusive_ns": 1487864125,
+          "self_ns": 1487864125
+        },
+        "native.link": {
+          "calls": 4,
+          "inclusive_ns": 486184543,
+          "self_ns": 486184543
+        }
+      }
+    }
+  }
+}

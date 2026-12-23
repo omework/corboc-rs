@@ -272,3 +272,63 @@ fn index_reaches_conditional_return_payload_through_question_action() {
     assert_eq!(literal.digits, "42");
     assert_eq!(program.parent(id), question.suffix.node_id());
 }
+
+/// Discard only the semantic certificate after successful publication. No
+/// production entry point allows planning from an unvalidated flow.
+#[test]
+fn memory_needs_only_the_published_flow_after_validation() {
+    use crate::memory::{CoverageSide, MemoryPlanner};
+    for src in [
+        "fn choose(flag:bool)i64{if flag{return 11;}return 22;}fn run(flag:bool)i64{return choose(flag);}",
+        "struct Item{n:i64;new(){self.n=1;}fn clean(self){self.n+=1;}}fn read_item(x:read Item)i64{let n=x.n;return n;}fn run()i64{let item=Item::new();let a=read_item(item);let b=read_item(item);return a+b;}",
+        "async fn value()i64{yield;return 7;}fn run(){let future=value();}",
+        "struct Store{items:[i64];new(){}}fn run(){#(stack_region:max_size=8K){let s=Store::new();s.items.push(3);let item=s.items[0];}}",
+        "enum Outcome<T,E>{Ok(T),#(?)Err(E)}enum Code{Failed}fn leaf(n:i64)Outcome<i64,Code>{if n<0{return Outcome::Err(Code::Failed);}return Outcome::Ok(2);}fn repeat(n:i64)Outcome<(),Code>{loop{let v=leaf(n)?;if n==0{return Outcome::Ok(());}n-=1;}}",
+    ] {
+        let mut p = crate::memory::tests::typed(src);
+        let planner = MemoryPlanner::new();
+        planner.plan(&mut p).unwrap();
+        let expected = p.memory_resource().unwrap();
+        let semantic = std::sync::Arc::downgrade(p.ownership.as_ref().unwrap());
+        let witnesses = p
+            .ownership()
+            .unwrap()
+            .bodies()
+            .map(|body| {
+                (
+                    std::sync::Arc::downgrade(&body.proof),
+                    std::sync::Arc::downgrade(&body.proof.resources),
+                )
+            })
+            .collect::<Vec<_>>();
+        p.memory = None;
+        p.ownership = None;
+        assert!(semantic.upgrade().is_none());
+        for (proof, resources) in witnesses {
+            assert!(proof.upgrade().is_none());
+            assert!(resources.upgrade().is_none());
+        }
+        assert!(!p.has_ownership_validation());
+        planner.plan(&mut p).unwrap();
+        let actual = p.memory().unwrap();
+        assert_eq!(expected.bodies, actual.bodies, "{src}");
+        for body in expected.bodies() {
+            let before = expected.addresses.body(&body.key).unwrap().coverage();
+            let after = actual.addresses.body(&body.key).unwrap().coverage();
+            assert!(before.locations().eq(after.locations()));
+            for location in before.locations() {
+                for slot in before.slots() {
+                    for side in [CoverageSide::Before, CoverageSide::After] {
+                        assert_eq!(
+                            before.at(location, side, slot),
+                            after.at(location, side, slot)
+                        );
+                    }
+                }
+            }
+        }
+        p.execution = None;
+        assert!(p.memory().is_none());
+        assert!(planner.plan(&mut p).is_err());
+    }
+}

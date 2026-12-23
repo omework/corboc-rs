@@ -32,18 +32,19 @@ Absence from the list represents a hole; it is not allocator free space.
 
 ## Saved coverage and lookup
 
-`CoverageTable::at(proof_step, CoverageSide::{Before, After}, slot)` returns the
-saved `PositionCoverageTemplate` for that active binding. Step numbers identify
-proof witnesses, not executable instruction ordinals. Root bindings, individual
+`CoverageTable::at(&location, side, slot)` returns the saved
+`PositionCoverageTemplate` for the active binding before or after a flow visit.
+[Stage 98](98-callable-memory-flow.md) defines the body, block, instruction,
+call path, cancellation and visit in a location. Root bindings, individual
 geometry pieces and holes have separate memberships. The physical table interns
 root and region memberships rather than complete per-step templates; a query
 assembles only the requested physical permission from those saved facts. Suspended root labels have no
 active coverage; ending or wholly transferred values have no accessible regions.
 The original owner can retain coverage of available siblings during an acquisition.
 
-Ownership emits the geometry of available initialized leaves at primitive
-boundaries. Planning maps those saved pieces through ABI layouts; it never
-walks a previous ownership environment. Geometry excludes masked/ended
+Planning reads the initialized leaves and their guards from the shared
+binding state at each flow location, then maps the pieces through ABI layouts.
+[Stage 99](99-independent-memory-flow.md) describes that interface. Geometry excludes masked/ended
 components and inactive enum variants, preserving
 nested paths. Enum tags get only their actual tag span, not the inactive payload
 or alignment padding. Unknown alternatives remain distinguished by their existing

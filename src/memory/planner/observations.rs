@@ -3,7 +3,7 @@
 //! as executed program order: a CFG edge always compares its actual endpoints.
 use super::*;
 use crate::ownership::{
-    EvolvingResourceProof, GuardId, GuardProof, OwnerId, OwnershipPosition, PointMembership,
+    BindingState, GuardId, GuardProof, OwnerId, OwnershipPosition, PointMembership,
 };
 
 type Relation = (AddressId, (AddressId, Component));
@@ -34,7 +34,7 @@ struct Contribution {
 
 /// A held resource may also be present through another position or pin.
 /// Only zero crossings change physical membership. Two crossings before
-/// the next physical coordinate cancel, including across proof-only rows.
+/// the next physical coordinate cancel, including across nonphysical flow boundaries.
 struct Members<T> {
     counts: BTreeMap<T, usize>,
     changed: BTreeSet<T>,
@@ -104,7 +104,7 @@ impl Contribution {
 /// direction invalidates that owner. Read the resulting field at the target
 /// coordinate, never apply a predecessor's state to a sibling branch.
 pub(super) struct Cursor<'a> {
-    resources: &'a EvolvingResourceProof,
+    resources: &'a BindingState<'static>,
     edits: Vec<Vec<OwnerId>>,
     positions: BTreeMap<OwnerId, Vec<&'a OwnershipPosition>>,
     owners: BTreeMap<ActivationId, BTreeSet<OwnerId>>,
@@ -116,7 +116,7 @@ pub(super) struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    pub(super) fn new(resources: &'a EvolvingResourceProof) -> Self {
+    pub(super) fn new(resources: &'a BindingState<'static>) -> Self {
         let mut positions = BTreeMap::<_, Vec<_>>::new();
         let mut owners = BTreeMap::<_, BTreeSet<_>>::new();
         for p in resources.storage.keys() {

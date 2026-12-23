@@ -46,11 +46,11 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Dedicated constructors | Saved type/layout/contracts and indexed constructor bodies | Implicit reserved self, shared initialization completion and all-successful-exit ownership proofs | [40 — Constructors](40-constructors.md) |
 | Async validation | Saved callable, await, send and concrete body types | Lazy captured operands, consuming await, and suspension/resumption plus destruction proofs | [39 — Async validation](39-async-validation.md) |
 | Physical layouts | Saved concrete types, shapes and future-state facts | Compiler ABI LayoutTable | [42 — Memory layouts](42-memory-layouts.md) |
-| Baseline storage planning | Validated ownership trajectories and layouts | Static sites, witness reservations and Program::memory() | [43 — Storage](43-memory-storage.md) |
+| Baseline storage planning | Typed flow, committed binding changes and layouts | Static sites, witness reservations and Program::memory() | [43 — Storage](43-memory-storage.md) |
 | Scope reclamation | Saved scope exits, finalization and storage lifetimes | Release/reset plans and numeric CursorModel | [44 — Reclamation](44-memory-reclamation.md) |
 | Final-destination placement | Baseline storage and proved destinations | Direct result/inline placement and enclosing reservations | [45 — Placement](45-memory-placement.md) |
 | Sequence backing regions | Unsized types, saved initialization/finalization and compile-time policies | Separate per-field backing plans, caller destinations and bounds contract | [46 — Sequences and regions](46-sequence-regions.md) |
-| Bounded addresses | Saved symbols/ownership, layouts and ordinary reservations | Compiler address tables, checked virtual bindings and owned storage requirements | [47 — Bounded addresses](47-bounded-addresses.md) |
+| Bounded addresses | Saved symbols, flow bindings, layouts and ordinary reservations | Compiler address tables, checked virtual bindings and owned storage requirements | [47 — Bounded addresses](47-bounded-addresses.md) |
 | Numeric virtual memory | Bounded live reservations and explicit numeric page size | Sparse on-demand backing, guard preservation and dead-suffix page reclamation | [48 — Virtual memory model](48-virtual-memory-model.md) |
 | Linked placement fallback | Saved trajectories, source sites and invocation paths | Ordinary owner dependencies and bounded caller requirements for separate stable buffers | [49 — Linked placement](49-linked-placement.md) |
 | Type layout constants | Saved type queries, concrete contexts and target ABI layouts | Immutable usize SIZE/ALIGN values and exact body-context lookups | [50 — Type layout constants](50-type-layout-constants.md) |
@@ -120,7 +120,8 @@ flowchart LR
     Bodies --> Send[Send marker validation]
     Send --> Complete[Type-resolution completion]
     Complete --> Ownership[Ownership validation]
-    Ownership --> Layouts[Physical layouts]
+    Ownership --> Flow[Validated execution flow and binding changes]
+    Flow --> Layouts[Physical layouts]
     Layouts --> Storage[Storage planning and placement]
     Storage --> Memory[Program with memory plan]
 ```
@@ -262,3 +263,5 @@ defines the validation architecture; state storage alone is not a proof.
 - [94 — Scope planning and conditional return storage](94-memory-flow-planning.md)
 - [95 — Physical lifetimes and storage across calls](95-memory-planning.md)
 - [96 — Memory planning from execution flow](96-flow-memory-state.md)
+- [98 — Callable memory plans and execution locations](98-callable-memory-flow.md)
+- [99 — Planning with execution flow, state and mutations](99-independent-memory-flow.md)

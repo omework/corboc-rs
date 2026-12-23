@@ -208,10 +208,10 @@ fn typed_array(source: &str) -> Program {
 
 #[test]
 fn source_push_uses_saved_typed_calls_and_common_ownership_effects() {
-    let mut p = typed(concat!(
+    let mut p = typed_array(concat!(
         "struct Store{items:[i64];new(){}}",
         "fn append(values:[i64],item:retain i64){values.push(item);}",
-        "fn main(){let store=Store::new();let value=42;append(store.items,value);}"
+        "fn main(){#(stack_region:max_size=8K){let store=Store::new();let value=42;append(store.items,value);}}"
     ));
     OwnershipAnalyzer::new().resolve(&mut p).unwrap();
     assert!(p.ownership().unwrap().bodies().any(|body| {
@@ -228,14 +228,8 @@ fn source_push_uses_saved_typed_calls_and_common_ownership_effects() {
             .bodies()
             .all(|body| { body.proof.steps.iter().all(|row| row.insertions.is_none()) })
     );
-    let prepared =
-        crate::memory::MemoryOwnership::walked(&p);
-    assert!(
-        prepared
-            .bodies()
-            .flat_map(|b| &b.proof.steps)
-            .any(|row| row.insertions.as_ref().is_some_and(Result::is_ok))
-    );
+    crate::memory::MemoryPlanner::new().plan(&mut p).unwrap();
+    assert!(p.memory().unwrap().bodies().any(|plan| !plan.sequence_insertions.is_empty()));
 }
 
 #[test]

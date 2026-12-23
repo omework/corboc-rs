@@ -189,10 +189,9 @@ impl Lowerer<'_> {
             .sequence_insertions
             .iter()
             .filter(|r| {
-                r.calls.is_empty()
-                    && r.context == self.body.effects.key
-                    && Some(r.point.1) == point.1
-                    && r.point.0 == point.0
+                r.location.calls.is_empty()
+                    && r.location.body == self.body.effects.key
+                    && (r.location.block, r.location.instruction) == point
             })
             .collect();
         let first = rows

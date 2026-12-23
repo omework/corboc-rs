@@ -17,7 +17,7 @@ type Report<'a> = dyn Fn(Option<NodeId>, Option<NodeId>, ValidationError) -> Own
 
 fn local_proof(
     program: &Program,
-    prepared: &PreparedOwnership,
+    prepared: &mut PreparedOwnership,
     key: &BodyKey,
     report: &Report<'_>,
 ) -> Result<(Arc<CallableEffects>, OwnershipIdentities, GuardedBodyProof), Vec<OwnershipError>> {
@@ -33,6 +33,7 @@ fn local_proof(
         &code,
         entry,
         &prepared.shapes,
+        Some(&mut prepared.flow),
     )
     .map_err(|error| {
         vec![report(
@@ -97,7 +98,7 @@ pub(super) fn check(
                 "ownership.mutations.body.{}",
                 key.declaration.index()
             ));
-            let (code, local, proof) = local_proof(program, &prepared, key, report)?;
+            let (code, local, proof) = local_proof(program, &mut prepared, key, report)?;
             completed.push((code, Arc::new(local), Arc::new(proof)));
         }
         // A genuine level barrier: no partial level enters the public identity
@@ -314,6 +315,7 @@ impl OwnershipAnalyzer {
                 &code,
                 entry,
                 &prepared.shapes,
+                None,
             )
             .map_err(|error| vec![report(None, error.node, error.error)])?;
             if proof
@@ -334,6 +336,14 @@ impl OwnershipAnalyzer {
                 .unwrap()
                 .proved = true;
         }
+        let identities = Arc::new(identities);
+        let execution = execution::ExecutionFlow {
+            type_generation: Arc::new(()),
+            bodies: prepared.flow,
+            identities: identities.clone(),
+            code: execution::FlowCode::from_typed(&prepared.effects),
+            shapes: prepared.shapes.clone(),
+        };
         let info = OwnershipInfo {
             type_generation: Arc::new(()),
             identities,
@@ -350,7 +360,7 @@ impl OwnershipAnalyzer {
                 lowering::gap("incomplete mutation publication"),
             )]);
         }
-        program.install_ownership(prepared.types, info);
+        program.install_ownership(prepared.types, info, Some(execution));
         Ok(())
     }
 }

@@ -1,33 +1,54 @@
-//! Execution operands attached to memory mutations at their original coordinates.
+//! Execution operands needed by backend IR only, prepared after memory and constants.
 //! No AST traversal, ownership transition or earlier pass runs here.
 use crate::body_typer::BodyKey;
 use crate::ownership::*;
+#[cfg(test)]
 use crate::types::TypeTable;
 use std::{collections::HashMap, ops::Deref, sync::Arc};
 
-/// Memory-owned views retain the exact semantic proof as their prerequisite.
+/// Backend-owned cleanup, disposition and partial-view operands.
 /// The identity allocator and validated contract/certificate graphs are shared.
 #[derive(Debug)]
-pub struct MemoryOwnership {
+pub struct BackendOperands {
     source: Arc<OwnershipInfo>,
     bodies: HashMap<BodyKey, BodyOwnership>,
 }
-impl Deref for MemoryOwnership {
+impl Deref for BackendOperands {
     type Target = OwnershipInfo;
     fn deref(&self) -> &OwnershipInfo {
         &self.source
     }
 }
-impl MemoryOwnership {
-    pub(super) fn new(source: Arc<OwnershipInfo>) -> Self {
-        Self {
-            source,
-            bodies: HashMap::new(),
-        }
-    }
-
-    pub(super) fn publish(&mut self, body: BodyOwnership) {
-        self.bodies.insert(body.effects.key.clone(), body);
+impl BackendOperands {
+    pub fn prepare(program: &crate::Program) -> Self {
+        let source = program.ownership_resource().expect("checked program");
+        let bodies = source
+            .bodies()
+            .map(|body| {
+                let effects = body.effects.clone();
+                let mut proof = open_body(&body.proof, &effects);
+                for i in 0..proof.steps.len() {
+                    proof.steps[i].bind_view(&proof.resources, program.types());
+                    bind_destination(&mut proof, i);
+                }
+                let rows = (0..proof.steps.len()).collect::<Vec<_>>();
+                proof.bind_metadata(
+                    &rows,
+                    source.identities(),
+                    program.types(),
+                    source.effects(),
+                );
+                proof.bind_cancellation(program.types(), source.effects());
+                (
+                    effects.key.clone(),
+                    BodyOwnership {
+                        effects,
+                        proof: Arc::new(proof),
+                    },
+                )
+            })
+            .collect();
+        Self { source, bodies }
     }
 
     pub fn body(&self, key: &BodyKey) -> Option<&BodyOwnership> {
@@ -47,7 +68,15 @@ pub(crate) fn prepare_proof(
     types: &TypeTable,
     effects: &EffectTable,
 ) -> GuardedBodyProof {
-    let mut proof = open_body(source, code, ids);
+    let mut proof = open_body(source, code);
+    proof.storage = GuardedStorage::new(
+        proof.resources.clone(),
+        proof.descriptors.clone(),
+        &proof.events,
+        &proof.root_returns,
+        &proof.suspensions,
+        ids,
+    );
     for i in 0..proof.steps.len() {
         bind_step(&mut proof, i, ids, types);
         bind_destination(&mut proof, i);
@@ -58,11 +87,7 @@ pub(crate) fn prepare_proof(
     proof
 }
 
-pub(super) fn open_body(
-    source: &GuardedBodyProof,
-    code: &CallableEffects,
-    ids: &OwnershipIdentities,
-) -> GuardedBodyProof {
+fn open_body(source: &GuardedBodyProof, code: &CallableEffects) -> GuardedBodyProof {
     let mut proof = source.clone();
     let resources = proof.resources.clone();
     proof.entry.metadata = prepare_entry_metadata(&proof.entry, code);
@@ -78,18 +103,11 @@ pub(super) fn open_body(
                 }
             });
     }
-    proof.storage = GuardedStorage::new(
-        resources,
-        proof.descriptors.clone(),
-        &proof.events,
-        &proof.root_returns,
-        &proof.suspensions,
-        ids,
-    );
     proof
 }
 
-pub(super) fn bind_step(
+#[cfg(test)]
+fn bind_step(
     proof: &mut GuardedBodyProof,
     index: usize,
     ids: &OwnershipIdentities,
@@ -109,7 +127,7 @@ pub(super) fn bind_step(
 
 /// Bind an acquired destination to its actual predecessor, including the
 /// caller's position when the current slot is only a receipt.
-pub(super) fn bind_destination(proof: &mut GuardedBodyProof, index: usize) {
+fn bind_destination(proof: &mut GuardedBodyProof, index: usize) {
     let resources = &proof.resources;
     let step = &mut proof.steps[index];
     let Some(ProofOperation::Instruction(LocatedInstruction {
@@ -224,7 +242,7 @@ mod tests {
             "fn pair()(Item,Item){return (Item::new(),Item::new());}",
             "fn main(){{let both=pair();}let (first,second)=pair();}"
         ));
-        let saved = p.memory().unwrap().prepared_ownership();
+        let saved = BackendOperands::prepare(&p);
         let (proof, extraction) = saved
             .bodies()
             .find_map(|body| {
@@ -258,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn ownership_stays_semantic_and_memory_prepares_its_own_consumer_views() {
+    fn backend_operands_keep_semantic_publication_unchanged() {
         let mut p = crate::memory::tests::typed(concat!(
             "fn inspect(value:read i64){unchecked{@c++{(void)${value};}}}",
             "fn update(value:i64){value+=1;}",
@@ -292,7 +310,7 @@ mod tests {
         MemoryPlanner::new().plan(&mut p).unwrap();
         assert!(std::ptr::eq(p.ownership().unwrap(), semantic.as_ref()));
         assert!(semantic.is_complete());
-        let prepared = p.memory().unwrap().prepared_ownership();
+        let prepared = BackendOperands::prepare(&p);
         assert!(std::ptr::eq(prepared.source.as_ref(), semantic.as_ref()));
         assert!(
             prepared
@@ -308,7 +326,13 @@ mod tests {
         assert!(
             prepared
                 .bodies()
-                .any(|body| !body.proof.storage.exits.is_empty())
+                .all(|body| body.proof.storage.exits.is_empty())
+        );
+        assert!(
+            p.memory()
+                .unwrap()
+                .bodies()
+                .any(|plan| !plan.returns.is_empty())
         );
         for body in prepared.bodies() {
             let original = semantic.body(&body.effects.key).unwrap();

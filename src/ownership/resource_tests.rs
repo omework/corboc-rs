@@ -17,7 +17,7 @@ fn consumer_body(p: &Program, name: &str) -> BodyOwnership {
     let source = body(p, name);
     BodyOwnership {
         effects: source.effects.clone(),
-        proof: std::sync::Arc::new(crate::memory::ownership_consumers::prepare_proof(
+        proof: std::sync::Arc::new(crate::backend::operands::prepare_proof(
             &source.proof, &source.effects, p.ownership().unwrap().identities(),
             p.types(), p.ownership().unwrap().effects())),
     }

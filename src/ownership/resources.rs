@@ -558,16 +558,18 @@ impl FlowStep {
 
 impl ProofOperation {
     pub fn construction_slot(&self) -> Option<SlotId> {
+        if let Self::Instruction(op) = self { op.instruction.construction_slot() } else { None }
+    }
+}
+impl FlowInstruction {
+    pub(crate) fn construction_slot(&self) -> Option<SlotId> {
         match self {
-            Self::Instruction(LocatedInstruction { instruction, .. }) => match instruction {
                 FlowInstruction::Bind { slot, .. }
                 | FlowInstruction::Rebind { slot, .. }
                 | FlowInstruction::Reserve { slot, .. } => Some(*slot),
                 FlowInstruction::Compute { output, .. }
                 | FlowInstruction::Capture { output, .. }
                 | FlowInstruction::ByteRange { output, .. } => Some(*output),
-                _ => None,
-            },
             _ => None,
         }
     }

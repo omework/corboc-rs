@@ -1,14 +1,15 @@
 # 84 — Semantic ownership and physical consumer preparation
 
 [Stage 96](96-flow-memory-state.md) supersedes the separate preparation
-and lifetime projection steps. The saved evidence requirements still apply.
+and lifetime projection steps. [Stage 99](99-independent-memory-flow.md)
+replaces the historical ownership input described here with execution flow,
+state and mutations. Executable operands are now prepared in the backend.
 
 The user requested removing memory-planning information gathering from ownership
 analysis, retaining the state and its evolution, then profiling full hex again.
 
 Stage 85 subsequently replaced eager derived resource-column histories with
-local field journals and saved read views. The ownership/memory boundary and
-semantic/native checks established here remain in force; the timings below are
+local field journals and saved read views. The semantic and native checks still apply. The timings below are
 the historical comparison baseline. See [Stage 85](85-local-ownership-tracking.md).
 
 ## Stage boundary

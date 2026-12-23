@@ -151,33 +151,13 @@ fn successive_replacements_have_distinct_bounded_buffers_and_preserve_saved_acti
         );
     }
     for b in [caller, callee] {
-        let proof = &p.memory().unwrap().ownership().body(&b.key).unwrap().proof;
         for step in &b.steps {
-            let indices: Vec<_> = step
-                .events
-                .iter()
-                .filter_map(|e| match e {
-                    MemoryEvent::OwnershipAction { step: s, action } => {
-                        assert_eq!(*s, step.proof_step);
-                        Some(*action)
-                    }
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(
-                indices,
-                (0..proof.steps[step.proof_step].actions.len()).collect::<Vec<_>>()
-            );
-            if let Some(bind) = step
-                .events
-                .iter()
-                .position(|e| matches!(e, MemoryEvent::BindComponent { .. }))
-            {
-                assert!(
-                    step.events[bind..]
-                        .iter()
-                        .all(|e| !matches!(e, MemoryEvent::OwnershipAction { .. }))
-                );
+            if let Some(bind) = step.events.iter().position(|event| {
+                matches!(event, MemoryEvent::BindComponent { .. })
+            }) {
+                assert!(step.events[..bind].iter().all(|event| {
+                    !matches!(event, MemoryEvent::Release(_) | MemoryEvent::Reset { .. })
+                }));
             }
             if b.key == caller.key {
                 if let Some(release) = step
@@ -295,7 +275,7 @@ fn replacement_through_an_input_uses_the_same_requirement_forwarding() {
             caller,
             ca,
             root.witness,
-            p.memory().unwrap().ownership().body(&caller.key).unwrap().effects.graph.blocks.iter().flat_map(|b| &b.instructions).find(|i| matches!(&i.instruction, crate::ownership::FlowInstruction::Invoke {callee: key,..} if key == &callee.key)).unwrap().node,
+            p.ownership().unwrap().body(&caller.key).unwrap().effects.graph.blocks.iter().flat_map(|b| &b.instructions).find(|i| matches!(&i.instruction, crate::ownership::FlowInstruction::Invoke {callee: key,..} if key == &callee.key)).unwrap().node,
             StorageBase::Input(0),
             callee,
             cb,
@@ -562,7 +542,7 @@ fn repeated_helper_calls_select_their_own_buffers_by_saved_invocation_path() {
     let root = root_type(&p, caller, "Holder");
     let ca = p.addresses().unwrap().body(&caller.key).unwrap();
     let cb = p.addresses().unwrap().body(&callee.key).unwrap();
-    let calls:Vec<_>=p.memory().unwrap().ownership().body(&caller.key).unwrap().effects.graph.blocks.iter().flat_map(|b|&b.instructions).filter(|i|matches!(&i.instruction,crate::ownership::FlowInstruction::Invoke {callee:key,..} if key==&callee.key)).map(|i|i.node).collect();
+    let calls:Vec<_>=p.ownership().unwrap().body(&caller.key).unwrap().effects.graph.blocks.iter().flat_map(|b|&b.instructions).filter(|i|matches!(&i.instruction,crate::ownership::FlowInstruction::Invoke {callee:key,..} if key==&callee.key)).map(|i|i.node).collect();
     assert_eq!(calls.len(), 2);
     let mut cursor = CursorModel::new(16384);
     let (bindings, _) = reserve_owner(caller, root.id, &mut cursor);

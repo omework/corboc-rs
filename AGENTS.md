@@ -403,7 +403,7 @@ grant no special layout. Ordinary ownership/placement links do not make an
 otherwise infinitely sized type valid.
 
 Read `MEMORY_ALLOCATION.md` before changing allocation strategy. Memory planning
-consumes saved successful type/ownership resources; never rerun earlier stages
+consumes typed execution flow and binding changes after validation; never rerun earlier stages
 inside the planner. Use shared AddressId trajectories and structural relationships,
 not AST-case ownership checks. Keep reserve, construct, transfer/restitution,
 clean/destroy and release distinct. A static allocation site is not a runtime
@@ -442,7 +442,7 @@ the same datastack cursor. Overflow is a fatal runtime failure, not a recoverabl
 source Result. The numeric model tests the contract; do not claim OS protection
 or generated C++ exists. See docs/stages/47-bounded-addresses.md.
 
-Flat coverage is published by Program::addresses() from saved ownership witnesses.
+Flat coverage is published by Program::addresses() from the binding state at each flow location.
 Use PositionCoverage/BoundedRegion with typed paths and existing MemoryAddressIds;
 never replace disjoint permissions with their enclosing byte span. Keep holes,
 zero-sized identities and enum conditions. Runtime-sized coverage uses saved
@@ -635,25 +635,21 @@ claim signature-only caller enforcement or main-first cutover is complete.
 
 ## Semantic ownership / memory consumer boundary
 
-Apply resolved memory mutations to evolving state during the execution-flow
-walk. Use saved ownership facts directly and produce executable operands and
-physical memberships at their original coordinates. Do not restore separate
-ownership-consumer preparation or lifetime projection passes. Physical placement
-and linking may need all symbolic plans first. Preserve guarded interference,
-activation-specific holds and every cleanup, cancellation and reset obligation.
-See [Stage 96](docs/stages/96-flow-memory-state.md).
+[Stage 99](docs/stages/99-independent-memory-flow.md) supersedes the
+proof-consuming memory interfaces described in earlier stages. Ownership
+validation must succeed before publishing the execution flow. Memory planning
+reads the typed flow, committed binding state and mutations directly. Keep
+the shared identity, guard and field-change primitives. Never read an
+ownership proof, action history, contract certificate or validator step
+number to plan storage. Never rerun ownership or prepare a physical plan
+inside the validator.
 
-The user subsequently requested removing memory-planning information gathering
-from ownership analysis and profiling only its state/validation work. Preserve
-semantic guarded evolution, original events/identities and all return, recursive,
-cleanup and cancellation checks. Executable operands, metadata/callback recipes
-and physical lifetime/capture inventories are now prepared in the memory stage
-from the successful saved semantic proof. `MemoryOwnership` owns these derived
-views without mutating semantic proofs or their certificate links. Backend and
-physical capture/reuse consumers must read those prepared views. This supersedes
-the earlier requirement that ownership precompute those consumer-only resources;
-it does not authorize rerunning ownership, snapshots, omitted checks or a second
-compiler path. See docs/stages/84-semantic-ownership-boundary.md.
+Apply each resolved mutation while visiting its execution coordinate. Enter
+a callee on its first encounter, use its actual exits and link recursive
+requirements without unrolling. Preserve conditional interference, activation
+identity, restitution, cancellation, cleanup and safe cursor resets. Backend
+IR prepares its executable operands from saved semantic resources after
+constant evaluation. Keep its work separate from physical planning.
 
 ## AST ownership mutation interface
 

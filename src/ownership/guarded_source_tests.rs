@@ -66,7 +66,7 @@ fn proof(
     let semantic = GuardedBodyProof::run(&mut engine, &effects, code, entry)
         .map_err(|error| error.error)?;
     // These fixtures exercise saved-proof consumers after semantic validation.
-    let proof = crate::memory::ownership_consumers::prepare_proof(
+    let proof = crate::backend::operands::prepare_proof(
         &semantic, code, engine.ids, engine.types, &effects);
     Ok((proof, ids))
 }
@@ -261,7 +261,7 @@ fn an_await_keeps_its_opened_descriptor_until_the_saved_call_finishes() {
         .point;
     let address = descriptor.storage[0].1;
     let all = body.resources.guards.truth();
-    let live = crate::memory::GuardedLifetimes::new(&body);
+    let live = crate::ownership::guarded_lifetimes::GuardedLifetimes::new(&body);
     assert!(live.may_live(address, opened, all).unwrap());
     let last_cancellation = body
         .resources

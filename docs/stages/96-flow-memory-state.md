@@ -32,7 +32,7 @@ release the outer value. The false edge skips the inner scope entirely.
 by body, block and instruction or terminator. It visits reachable blocks
 from the entry and resolves the AST mutation once per witnessed instruction.
 All visits of a loop site share this instruction. Each visit keeps its
-original guards, action indices, activation, outcomes and invocation path.
+original guards, activation, outcomes and invocation path.
 Nested construction and cancellation witnesses keep their own coordinates.
 They cannot become additional executions of the caller's instruction.
 
@@ -45,13 +45,10 @@ destination through the saved predecessor. Compiler temporaries, unwind
 and call results use the same primitives. There is no source-level address
 or implicit payload move.
 
-The saved proof supplies the facts that syntax alone cannot express.
-The semantic events and resource columns stay shared with ownership.
-The memory view owns executable operands, guarded metadata and cleanup
-recipes. The walker combines visits of the same coordinate before
-choosing a runtime recipe. A path-dependent source must work on every
-relevant visit. Entry, exit and cancellation resources keep the original
-source points. No step runs an ownership operation or enters a callee CFG.
+[Stage 98](98-callable-memory-flow.md) extends the walk to enter a newly
+reached callee before resuming the caller. [Stage 99](99-independent-memory-flow.md)
+replaces this stage's proof-backed input with flow visits and shared binding
+edits. The backend now owns cleanup recipes and executable metadata.
 
 ## Moving between observations
 

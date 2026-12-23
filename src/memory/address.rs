@@ -1,10 +1,7 @@
 //! Compiler-owned bounded storage identities. Source code uses resolved names;
 //! numerical virtual bases are supplied only by runtime reservation bindings.
 use super::*;
-use crate::{
-    ownership::{EvolvingResourceProof, StoragePointId},
-    symbol::SymbolId,
-};
+use crate::symbol::SymbolId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MemoryAddressId(pub usize);
@@ -200,32 +197,20 @@ impl AddressTable {
         });
         Ok(id)
     }
-    /// Lookup uses saved symbol/owner facts. It never runs name or ownership resolution.
+    /// Look up the current binding without receiving a validation journal.
+    /// An unavailable binding cannot expose the bytes of a previous owner.
     pub fn resolve_symbol(
         &self,
         symbol: SymbolId,
-        evidence: &EvolvingResourceProof,
-        point: StoragePointId,
+        location: &MemoryLocation,
+        side: CoverageSide,
     ) -> Result<&BoundedAddress, AddressError> {
-        let when = evidence.guards.truth();
-        let context = evidence.point_condition(point, when).map_err(|_| AddressError::UnknownAddress)?;
-        let positions = evidence.named_positions.get(&symbol).ok_or(AddressError::UnknownAddress)?;
-        let mut selected = None;
-        for position in positions {
-            for (under, &address) in evidence.storage.at(&evidence.guards, position, point, when).map_err(|_| AddressError::UnknownAddress)? {
-                let Some(condition) = context.and(&evidence.guards, under).map_err(|_| AddressError::UnknownAddress)? else { continue; };
-                let available = evidence.available.at(&evidence.guards, position, point, when).map_err(|_| AddressError::UnknownAddress)?.into_iter().map(|(g,_)| g).collect::<Vec<_>>();
-                if !condition.covered_by(&evidence.guards, &available).map_err(|_| AddressError::UnknownAddress)? { return Err(AddressError::Unavailable); }
-                let actual = self.value(address).ok_or(AddressError::UnknownAddress)?;
-                if selected.is_some_and(|prior: &BoundedAddress| prior.id != actual.id) { return Err(AddressError::Unbound); }
-                selected = Some(actual);
-            }
-        }
-        selected.ok_or(AddressError::UnknownAddress)
+        let value = self.coverage.symbol(symbol, location, side)?;
+        self.value(value).ok_or(AddressError::UnknownAddress)
     }
 
     pub(super) fn build(
-        info: &crate::ownership::OwnershipInfo,
+        info: &ExecutionFlow,
         layouts: &LayoutTable,
         plan: &BodyMemoryPlan,
         types: &crate::types::TypeTable,
@@ -248,11 +233,10 @@ impl AddressTable {
             if place.base == StorageBase::Vacant {
                 continue;
             }
-            let ty = info
-                .identities()
-                .address(value)
-                .ok_or_else(|| MemoryErrorKind::MissingEvidence("missing address type".into()))?
-                .ty;
+            let ty = *plan
+                .value_types
+                .get(&value)
+                .ok_or_else(|| MemoryErrorKind::MissingEvidence("missing address type".into()))?;
             let layout = layouts
                 .get(ty)
                 .ok_or(MemoryErrorKind::MissingLayout(ty))?
@@ -328,7 +312,7 @@ impl AddressResource {
         self.bodies.get(key)
     }
     pub(super) fn build(
-        info: &crate::ownership::OwnershipInfo,
+        info: &ExecutionFlow,
         layouts: &LayoutTable,
         bodies: &HashMap<BodyKey, BodyMemoryPlan>,
         types: &crate::types::TypeTable,

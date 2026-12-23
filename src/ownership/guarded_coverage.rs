@@ -17,7 +17,12 @@ pub struct GuardedCoverageOperand {
 }
 impl GuardedBodyProof {
     pub fn coverage_at(&self, point: StoragePointId, ids: &OwnershipIdentities, types: &crate::types::TypeTable) -> Result<Vec<GuardedCoverageOperand>, GuardedResourceError> {
-        let r = &self.resources;
+        self.resources.coverage_at(point, ids, types)
+    }
+}
+impl BindingState<'_> {
+    pub fn coverage_at(&self, point: StoragePointId, ids: &OwnershipIdentities, types: &crate::types::TypeTable) -> Result<Vec<GuardedCoverageOperand>, GuardedResourceError> {
+        let r = self;
         let saved = &r.points[point.ordinal()];
         let namespace = saved.namespace;
         let when = saved.source.when;

@@ -67,8 +67,8 @@ transition. Each record contains:
 
 | Fact | Meaning |
 | --- | --- |
-| proof_step | Immutable ownership witness row, not an executable ordinal. |
-| context, calls, node, point | Concrete source body, lexical invocation path and original CFG coordinate. |
+| location | Specialized body, block, instruction, call path, cancellation and visit. |
+| node | Original source node of the append instruction. |
 | sequence, source, item | Sequence, acquired input and initialized child identities; source equals item for retained composites and differs for scalar copies. |
 | copy | Saved Copy action creates the scalar child's independent identity. |
 | component | Saved exact Index or runtime Element selector. |

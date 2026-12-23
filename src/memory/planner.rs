@@ -7,17 +7,16 @@ mod fallback;
 mod flow;
 mod lifetime;
 mod observations;
+mod operands;
 mod owned;
+use operands::{BodyState, BoundStep, PlannedFlow, Planning};
 mod reuse;
 mod scope;
-mod state;
 mod sequences;
+mod state;
 use crate::{
     Program,
-    ownership::{
-        BodyOwnership, FlowInstruction, GuardedProofStep, GuardedStorage, ProofOperation,
-        StoragePointId,
-    },
+    ownership::{FlowInstruction, GuardedStorage, LocatedInstruction, StoragePointId},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -51,20 +50,13 @@ impl MemoryPlanner {
             span: program.node(node).map(|n| n.span()).unwrap_or_default(),
             kind,
         };
-        let ownership = program.ownership_resource().ok_or_else(|| {
+        let execution = program.execution_flow().cloned().ok_or_else(|| {
             vec![error(
                 None,
                 program.root_node(),
                 MemoryErrorKind::OwnershipRequired,
             )]
         })?;
-        if !ownership.is_complete() {
-            return Err(vec![error(
-                None,
-                program.root_node(),
-                MemoryErrorKind::OwnershipRequired,
-            )]);
-        }
         let target = program.target().ok_or_else(|| {
             vec![error(
                 None,
@@ -73,11 +65,10 @@ impl MemoryPlanner {
             )]
         })?;
         let policies = AllocationPolicies::read(program).map_err(|error| vec![error])?;
-        let semantic_ownership = ownership;
-        let mut ownership = MemoryOwnership::new(semantic_ownership.clone());
-        let mut builder = layout::Builder::new(program, ownership.shapes(), self.abi)
+        let mut planning = Planning::new(execution.clone());
+        let mut builder = layout::Builder::new(program, planning.shapes(), self.abi)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
-        for (ty, _) in ownership.shapes().iter() {
+        for (ty, _) in planning.shapes().iter() {
             builder.build(ty).map_err(|e| {
                 let node = match &e {
                     MemoryErrorKind::RecursiveLayout(ty) => program
@@ -105,61 +96,33 @@ impl MemoryPlanner {
         let layouts = builder.table;
         let constants = LayoutConstantTable::build(program, &layouts)
             .map_err(|(node, e)| vec![error(None, node, e)])?;
-        let mut bodies = HashMap::new();
-        let mut ordered: Vec<_> = semantic_ownership.bodies().collect();
-        ordered.sort_by(|a, b| {
-            a.effects
-                .key
-                .declaration
-                .cmp(&b.effects.key.declaration)
-                .then(a.effects.key.arguments.cmp(&b.effects.key.arguments))
-        });
-        // A loop site can depend on a different callable's result choices.
-        // Resolve physical destinations once every CFG has its symbolic plan.
-        let mut drafts = Vec::with_capacity(ordered.len());
-        {
+        let mut bodies = {
             let _span = crate::timing::Span::new("memory.flow");
-            for source in ordered {
-                let key = source.effects.key.clone();
-                let (body, state) = flow::walk(program, &ownership, source, &policies)
-                    .map_err(|(node, e)| vec![error(Some(key.clone()), node, e)])?;
-                ownership.publish(body);
-                drafts.push((key, state));
-            }
-        }
-        let placement = crate::timing::Span::new("memory.placement");
-        for (key, state) in drafts {
-            let body = ownership.body(&key).expect("walked body");
-            let plan = Pass::new(
+            flow::traverse(
                 program,
-                &ownership,
-                &layouts,
+                &execution,
+                &mut planning,
                 &policies,
-                body,
+                &layouts,
                 self.optimize,
-                state,
             )
-            .run()
-            .map_err(|e| vec![error(Some(key.clone()), key.declaration, e)])?;
-            bodies.insert(key, plan);
-        }
-        drop(placement);
+            .map_err(|(key, node, why)| vec![error(Some(key), node, why)])?
+        };
         let linking = crate::timing::Span::new("memory.linking");
-        deferred::reserve_results(program, &ownership, &layouts, &mut bodies)
+        deferred::reserve_results(program, planning.effects(), &layouts, &mut bodies)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
-        deferred::route_outputs(&ownership, &mut bodies)
+        deferred::route_outputs(&mut bodies)
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
-        owned::instantiate(program, &ownership, &policies, layouts.abi.pointer_size, &mut bodies)
-            .map_err(|e| vec![error(None, program.root_node(), e)])?;
+        owned::instantiate(
+            program,
+            planning.effects(),
+            &policies,
+            layouts.abi.pointer_size,
+            &mut bodies,
+        )
+        .map_err(|e| vec![error(None, program.root_node(), e)])?;
         for plan in bodies.values_mut() {
-            let body = ownership.body(&plan.key).ok_or_else(|| {
-                vec![error(
-                    Some(plan.key.clone()),
-                    plan.key.declaration,
-                    MemoryErrorKind::MissingEvidence("missing saved lifetime proof".into()),
-                )]
-            })?;
-            lifetime::normalize(plan, body)
+            lifetime::normalize(plan)
                 .map_err(|e| vec![error(Some(plan.key.clone()), plan.key.declaration, e)])?;
         }
         // Validate persistence after all physical bindings (including deferred
@@ -183,18 +146,16 @@ impl MemoryPlanner {
         // Forwarding can change destinations and attach additional storage.
         // Freeze per-instruction bindings only after those requirements settle.
         for plan in bodies.values_mut() {
-            let body = ownership.body(&plan.key).expect("planned body");
-            flow::schedule(program, body, plan)
+            flow::schedule(program, plan)
                 .map_err(|(node, e)| vec![error(Some(plan.key.clone()), node, e)])?;
         }
-        flow::link_returns(&ownership, &mut bodies);
+        flow::link_returns(planning.effects(), &mut bodies);
         drop(linking);
         let _addresses = crate::timing::Span::new("memory.addresses");
-        let addresses = AddressResource::build(&ownership, &layouts, &bodies, program.types())
+        let addresses = AddressResource::build(&execution, &layouts, &bodies, program.types())
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         program.install_memory(MemoryInfo {
-            ownership: semantic_ownership,
-            prepared: ownership,
+            flow: execution,
             target,
             layouts,
             constants,
@@ -225,10 +186,10 @@ struct Snapshot {
 }
 struct Pass<'a> {
     program: &'a Program,
-    info: &'a MemoryOwnership,
+    info: &'a Planning,
     layouts: &'a LayoutTable,
     policies: &'a AllocationPolicies,
-    body: &'a BodyOwnership,
+    body: &'a PlannedFlow,
     optimize: bool,
     blocks: Vec<BlockMemoryPlan>,
     invocations: BTreeSet<usize>,
@@ -244,14 +205,14 @@ struct Pass<'a> {
     call_holds: Vec<(ScopeInstance, BTreeSet<AddressId>)>,
     hold_frames: BTreeMap<AddressId, BTreeSet<ScopeInstance>>,
     region_policies: BTreeMap<AddressId, CapacitySetting>,
-    proof_aliases: BTreeMap<AddressId, AddressId>,
+    aliases: BTreeMap<AddressId, AddressId>,
     creation_origins: BTreeMap<AddressId, StorageOrigin>,
     reuse_proofs: std::cell::RefCell<HashMap<SiteKey, Option<RepeatReuseProof>>>,
 }
-fn before_point(row: &GuardedProofStep) -> StoragePointId {
+fn before_point(row: &BoundStep) -> StoragePointId {
     row.before
 }
-fn after_points(row: &GuardedProofStep) -> impl Iterator<Item = StoragePointId> + '_ {
+fn after_points(row: &BoundStep) -> impl Iterator<Item = StoragePointId> + '_ {
     row.endings.iter().map(|(_, point)| *point)
 }
 fn frames(evidence: &GuardedStorage, point: StoragePointId) -> Vec<ScopeInstance> {
@@ -270,24 +231,22 @@ fn occupancy(evidence: &GuardedStorage, point: StoragePointId) -> Snapshot {
         pins: evidence.pins(point).collect(),
     }
 }
-fn creation(kind: ActionKind) -> Option<AllocationKind> {
+fn creation(kind: CreationKind) -> Option<AllocationKind> {
     Some(match kind {
-        ActionKind::Reserve => AllocationKind::Reserve,
-        ActionKind::Create | ActionKind::InitializeSequence | ActionKind::CreateInterval => {
-            AllocationKind::Create
-        }
-        ActionKind::Copy => AllocationKind::Copy,
-        ActionKind::Materialize => AllocationKind::Materialize,
-        _ => return None,
+        CreationKind::Reserve => AllocationKind::Reserve,
+        CreationKind::Create => AllocationKind::Create,
+        CreationKind::Copy => AllocationKind::Copy,
+        CreationKind::Materialize => AllocationKind::Materialize,
+        CreationKind::BeginInitialization => return None,
     })
 }
 impl<'a> Pass<'a> {
     fn new(
         program: &'a Program,
-        info: &'a MemoryOwnership,
+        info: &'a Planning,
         layouts: &'a LayoutTable,
         policies: &'a AllocationPolicies,
-        body: &'a BodyOwnership,
+        body: &'a PlannedFlow,
         optimize: bool,
         state: state::FlowState,
     ) -> Self {
@@ -312,7 +271,7 @@ impl<'a> Pass<'a> {
             call_holds: vec![],
             hold_frames: BTreeMap::new(),
             region_policies: state.region_policies,
-            proof_aliases: BTreeMap::new(),
+            aliases: BTreeMap::new(),
             creation_origins: state.creation_origins,
             reuse_proofs: std::cell::RefCell::new(HashMap::new()),
         }
@@ -322,14 +281,6 @@ impl<'a> Pass<'a> {
             .get(ty)
             .map(|l| l.layout)
             .ok_or(MemoryErrorKind::MissingLayout(ty))
-    }
-    fn source_point(
-        &self,
-        body: &BodyKey,
-        node: NodeId,
-        instruction: &FlowInstruction,
-    ) -> Result<(crate::ownership::BlockId, usize), MemoryErrorKind> {
-        state::source_point(self.info, body, node, instruction)
     }
     fn site_repeated(&self, key: &SiteKey) -> bool {
         if key.body == self.body.effects.key {
@@ -359,7 +310,7 @@ impl<'a> Pass<'a> {
     }
     #[cfg(test)]
     fn physical_snapshot(&self, point: StoragePointId) -> Snapshot {
-        let mut s = occupancy(&self.body.proof.storage, point);
+        let mut s = occupancy(&self.body.state.storage, point);
         for (&address, birth) in &self.births {
             if birth
                 .call_frame
@@ -388,13 +339,10 @@ impl<'a> Pass<'a> {
             })
     }
     fn co_live(&self, a: AddressId, b: AddressId) -> bool {
-        if a != b
-            && canonical_address(a, &self.proof_aliases)
-                == canonical_address(b, &self.proof_aliases)
-        {
+        if a != b && canonical_address(a, &self.aliases) == canonical_address(b, &self.aliases) {
             return false;
         }
-        // Alternative proof outcomes of one invocation share its output buffer.
+        // Alternative exits of one invocation share its output buffer.
         let same_call = self.same_invocation(a, b);
         self.lifetime_points.iter().any(|&point| {
             // Presence is necessary, never sufficient for interference.
@@ -402,7 +350,7 @@ impl<'a> Pass<'a> {
                 return false;
             }
             if same_call {
-                self.body.proof.storage.coexist(a, b, point, true)
+                self.body.state.storage.coexist(a, b, point, true)
             } else {
                 let holders = |address| {
                     self.births
@@ -420,19 +368,19 @@ impl<'a> Pass<'a> {
                         .collect::<Vec<_>>()
                 };
                 self.body
-                    .proof
+                    .state
                     .storage
                     .coexist_with_scopes(a, b, point, &holders(a), &holders(b))
             }
         })
     }
-    // Finalizer policy lookup also covers nonphysical proof coordinates.
+    // Finalizer policy lookup also covers nonphysical flow coordinates.
     // These have no release events or cursor effects in the physical table.
     fn frames_at(&self, point: StoragePointId) -> Vec<ScopeInstance> {
         self.observations
             .lookup(point)
             .map(|id| self.observations.storage.scopes(id))
-            .unwrap_or_else(|| frames(&self.body.proof.storage, point))
+            .unwrap_or_else(|| frames(&self.body.state.storage, point))
     }
     fn live_at(&self, address: AddressId, point: StoragePointId) -> bool {
         if let Some(id) = self.observations.lookup(point) {
@@ -442,7 +390,7 @@ impl<'a> Pass<'a> {
     }
     // A previous invocation may already have selected this same resource.
     fn held_at(&self, address: AddressId, point: StoragePointId) -> bool {
-        let evidence = &self.body.proof.storage;
+        let evidence = &self.body.state.storage;
         evidence.is_live(address, point)
             || self
                 .births
@@ -506,7 +454,7 @@ impl<'a> Pass<'a> {
                             )
                             .map(|frame| frame.activation)
                             .collect::<Vec<_>>();
-                        self.body.proof.storage.lifetime_within_scope(
+                        self.body.state.storage.lifetime_within_scope(
                             address,
                             point,
                             scope.scope,
@@ -528,8 +476,8 @@ impl<'a> Pass<'a> {
         // A new owned return uses caller-provided storage. Returning an acquisition
         // of an already live input never creates a new reservation.
         for &i in &self.invocations {
-            let step = &self.body.proof.steps[i];
-            if let Some(ProofOperation::Call {
+            let step = &self.body.state.steps[i];
+            if let Some(LocatedInstruction {
                 node,
                 instruction: call @ FlowInstruction::Invoke { output, callee, .. },
                 ..
@@ -550,7 +498,7 @@ impl<'a> Pass<'a> {
                     };
                     let pins = self
                         .body
-                        .proof
+                        .state
                         .storage
                         .pins(before_point(step))
                         .collect::<BTreeSet<_>>();
@@ -565,7 +513,8 @@ impl<'a> Pass<'a> {
                     let address = selected.value;
                     if !self.held_at(address, before_point(step)) {
                         let context = step.source.body.clone();
-                        let point = self.source_point(&context, *node, call)?;
+                        let point =
+                            state::source_point(self.info.effects(), &step.source, *node, call)?;
                         if let Some(birth) = self.births.get_mut(&address) {
                             let original = birth.key.clone();
                             birth.key = SiteKey {
@@ -579,7 +528,7 @@ impl<'a> Pass<'a> {
                                 point: Some(point),
                             };
                             birth.step = i;
-                            birth.frames = frames(&self.body.proof.storage, before_point(step));
+                            birth.frames = frames(&self.body.state.storage, before_point(step));
                             birth.local = self.own[i];
                             birth.calls = step.calls.clone();
                             birth.call_frame =
@@ -626,7 +575,7 @@ impl<'a> Pass<'a> {
             }
         }
         {
-            for (index, &address) in self.body.proof.entry.roots.iter().enumerate() {
+            for (index, &address) in self.body.state.inputs.iter().enumerate() {
                 self.input.insert(
                     address,
                     StoragePlace {
@@ -648,7 +597,8 @@ impl<'a> Pass<'a> {
             }
         }
         for (frame, addresses) in held {
-            self.observations.hold(&self.body.proof.storage, frame, &addresses);
+            self.observations
+                .hold(&self.body.state.storage, frame, &addresses);
         }
         // Static cycles conservatively block hoisting across their allocation scope.
         let graph = &self.body.effects.graph;
@@ -808,7 +758,7 @@ impl<'a> Pass<'a> {
     }
     fn returned(&self) -> BTreeSet<AddressId> {
         self.body
-            .proof
+            .state
             .storage
             .exits
             .iter()
@@ -855,7 +805,7 @@ impl<'a> Pass<'a> {
             align = align.max(l.align);
         }
         let mut locals = BTreeMap::new();
-        for suspension in &self.body.proof.storage.suspensions {
+        for suspension in &self.body.state.storage.suspensions {
             for &(address, label) in &suspension.roots {
                 if !self.births.contains_key(&address) {
                     continue;
@@ -919,8 +869,8 @@ impl<'a> Pass<'a> {
         if let Some(b) = self.births.get(&address) {
             nodes.insert(b.key.node);
         }
-        for proof in &self.body.proof.storage.suspensions {
-            for &(stored, label) in &proof.roots {
+        for suspension in &self.body.state.storage.suspensions {
+            for &(stored, label) in &suspension.roots {
                 if stored != address {
                     continue;
                 }
@@ -939,7 +889,10 @@ impl<'a> Pass<'a> {
         }
         nodes
     }
-    fn run(mut self) -> Result<BodyMemoryPlan, MemoryErrorKind> {
+    fn run(
+        mut self,
+        callees: &HashMap<BodyKey, BodyMemoryPlan>,
+    ) -> Result<BodyMemoryPlan, MemoryErrorKind> {
         self.settle()?;
         let blocks = std::mem::take(&mut self.blocks);
         let mut returned = self.returned();
@@ -966,10 +919,12 @@ impl<'a> Pass<'a> {
                     })
                     .collect();
                 let payload = self.lifetime_points.iter().any(|&point| {
-                    let proof = &self.body.proof.storage;
-                    (self.live_at(a, point) && proof.is_initialized(a, point))
+                    let storage = &self.body.state.storage;
+                    (self.live_at(a, point) && storage.is_initialized(a, point))
                         || children.iter().any(|&child| {
-                            self.live_at(child, point) && proof.is_initialized(child, point) && proof.has_parent(child, a, point)
+                            self.live_at(child, point)
+                                && storage.is_initialized(child, point)
+                                && storage.has_parent(child, a, point)
                         })
                 });
                 (!payload).then_some(a)
@@ -1056,14 +1011,25 @@ impl<'a> Pass<'a> {
         // their ordinary projections before a primitive asks for its receiver
         // binding. This is address derivation from saved identities/layouts,
         // not another construction, reservation or ownership check.
-        for address in self.body.proof.storage.resource_ids() {
+        for address in self.body.state.storage.resource_ids() {
             if !addresses.contains_key(&address) {
                 if let Some(place) = self.source_place(address, &addresses, &mut BTreeSet::new())? {
                     addresses.insert(address, place);
                 }
             }
         }
-        let sequence_insertions = self.plan_insertions(&addresses)?;
+        // Assign each visit once, before filtering non-local rows. Appends
+        // and storage boundaries then share exactly the same flow identity.
+        let mut visits = HashMap::new();
+        let locations: Vec<_> = self
+            .body
+            .state
+            .steps
+            .iter()
+            .map(|step| MemoryLocation::visit(&step.source, &mut visits))
+            .collect();
+        drop(visits);
+        let sequence_insertions = self.plan_insertions(&addresses, &locations)?;
         let copied_elements: BTreeSet<_> = sequence_insertions
             .iter()
             .filter(|i| i.copy)
@@ -1126,7 +1092,7 @@ impl<'a> Pass<'a> {
                 break;
             }
         }
-        self.proof_aliases = aliases.clone();
+        self.aliases = aliases.clone();
         // A returned outcome may be an alternate witness of a call result whose
         // representative was observed on a non-returning branch. The shared
         // physical root must receive the result destination too.
@@ -1144,7 +1110,7 @@ impl<'a> Pass<'a> {
                 self.parents.entry(canonical).or_default().extend(parents);
             }
         }
-        let sources = self.component_sources(&addresses);
+        let sources = self.component_sources(&addresses, callees);
         let baseline = addresses.clone();
         let mut placements = vec![];
         for insertion in &sequence_insertions {
@@ -1173,7 +1139,7 @@ impl<'a> Pass<'a> {
                 }
                 if !self
                     .body
-                    .proof
+                    .state
                     .storage
                     .suspensions
                     .iter()
@@ -1341,11 +1307,11 @@ impl<'a> Pass<'a> {
                         continue;
                     }
                     // Reject a destination that was occupied when the source was constructed.
-                    let before = before_point(&self.body.proof.steps[birth.step]);
-                    if self.body.proof.storage.parents(before).any(|(other, p)| {
+                    let before = before_point(&self.body.state.steps[birth.step]);
+                    if self.body.state.storage.parents(before).any(|(other, p)| {
                         p == (parent, component)
                             && other != a
-                            && self.body.proof.storage.is_initialized(other, before)
+                            && self.body.state.storage.is_initialized(other, before)
                     }) {
                         continue;
                     }
@@ -1449,7 +1415,7 @@ impl<'a> Pass<'a> {
         }
         let all_addresses: BTreeSet<_> = self
             .body
-            .proof
+            .state
             .storage
             .resource_ids()
             .chain(self.births.keys().copied())
@@ -1661,7 +1627,7 @@ impl<'a> Pass<'a> {
         let record = |point| self.observations.id(point);
         let stack = scope::ScopeStack::new(&self, &reservations, &addresses);
         let mut entry = vec![];
-        if let Some(frame) = self.body.proof.steps.first().and_then(|s| {
+        if let Some(frame) = self.body.state.steps.first().and_then(|s| {
             self.frames_at(before_point(s))
                 .into_iter()
                 .find(|f| f.scope == self.body.effects.parameter_scope)
@@ -1677,9 +1643,9 @@ impl<'a> Pass<'a> {
             );
             stack.enter(frame, &mut entry);
         }
-        for (i, step) in self.body.proof.steps.iter().enumerate() {
-            if !self.body.proof.storage.is_runtime_observation(step.before)
-                && step.actions.is_empty()
+        for (i, (step, location)) in self.body.state.steps.iter().zip(locations).enumerate() {
+            if !self.body.state.storage.is_runtime_observation(step.before)
+                && step.creations.is_empty()
                 && step.endings.is_empty()
             {
                 continue;
@@ -1708,9 +1674,6 @@ impl<'a> Pass<'a> {
                 stack.reserve_at(i, &mut events);
                 for &address in after_pins.difference(&before_pins) {
                     events.push(MemoryEvent::Pin(address));
-                }
-                for action in 0..step.actions.len() {
-                    events.push(MemoryEvent::OwnershipAction { step: i, action });
                 }
                 for &address in before_pins.difference(&after_pins) {
                     events.push(MemoryEvent::Unpin(address));
@@ -1741,7 +1704,8 @@ impl<'a> Pass<'a> {
                     }
                 }
                 steps.push(StepPlan {
-                    proof_step: i,
+                    node: step.node,
+                    location: location.clone(),
                     events,
                     before: record(before_point),
                     after: record(end),
@@ -1764,7 +1728,7 @@ impl<'a> Pass<'a> {
             result_bindings.insert(a, place);
         }
         let mut suspension_live = vec![];
-        for suspension in &self.body.proof.storage.suspensions {
+        for suspension in &self.body.state.storage.suspensions {
             let mut places = BTreeSet::new();
             for a in self.observations.storage.live(record(suspension.point)) {
                 if let Some(place) = addresses.get(&a) {
@@ -1774,17 +1738,12 @@ impl<'a> Pass<'a> {
             suspension_live.push(places);
         }
         let mut cancellations = vec![];
-        for (suspension, proof) in self.body.proof.suspensions.iter().enumerate() {
-            let before = self.body.proof.storage.suspensions[suspension].point;
-            for (outcome, &end) in proof.endings.iter().enumerate() {
-                let actions = &proof.destruction;
-                let mut events: Vec<_> = (0..actions.len())
-                    .map(|action| MemoryEvent::CancellationAction {
-                        suspension,
-                        outcome,
-                        action,
-                    })
-                    .collect();
+        for (suspension, suspended) in self.body.state.storage.suspensions.iter().enumerate() {
+            let before = self.body.state.storage.suspensions[suspension].point;
+            for (outcome, &end) in suspended.destruction.iter().enumerate() {
+                // Destruction belongs to the cancellation path. Only the storage
+                // changes permitted after it finishes belong in this plan.
+                let mut events = Vec::new();
                 stack.settle(&self, before, end, None, &mut events)?;
                 cancellations.push(CancellationPlan {
                     suspension,
@@ -1802,7 +1761,7 @@ impl<'a> Pass<'a> {
             &mut cancellations,
         )?;
         let mut finalization_contexts = BTreeMap::new();
-        for step in &self.body.proof.steps {
+        for step in &self.body.state.steps {
             if !step.calls.is_empty() || step.source.body != self.body.effects.key {
                 continue;
             }
@@ -1836,8 +1795,8 @@ impl<'a> Pass<'a> {
             finalization_contexts.insert(point, capacity);
         }
         let mut deferred_invocations = vec![];
-        for step in &self.body.proof.steps {
-            let Some(ProofOperation::Call {
+        for step in &self.body.state.steps {
+            let Some(LocatedInstruction {
                 node,
                 instruction: instruction @ FlowInstruction::Invoke { callee, .. },
                 ..
@@ -1870,7 +1829,7 @@ impl<'a> Pass<'a> {
                 for output in &call.outputs {
                     if output
                         .condition
-                        .and(&self.body.proof.resources.guards, under)
+                        .and(&self.body.state.bindings.guards, under)
                         .map_err(|e| {
                             MemoryErrorKind::MissingEvidence(format!(
                                 "invalid deferred output condition: {e:?}"
@@ -1885,7 +1844,12 @@ impl<'a> Pass<'a> {
                         node: *node,
                         context: context.clone(),
                         calls: step.calls.clone(),
-                        point: self.source_point(&context, *node, instruction)?,
+                        point: state::source_point(
+                            self.info.effects(),
+                            &step.source,
+                            *node,
+                            instruction,
+                        )?,
                         descriptor,
                         output: output.value,
                         fresh: !self.live_at(output.value, before_point(step)),
@@ -1897,11 +1861,11 @@ impl<'a> Pass<'a> {
             }
         }
         let mut calls = vec![];
-        for step in &self.body.proof.steps {
+        for step in &self.body.state.steps {
             if !step.calls.is_empty() || step.source.body != self.body.effects.key {
                 continue;
             }
-            let Some(ProofOperation::Call {
+            let Some(LocatedInstruction {
                 node,
                 instruction: instruction @ FlowInstruction::Invoke { callee, .. },
                 ..
@@ -1909,7 +1873,7 @@ impl<'a> Pass<'a> {
             else {
                 continue;
             };
-            let point = self.source_point(&self.body.effects.key, *node, instruction)?;
+            let point = state::source_point(self.info.effects(), &step.source, *node, instruction)?;
             let call = step
                 .invocation
                 .as_ref()
@@ -1967,9 +1931,33 @@ impl<'a> Pass<'a> {
                 proof.site.slot,
             )
         });
+        let value_types = addresses
+            .keys()
+            .map(|&id| {
+                self.info
+                    .identities()
+                    .address(id)
+                    .map(|a| (id, a.ty))
+                    .ok_or_else(|| MemoryErrorKind::MissingEvidence("missing storage type".into()))
+            })
+            .collect::<Result<_, _>>()?;
         Ok(BodyMemoryPlan {
+            value_types,
             blocks,
             candidates: vec![],
+            returns: self
+                .body
+                .state
+                .storage
+                .exits
+                .iter()
+                .map(|exit| {
+                    let block = self.body.state.bindings.points[exit.point.ordinal()]
+                        .source
+                        .block;
+                    (block, record(exit.point), exit.value)
+                })
+                .collect(),
             roots: vec![],
             repeat_reuse,
             key: self.body.effects.key.clone(),
@@ -1985,7 +1973,7 @@ impl<'a> Pass<'a> {
             suspension_live,
             suspension_points: self
                 .body
-                .proof
+                .state
                 .storage
                 .suspensions
                 .iter()
@@ -2020,9 +2008,6 @@ fn successors(t: &crate::ownership::Terminator) -> Vec<crate::ownership::BlockId
     }
 }
 
-fn instruction_slot(step: Option<&ProofOperation>) -> Option<crate::ownership::SlotId> {
-    step.and_then(ProofOperation::construction_slot)
-}
 fn enclosing_body(program: &Program, mut node: NodeId) -> Option<NodeId> {
     if program
         .node(node)

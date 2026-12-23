@@ -109,6 +109,26 @@ through the normal pipeline, returning 42. The earlier full 115-test native run
 also passes after the raw-target filter. That local fix alone did not establish
 OWN-015's flow replacement; the final normal integration is recorded in Stage 80.
 
+## MEM-030 — Memory planning still required the semantic proof object
+
+**Resolved in [Stage 99](stages/99-independent-memory-flow.md).** After
+validation of a two-exit function and its caller, dropping the semantic
+result previously made an otherwise complete flow impossible to plan.
+Constructors, loop reuse, guarded coverage and callback preparation were
+still indexing the validator's private witnesses. Changing the public lookup
+key alone left that dependency in place.
+
+The live dispatcher now publishes execution visits alongside committed state
+changes. Memory applies the mutations during traversal, checks physical
+liveness at the actual exits and keys reuse by flow location. Executable
+metadata is prepared in backend IR. No validation limit changed.
+
+Run `cargo test --lib memory_needs_only_the_published_flow_after_validation`
+to drop all semantic body proofs and their resource views and compare body
+plans and every slot's physical coverage on both sides of each location.
+The normal pipeline still requires successful validation. See
+[the full hex comparison](measurements/103-independent-memory-flow.md).
+
 ## MEM-007 — A callee-local scalar copy source need not escape into its caller
 
 **Status: fixed for the constructor-populated variant regression.**
@@ -3180,3 +3200,13 @@ Persistent child paths preserve ambiguity without copying whole histories.
 Nullable loops require input progress and exclusions keep their exact
 factor boundaries. The [measurement](measurements/101-transition-network.md)
 includes graph compilation, CST parity and native execution.
+
+## PERF-010 — Address and coverage time increased on the full hex client
+
+**Open profiling observation.** Reproduce with the [measurement 103 commands](measurements/103-independent-memory-flow.md#reproduction-and-verification).
+Median `memory.addresses` increased from 3.534 s to 4.157 s while flow
+traversal became shorter and backend operand preparation moved later.
+The combined timer does not identify which address or coverage operation
+accounts for the increase. The native output matched the baseline and the
+detached-proof regression reproduced coverage at every tested location.
+Preserve all guards, holes and bounds when investigating this cost.
