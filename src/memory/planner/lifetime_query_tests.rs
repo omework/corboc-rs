@@ -59,7 +59,8 @@ fn assert_deduplicated_parent_queries_preserve_evidence(source: &str) {
             pass.add_lifetime_point(point);
         }
         assert!(pass.parents.is_empty());
-        pass.collect().unwrap();
+        let mut blocks = flow::prepare(&p, info, body).unwrap();
+        pass.collect(&mut blocks).unwrap();
         assert_eq!(pass.lifetime_points.len(), expected_points.len());
         assert_eq!(
             pass.lifetime_points.iter().copied().collect::<HashSet<_>>(),
@@ -112,7 +113,8 @@ fn direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_sus
     let mut observed_holds = 0;
     for body in info.bodies() {
         let mut pass = Pass::new(&p, info, &memory.layouts, &memory.policies, body, true);
-        pass.collect().unwrap();
+        let mut blocks = flow::prepare(&p, info, body).unwrap();
+        pass.collect(&mut blocks).unwrap();
         observed_holds += pass.hold_frames.len();
         let plan = memory.body(&body.effects.key).unwrap();
         let addresses: BTreeSet<_> = body

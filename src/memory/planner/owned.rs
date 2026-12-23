@@ -2,6 +2,26 @@
 //! stored auxiliary reservation; sequence regions do not have a second allocator.
 use super::*;
 
+/// Every witness must designate the same place. An unknown alternative
+/// cannot be discarded to obtain a singleton.
+fn local_input<'a>(plan: &'a BodyMemoryPlan, call: &CallStorage, i: usize) -> Option<&'a StoragePlace> {
+    let mut selected = None;
+    for row in plan.calls.iter().filter(|c| c.point == call.point) {
+        let inputs = row.inputs.get(i)?;
+        if inputs.is_empty() || row.callee != call.callee {
+            return None;
+        }
+        for &id in inputs {
+            let place = plan.place(id)?;
+            if selected.is_some_and(|other| other != place) {
+                return None;
+            }
+            selected = Some(place);
+        }
+    }
+    selected
+}
+
 pub(super) fn instantiate(
     program: &Program,
     ownership: &MemoryOwnership,
@@ -21,6 +41,21 @@ pub(super) fn instantiate(
         super::deferred::resolve_transferred(program, ownership, pointer_size, bodies)?;
         super::deferred::route_outputs(ownership, bodies)?;
         let snapshot = bodies.clone();
+        let mut required_inputs = HashMap::new();
+        for (key, schema) in &snapshot {
+            let inputs = schema.reservations.iter().filter_map(|r| {
+                if r.place.base != StorageBase::Attached(r.id) {
+                    return None;
+                }
+                match attachment_root(&schema.reservations, &r.place)? {
+                    StorageBase::Input(i) => Some(i),
+                    _ => None,
+                }
+            }).collect::<BTreeSet<_>>();
+            if !inputs.is_empty() {
+                required_inputs.insert(key, inputs);
+            }
+        }
         let mut changed = false;
         let mut requirement_count: usize = bodies.values().map(|b| b.owned_bindings.len()).sum();
         for key in &keys {
@@ -122,6 +157,32 @@ pub(super) fn instantiate(
                     .is_some_and(|e| e.is_async)
                 {
                     continue;
+                }
+                // A callee can leave a newly constructed component in an
+                // input even when the call returns unit. Charge such storage
+                // to the existing owner, independently of the result slot.
+                // Do not infer reuse across iterations or collapse alternative
+                // owners into one slot. Both require their own physical proofs.
+                let (block, _) = call.point;
+                if !plan.blocks[block.0].repeated
+                    && let Some(inputs) = required_inputs.get(&call.callee)
+                {
+                    for &i in inputs {
+                        let Some(place) = local_input(plan, call, i) else {
+                            continue;
+                        };
+                        let Some(root) = reservation_base(place, &plan.addresses, &mut BTreeSet::new()) else {
+                            continue;
+                        };
+                        let mapped = BTreeMap::from([(StorageBase::Input(i), place.clone())]);
+                        jobs.push((
+                            plan.reservations[root.0].clone(),
+                            call.callee.clone(),
+                            mapped.clone(),
+                            mapped,
+                            vec![call.node],
+                        ));
+                    }
                 }
                 let Some(destination) = &call.destination else {
                     continue;
@@ -257,6 +318,7 @@ pub(super) fn instantiate(
                         // allocate a second connection for the same requirement.
                         if let Some(binding) = plan.owned_bindings.iter().find(|binding|
                             binding.owner == holder.witness && binding.body == target
+                            && plan.reservations[binding.reservation.0].calls.starts_with(&prefix)
                             && binding.requirement == requirement.id) {
                             let id = binding.reservation;
                             if matches!(plan.reservations[id.0].kind, ReservationKind::Linked { .. }) {
@@ -322,6 +384,7 @@ pub(super) fn instantiate(
                             if !plan.owned_bindings.iter().any(|b| {
                                 b.owner == holder.witness
                                     && b.body == target
+                                    && b.reservation == existing.id
                                     && b.requirement == requirement.id
                             }) {
                                 plan.owned_bindings.push(OwnedReservationBinding {

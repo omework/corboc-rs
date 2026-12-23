@@ -226,3 +226,32 @@ fn result_memberships_preserve_same_typed_field_restitution_and_cleanup() {
     returns("struct Item{value:i64;new(){self.value=1;}fn clean(self){self.value+=10;}}struct Pair{left:Item;right:Item;new(item:Item)#(return:item){self.left:=item;self.right=Item::new();}}fn main()i64{let item=Item::new();{let pair=Pair::new(item);pair.left.value=42;}let answer=item.value;return answer;}", 42);
 }
 
+
+#[test]
+fn conditional_returns_use_the_selected_slot_after_cleanup() {
+    // Both results must be constructed before evaluating the condition.
+    let p = ready_parts(&[
+        "struct Item{n:i64;new(n:i64){self.n=n;}fn clean(self){self.n=0;}}",
+        "fn choose(x:i64,y:i64)Item{let a=Item::new(x);let b=Item::new(y);if a.n>b.n{return a;}return b;}",
+        "fn main()i64{let left=choose(20,1);let right=choose(2,22);let n=left.n+right.n;return n;}",
+    ]);
+    let cpp = p.backend().unwrap().emit_cpp();
+    assert!(cpp.contains("selected_slot(resource["), "missing planned conditional release");
+    let result = run_program(p, true);
+    assert_eq!(result.status.code(), Some(42), "{}", String::from_utf8_lossy(&result.stderr));
+}
+
+#[test]
+fn conditional_result_cleanup_precedes_the_callers_next_instruction() {
+    let source = concat!(
+        "struct Item{n:i64;new(n:i64){self.n=n;}",
+        "fn clean(self){unchecked{@c++(includes={\"stdio.h\"}){putchar(88);}}}}",
+        "fn choose(flag:bool)Item{let a=Item::new(20);let b=Item::new(22);if flag{return a;}return b;}",
+        "fn main()i64{let sum=0;{let a=choose(true);",
+        "unchecked{@c++(includes={\"stdio.h\"}){putchar(65);}}sum+=a.n;}",
+        "{let b=choose(false);unchecked{@c++(includes={\"stdio.h\"}){putchar(66);}}sum+=b.n;}return sum;}"
+    );
+    let output=run(source);
+    assert_eq!(output.status.code(),Some(42),"{output:?}");
+    assert_eq!(output.stdout,b"XAXXBX");
+}

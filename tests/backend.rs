@@ -628,11 +628,27 @@ fn native_entry_supplies_distinct_live_scalar_result_slots() {
 fn known_variant_return_still_supplies_the_unused_default_construction_slot() {
     let source = "enum Choice{First,Second}fn choose(choice:Choice)i64{let first=11;let second=29;match choice{Choice::First=>{return first;},Choice::Second=>{return second;}}}fn main()i64{return choose(Choice::Second);}";
     let p = ready(source);
-    assert!(p.memory().unwrap().bodies().any(|b| {
-        b.reservations
-            .iter()
-            .any(|r| r.kind == memory::ReservationKind::CallDestination)
-    }));
+    // A caller that forwards its own output already supplies the default
+    // slot. The other live construction needs an independent attachment.
+    let memory = p.memory().unwrap();
+    let (caller, call) = memory.bodies().find_map(|body| {
+        body.calls.first().map(|call| (body, call))
+    }).unwrap();
+    let callee = memory.body(&call.callee).unwrap();
+    assert_eq!(callee.candidates.len(), 2);
+    let primary = call.destination.as_ref().unwrap();
+    assert_eq!(primary.base, memory::StorageBase::Result);
+    assert!(callee.candidates.iter().any(|c| c.storage.base == memory::StorageBase::Result));
+    let alternate = callee.candidates.iter().find_map(|candidate| match candidate.storage.base {
+        memory::StorageBase::Attached(id) => Some(id),
+        _ => None,
+    }).unwrap();
+    let binding = caller.owned_bindings.iter().find(|binding| {
+        binding.body == call.callee && binding.requirement == alternate && binding.holder == *primary
+    }).unwrap();
+    let secondary = &caller.reservations[binding.reservation.0];
+    assert_ne!(secondary.place.base, primary.base);
+    assert_eq!(secondary.layout, callee.reservations[alternate.0].layout);
     let output = run_program(p, false);
     assert_eq!(
         output.status.code(),

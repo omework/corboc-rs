@@ -412,14 +412,29 @@ fn physical_interference_preserves_exclusive_return_constructions() {
         .find(|s| s.calls.is_empty() && s.invocation.is_some())
         .unwrap();
     let call = row.invocation.as_ref().unwrap().as_ref().unwrap();
-    assert_eq!(call.outputs.len(), 2);
-    let a = call.outputs[0].value;
-    let b = call.outputs[1].value;
-    assert_ne!(a, b);
+    // The caller observes one result. Each construction and its guard
+    // belong to the callee, whose two exits can share the supplied slot.
+    assert_eq!(call.outputs.len(), 1);
     let point = row.endings[0].1;
-    assert!(proof.storage.is_initialized(a, point));
-    assert!(proof.storage.is_initialized(b, point));
-    assert!(!proof.storage.coexist(a, b, point, true));
+    assert!(proof.storage.is_initialized(call.outputs[0].value, point));
+
+    let callee = physical_body(&p, "choose");
+    let plan = p.memory().unwrap().body(&callee.key).unwrap();
+    let [a, b] = plan.candidates.as_slice() else {
+        panic!("expected both physical construction witnesses");
+    };
+    assert_ne!(a.value, b.value);
+    assert_eq!(a.storage, b.storage);
+    assert_eq!(a.storage.base, memory::StorageBase::Result);
+    for candidate in [a, b] {
+        assert_eq!(candidate.exits.len(), 1);
+        let exit = &callee.storage.exits[candidate.exits[0]];
+        assert_eq!(exit.value, Some(candidate.value));
+        assert!(callee.storage.is_initialized(candidate.value, exit.point));
+    }
+    for observation in &callee.resources.points {
+        assert!(!callee.storage.coexist(a.value, b.value, observation.id, true));
+    }
     assert_eq!(body(&p, "choose").root_returns.len(), 2);
 }
 

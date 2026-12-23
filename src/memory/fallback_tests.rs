@@ -85,7 +85,13 @@ fn successive_replacements_have_distinct_bounded_buffers_and_preserve_saved_acti
     let linked: Vec<_> = caller
         .reservations
         .iter()
-        .filter(|r| r.owner == Some(root.id) && r.kind == ReservationKind::Value)
+        .filter(|r| {
+            r.owner == Some(root.id)
+                && matches!(r.kind, ReservationKind::Linked { .. })
+                && caller.owned_bindings.iter().any(|b| {
+                    b.owner == root.witness && b.reservation == r.id
+                })
+        })
         .collect();
     assert_eq!(linked.len(), 2);
     assert_ne!(linked[0].address, linked[1].address);
@@ -240,7 +246,13 @@ fn fallback_result_bindings_are_transactional_and_cannot_reuse_one_buffer_for_tw
     let linked: Vec<_> = caller
         .reservations
         .iter()
-        .filter(|r| r.owner == Some(root.id) && r.kind == ReservationKind::Value)
+        .filter(|r| {
+            r.owner == Some(root.id)
+                && matches!(r.kind, ReservationKind::Linked { .. })
+                && caller.owned_bindings.iter().any(|b| {
+                    b.owner == root.witness && b.reservation == r.id
+                })
+        })
         .collect();
     let small = cursor.reserve(Layout { size: 8, align: 8 }).unwrap();
     bindings.bind(

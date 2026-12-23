@@ -149,7 +149,7 @@ fn unbounded_stored_cycles_fail_without_publishing_a_memory_resource() {
         "#(type:T)struct Wrapper{value:T;}struct Node{next:Wrapper<Node>;}fn run(){}",
         "struct A{next:B;}enum B{End,Next(A)}fn run(){}",
         "struct A{value:u8;next:A;}fn run(){let size=A::SIZE;}",
-        "struct Node{next:Node;new(value:Node) #(return: value) {self.next:=value;}}fn run(value:Node){let node=Node::new(value);}",
+        "struct Node{next:Node;new(value:retain Node) #(return: value) {self.next=value;}}fn run(value:retain Node){let node=Node::new(value);}",
     ] {
         let mut p = typed(source);
         let ast = p.ast().clone();
@@ -871,7 +871,8 @@ fn composite_replacement_uses_distinct_linked_storage_without_live_inline_overla
     assert!(memory.bodies().any(|b| {
         b.reservations
             .iter()
-            .any(|r| r.owner.is_some() && r.kind == ReservationKind::Value)
+            .any(|r| r.owner.is_some() && matches!(r.kind, ReservationKind::Linked { .. })
+                && b.owned_bindings.iter().any(|binding| binding.reservation == r.id))
     }));
     assert!(memory.bodies().any(|b| {
         b.reservations

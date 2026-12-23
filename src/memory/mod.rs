@@ -22,6 +22,8 @@ pub use address::{
 };
 mod layout;
 mod planner;
+mod scope_mutation;
+pub use scope_mutation::{MemoryInput, MemoryScopeMutation, UnresolvedMemoryMutation};
 mod regions;
 #[cfg(test)]
 mod sequence_tests;
@@ -347,8 +349,60 @@ pub struct SequenceInsertion {
     pub field: Option<FieldLayout>,
 }
 
+/// A distinct returned identity and the exact exits which can select it.
+/// The place can also be an existing input or projection. Only independently
+/// supplied destinations participate in conditional reclamation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReturnCandidate {
+    pub value: AddressId,
+    pub storage: StoragePlace,
+    /// Indices into the body's saved storage exits, including repeated uses.
+    pub exits: Vec<usize>,
+}
+
+/// One alternative at a concrete terminator. Witnesses select storage, never
+/// a second evaluation of a branch predicate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExitMemoryPlan {
+    pub witness: usize,
+    pub selected: Option<StoragePlace>,
+}
+
+/// Instructions point into the shared evidence and site tables. A proof row
+/// may represent an alternative to another row at the same coordinate.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InstructionMemoryPlan {
+    pub steps: Vec<usize>,
+    /// CallStorage indices for this exact invocation coordinate.
+    pub calls: Vec<usize>,
+    /// Executable local roots. The instruction, its cleanup and all binding
+    /// observations occur between these two lists.
+    pub reserve: Vec<ReservationId>,
+    pub release: Vec<ReservationId>,
+    pub sites: Vec<SiteId>,
+    /// A completed AST mutation for a binding, write, value or lexical entry.
+    pub mutation: Option<MemoryScopeMutation>,
+    /// Local roots that may be retired once the call returns its actual binding.
+    pub result_slots: Vec<ReservationId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockMemoryPlan {
+    /// An execution may revisit this block. Storage used across the back-edge
+    /// requires a finite reuse proof before it can share one reservation.
+    pub repeated: bool,
+    pub instructions: Vec<InstructionMemoryPlan>,
+    pub terminator: InstructionMemoryPlan,
+    pub exits: Vec<ExitMemoryPlan>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BodyMemoryPlan {
+    /// Same indices as the saved flow graph. No duplicate graph or unrolled loops.
+    pub blocks: Vec<BlockMemoryPlan>,
+    pub candidates: Vec<ReturnCandidate>,
+    /// Map proof alternatives at one site to their shared physical resource.
+    pub roots: Vec<ReservationId>,
     pub key: BodyKey,
     pub sites: Vec<AllocationSite>,
     pub repeat_reuse: Vec<RepeatReuseProof>,

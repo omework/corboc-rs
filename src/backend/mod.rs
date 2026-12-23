@@ -330,6 +330,12 @@ pub enum Instruction {
     },
     Reserve(usize),
     Release(usize),
+    /// Retire the other whole candidate roots after the callee has finalized
+    /// its locals. Compare the returned reservation token, including stack ID.
+    ReleaseUnselected {
+        output: SlotId,
+        resources: Vec<usize>,
+    },
     /// Read before source finalization or a later operand's side effects.
     Snapshot {
         register: NodeId,

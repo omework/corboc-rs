@@ -1055,6 +1055,19 @@ fn emit_instruction(
             )
             .unwrap();
         }
+        Instruction::ReleaseUnselected { output, resources } => {
+            // Validate selection before releasing anything. A view may differ
+            // from its root and zero-sized values can have the same pointer.
+            writeln!(out, "  {{ const Ref selected=v[{}];", output.0).unwrap();
+            out.push_str("    const auto selected_slot = [&](const Ref& candidate) noexcept { return candidate.valid && selected.valid && !selected.immediate && selected.address.stack == candidate.address.stack && selected.address.slot == candidate.address.slot; };\n");
+            let choices = resources.iter().map(|id| format!("selected_slot(resource[{id}])"))
+                .collect::<Vec<_>>().join(" || ");
+            writeln!(out, "    if (!({choices})) fail(\"invalid result storage selection\");").unwrap();
+            for id in resources.iter().rev() {
+                writeln!(out, "    if (!selected_slot(resource[{id}])) release(stack,resource[{id}]);").unwrap();
+            }
+            out.push_str("  }\n");
+        }
         Instruction::Release(site) => {
             writeln!(out, "  release(stack,resource[{}]);", site).unwrap();
         }

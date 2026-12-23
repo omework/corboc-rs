@@ -2944,10 +2944,46 @@ follows the original constant through scalar materialization.
 
 ### MEM-021 — One logical result has two construction witnesses
 
-The mixed integration test for physical interference expects two physical
-outputs for a call returning either 11 or 22. It currently observes one.
-The ownership-only regression
-`one_declared_result_keeps_both_independent_construction_witnesses` verifies
-that the logical result already links to both distinct guarded construction
-origins. Physical representation and interference remain for the planning
-stage. No planner change was made.
+The caller has one logical result. Both independent constructions belong to
+the callee. [Stage 94](stages/94-memory-flow-planning.md) records each
+construction's storage identity and its selecting exits. The integration
+test checks initialization at each exit, absence of interference at every
+saved observation and a single supplied destination for mutually exclusive
+constructions. Both the ownership and physical interference tests pass.
+
+### MEM-022 — Conditional return storage
+
+A call could reserve two coexisting candidates but lacked an explicit action
+to release the unused reservation once callee cleanup finished. The planner
+now records eligible caller slots at the invocation point. Generated code
+matches the actual returned binding and releases unselected slots in reverse
+reservation order. An interior dead slot waits for a later safe rewind.
+Native cleanup markers verify that destruction still occurs exactly once
+and before the caller resumes. The known-variant test checks the actual
+supplied default and separate linked alternative even when a forwarding
+caller already has a default destination.
+
+A related gap in MEM-020 affected unit-returning helpers that replace a
+component of a local input. The planner now instantiates the callee's saved
+requirement against that holder and preserves the exact invocation path.
+Tests check two distinct calls, bounded buffers and native execution.
+Dynamic input selection, repeated storage without a finite reuse proof and
+sequence insertion remain separate concerns.
+
+#### Verification boundary
+
+The memory suite moved from 141 passes and 18 failures to 154 passes and
+12 failures. Seven result tests were added. Three older tests now check
+the actual linked requirement and its owner. The recursive layout fixture
+uses a definitively owned field so it reaches layout validation under CORE-07.
+Five remaining sequence fixtures fail CORE-07 before planning. The other
+seven failures concern enum coverage, deferred output and capture forwarding,
+nested construction, propagated failure placement and insertion evidence.
+
+An intermediate full backend run found 43 failures. Each also failed on
+`0234e3d`. Rerunning those tests after the fixes confirmed that input
+replacement and the known-variant case now pass. Of the 41 remaining
+failures, 27 fixtures violate CORE-07. Others include unresolved storage
+evidence and missing runtime witnesses for conditional dispositions.
+All ten targeted native tests in [Stage 94](stages/94-memory-flow-planning.md)
+passed. The comparison used targeted reruns after the full run.

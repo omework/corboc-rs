@@ -622,7 +622,6 @@ impl Lowerer<'_> {
         }
         self.prepare_sequence_slots(&mut types)?;
         let mut allocations = vec![];
-        let mut sites_at: HashMap<(BlockId, usize), Vec<SiteId>> = HashMap::new();
         for site in &self.plan.sites {
             self.value_kind(site.key.ty)?;
             let mut selected = None;
@@ -695,67 +694,6 @@ impl Lowerer<'_> {
                 forbidden_tail: tail.unwrap_or(0),
                 storage,
             });
-            if let Some(point) = site.key.point.filter(|_| site.key.body == effects.key) {
-                sites_at.entry(point).or_default().push(site.id);
-            }
-        }
-        // Collapse finite proof witnesses onto original CFG coordinates. Foreign
-        // replay coordinates are never confused with the caller's source blocks.
-        let mut before: BTreeMap<(BlockId, Option<usize>), Vec<usize>> = BTreeMap::new();
-        let mut after: BTreeMap<(BlockId, Option<usize>), Vec<usize>> = BTreeMap::new();
-        let mut schedules = HashMap::new();
-        for row in &self.plan.steps {
-            let step = &self.body.proof.steps[row.proof_step];
-            if !step.calls.is_empty() || step.source.body != effects.key {
-                continue;
-            }
-            let mut local_before = vec![];
-            let mut local_after = vec![];
-            for event in &row.events {
-                let (reserve, id) = match event {
-                    MemoryEvent::Reserve(id) => (true, *id),
-                    MemoryEvent::Release(id) => (false, *id),
-                    _ => continue,
-                };
-                let r = &self.plan.reservations[id.0];
-                if self.unit_resource(r.id.0) {
-                    continue;
-                }
-                if !r.calls.is_empty()
-                    && r.owner.is_none()
-                    && !self.plan.reservation_dependencies.contains_key(&r.id)
-                    && !matches!(r.kind, ReservationKind::Returned { .. })
-                {
-                    continue;
-                }
-                let crate::memory::StorageBase::Reservation(root) = r.place.base else {
-                    continue;
-                };
-                if reserve {
-                    let id = self.resource(root.0);
-                    if !local_before.contains(&id) {
-                        local_before.push(id);
-                    }
-                } else {
-                    let id = self.resource(root.0);
-                    if !local_after.contains(&id) {
-                        local_after.push(id);
-                    }
-                }
-            }
-            let point = (step.block, step.instruction);
-            let schedule = (
-                local_before.iter().copied().collect::<BTreeSet<_>>(),
-                local_after.iter().copied().collect::<BTreeSet<_>>(),
-            );
-            if schedules.get(&point).is_some_and(|old| old != &schedule) {
-                return Err(self.gap(
-                    "path-dependent reservation/release schedule needs explicit CFG refinement",
-                ));
-            }
-            schedules.insert(point, schedule);
-            before.entry(point).or_insert(local_before);
-            after.entry(point).or_insert(local_after);
         }
         let mut prologue = vec![];
         for event in &self.plan.entry {
@@ -818,8 +756,9 @@ impl Lowerer<'_> {
             for (ii, located) in block.instructions.iter().enumerate() {
                 let n = located.node;
                 let point = (bid, Some(ii));
-                for &site in before.get(&point).into_iter().flatten() {
-                    instructions.push(self.at(n, Instruction::Reserve(site)));
+                let storage = &self.plan.blocks[bid.0].instructions[ii];
+                for site in &storage.reserve {
+                    instructions.push(self.at(n, Instruction::Reserve(self.resource(site.0))));
                 }
                 let cleanup = self.cleanups(point, &types)?;
                 if !matches!(located.instruction, F::Invoke { .. }) {
@@ -829,10 +768,7 @@ impl Lowerer<'_> {
                 }
                 let mut push = |i| instructions.push(self.at(n, i));
                 let site = |kind| -> Result<Option<SiteId>, Error> {
-                    let values = sites_at
-                        .get(&(bid, ii))
-                        .into_iter()
-                        .flatten()
+                    let values = storage.sites.iter()
                         .filter(|s| self.plan.sites[s.0].key.kind == kind)
                         .copied()
                         .collect::<Vec<_>>();
@@ -1309,32 +1245,25 @@ impl Lowerer<'_> {
                         acquired,
                     } => {
                         let target_kind = self.value_kind(self.place_type(target, &types)?)?;
+                        use crate::memory::MemoryScopeMutation as M;
+                        let alias = match &storage.mutation {
+                            Some(M::SetBinding { .. }) => true,
+                            Some(M::SetInitialized { .. } | M::Batch(_)) => false,
+                            _ => return Err(self.gap("missing planned assignment mutation")),
+                        };
                         if *acquired {
                             push(Instruction::AssignSelected {
                                 receipt: self.place(target, &types)?,
                                 candidates: self.assignment_candidates(target, point, &types)?,
                                 source: self.place(source, &types)?,
-                                alias: *effect == AssignmentEffect::Temporary
-                                    || matches!(
-                                        target_kind,
-                                        ValueKind::Unit
-                                            | ValueKind::Aggregate
-                                            | ValueKind::DirectCallable
-                                    )
-                                    || *effect == AssignmentEffect::Produced,
+                                alias,
                                 definitive: (*effect == AssignmentEffect::Temporary)
                                     .then_some(false),
                                 site: site(AllocationKind::Copy)?,
                                 materialize: site(AllocationKind::Materialize)?,
                                 kind: target_kind,
                             });
-                        } else if *effect == AssignmentEffect::Temporary
-                            || matches!(
-                                target_kind,
-                                ValueKind::Unit | ValueKind::Aggregate | ValueKind::DirectCallable
-                            )
-                            || *effect == AssignmentEffect::Produced
-                        {
+                        } else if alias {
                             push(Instruction::Alias {
                                 target: self.place(target, &types)?,
                                 source: self.place(source, &types)?,
@@ -1455,8 +1384,21 @@ impl Lowerer<'_> {
                         instructions.push(self.at(n, i));
                     }
                 }
-                for &site in after.get(&point).into_iter().flatten() {
-                    instructions.push(self.at(n, Instruction::Release(site)));
+                if let F::Invoke { output, .. } = &located.instruction {
+                    if !storage.result_slots.is_empty() {
+                        let resources: Vec<_> = storage.result_slots.iter()
+                            .map(|slot| self.resource(slot.0)).collect();
+                        if resources.iter().collect::<BTreeSet<_>>().len() != resources.len() {
+                            return Err(self.gap("coexisting result slots share a physical root"));
+                        }
+                        instructions.push(self.at(n, Instruction::ReleaseUnselected {
+                            output: *output,
+                            resources,
+                        }));
+                    }
+                }
+                for site in &storage.release {
+                    instructions.push(self.at(n, Instruction::Release(self.resource(site.0))));
                 }
                 if matches!(located.instruction, F::Invoke { .. })
                     && !self.body.proof.steps.iter().any(|r| {
@@ -1485,8 +1427,8 @@ impl Lowerer<'_> {
                 .get(&bid)
                 .copied()
                 .unwrap_or(effects.key.declaration);
-            for &site in before.get(&(bid, None)).into_iter().flatten() {
-                instructions.push(self.at(n, Instruction::Reserve(site)));
+            for site in &self.plan.blocks[bid.0].terminator.reserve {
+                instructions.push(self.at(n, Instruction::Reserve(self.resource(site.0))));
             }
             for i in self.cleanups((bid, None), &types)? {
                 instructions.push(self.at(n, i));
@@ -1497,8 +1439,8 @@ impl Lowerer<'_> {
             // Return/branch sources may be aliases to storage released by this
             // terminator only when validated impossible. Save the handle, never
             // read a value after destroying its owning allocation.
-            for &site in after.get(&(bid, None)).into_iter().flatten() {
-                instructions.push(self.at(n, Instruction::Release(site)));
+            for site in &self.plan.blocks[bid.0].terminator.release {
+                instructions.push(self.at(n, Instruction::Release(self.resource(site.0))));
             }
             let terminator = match &block.terminator {
                 crate::ownership::Terminator::Jump(e) => Terminator::Jump(e.target),

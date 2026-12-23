@@ -370,14 +370,7 @@ impl VariableDeclaration {
                 Some(temporary_binding(source, source, destination, false))
             }
             AssignmentOperatorKind::Assign => match &self.initializer {
-                Expression::Literal(
-                    Literal::Integer(_)
-                    | Literal::Float(_)
-                    | Literal::Boolean(_)
-                    | Literal::Character(_),
-                )
-                | Expression::Unary(_)
-                | Expression::Binary(_) => Some(scalar_initialization(source, destination)),
+                expr if expr.is_fresh_scalar() => Some(scalar_initialization(source, destination)),
                 Expression::TypeLayout(_) => Some(fresh_binding(destination, destination)),
                 Expression::Literal(Literal::String(_))
                 | Expression::Unit(_)
@@ -415,14 +408,7 @@ impl Assignment {
                 Some(temporary_binding(source, source, destination, false))
             }
             AssignmentOperatorKind::Assign => match &self.value {
-                Expression::Literal(
-                    Literal::Integer(_)
-                    | Literal::Float(_)
-                    | Literal::Boolean(_)
-                    | Literal::Character(_),
-                )
-                | Expression::Unary(_)
-                | Expression::Binary(_) => match (self.value.node_id(), self.target.node_id) {
+                expr if expr.is_fresh_scalar() => match (self.value.node_id(), self.target.node_id) {
                     (Some(source), Some(destination)) => Some(OwnershipScopeMutation::Batch(vec![
                         OwnershipScopeMutation::SetBooleanValueFrom {
                             value_node_id: destination,

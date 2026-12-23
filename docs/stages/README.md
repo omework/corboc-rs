@@ -258,3 +258,5 @@ defines the validation architecture; state storage alone is not a proof.
 - [91 — Recursive proofs and ownership state after a call](91-recursion-and-call-state.md)
 
 - [92 — Definitive ownership of struct fields](92-definitive-fields.md)
+- [93 — AST memory mutations](93-ast-memory-mutations.md)
+- [94 — Scope planning and conditional return storage](94-memory-flow-planning.md)

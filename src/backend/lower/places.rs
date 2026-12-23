@@ -196,18 +196,7 @@ impl Lowerer<'_> {
         self.callback_resources(point, types, self.body.proof.callbacks.get(&point))
     }
     pub(super) fn canonical_resource(&self, id: usize) -> usize {
-        let source = &self.plan.reservations[id];
-        self.plan
-            .reservations
-            .iter()
-            .find(|r| {
-                r.place.base == crate::memory::StorageBase::Reservation(r.id)
-                    && r.site == source.site
-                    && r.calls == source.calls
-                    && same_reservation_role(r, source)
-            })
-            .map(|r| r.id.0)
-            .unwrap_or(id)
+        self.plan.roots[id].0
     }
     pub(super) fn resource(&self, id: usize) -> usize {
         let canonical = self.canonical_resource(id);
@@ -328,11 +317,10 @@ impl Lowerer<'_> {
             .get(ty)
             .ok_or_else(|| self.gap("missing call result layout"))?
             .layout;
-        let places = self
-            .plan
-            .calls
+        let (block, index) = point;
+        let places = self.plan.blocks[block.0].instructions[index].calls
             .iter()
-            .filter(|c| c.point == point)
+            .map(|&id| &self.plan.calls[id])
             .filter_map(|c| c.destination.as_ref())
             .collect::<BTreeSet<_>>();
         if places.len() > 1 {
@@ -426,26 +414,5 @@ impl Lowerer<'_> {
             output.push((index, first));
         }
         Ok(output)
-    }
-}
-
-// Compare a callback's physical operation separately from its saved branch's
-// disposition. Runtime evidence selects whether the operation is applicable.
-fn same_reservation_role(a: &crate::memory::Reservation, b: &crate::memory::Reservation) -> bool {
-    match (&a.kind, &b.kind) {
-        (ReservationKind::Value, ReservationKind::Value) => true,
-        (ReservationKind::Linked { source: a }, ReservationKind::Linked { source: b })
-        | (ReservationKind::Returned { source: a }, ReservationKind::Returned { source: b }) => {
-            a == b
-        }
-        (ReservationKind::CallDestination, ReservationKind::CallDestination) => true,
-        (ReservationKind::Backing { .. }, ReservationKind::Backing { .. })
-        | (ReservationKind::DeferredResult { .. }, ReservationKind::DeferredResult { .. }) => {
-            a.holder == b.holder
-                && a.size == b.size
-                && a.alignment == b.alignment
-                && a.forbidden_tail == b.forbidden_tail
-        }
-        _ => false,
     }
 }

@@ -3,10 +3,12 @@ mod backing;
 mod calls;
 mod deferred;
 mod fallback;
+mod flow;
 mod lifetime;
 mod owned;
 mod reuse;
 mod sequences;
+mod scope;
 use crate::{
     Program,
     ownership::{
@@ -111,6 +113,8 @@ impl MemoryPlanner {
         });
         for body in ordered {
             let key = body.effects.key.clone();
+            let blocks = flow::prepare(program, &ownership, body)
+                .map_err(|(node, e)| vec![error(Some(key.clone()), node, e)])?;
             let plan = Pass::new(
                 program,
                 &ownership,
@@ -119,7 +123,7 @@ impl MemoryPlanner {
                 body,
                 self.optimize,
             )
-            .run()
+            .run(blocks)
             .map_err(|e| vec![error(Some(key.clone()), key.declaration, e)])?;
             bodies.insert(key, plan);
         }
@@ -158,6 +162,14 @@ impl MemoryPlanner {
                 plan.suspension_live.push(places);
             }
         }
+        // Forwarding can change destinations and attach additional storage.
+        // Freeze per-instruction bindings only after those requirements settle.
+        for plan in bodies.values_mut() {
+            let body = ownership.body(&plan.key).expect("planned body");
+            flow::schedule(program, body, plan)
+                .map_err(|(node, e)| vec![error(Some(plan.key.clone()), node, e)])?;
+        }
+        flow::link_returns(&ownership, &mut bodies);
         let addresses = AddressResource::build(&ownership, &layouts, &bodies, program.types())
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         program.install_memory(MemoryInfo {
@@ -481,7 +493,7 @@ impl<'a> Pass<'a> {
         }
         self.lifetime_points.push(point);
     }
-    fn collect(&mut self) -> Result<(), MemoryErrorKind> {
+    fn collect(&mut self, blocks: &mut [BlockMemoryPlan]) -> Result<(), MemoryErrorKind> {
         let root = self.body.proof.steps.first().and_then(|s| {
             frames(&self.body.proof.storage, before_point(s))
                 .into_iter()
@@ -783,6 +795,7 @@ impl<'a> Pass<'a> {
                 }
             }
             if repeated {
+                blocks[index].repeated = true;
                 self.cyclic
                     .extend(block.instructions.iter().map(|i| i.node));
             }
@@ -1053,8 +1066,8 @@ impl<'a> Pass<'a> {
         }
         nodes
     }
-    fn run(mut self) -> Result<BodyMemoryPlan, MemoryErrorKind> {
-        self.collect()?;
+    fn run(mut self, mut blocks: Vec<BlockMemoryPlan>) -> Result<BodyMemoryPlan, MemoryErrorKind> {
+        self.collect(&mut blocks)?;
         let mut returned = self.returned();
         // An uninitialized binding position replaced by an acquired/produced value
         // never becomes value storage. Do not allocate merely for a new owner label.
@@ -1797,10 +1810,7 @@ impl<'a> Pass<'a> {
             physical_points.insert(point, saved);
             saved
         };
-        let reservation_members = reservations
-            .iter()
-            .map(|r| (r.id, self.reservation_values(r.id, &addresses)))
-            .collect::<BTreeMap<_, _>>();
+        let stack = scope::ScopeStack::new(&self, &reservations, &addresses);
         let mut entry = vec![];
         if let Some(frame) = self.body.proof.steps.first().and_then(|s| {
             frames(&self.body.proof.storage, before_point(s))
@@ -1816,14 +1826,7 @@ impl<'a> Pass<'a> {
                     exits: vec![],
                 },
             );
-            entry.push(MemoryEvent::Enter(frame));
-            for r in &reservations {
-                if r.owner.is_none()
-                    && matches!(r.point,ReservationPoint::ScopeEntry(scope) if scope==frame.scope)
-                {
-                    entry.push(MemoryEvent::Reserve(r.id));
-                }
-            }
+            stack.enter(frame, &mut entry);
         }
         for (i, step) in self.body.proof.steps.iter().enumerate() {
             if !self.body.proof.storage.is_runtime_observation(step.before)
@@ -1855,43 +1858,10 @@ impl<'a> Pass<'a> {
                             top: CursorBoundary::CurrentTop,
                             exits: vec![],
                         });
-                        events.push(MemoryEvent::Enter(*frame));
+                        stack.enter(*frame, &mut events);
                     }
                 }
-                for r in &reservations {
-                    if r.owner.is_some()
-                        || !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id)
-                    {
-                        continue;
-                    }
-                    let birth = &self.births[&r.witness];
-                    match r.point {
-                        ReservationPoint::AtConstruction
-                            if birth.step == i
-                                || reservations.iter().any(|alternative| {
-                                    self.births[&alternative.witness].step == i
-                                        && self.same_invocation(alternative.witness, r.witness)
-                                }) =>
-                        {
-                            events.push(MemoryEvent::Reserve(r.id))
-                        }
-                        ReservationPoint::BeforeSite(site)
-                            if reservations.iter().any(|source| {
-                                source.site == site && self.births[&source.witness].step == i
-                            }) =>
-                        {
-                            events.push(MemoryEvent::Reserve(r.id))
-                        }
-                        ReservationPoint::ScopeEntry(scope)
-                            if after_frames
-                                .iter()
-                                .any(|f| f.scope == scope && !before_frames.contains(f)) =>
-                        {
-                            events.push(MemoryEvent::Reserve(r.id))
-                        }
-                        _ => {}
-                    }
-                }
+                stack.reserve_at(i, &mut events);
                 for &address in after_pins.difference(&before_pins) {
                     events.push(MemoryEvent::Pin(address));
                 }
@@ -1918,22 +1888,9 @@ impl<'a> Pass<'a> {
                         }
                     }
                 }
-                for r in &reservations {
-                    if r.owner.is_some()
-                        || !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id)
-                    {
-                        continue;
-                    }
-                    let created = self.births[&r.witness].step == i;
-                    if (self.any_live_at(before_point, &reservation_members[&r.id]) || created)
-                        && !self.any_live_at(end, &reservation_members[&r.id])
-                    {
-                        events.push(MemoryEvent::Release(r.id));
-                    }
-                }
-                let resets =
-                    self.reset_events_at(before_point, end, &reservations, &reservation_members)?;
-                for event in &resets {
+                let ending = events.len();
+                stack.settle(&self, before_point, end, Some(i), &mut events)?;
+                for event in &events[ending..] {
                     if let MemoryEvent::Reset { scope, .. } = event {
                         scopes
                             .entry(*scope)
@@ -1947,7 +1904,6 @@ impl<'a> Pass<'a> {
                             .push(i);
                     }
                 }
-                events.extend(resets);
                 steps.push(StepPlan {
                     proof_step: i,
                     events,
@@ -1996,24 +1952,7 @@ impl<'a> Pass<'a> {
                         action,
                     })
                     .collect();
-                for r in &reservations {
-                    if r.owner.is_some()
-                        || !matches!(r.place.base,StorageBase::Reservation(id) if id==r.id)
-                    {
-                        continue;
-                    }
-                    if self.any_live_at(before, &reservation_members[&r.id])
-                        && !self.any_live_at(end, &reservation_members[&r.id])
-                    {
-                        events.push(MemoryEvent::Release(r.id));
-                    }
-                }
-                events.extend(self.reset_events_at(
-                    before,
-                    end,
-                    &reservations,
-                    &reservation_members,
-                )?);
+                stack.settle(&self, before, end, None, &mut events)?;
                 cancellations.push(CancellationPlan {
                     suspension,
                     outcome,
@@ -2195,6 +2134,9 @@ impl<'a> Pass<'a> {
             )
         });
         Ok(BodyMemoryPlan {
+            blocks,
+            candidates: vec![],
+            roots: vec![],
             repeat_reuse,
             key: self.body.effects.key.clone(),
             sites,
@@ -2290,45 +2232,6 @@ fn reservation_base(
             reservation_base(addresses.get(&parent)?, addresses, seen)
         }
         _ => None,
-    }
-}
-
-impl Pass<'_> {
-    fn reset_events_at(
-        &self,
-        before: StoragePointId,
-        after: StoragePointId,
-        reservations: &[Reservation],
-        members: &BTreeMap<ReservationId, Vec<AddressId>>,
-    ) -> Result<Vec<MemoryEvent>, MemoryErrorKind> {
-        let before_frames = frames(&self.body.proof.storage, before);
-        let after_frames = frames(&self.body.proof.storage, after);
-        let mut events = vec![];
-        for frame in before_frames
-            .iter()
-            .rev()
-            .filter(|frame| !after_frames.contains(frame))
-        {
-            let dead = reservations
-                .iter()
-                .filter(|r| {
-                    r.scope == Some(*frame) && r.place.base == StorageBase::Reservation(r.id)
-                })
-                .map(|r| r.id)
-                .collect::<Vec<_>>();
-            for &id in &dead {
-                if self.any_live_at(after, &members[&id]) {
-                    return Err(MemoryErrorKind::UnresolvedEscape(
-                        reservations[id.0].witness,
-                    ));
-                }
-            }
-            events.push(MemoryEvent::Reset {
-                scope: *frame,
-                dead,
-            });
-        }
-        Ok(events)
     }
 }
 

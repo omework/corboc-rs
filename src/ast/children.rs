@@ -253,10 +253,10 @@ impl ChildNodes for QuestionAction {
 /// are omitted deliberately rather than inspected reflectively.
 macro_rules! component_children {
     ($component:ident { $($field:ident),* $(,)? }) => {
-        // Every concrete AST component must provide the inherent API. Keep this
-        // compile-time check outside Component: structural traversal gains no
-        // ownership method and no dynamic ownership-dispatch responsibility.
+        // Require both inherent APIs on every registered component. Structural
+        // traversal stays independent of ownership and memory planning.
         const _: fn(&$component) -> Option<OwnershipScopeMutation> = $component::scope_mutation;
+        const _: fn(&$component) -> Option<MemoryScopeMutation> = $component::memory_scope_mutation;
         impl Component for $component {
             /// Expose the concrete node for downcasting through Component's object-safe API.
             /// The node stays in its original AST; downcasting performs no semantic type

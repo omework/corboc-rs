@@ -17,7 +17,8 @@
 //!
 //! Inherent scope_mutation methods expose direct ownership-record deltas without
 //! a context object. They do not execute state transitions. Missing saved facts
-//! remain explicit upper-stage markers; structural Component has no ownership API.
+//! remain explicit upper-stage markers. Inherent memory_scope_mutation methods
+//! describe storage updates independently. Component stays purely structural.
 
 /// Use the shared source-location contract already populated by CST recognition;
 /// AST components do not maintain a second line/column computation.
@@ -250,6 +251,12 @@ macro_rules! variant_spans {
             pub fn scope_mutation(&self) -> Option<OwnershipScopeMutation> {
                 match self { $(Self::$variant(node) => node.scope_mutation()),+ }
             }
+
+            /// Forward the existing occurrence's storage updates without opening
+            /// a scope for this wrapper or scheduling another evaluation.
+            pub fn memory_scope_mutation(&self) -> Option<MemoryScopeMutation> {
+                match self { $(Self::$variant(node) => node.memory_scope_mutation()),+ }
+            }
         }
         impl Spanned for $component {
             /// Return the precise source range already stored on the concrete component.
@@ -348,6 +355,12 @@ mod statements;
 mod types;
 /// Context-free, inherent ownership-delta methods on the language components.
 mod ownership;
+/// Inherent symbolic memory updates, separate from ownership validation.
+mod memory;
+#[cfg(test)]
+mod test_support;
+/// Storage update produced by a concrete occurrence or transparent wrapper.
+pub use crate::memory::MemoryScopeMutation;
 /// Shared record-update representation returned by AST ownership methods.
 pub use crate::ownership::OwnershipScopeMutation;
 /// Expose the CST conversion entry point and its self-contained diagnostic type alongside the

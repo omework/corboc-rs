@@ -58,6 +58,20 @@ pub enum Expression {
     Await(AwaitExpression),
 }
 
+impl Expression {
+    /// These expressions always create independent scalars under the builtin
+    /// operator rules. Names, calls and selections need saved type and origin
+    /// facts even when their eventual type is scalar.
+    pub(super) fn is_fresh_scalar(&self) -> bool {
+        matches!(
+            self,
+            Self::Literal(
+                Literal::Integer(_) | Literal::Float(_) | Literal::Boolean(_) | Literal::Character(_)
+            ) | Self::Unary(_) | Self::Binary(_)
+        )
+    }
+}
+
 /// Primitive literal syntax accepted in values and match tests. String/character
 /// escapes and Boolean words have already been interpreted from CST values, while
 /// numeric magnitudes retain spelling until contextual type/range analysis. No

@@ -74,7 +74,7 @@ Keep the following operations distinct:
 | Restitute | Restore the correct ownership position and a valid value. |
 | Clean | Run the value's existing cleanup contract. |
 | Destroy | End the value's lifetime and finalize its contents. |
-| Release | Make its virtual slot reusable once no live value or required storage relationship remains. |
+| Release | Mark a reservation no longer required. Ordinary stack space becomes reusable only when the cursor can rewind across it. |
 | Reclaim pages | Return backing for whole dead pages while retaining the virtual address range. |
 
 A temporary transfer does not require a second allocation or physical
@@ -333,8 +333,9 @@ leaving them inside that interval.
 Failure to identify an individual LIFO pattern does not prevent bulk
 scope reclamation when the entire interval is dead. Failure to establish
 that the interval is dead is different: do not reset the cursor in that
-case. The physical fallback for an unresolved surviving reservation
-remains to be specified.
+case. Section 6.5 covers delayed storage reclamation for conditional
+returns. If the surviving storage has no proven placement, report the
+unresolved lifetime instead of advancing or rewinding past its bounds.
 
 ### 4.4 Fixed-capacity regions for growing values
 
@@ -858,8 +859,65 @@ The supplied default destination and the selected returned binding are separate
 planning facts. An unused default slot is uninitialized compiler storage, not a
 fabricated ownership value.
 
-Where physical release witnesses differ at one source CFG point, retain the
-finite local reservation until its proved common lexical scope exits. Reserve it
+#### Conditional returns and delayed storage reclamation
+
+**Agreed strategy.** One planner handles a concrete callable and all its
+lexical scopes. Every return has the same declared result layout for that
+specialization. The executed path selects one result binding. Its storage
+can differ between paths.
+
+Identify candidates from the saved return and construction witnesses.
+Track the identity of the value reaching each exit, including through
+renaming and forwarding. Counting return statements or collecting identifier
+spellings is insufficient. Several exits can return the same value, and one
+exit can select among several values.
+
+1. For a definitively owned result without outstanding restitution obligations,
+   place its candidate storage in a scope that covers the complete result
+   lifetime. Supply the required bounded slots before entering the callee.
+   Existing acquisitions keep their original bindings and restitution links.
+2. Share a compatible slot only when the construction lifetimes are proved
+   mutually exclusive. Mutually exclusive **returns** alone do not prove this.
+   Candidates alive together need distinct slots. Use those slots directly
+   for construction, without allocating duplicate local payloads.
+3. Reserve at the datastack top. Charge alignment, capacity and any forbidden
+   tail even for an unused slot. Commit pages on checked access as in Section
+   4.1.1. A slot never constructed needs no destruction. Reserving it alone
+   requires no payload page commitment.
+4. On the executed exit, preserve the selected binding and its live storage
+   dependencies. Run cleanup, destruction and restitution at the points and
+   in the order established by ownership validation. Selecting the result
+   neither copies the payload nor creates another owner.
+5. After the callee's local scope has unwound, the caller can rewind across
+   the contiguous suffix proved dead or no longer required on that path.
+   Stop at the first live or still-required reservation. An interior dead
+   slot remains unavailable until a later safe rewind includes it. Never
+   repeat its cleanup. Page reclamation remains a separate operation.
+
+For example, suppose both `a` and `b` are constructed before a condition
+compares their contents. They occupy two caller reservations in that order.
+The diagrams omit alignment and assume no other surviving dependencies.
+
+```text
+Before selection    [ older ][ a    ][ b ] <- cursor
+Return a            [ older ][ a    ]      <- cursor after destroying b
+Return b            [ older ][ dead ][ b ] <- cursor after destroying a
+```
+
+In the last row, the cost is delayed storage reclamation. Destruction of
+`a` has already occurred. When `b` also ends and nothing above it remains
+live, one rewind can reclaim both slots. If the caller forwards `b`, the
+reservation must continue to cover its lifetime.
+
+Physical copying is a last resort. It requires a separate proof that the
+operation preserves address guarantees, bounded storage, all ownership and
+restitution relationships, and exactly-once finalization. A missing proof
+cannot authorize a byte copy. This strategy does not change scalar assignment
+semantics or permit relocating a live address-stable value.
+
+Where physical release witnesses differ at one source CFG point and the
+executed path cannot distinguish them safely, retain the finite local
+reservation until its proved common lexical scope exits. Reserve it
 at that scope's entry and release before reset. Keep construction, cleanup and
 restitution at their validated points. This is the ordinary scope baseline from
 Section 4.3; it neither indexes holes nor moves payloads.
@@ -943,6 +1001,31 @@ For values produced repeatedly at the same allocation site, distinguish
 runtime instances where required. One static allocation site does not
 imply that two simultaneously live values can share one physical slot.
 
+The [AST memory mutation interface](docs/stages/93-ast-memory-mutations.md)
+describes the direct storage updates of each occurrence. Inputs that depend on
+validated ownership, selected flow edges or concrete types stay explicit.
+The [flow planner](docs/stages/94-memory-flow-planning.md) indexes storage
+actions by body, block and instruction or terminator. It visits child scopes
+in the same graph. Each exit identifies its surviving storage from the saved
+ownership evidence. A release can end a reservation below the cursor. Only a
+proven dead suffix can move the cursor back.
+
+Keep the common prefix of a conditional once. Associate the path-specific
+storage actions with the existing flow instructions and exits. Enter child
+scopes as encountered within the same planner. The backend emits the actions
+inside the corresponding execution paths, so the program evaluates the
+condition once. A shared continuation uses the actual cursor and selected
+bindings. No runtime plan selector or reconstruction of ownership proofs is
+required.
+
+The current implementation records one `ReturnCandidate` per returned
+identity and preserves every exit witness. For independent synchronous
+results with distinct whole caller slots and no surviving dependencies,
+the caller releases the unselected reservations after callee cleanup.
+The selected stack and slot identify the survivor even for zero-sized
+objects. Forwarded storage, inputs, projections, deferred results and
+dependent reservations keep their established lifetime schedules.
+
 ## 8. Pipeline
 
 ```text
@@ -986,6 +1069,11 @@ by a single cursor reset.
 | Known destruction order | Reservation order favors placing earliest-destroyed values at the top without reordering construction or cleanup. |
 | Unclear individual destruction pattern | Reclaim the whole dead scope range at exit rather than indexing ordinary holes. |
 | Nested scope with a surviving returned value placed in parent storage | Child cursor reset does not reclaim the returned value. |
+| Two live candidates, return the lower slot | Finalize the upper candidate once and reclaim the dead suffix without moving the result. |
+| Two live candidates, return the upper slot | Finalize the lower candidate once, keep its hole unavailable and reclaim both after the last survivor ends. |
+| Several exits return the same value | Preserve each exit witness and reuse the same storage identity. |
+| Only one candidate constructed | No cleanup for an uninitialized slot and no page commitment caused solely by reservation. |
+| Return an existing temporary acquisition | Preserve its exact origin, storage bounds and restitution obligations. |
 | Unresolved surviving reservation in a proposed reset interval | Do not reset across live storage. |
 | Pool with free holes and adequate top space | Allocate above cursor, not in holes. |
 | Pool top space insufficient, suitable hole available | Reuse indexed hole; preserve other allocation addresses. |
