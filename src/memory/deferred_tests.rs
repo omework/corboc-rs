@@ -18,6 +18,12 @@ fn unstarted_deferred_output_is_an_independent_uninitialized_virtual_reservation
         .unwrap();
     assert_eq!(plan.deferred_results.len(), 1);
     let deferred = &plan.deferred_results[0];
+    assert!(deferred.outputs.is_empty());
+    assert_eq!(deferred.supplied_returns.len(), 1);
+    assert_eq!(
+        deferred.supplied_returns.values().next(),
+        Some(&deferred.result)
+    );
     let id = deferred.reservation.unwrap();
     let record = &plan.reservations[id.0];
     assert_eq!(record.size.fixed(), Some(8));
@@ -375,34 +381,36 @@ fn activation_binds_frame_and_result_roots_together_and_frame_release_preserves_
 // requirements. Both co-live values still need separate caller-supplied bytes.
 #[test]
 fn awaited_colive_choices_keep_distinct_supplied_result_requirements() {
-    for (parent, run, outcomes) in [
+    for (parent, run) in [
         (
             "async fn parent()i64{return choose(false).await;}",
             "parent()",
-            1,
         ),
         (
             "async fn parent(flag:bool)i64{return choose(flag).await;}",
             "parent(false)",
-            2,
         ),
     ] {
         let p = super::tests::planned(&format!(
             "async fn choose(flag:bool)i64{{let first=11;let second=29;yield;if flag{{return first;}}return second;}}{parent}fn run(){{let future={run};}}"
         ));
-        let memory = p.memory().unwrap();
         let parent = named_plan(&p, "parent");
         let deferred = parent.deferred_results.iter().find(|r| r.created).unwrap();
-        let outputs = parent
-            .deferred_invocations
-            .iter()
-            .filter(|i| i.context == parent.key && i.calls.is_empty() && i.fresh)
-            .map(|i| parent.place(i.output).unwrap())
-            .collect::<BTreeSet<_>>();
-        assert_eq!(outputs.len(), outcomes, "exact reachable return identities");
-        let callee = memory.body(&deferred.body).unwrap();
+        let callee = p.memory().unwrap().body(&deferred.body).unwrap();
         let slots = supplied_choice_slots(parent, deferred, callee);
-        assert!(outputs.iter().all(|p| slots.contains(*p)));
+        assert_eq!(deferred.outputs.len(), 1, "one logical await result");
+        assert_eq!(
+            deferred.supplied_returns.keys().collect::<BTreeSet<_>>(),
+            callee.returned.keys().collect::<BTreeSet<_>>()
+        );
+        assert_eq!(
+            deferred
+                .supplied_returns
+                .values()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            slots
+        );
     }
 }
 
@@ -424,13 +432,8 @@ fn supplied_choice_slots(
     deferred: &DeferredResult,
     callee: &BodyMemoryPlan,
 ) -> BTreeSet<StoragePlace> {
-    let creator = &parent.origins[&deferred.descriptors[0]];
-    let prefix = creator
-        .calls
-        .iter()
-        .copied()
-        .chain(std::iter::once(creator.site.node))
-        .collect::<Vec<_>>();
+    let prefix = deferred.producer_path(parent).unwrap();
+    assert_eq!(prefix.len(), if deferred.created { 1 } else { 2 });
     let returned = callee.returned.values().cloned().collect::<BTreeSet<_>>();
     assert_eq!(
         returned.len(),
@@ -477,18 +480,16 @@ fn supplied_choice_slots(
 
 #[test]
 fn factory_await_forwards_every_existing_choice_slot_without_allocating_again() {
-    for (factory, parent, run, outcomes) in [
+    for (factory, parent, run) in [
         (
             "fn factory()choose{return choose(false);}",
             "async fn parent()i64{return factory().await;}",
             "parent()",
-            1,
         ),
         (
             "fn factory(flag:bool)choose #(return:flag){return choose(flag);}",
             "async fn parent(flag:bool)i64{return factory(flag).await;}",
             "parent(false)",
-            2,
         ),
     ] {
         let p = super::tests::planned(&format!(
@@ -505,14 +506,20 @@ fn factory_await_forwards_every_existing_choice_slot_without_allocating_again() 
             !deferred.created,
             "forwarding must not allocate a second result"
         );
-        let supplied = supplied_choice_slots(parent, deferred, callee);
-        let outputs = deferred
-            .outputs
-            .iter()
-            .filter_map(|a| parent.place(*a))
-            .collect::<BTreeSet<_>>();
-        assert_eq!(outputs.len(), outcomes);
-        assert!(outputs.iter().all(|p| supplied.contains(*p)));
+        let slots = supplied_choice_slots(parent, deferred, callee);
+        assert_eq!(deferred.outputs.len(), 1, "one logical await result");
+        assert_eq!(
+            deferred.supplied_returns.keys().collect::<BTreeSet<_>>(),
+            callee.returned.keys().collect::<BTreeSet<_>>()
+        );
+        assert_eq!(
+            deferred
+                .supplied_returns
+                .values()
+                .cloned()
+                .collect::<BTreeSet<_>>(),
+            slots
+        );
     }
 }
 
@@ -766,6 +773,37 @@ fn selected_capture_forwarding_requires_and_preserves_a_recorded_alternative() {
             live.push(instance);
         }
     }
+    // Runtime links for the two fields are installed by the Data constructor.
+    // Reproduce those exact placements, never assume a projection is inline.
+    for &candidate in &stored.inputs[&0] {
+        let StorageBase::Projection(parent, component) = caller.place(candidate).unwrap().base
+        else {
+            continue;
+        };
+        let call = caller
+            .calls
+            .iter()
+            .find(|call| call.output == Some(parent))
+            .unwrap();
+        let constructor = info.body(&call.callee).unwrap();
+        let placement = constructor.placements.iter().find(|p| matches!(
+            p.reason, PlacementReason::InlineComponent {component: field, ..} if field == component
+        )).unwrap();
+        assert_eq!(placement.after.base, StorageBase::Result);
+        let object = source
+            .resolve(ca, ca.value(parent).unwrap().id, &cursor)
+            .unwrap();
+        let field = ca.value(candidate).unwrap();
+        let address = cursor
+            .derive_address(
+                object,
+                placement.after.offset,
+                field.size.fixed().unwrap(),
+                field.alignment,
+            )
+            .unwrap();
+        source.bind(StorageBase::Projection(parent, component), address);
+    }
     let input = callee
         .addresses
         .iter()
@@ -779,18 +817,27 @@ fn selected_capture_forwarding_requires_and_preserves_a_recorded_alternative() {
         Err(AddressError::Unbound)
     );
     assert_eq!(target, before);
+    let selection = StorageBase::Component(
+        Box::new(stored.holder.clone()),
+        caller.sites[stored.site.0].key.ty,
+        Component::Index(0),
+    );
+    let unrelated = cursor.reserve(Layout { size: 32, align: 8 }).unwrap();
+    source.bind(
+        selection.clone(),
+        cursor.bounded_address(unrelated).unwrap(),
+    );
+    assert_eq!(
+        source.forward_deferred(caller, ca, stored, callee, cb, &cursor, &mut target),
+        Err(AddressError::ConflictingBinding)
+    );
+    assert_eq!(target, before);
+    cursor.release(unrelated).unwrap();
     for candidate in &stored.inputs[&0] {
         let original = source
             .resolve(ca, ca.value(*candidate).unwrap().id, &cursor)
             .unwrap();
-        source.bind(
-            StorageBase::Component(
-                Box::new(stored.holder.clone()),
-                caller.sites[stored.site.0].key.ty,
-                Component::Index(0),
-            ),
-            original,
-        );
+        source.bind(selection.clone(), original);
         source
             .forward_deferred(caller, ca, stored, callee, cb, &cursor, &mut target)
             .unwrap();

@@ -404,3 +404,16 @@ fn explicit_error_mapping_is_not_executed_on_the_success_branch() {
         42,
     );
 }
+
+#[test]
+fn replacing_a_nested_tag_through_an_input_preserves_the_new_payload() {
+    returns(
+        concat!(
+            "enum Choice{Value(i64),Empty}",
+            "struct Cell{tag:Choice;new(){self.tag=Choice::Empty;}}",
+            "fn change(cell:Cell){cell.tag=Choice::Value(42);}",
+            "fn main()i64{let cell=Cell::new();change(cell);let n=0;match cell.tag{Choice::Value(x)=>{n=x;},Choice::Empty=>{n=1;}}return n;}",
+        ),
+        42,
+    );
+}

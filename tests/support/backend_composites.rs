@@ -255,3 +255,17 @@ fn conditional_result_cleanup_precedes_the_callers_next_instruction() {
     assert_eq!(output.status.code(),Some(42),"{output:?}");
     assert_eq!(output.stdout,b"XAXXBX");
 }
+
+#[test]
+fn retained_constructor_input_stays_in_the_original_slot() {
+    returns(
+        concat!(
+            "struct Leaf{n:i64;new(){self.n=42;}}",
+            "struct Box{leaf:Leaf;new(leaf:retain Leaf) #(return:leaf){self.leaf=leaf;}}",
+            "fn address(item:read Leaf)usize{let value:usize=0;unchecked{let p=addrof(item);let out=addrof(value);@c++(includes={\"stdint.h\"}){*static_cast<uint64_t*>(${out})=reinterpret_cast<uintptr_t>(${p});}}return value;}",
+            "fn main()i64{let leaf=Leaf::new();let before=address(leaf);let b=Box::new(leaf);",
+            "if before!=address(b.leaf){return 1;}let n=b.leaf.n;return n;}",
+        ),
+        42,
+    );
+}

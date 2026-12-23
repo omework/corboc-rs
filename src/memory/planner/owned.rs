@@ -2,6 +2,44 @@
 //! stored auxiliary reservation; sequence regions do not have a second allocator.
 use super::*;
 
+/// The holder can itself be supplied by an enclosing caller. A forwarded
+/// input has a binding and an invocation site but no local reservation.
+struct Holder {
+    witness: AddressId,
+    place: StoragePlace,
+    site: SiteId,
+}
+
+impl From<&Reservation> for Holder {
+    fn from(r: &Reservation) -> Self {
+        Self {
+            witness: r.witness,
+            place: r.place.clone(),
+            site: r.site,
+        }
+    }
+}
+
+fn external_place(
+    plan: &BodyMemoryPlan,
+    info: &MemoryOwnership,
+    place: &StoragePlace,
+    visited: &mut BTreeSet<AddressId>,
+) -> Option<StoragePlace> {
+    let StorageBase::Projection(parent, component) = place.base else {
+        return Some(place.clone());
+    };
+    if !visited.insert(parent) {
+        return None;
+    }
+    let source = external_place(plan, info, plan.place(parent)?, visited)?;
+    let ty = info.identities().address(parent)?.ty;
+    Some(StoragePlace {
+        base: StorageBase::Component(Box::new(source), ty, component),
+        offset: place.offset,
+    })
+}
+
 /// Every witness must designate the same place. An unknown alternative
 /// cannot be discarded to obtain a singleton.
 fn local_input<'a>(plan: &'a BodyMemoryPlan, call: &CallStorage, i: usize) -> Option<&'a StoragePlace> {
@@ -141,7 +179,13 @@ pub(super) fn instantiate(
                     .copied()
                     .chain(std::iter::once(plan.sites[holder.site.0].key.node))
                     .collect();
-                jobs.push((holder, output.body.clone(), mapped, lifetime_roots, prefix));
+                jobs.push((
+                    Holder::from(&holder),
+                    output.body.clone(),
+                    mapped,
+                    lifetime_roots,
+                    prefix,
+                ));
             }
             changed |= super::calls::prepare(program, plan, &snapshot)?;
             let mut points = BTreeSet::new();
@@ -164,19 +208,68 @@ pub(super) fn instantiate(
                 // Do not infer reuse across iterations or collapse alternative
                 // owners into one slot. Both require their own physical proofs.
                 let (block, _) = call.point;
-                if !plan.blocks[block.0].repeated
-                    && let Some(inputs) = required_inputs.get(&call.callee)
-                {
+                if let Some(inputs) = required_inputs.get(&call.callee) {
                     for &i in inputs {
-                        let Some(place) = local_input(plan, call, i) else {
-                            continue;
+                        let place = local_input(plan, call, i).ok_or_else(|| {
+                            MemoryErrorKind::MissingEvidence(format!(
+                                "no unique storage for input {i} at {:?}",
+                                call.node
+                            ))
+                        })?;
+                        let actual = *call.inputs[i].first().ok_or_else(|| {
+                            MemoryErrorKind::MissingEvidence("missing actual input identity".into())
+                        })?;
+                        if plan.blocks[block.0].repeated {
+                            return Err(MemoryErrorKind::RepeatedEscape(actual));
+                        }
+                        let (holder, actual) = if let Some(root) =
+                            reservation_base(place, &plan.addresses, &mut BTreeSet::new())
+                        {
+                            (Holder::from(&plan.reservations[root.0]), place.clone())
+                        } else {
+                            let Some(place) =
+                                external_place(plan, ownership, place, &mut BTreeSet::new())
+                            else {
+                                return Err(MemoryErrorKind::UnresolvedEscape(actual));
+                            };
+                            // Projected formals must be expressed relative to their ABI
+                            // root. A body-local AddressId cannot be used in its caller.
+                            let Some(root) = attachment_root(&plan.reservations, &place) else {
+                                return Err(MemoryErrorKind::UnresolvedEscape(actual));
+                            };
+                            if !matches!(
+                                root,
+                                StorageBase::Input(_)
+                                    | StorageBase::StateFrame
+                                    | StorageBase::Result
+                            ) {
+                                return Err(MemoryErrorKind::UnresolvedEscape(actual));
+                            }
+                            let site = plan
+                                .sites
+                                .iter()
+                                .find(|site| {
+                                    site.key.body == plan.key
+                                        && site.key.point == Some(call.point)
+                                        && matches!(
+                                            site.key.kind,
+                                            AllocationKind::CallResult
+                                                | AllocationKind::CallDestination
+                                        )
+                                })
+                                .ok_or(MemoryErrorKind::UnresolvedEscape(actual))?;
+                            (
+                                Holder {
+                                    witness: actual,
+                                    place: place.clone(),
+                                    site: site.id,
+                                },
+                                place,
+                            )
                         };
-                        let Some(root) = reservation_base(place, &plan.addresses, &mut BTreeSet::new()) else {
-                            continue;
-                        };
-                        let mapped = BTreeMap::from([(StorageBase::Input(i), place.clone())]);
+                        let mapped = BTreeMap::from([(StorageBase::Input(i), actual)]);
                         jobs.push((
-                            plan.reservations[root.0].clone(),
+                            holder,
                             call.callee.clone(),
                             mapped.clone(),
                             mapped,
@@ -206,7 +299,7 @@ pub(super) fn instantiate(
                         )
                     })?;
                 jobs.push((
-                    holder,
+                    Holder::from(&holder),
                     call.callee.clone(),
                     BTreeMap::from([(StorageBase::Result, destination.clone())]),
                     BTreeMap::from([(StorageBase::Result, destination.clone())]),
@@ -566,6 +659,25 @@ pub(super) fn instantiate(
             }
         }
         if !changed {
+            // A stable schema must account for every fresh output. A logical
+            // result never licenses choosing the first of several live slots.
+            for parent in bodies.values() {
+                for deferred in &parent.deferred_results {
+                    if deferred.reservation.is_none() {
+                        continue;
+                    }
+                    let callee = &snapshot[&deferred.body];
+                    for (id, place) in &callee.returned {
+                        if matches!(place.base, StorageBase::Result | StorageBase::Attached(_))
+                            && !deferred.supplied_returns.contains_key(id)
+                        {
+                            return Err(MemoryErrorKind::MissingEvidence(format!(
+                                "missing deferred return storage for {id:?}"
+                            )));
+                        }
+                    }
+                }
+            }
             // Rebuild dependency events once from the value-only witness stream,
             // so iterative expansion cannot duplicate a reservation instruction.
             for plan in bodies.values_mut() {

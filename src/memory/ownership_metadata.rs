@@ -161,7 +161,7 @@ fn metadata_after(
             after.entry(place).or_default().extend(values);
         }
     }
-    // Returning settles the callable namespace itproof. Its final
+    // Returning settles the callable namespace itself. Its final
     // output is no longer a named callee slot, but the backend's
     // original return operand still designates that same storage.
     // Project the saved returned positions onto that operand.
@@ -219,6 +219,27 @@ fn metadata_after(
                         }
                     }
                 }
+            }
+        }
+    }
+    // A closed activation has no incoming owner to restitute to. At its
+    // successful exit the saved root predecessor proves the result definitive,
+    // including the path on which a local acquisition has just been settled.
+    // This says nothing about synthetic components or parameterized returns.
+    if proof.entry.origins.is_empty()
+        && let Some(ProofOperation::Exit {
+            value: Some(slot), ..
+        }) = &step.operation
+        && let Some(roots) = after.get_mut(&Place::whole(*slot))
+    {
+        for root in roots {
+            if let MetadataMode::Produced(address) = root.value
+                && proof
+                    .resources
+                    .birth_coordinate(address)
+                    .is_some_and(|(_, path)| path.is_empty())
+            {
+                root.value = MetadataMode::Definitive(true);
             }
         }
     }
@@ -367,7 +388,20 @@ impl GuardedBodyProof {
                 let before = metadata_facts(self, step.before, ids, effects, true)?;
                 let after = metadata_after(self, step, ids, effects)?;
                 for (target, values) in &after {
-                    let overwritten = op.is_some_and(|op| op.overwrites_slot(target.slot));
+                    // A descendant write cannot replace an ancestor binding.
+                    // Still compare both guarded modes before omitting an update.
+                    let overwritten = op.is_some_and(|op| match op {
+                        FlowInstruction::Assign {
+                            target: written, ..
+                        }
+                        | FlowInstruction::Replace {
+                            target: written, ..
+                        }
+                        | FlowInstruction::Write {
+                            target: written, ..
+                        } => written.slot == target.slot && written.path.len() <= target.path.len(),
+                        _ => op.overwrites_slot(target.slot),
+                    });
                     // A content write to a descendant does not create a new
                     // carrier. Produced modes include storage identity, so an
                     // equal before/after mode proves the same transported

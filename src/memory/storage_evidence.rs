@@ -5,7 +5,7 @@ use super::*;
 use crate::ownership::PointMembership;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct MemoryPointId(usize);
+pub struct MemoryPointId(pub(super) usize);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ScopeContext {
     scope: ScopeInstance,
@@ -94,6 +94,15 @@ impl PhysicalLifetimes {
             current = context.parent;
         }
         false
+    }
+    pub(super) fn has_link(
+        &self,
+        point: MemoryPointId,
+        (child, (parent, component)): (AddressId, (AddressId, Component)),
+    ) -> bool {
+        self.parents
+            .get(&(child, parent, component))
+            .is_some_and(|p| p.contains(point.0))
     }
     pub fn parent_relations(&self) -> impl Iterator<Item = (AddressId, AddressId, Component)> + '_ {
         self.parents.keys().copied()

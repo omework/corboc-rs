@@ -1,14 +1,16 @@
 use super::*;
 mod backing;
+mod bindings;
 mod calls;
 mod deferred;
 mod fallback;
 mod flow;
 mod lifetime;
+mod observations;
 mod owned;
 mod reuse;
-mod sequences;
 mod scope;
+mod sequences;
 use crate::{
     Program,
     ownership::{
@@ -212,6 +214,7 @@ struct Pass<'a> {
     optimize: bool,
     births: BTreeMap<AddressId, Birth>,
     lifetime_points: Vec<StoragePointId>,
+    observations: observations::Observations,
     input: BTreeMap<AddressId, StoragePlace>,
     parents: BTreeMap<AddressId, BTreeSet<(AddressId, Component)>>,
     own: Vec<bool>,
@@ -274,6 +277,7 @@ impl<'a> Pass<'a> {
             optimize,
             births: BTreeMap::new(),
             lifetime_points: vec![],
+            observations: Default::default(),
             input: BTreeMap::new(),
             parents: BTreeMap::new(),
             own: vec![],
@@ -387,6 +391,10 @@ impl<'a> Pass<'a> {
         // Alternative proof outcomes of one invocation share its output buffer.
         let same_call = self.same_invocation(a, b);
         self.lifetime_points.iter().any(|&point| {
+            // Presence is necessary, never sufficient for interference.
+            if !self.live_at(a, point) || !self.live_at(b, point) {
+                return false;
+            }
             if same_call {
                 self.body.proof.storage.coexist(a, b, point, true)
             } else {
@@ -412,7 +420,19 @@ impl<'a> Pass<'a> {
             }
         })
     }
+    // Finalizer policy lookup also covers nonphysical proof coordinates.
+    // These have no release events or cursor effects in the physical table.
+    fn frames_at(&self, point: StoragePointId) -> Vec<ScopeInstance> {
+        self.observations
+            .lookup(point)
+            .map(|id| self.observations.storage.scopes(id))
+            .unwrap_or_else(|| frames(&self.body.proof.storage, point))
+    }
     fn live_at(&self, address: AddressId, point: StoragePointId) -> bool {
+        if let Some(id) = self.observations.lookup(point) {
+            return self.observations.storage.is_live(id, address);
+        }
+        // Call-result births are classified before projecting physical holds.
         let evidence = &self.body.proof.storage;
         evidence.is_live(address, point)
             || self
@@ -455,6 +475,13 @@ impl<'a> Pass<'a> {
             let count = common
                 .iter()
                 .take_while(|scope| {
+                    if self
+                        .observations
+                        .storage
+                        .has_scope(self.observations.id(point), **scope)
+                    {
+                        return true;
+                    }
                     values.iter().all(|&address| {
                         let held = self
                             .births
@@ -657,15 +684,6 @@ impl<'a> Pass<'a> {
         // Repeated references to it add no lifetime proof.
         self.lifetime_points.sort_by_key(|point| point.ordinal());
         self.lifetime_points.dedup();
-        // Parent queries scan guarded structural columns. Query each immutable
-        // observation only once, after deduplicating boundary/action/exit uses.
-        // Keep the original point and all of its compatible relationships.
-        for &point in &self.lifetime_points {
-            for (address, parent) in self.body.proof.storage.parents(point) {
-                self.parents.entry(address).or_default().insert(parent);
-            }
-        }
-
         let mut call_results = vec![];
         // A new owned return uses caller-provided storage. Returning an acquisition
         // of an already live input never creates a new reservation.
@@ -777,6 +795,7 @@ impl<'a> Pass<'a> {
                 );
             }
         }
+        self.observations = observations::Observations::project(self);
         // Static cycles conservatively block hoisting across their allocation scope.
         let graph = &self.body.effects.graph;
         for (index, block) in graph.blocks.iter().enumerate() {
@@ -1273,6 +1292,7 @@ impl<'a> Pass<'a> {
                 self.parents.entry(canonical).or_default().extend(parents);
             }
         }
+        let sources = self.component_sources(&addresses);
         let baseline = addresses.clone();
         let mut placements = vec![];
         for insertion in &sequence_insertions {
@@ -1596,6 +1616,7 @@ impl<'a> Pass<'a> {
                 }
             }
         }
+        bindings::resolve_components(&mut addresses, &sources)?;
         self.plan_fallbacks(
             &sites,
             &mut reservations,
@@ -1610,6 +1631,7 @@ impl<'a> Pass<'a> {
             &baseline,
             &mut placements,
         );
+        bindings::resolve_components(&mut addresses, &sources)?;
         // Re-evaluate each independent reservation's lifetime using every saved path.
         for r in &mut reservations {
             r.place = addresses[&r.witness].clone();
@@ -1784,36 +1806,11 @@ impl<'a> Pass<'a> {
         }
         let mut scopes: BTreeMap<ScopeInstance, ScopeRange> = BTreeMap::new();
         let mut steps = vec![];
-        let mut storage = PhysicalLifetimes::default();
-        let physical_ids = self
-            .body
-            .proof
-            .storage
-            .resource_ids()
-            .chain(self.births.keys().copied())
-            .chain(self.hold_frames.keys().copied())
-            .collect::<BTreeSet<_>>();
-        let mut physical_points = HashMap::new();
-        let mut record = |point: StoragePointId| {
-            if let Some(&saved) = physical_points.get(&point) {
-                return saved;
-            }
-            let scopes = frames(&self.body.proof.storage, point);
-            let saved = storage.record_iter(
-                &scopes,
-                physical_ids
-                    .iter()
-                    .copied()
-                    .filter(|&address| self.live_at(address, point)),
-                self.body.proof.storage.parents(point),
-            );
-            physical_points.insert(point, saved);
-            saved
-        };
+        let record = |point| self.observations.id(point);
         let stack = scope::ScopeStack::new(&self, &reservations, &addresses);
         let mut entry = vec![];
         if let Some(frame) = self.body.proof.steps.first().and_then(|s| {
-            frames(&self.body.proof.storage, before_point(s))
+            self.frames_at(before_point(s))
                 .into_iter()
                 .find(|f| f.scope == self.body.effects.parameter_scope)
         }) {
@@ -1839,16 +1836,11 @@ impl<'a> Pass<'a> {
                 continue;
             }
             let before_point = before_point(step);
-            let before_frames = frames(&self.body.proof.storage, before_point);
-            let before_pins = self
-                .body
-                .proof
-                .storage
-                .pins(before_point)
-                .collect::<BTreeSet<_>>();
+            let before_frames = self.observations.frames(before_point);
+            let before_pins = self.observations.pins(before_point);
             for end in after_points(step) {
-                let after_frames = frames(&self.body.proof.storage, end);
-                let after_pins = self.body.proof.storage.pins(end).collect::<BTreeSet<_>>();
+                let after_frames = self.observations.frames(end);
+                let after_pins = self.observations.pins(end);
                 let mut events = vec![];
                 for frame in &after_frames {
                     if !before_frames.contains(frame) {
@@ -1871,21 +1863,13 @@ impl<'a> Pass<'a> {
                 for &address in before_pins.difference(&after_pins) {
                     events.push(MemoryEvent::Unpin(address));
                 }
-                for (child, (parent, component)) in self.body.proof.storage.parents(end) {
-                    if !self
-                        .body
-                        .proof
-                        .storage
-                        .parents(before_point)
-                        .any(|pair| pair == (child, (parent, component)))
-                    {
-                        if let Some(place) = addresses.get(&child) {
-                            events.push(MemoryEvent::BindComponent {
-                                parent,
-                                component,
-                                target: place.clone(),
-                            });
-                        }
+                for (child, (parent, component)) in self.observations.linked(before_point, end) {
+                    if let Some(place) = addresses.get(&child) {
+                        events.push(MemoryEvent::BindComponent {
+                            parent,
+                            component,
+                            target: place.clone(),
+                        });
                     }
                 }
                 let ending = events.len();
@@ -1930,10 +1914,7 @@ impl<'a> Pass<'a> {
         let mut suspension_live = vec![];
         for suspension in &self.body.proof.storage.suspensions {
             let mut places = BTreeSet::new();
-            for &a in physical_ids
-                .iter()
-                .filter(|&&a| self.live_at(a, suspension.point))
-            {
+            for a in self.observations.storage.live(record(suspension.point)) {
                 if let Some(place) = addresses.get(&a) {
                     places.insert(place.clone());
                 }
@@ -1978,7 +1959,8 @@ impl<'a> Pass<'a> {
                 .map(|index| self.body.effects.graph.blocks[step.block.0].instructions[index].node)
                 .or_else(|| self.body.effects.origins.get(&step.block).copied())
                 .unwrap_or(self.body.effects.key.declaration);
-            let block = frames(&self.body.proof.storage, before_point(step))
+            let block = self
+                .frames_at(before_point(step))
                 .iter()
                 .rev()
                 .find_map(|frame| self.policies.blocks.get(&frame.scope))
@@ -2112,7 +2094,7 @@ impl<'a> Pass<'a> {
                     output,
                     inputs: inputs.clone(),
                     destination,
-                    scopes: frames(&self.body.proof.storage, before_point(step)),
+                    scopes: self.frames_at(before_point(step)),
                 };
                 if !calls.contains(&record) {
                     calls.push(record);
@@ -2165,13 +2147,7 @@ impl<'a> Pass<'a> {
             allocation_contexts: self.region_policies.clone(),
             finalization_contexts,
             deferred_results: vec![],
-            storage: {
-                for &point in &self.lifetime_points {
-                    record(point);
-                }
-                drop(record);
-                storage
-            },
+            storage: self.observations.storage,
             deferred_invocations,
             calls,
             supplied_bindings: BTreeMap::new(),

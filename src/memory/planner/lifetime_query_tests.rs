@@ -152,3 +152,52 @@ fn direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_sus
         "the fixture must exercise opened future storage pins"
     );
 }
+
+#[test]
+fn edge_mutations_match_exhaustive_liveness_in_both_directions() {
+    let p = super::super::tests::planned(concat!(
+        "struct Item{n:i64;new(n:i64){self.n=n;}}",
+        "fn choose(flag:bool)Item{let a=Item::new(1);let b=Item::new(2);if flag{return a;}return b;}",
+        "fn run(flag:bool){let a=choose(flag);{let b:=a;}if flag{let c=Item::new(3);}}"
+    ));
+    let memory = p.memory().unwrap();
+    let info = memory.prepared_ownership();
+    let mut edges = 0;
+    for body in info.bodies() {
+        let mut pass = Pass::new(&p, info, &memory.layouts, &memory.policies, body, true);
+        let mut blocks = flow::prepare(&p, info, body).unwrap();
+        pass.collect(&mut blocks).unwrap();
+        let index = &pass.observations;
+        let mut previous = None;
+        for &point in &pass.lifetime_points {
+            let expected = pass.physical_snapshot(point);
+            assert_eq!(
+                index.storage.live(index.id(point)).collect::<BTreeSet<_>>(),
+                expected.live
+            );
+            assert_eq!(index.frames(point), expected.frames);
+            assert!(index.touched(point, point).next().is_none());
+            if let Some((old, ref state)) = previous {
+                let state: &Snapshot = state;
+                for (a, b, from, to) in [
+                    (old, point, state, &expected),
+                    (point, old, &expected, state),
+                ] {
+                    let touched = index.touched(a, b).collect::<BTreeSet<_>>();
+                    assert!(
+                        from.live
+                            .symmetric_difference(&to.live)
+                            .all(|address| touched.contains(address))
+                    );
+                    assert_eq!(
+                        index.linked(a, b),
+                        to.parents.difference(&from.parents).copied().collect()
+                    );
+                    edges += 1;
+                }
+            }
+            previous = Some((point, expected));
+        }
+    }
+    assert!(edges > 0);
+}

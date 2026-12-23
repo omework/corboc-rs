@@ -317,26 +317,35 @@ fn finite_scalar_cells_and_disjoint_byte_regions_execute_without_relocation() {
 
 #[test]
 fn appended_composites_keep_their_payload_address_cleanup_and_restitution() {
-    returns(
+    let common = concat!(
+        "#(datastack:region_size=1K)",
+        "struct Item{counter:i64;new(counter:i64){self.counter=counter;}",
+        "fn clean(self){let value=self.counter;unchecked{let p=addrof(value);",
+        "@c++(includes={\"stdio.h\",\"stdint.h\"}){putchar(*static_cast<int64_t*>(${p}));}}}}",
+        "struct Store{items:[Item];new(){}}",
+    );
+    for scenario in [
         concat!(
-            "#(datastack:region_size=1K)",
-            "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}",
-            "struct Store{items:[Item];new(){}}",
             "fn address(item:read Item)usize{let value:usize=0;unchecked{let p=addrof(item);let out=addrof(value);@c++(includes={\"stdint.h\"}){*static_cast<uint64_t*>(${out})=reinterpret_cast<uintptr_t>(${p});}}return value;}",
-            "fn main()i64{let counter=0;{let store=Store::new();let item=Item::new(counter);let before=address(item);store.items.push(item);let after=address(store.items[0]);if before!=after{return 9;}{let acquired:=store.items[0];acquired.counter+=2;}}return counter;}"
+            "fn main()i64{let counter=63;{let store=Store::new();let item=Item::new(counter);",
+            "let before=address(item);store.items.push(item);let after=address(store.items[0]);",
+            "if before!=after{return 9;}{let acquired:=store.items[0];acquired.counter+=2;}",
+            "if store.items[0].counter!=65{return 10;}}return counter;}"
         ),
-        3,
-    );
-    returns(
         concat!(
-            "#(datastack:region_size=1K)",
-            "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}",
-            "struct Store{items:[Item];new(){}}",
-            "fn pack(counter:i64)Store #(return:counter){let store=Store::new();store.items.push(Item::new(counter));return store;}",
-            "fn main()i64{let counter=0;{let store=pack(counter);{let acquired:=store.items[0];acquired.counter+=2;}}return counter;}"
+            "fn pack(counter:i64)Store{let store=Store::new();store.items.push(Item::new(counter));return store;}",
+            "fn main()i64{let counter=63;{let store=pack(counter);",
+            "{let acquired:=store.items[0];acquired.counter+=2;}",
+            "if store.items[0].counter!=65{return 10;}}return counter;}"
         ),
-        3,
-    );
+    ] {
+        let output = run_program(ready(&format!("{common}{scenario}")), false);
+        assert_eq!(output.status.code(), Some(63), "{output:?}");
+        assert_eq!(
+            output.stdout, b"A",
+            "clean sees the restored element exactly once"
+        );
+    }
 }
 
 #[test]
@@ -430,4 +439,25 @@ fn mutual_recursion_restitutes_the_callers_value() {
         ),
         42,
     );
+}
+
+#[test]
+fn inserted_items_outlive_the_helper_and_are_cleaned_by_the_caller() {
+    for helper in ["append", "forward"] {
+        let program = ready(&format!(
+            concat!(
+                "#(datastack:region_size=4K)",
+                "struct Item{{new(){{}}fn clean(self){{unchecked{{@c++(includes={{\"stdio.h\"}}){{putchar(88);}}}}}}}}",
+                "struct Store{{items:[Item];new(){{}}}}",
+                "fn append(items:[Item]){{items.push(Item::new());}}",
+                "fn forward(items:[Item]){{append(items);}}",
+                "fn main()i64{{{{let store=Store::new();{0}(store.items);{0}(store.items);",
+                "if store.items.len()!=2{{return 1;}}unchecked{{@c++(includes={{\"stdio.h\"}}){{putchar(65);}}}}}}return 42;}}"
+            ),
+            helper
+        ));
+        let output = run_program(program, false);
+        assert_eq!(output.status.code(), Some(42), "{output:?}");
+        assert_eq!(output.stdout, b"AXX", "{helper}");
+    }
 }

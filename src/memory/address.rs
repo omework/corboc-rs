@@ -653,6 +653,7 @@ impl AddressBindings {
             callee,
             callee_addresses,
             &[(root, actual.clone(), address)],
+            &BTreeMap::new(),
             calls,
             cursor,
             target,
@@ -665,13 +666,17 @@ impl AddressBindings {
         callee: &BodyMemoryPlan,
         callee_addresses: &AddressTable,
         roots: &[(StorageBase, StoragePlace, VirtualAddress)],
+        selected: &BTreeMap<StorageBase, StoragePlace>,
         calls: &[NodeId],
         cursor: &CursorModel,
         target: &mut AddressBindings,
     ) -> Result<(), AddressError> {
         let mut mapped = BTreeMap::new();
         let mut supplied_views: Vec<(StorageBase, StoragePlace, VirtualAddress)> = vec![];
-        for (root, place, address) in roots {
+        for (root, link, address) in roots {
+            // Structural containment follows the selected physical candidate.
+            // Attachment lookup still follows the descriptor link.
+            let place = selected.get(root).unwrap_or(link);
             for (other_root, other_place, other) in &supplied_views {
                 let overlap = (other.instance == address.instance && other.start == address.start)
                     || (other.start < address.start + address.size
@@ -698,7 +703,7 @@ impl AddressBindings {
                 }
             }
             supplied_views.push((root.clone(), place.clone(), *address));
-            mapped.insert(root.clone(), place.clone());
+            mapped.insert(root.clone(), link.clone());
             target.bind(root.clone(), *address);
         }
         let mut pending: Vec<_> = callee
@@ -808,6 +813,7 @@ impl AddressBindings {
             let output = self.resolve(caller_addresses, record.address, cursor)?;
             roots.push((StorageBase::Result, binding.result.clone(), output));
         }
+        let mut selections = BTreeMap::new();
         for (&index, values) in &binding.inputs {
             let mut candidates = vec![];
             for value in values {
@@ -833,8 +839,12 @@ impl AddressBindings {
                         Component::Index(index as u64),
                     );
                     let selected = *self.bases.get(&projection).ok_or(AddressError::Unbound)?;
-                    if !candidates.iter().any(|(_, address)| *address == selected) {
-                        return Err(AddressError::ConflictingBinding);
+                    let mut matches = candidates
+                        .iter()
+                        .filter(|(_, address)| *address == selected);
+                    let (actual, _) = matches.next().ok_or(AddressError::ConflictingBinding)?;
+                    if matches.all(|(other, _)| other == actual) {
+                        selections.insert(StorageBase::Input(index), actual.clone());
                     }
                     (
                         StoragePlace {
@@ -847,7 +857,7 @@ impl AddressBindings {
                 roots.push((StorageBase::Input(index), place, address));
             }
         }
-        let calls = Self::creation_calls(caller, owner)?;
+        let calls = binding.producer_path(caller).ok_or(AddressError::Unbound)?;
         let mut draft = target.clone();
         self.forward_roots(
             caller,
@@ -855,10 +865,27 @@ impl AddressBindings {
             callee,
             callee_addresses,
             &roots,
+            &selections,
             &calls,
             cursor,
             &mut draft,
         )?;
+        for (&value, place) in &binding.supplied_returns {
+            let resource = callee_addresses
+                .value(value)
+                .ok_or(AddressError::UnknownAddress)?;
+            let delivered = draft.resolve(callee_addresses, resource.id, cursor)?;
+            let base = *self.bases.get(&place.base).ok_or(AddressError::Unbound)?;
+            let expected = cursor.derive_address(
+                base,
+                place.offset,
+                resource.size.fixed().ok_or(AddressError::Unbound)?,
+                resource.alignment,
+            )?;
+            if delivered != expected {
+                return Err(AddressError::ConflictingBinding);
+            }
+        }
         *target = draft;
         Ok(())
     }

@@ -117,19 +117,41 @@ impl GuardedStorage {
             .keys()
             .any(|(_, component)| matches!(component, Component::Index(_)))
         {
-            for point in &result.resources.points {
-                for (child, (parent, component)) in result.parents(point.id).collect::<Vec<_>>() {
-                    if let Component::Index(index) = component {
-                        result
-                            .indexed_children
-                            .entry(parent)
-                            .or_default()
-                            .entry(index as usize)
-                            .or_default()
-                            .insert(child);
-                    }
+            let points = result
+                .resources
+                .points
+                .iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>();
+            let mut indexed = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
+            // Descriptor correspondence only needs immediate indexed pairs.
+            // Avoid reading every unrelated local for this preliminary index.
+            let mut selected = BTreeSet::new();
+            for position in result.resources.storage.keys() {
+                if matches!(position.path.last(), Some(Component::Index(_))) {
+                    selected.insert(position.clone());
+                    let mut parent = position.clone();
+                    parent.path.pop();
+                    selected.insert(parent);
                 }
             }
+            result.visit_selected_positions(
+                &points,
+                |p| selected.contains(p),
+                |_, _, parents| {
+                    for (child, (parent, component)) in parents {
+                        if let Component::Index(index) = component {
+                            indexed
+                                .entry(parent)
+                                .or_default()
+                                .entry(index as usize)
+                                .or_default()
+                                .insert(child);
+                        }
+                    }
+                },
+            );
+            result.indexed_children = indexed;
         }
         result
     }
@@ -315,8 +337,15 @@ impl GuardedStorage {
             .filter(move |&a| self.is_initialized(a, point))
     }
     pub fn pins(&self, point: StoragePointId) -> impl Iterator<Item = AddressId> + '_ {
-        self.resource_ids()
-            .filter(move |&a| !self.pin_conditions(a, point).is_empty())
+        self.descriptors
+            .iter()
+            .flat_map(|d| d.storage.iter().map(|(_, a)| *a))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(move |&a| {
+                self.resources.storage_positions.contains_key(&a)
+                    && !self.pin_conditions(a, point).is_empty()
+            })
     }
     pub fn has_scope(
         &self,
@@ -397,7 +426,7 @@ impl GuardedStorage {
     }
     pub fn frames(&self, point: StoragePointId) -> Vec<(ScopeId, ActivationId)> {
         let mut scopes = BTreeMap::new();
-        for &activation in self.resources.scopes.keys() {
+        for &activation in self.resources.scopes.scope_candidates(point) {
             for (when, saved) in self
                 .resources
                 .scopes
@@ -585,5 +614,95 @@ impl GuardedStorage {
             }
         }
         found.into_iter().collect()
+    }
+}
+
+impl GuardedStorage {
+    /// Read each potentially present position once per observation. Only
+    /// the work set survives the callback. A parent relationship requires
+    /// compatible child and parent guards, even when both may exist alone.
+    pub(crate) fn visit_positions(
+        &self,
+        points: &[StoragePointId],
+        visit: impl FnMut(
+            StoragePointId,
+            BTreeSet<AddressId>,
+            BTreeSet<(AddressId, (AddressId, Component))>,
+        ),
+    ) {
+        self.visit_selected_positions(points, |_| true, visit);
+    }
+
+    fn visit_selected_positions(
+        &self,
+        points: &[StoragePointId],
+        include: impl Fn(&OwnershipPosition) -> bool,
+        mut visit: impl FnMut(
+            StoragePointId,
+            BTreeSet<AddressId>,
+            BTreeSet<(AddressId, (AddressId, Component))>,
+        ),
+    ) {
+        debug_assert!(
+            points
+                .windows(2)
+                .all(|pair| pair[0].ordinal() <= pair[1].ordinal())
+        );
+        let column = &self.resources.storage;
+        let mut changes = column
+            .storage_candidates()
+            .filter(|(_, position, _)| include(position))
+            .collect::<Vec<_>>();
+        changes.sort_by_key(|row| row.0);
+        let mut changes = changes.into_iter().peekable();
+        let mut candidates = BTreeSet::new();
+        let proof = &self.resources.guards;
+        for &point in points {
+            while let Some((_, position, present)) = changes.next_if(|row| row.0 <= point.ordinal())
+            {
+                if present {
+                    candidates.insert(position);
+                } else {
+                    candidates.remove(position);
+                }
+            }
+            let mut active = BTreeMap::new();
+            let mut live = BTreeSet::new();
+            let mut parents = BTreeSet::new();
+            for &position in &candidates {
+                if !column.in_activation(position, point) {
+                    continue;
+                }
+                let values = column
+                    .at(proof, position, point, proof.truth())
+                    .expect("sealed storage domain");
+                for &(guard, &address) in &values {
+                    if self.possible(point, &[guard]) {
+                        live.insert(address);
+                    }
+                }
+                if !values.is_empty() {
+                    active.insert(position, values);
+                }
+            }
+            for (position, children) in &active {
+                let Some(&component) = position.path.last() else {
+                    continue;
+                };
+                let mut parent = (**position).clone();
+                parent.path.pop();
+                let Some(values) = active.get(&parent) else {
+                    continue;
+                };
+                for &(child_when, &child) in children {
+                    for &(parent_when, &address) in values {
+                        if child != address && self.possible(point, &[child_when, parent_when]) {
+                            parents.insert((child, (address, component)));
+                        }
+                    }
+                }
+            }
+            visit(point, live, parents);
+        }
     }
 }

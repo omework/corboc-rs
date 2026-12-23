@@ -144,8 +144,8 @@ The [source tests](../../src/ownership/integration_tests.rs) also exercise a
 local capacity override, independent fields, an index at the initialized end
 and a constructor that inserts an item. Exact composite selection after a
 genuinely unknown prefix remains unresolved. The ownership check for
-replacing a nested enum field passes. Executable lowering of that replacement
-and of an item appended inside a helper still needs linked storage witnesses.
+replacing a nested enum field passes. [Stage 95](95-memory-planning.md)
+covers the storage links for input replacement and finite helper insertions.
 An indexed return such as `return data[0];` cannot be advertised as an
 independent result. Index paths in return annotations are still undecided.
 This change leaves the field-placement question open.

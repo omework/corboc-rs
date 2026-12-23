@@ -338,26 +338,40 @@ fn enum_coverage_keeps_variant_guards_and_excludes_inactive_payload_and_padding(
     for plan in p.memory().unwrap().bodies() {
         let table = p.addresses().unwrap().body(&plan.key).unwrap();
         let body = p.ownership().unwrap().body(&plan.key).unwrap();
-        for (_, _, cov) in named(&p, table, body, "value") {
-            let tags = cov
-                .regions
-                .iter()
-                .filter_map(|r| match r.path.first() {
-                    Some(Component::Alternative(tag, _)) => Some(*tag),
+        for (i, slot, cov) in named(&p, table, body, "value") {
+            let entries = table
+                .coverage()
+                .conditional_regions(i, CoverageSide::After, slot)
+                .filter(|(_, row)| row.position == cov.position)
+                .filter_map(|(guard, row)| match row.region.path.first() {
+                    Some(Component::Alternative(tag, _)) => Some((*tag, guard, &row.region)),
                     _ => None,
                 })
+                .collect::<Vec<_>>();
+            let tags = entries
+                .iter()
+                .map(|(tag, _, _)| tag)
                 .collect::<BTreeSet<_>>();
             if tags.len() > 1 {
-                let coverage = cov.known(table).unwrap();
-                let payload = coverage
-                    .regions
-                    .iter()
-                    .find(|r| matches!(r.path.first(), Some(Component::Alternative(..))))
+                assert!(cov.regions.iter().all(|region| region.path.is_empty()));
+                for (tag, guard, region) in &entries {
+                    assert!(
+                        entries
+                            .iter()
+                            .all(|(other, condition, _)| tag == other || guard != condition)
+                    );
+                    let selected = PositionCoverageTemplate {
+                        position: cov.position.clone(),
+                        ty: cov.ty,
+                        regions: vec![(*region).clone()],
+                    }
+                    .known(table)
                     .unwrap();
-                assert_eq!(
-                    coverage.check(table, payload, 1),
-                    Ok(BoundsProof::RuntimeCheck)
-                );
+                    assert_eq!(
+                        selected.check(table, &selected.regions[0], 1),
+                        Ok(BoundsProof::RuntimeCheck)
+                    );
+                }
                 unknown = true;
             }
         }
@@ -385,7 +399,7 @@ fn enum_coverage_keeps_variant_guards_and_excludes_inactive_payload_and_padding(
             empty = true;
         }
     }
-    assert!(unknown && selected && empty);
+    assert!(unknown && selected && empty, "{unknown} {selected} {empty}");
 }
 
 #[test]

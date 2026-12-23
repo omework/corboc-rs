@@ -260,3 +260,4 @@ defines the validation architecture; state storage alone is not a proof.
 - [92 — Definitive ownership of struct fields](92-definitive-fields.md)
 - [93 — AST memory mutations](93-ast-memory-mutations.md)
 - [94 — Scope planning and conditional return storage](94-memory-flow-planning.md)
+- [95 — Physical lifetimes and storage across calls](95-memory-planning.md)

@@ -167,3 +167,45 @@ impl LocalColumn<'_, OwnershipPosition, AddressId> {
             .sum()
     }
 }
+
+impl LocalColumn<'_, OwnershipPosition, AddressId> {
+    /// Stream changes to the set of possible storage positions. This is only
+    /// a work list. The guarded reader still checks the entire ancestor path,
+    /// scope lifetime, alternatives, and the observation's reach condition.
+    pub(crate) fn storage_candidates(
+        &self,
+    ) -> impl Iterator<Item = (usize, &OwnershipPosition, bool)> {
+        self.ctx
+            .raw
+            .positions
+            .rows
+            .iter()
+            .flat_map(|(position, rows)| {
+                rows.iter().map(move |(point, facts)| {
+                    let possible = facts.as_ref().is_some_and(|facts| {
+                        facts.initialization.as_known() != Some(&Initialization::Ended)
+                    });
+                    (*point, position, possible)
+                })
+            })
+    }
+
+    pub(crate) fn in_activation(
+        &self,
+        position: &OwnershipPosition,
+        point: StoragePointId,
+    ) -> bool {
+        let raw = &self.ctx.raw;
+        raw.owner_origin(position.owner, point)
+            .is_some_and(|owner| raw.chain(point).contains(&owner))
+    }
+}
+
+impl LocalColumn<'_, ActivationId, SavedScope> {
+    /// An activation outside this immutable ancestry has a false live guard.
+    /// Membership in the chain still needs the ordinary scope guard query.
+    pub(crate) fn scope_candidates(&self, point: StoragePointId) -> &[ActivationId] {
+        assert_eq!(self.ctx.raw.domain, Some(point.domain()));
+        self.ctx.raw.chain(point)
+    }
+}

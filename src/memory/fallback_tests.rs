@@ -616,10 +616,43 @@ fn forwarded_failure_uses_a_represented_call_ancestor_after_inner_wrappers_end()
         &p.ownership_resource().unwrap(),
         &before
     ));
-    let body = named(&p, "run");
+    let run = named(&p, "run");
+    let outer = named(&p, "outer");
+    let middle = named(&p, "middle");
+    let leaf = named(&p, "leaf");
+    let call = run.calls.iter().find(|c| c.callee == outer.key).unwrap();
+    assert_eq!(call.destination.as_ref().unwrap().base, StorageBase::Result);
+    for (body, callee) in [(outer, middle), (middle, leaf)] {
+        let call = body.calls.iter().find(|c| c.callee == callee.key).unwrap();
+        let StorageBase::Attached(id) = call.destination.as_ref().unwrap().base else {
+            panic!("the propagated payload must outlive the wrapper")
+        };
+        assert_eq!(
+            body.reservations[id.0].point,
+            ReservationPoint::CallerResult
+        );
+        assert!(
+            body.placements
+                .iter()
+                .any(|p| matches!(p.reason, PlacementReason::InlineComponent { .. }))
+        );
+    }
+}
+
+#[test]
+fn repeated_input_replacement_requires_a_finite_storage_proof() {
+    let mut p = super::tests::typed(&format!(
+        "{LEAF}struct Holder{{leaf:Leaf;new(){{self.leaf=Leaf::new(1);}}}}\
+         fn replace(value:Holder){{value.leaf=Leaf::new(2);}}\
+         fn run(flag:bool){{let value=Holder::new();while flag{{replace(value);}}}}"
+    ));
+    let errors = MemoryPlanner::new().plan(&mut p).unwrap_err();
     assert!(
-        body.placements
+        errors
             .iter()
-            .any(|placement| matches!(placement.reason, PlacementReason::InlineComponent { .. }))
+            .any(|e| matches!(e.kind, MemoryErrorKind::RepeatedEscape(_))),
+        "{errors:?}"
     );
+    assert!(p.memory().is_none() && p.addresses().is_none());
+    assert!(p.has_ownership_validation());
 }

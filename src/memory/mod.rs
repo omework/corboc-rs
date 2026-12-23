@@ -453,6 +453,35 @@ pub struct DeferredResult {
     pub reservation: Option<ReservationId>,
     pub result: StoragePlace,
     pub outputs: BTreeSet<AddressId>,
+    /// Physical slots for fresh callee results, keyed in the producer's
+    /// namespace. A single caller result can select several of these at runtime.
+    pub supplied_returns: BTreeMap<AddressId, StoragePlace>,
+}
+
+impl DeferredResult {
+    /// A forwarding factory can return a descriptor it didn't construct.
+    /// Its linked result still records the original producer and invocation path.
+    fn producer_path(&self, parent: &BodyMemoryPlan) -> Option<Vec<NodeId>> {
+        if let Some(id) = self.reservation {
+            let slot = parent.reservations.get(id.0)?;
+            let source = match &slot.kind {
+                ReservationKind::Linked { source } | ReservationKind::Returned { source } => {
+                    source.as_ref()
+                }
+                _ => &parent.sites.get(slot.site.0)?.key,
+            };
+            return Some(slot.calls.iter().copied().chain([source.node]).collect());
+        }
+        let origin = parent.origins.get(self.descriptors.first()?)?;
+        Some(
+            origin
+                .calls
+                .iter()
+                .copied()
+                .chain([origin.site.node])
+                .collect(),
+        )
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeferredInvocation {

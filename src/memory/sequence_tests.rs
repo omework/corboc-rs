@@ -4,7 +4,7 @@ use crate::{
     ownership::{ActionKind, FlowInstruction},
 };
 
-const ITEM: &str = "struct Item{counter:i64;new(counter:i64) #(return: counter) {self.counter:=counter;}fn clean(self){self.counter+=1;}}";
+const ITEM: &str = "struct Item{counter:i64;new(counter:i64){self.counter=counter;}fn clean(self){self.counter+=1;}}";
 const STORE: &str = "struct Store{items:[Item];new(){}}";
 
 fn named<'a>(p: &'a Program, name: &str) -> &'a BodyMemoryPlan {
@@ -22,7 +22,7 @@ fn named<'a>(p: &'a Program, name: &str) -> &'a BodyMemoryPlan {
 
 fn returned_store() -> Program {
     let mut p = super::tests::typed(&format!(
-        "#(datastack:region_size=1K){ITEM}{STORE}fn pack(counter:i64)Store #(return:counter){{let store=Store::new();store.items.push(Item::new(counter));return store;}}fn main(){{let counter=0;{{let store=pack(counter);}}let restored=counter;}}"
+        "#(datastack:region_size=1K){ITEM}{STORE}fn pack(counter:i64)Store{{let store=Store::new();store.items.push(Item::new(counter));return store;}}fn main(){{let counter=0;{{let store=pack(counter);}}let restored=counter;}}"
     ));
     let ownership = p.ownership_resource().unwrap();
     MemoryPlanner::new().plan(&mut p).unwrap();
@@ -34,7 +34,7 @@ fn returned_store() -> Program {
 }
 
 #[test]
-fn returned_insertions_retain_existing_storage_and_nested_restitution() {
+fn returned_insertions_retain_existing_storage_without_field_debts() {
     let p = returned_store();
     let plan = named(&p, "pack");
     let inserted = plan
@@ -63,20 +63,21 @@ fn returned_insertions_retain_existing_storage_and_nested_restitution() {
 
     let proof = &p.ownership().unwrap().body(&plan.key).unwrap().proof;
     let row = &proof.steps[inserted.proof_step];
-    let points = crate::ownership::StorageTransition { before: row.before, after: { assert_eq!(row.endings.len(),1); row.endings[0].1 } };
-    let original_debts: Vec<_> = proof
-        .owner_restitutions_at(points.before)
-        .into_iter()
-        .filter(|debt| debt.holder.address == inserted.item)
-        .collect();
-    assert_eq!(original_debts.len(), 1);
-    let after = proof.owner_restitutions_at(points.after);
-    assert!(
-        after
-            .iter()
-            .any(|debt| debt.storage == original_debts[0].storage
-                && debt.target == original_debts[0].target)
-    );
+    let points = crate::ownership::StorageTransition {
+        before: row.before,
+        after: {
+            assert_eq!(row.endings.len(), 1);
+            row.endings[0].1
+        },
+    };
+    for point in [points.before, points.after] {
+        assert!(
+            proof
+                .owner_restitutions_at(point)
+                .iter()
+                .all(|debt| debt.holder.address != inserted.item)
+        );
+    }
     assert!(
         proof.actions(row)
             .all(|action| action.kind != ActionKind::Copy)
@@ -92,25 +93,20 @@ fn returned_insertions_retain_existing_storage_and_nested_restitution() {
     let supplied = &caller.reservations[bindings[0].reservation.0];
     assert_eq!(supplied.size, required.size);
     assert!(supplied.owner.is_some());
-    let main_proof = &p.ownership().unwrap().body(&caller.key).unwrap().proof;
     assert_eq!(
-        main_proof
-            .steps
+        supplied.calls,
+        [caller
+            .calls
             .iter()
-            .filter(|r| r.calls.is_empty())
-            .flat_map(|r| main_proof.regional_actions(r))
-            .filter(
-                |(_, a)| a.kind == ActionKind::Clean && a.ty == inserted.field.as_ref().unwrap().ty
-            )
-            .count(),
-        1
+            .find(|call| call.callee == plan.key)
+            .unwrap()
+            .node]
     );
     assert!(
-        main_proof
+        caller
             .steps
             .iter()
-            .flat_map(|r| main_proof.regional_actions(r))
-            .any(|(_, a)| a.kind == ActionKind::Restore)
+            .any(|step| step.events.contains(&MemoryEvent::Reserve(supplied.id)))
     );
 }
 
@@ -254,14 +250,29 @@ fn finite_calls_preserve_distinct_items_and_dynamic_cell_witnesses() {
         "#(datastack:region_size=1K)struct Store{items:[i64];new(){}}fn append(values:[i64],item:retain i64){values.push(item);}fn run(){let store=Store::new();append(store.items,1);append(store.items,2);}",
     );
     let caller = named(&p, "run");
-    let items: Vec<_> = caller.sequence_insertions.iter().collect();
-    assert_eq!(items.len(), 2);
-    assert_ne!(items[0].item, items[1].item);
-    assert_ne!(caller.place(items[0].item), caller.place(items[1].item));
-    assert_ne!(items[0].calls, items[1].calls);
-    assert_eq!(items[0].component, Component::Index(0));
-    assert_eq!(items[1].component, Component::Index(1));
     let callee = named(&p, "append");
+    let calls = caller
+        .calls
+        .iter()
+        .filter(|c| c.callee == callee.key)
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 2);
+    assert_ne!(calls[0].node, calls[1].node);
+    assert_eq!(calls[0].inputs[0], calls[1].inputs[0]);
+    assert_eq!(calls[0].inputs[0].len(), 1);
+    let inputs = calls
+        .iter()
+        .map(|call| {
+            assert_eq!(call.inputs[1].len(), 1);
+            *call.inputs[1].first().unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_ne!(inputs[0], inputs[1]);
+    assert_ne!(
+        caller.place(inputs[0]).unwrap(),
+        caller.place(inputs[1]).unwrap()
+    );
+    assert_eq!(callee.sequence_insertions.len(), 1);
     let insertion = &callee.sequence_insertions[0];
     assert!(matches!(insertion.component, Component::Element(_)));
     assert_eq!(
@@ -285,9 +296,9 @@ fn finite_calls_preserve_distinct_items_and_dynamic_cell_witnesses() {
 }
 
 #[test]
-fn multiple_returned_items_keep_distinct_storage_and_restitution_origins() {
+fn multiple_returned_items_keep_distinct_storage_and_owned_fields() {
     let p = super::tests::planned(&format!(
-        "#(datastack:region_size=1K){ITEM}{STORE}fn pack(a:i64,b:i64)Store #(return:(a,b)){{let store=Store::new();store.items.push(Item::new(a));store.items.push(Item::new(b));return store;}}fn run(){{let a=0;let b=0;{{let store=pack(a,b);}}let restored=(a,b);}}"
+        "#(datastack:region_size=1K){ITEM}{STORE}fn pack(a:i64,b:i64)Store{{let store=Store::new();store.items.push(Item::new(a));store.items.push(Item::new(b));return store;}}fn run(){{let a=0;let b=0;{{let store=pack(a,b);}}let restored=(a,b);}}"
     ));
     let plan = named(&p, "pack");
     let insertions: Vec<_> = plan
@@ -301,19 +312,15 @@ fn multiple_returned_items_keep_distinct_storage_and_restitution_origins() {
         plan.place(insertions[1].item)
     );
     let proof = &p.ownership().unwrap().body(&plan.key).unwrap().proof;
-    let targets: Vec<_> = insertions
-        .iter()
-        .map(|insertion| {
-            let row = &proof.steps[insertion.proof_step];
+    for insertion in &insertions {
+        let row = &proof.steps[insertion.proof_step];
+        assert!(
             proof
                 .owner_restitutions_at(row.before)
-                .into_iter()
-                .find(|debt| debt.holder.address == insertion.item)
-                .unwrap()
-                .target
-        })
-        .collect();
-    assert_ne!(targets[0], targets[1]);
+                .iter()
+                .all(|debt| debt.holder.address != insertion.item)
+        );
+    }
     let caller = named(&p, "run");
     let supplied: BTreeSet<_> = insertions
         .iter()
@@ -330,18 +337,22 @@ fn multiple_returned_items_keep_distinct_storage_and_restitution_origins() {
         })
         .collect();
     assert_eq!(supplied.len(), 2);
-    let caller_proof = &p.ownership().unwrap().body(&caller.key).unwrap().proof;
-    assert_eq!(
-        caller_proof
-            .steps
-            .iter()
-            .filter(|r| r.calls.is_empty())
-            .flat_map(|r| caller_proof.regional_actions(r))
-            .filter(|(_, action)| action.kind == ActionKind::Clean
-                && action.ty == insertions[0].field.as_ref().unwrap().ty)
-            .count(),
-        2
-    );
+    for id in supplied {
+        let slot = &caller.reservations[id.0];
+        assert!(slot.owner.is_some());
+        assert!(
+            caller
+                .steps
+                .iter()
+                .any(|s| s.events.contains(&MemoryEvent::Reserve(id)))
+        );
+        assert!(
+            caller
+                .steps
+                .iter()
+                .any(|s| s.events.contains(&MemoryEvent::Release(id)))
+        );
+    }
 }
 
 #[test]
@@ -573,12 +584,20 @@ fn externally_held_insertions_use_the_shared_input_and_frame_lifetimes() {
         if name == "input" {
             assert_eq!(holder.base, StorageBase::Input(0));
             let caller = named(&p, "run");
-            let inserted = &caller.sequence_insertions[0];
-            let supplied = caller
-                .reservations
+            let call = caller
+                .calls
                 .iter()
-                .find(|r| r.witness == inserted.item)
+                .find(|c| c.callee == callee.key)
                 .unwrap();
+            assert_eq!(call.inputs[0].len(), 1);
+            let actual = *call.inputs[0].first().unwrap();
+            let binding = caller
+                .owned_bindings
+                .iter()
+                .find(|b| b.body == callee.key && b.requirement == id)
+                .unwrap();
+            let supplied = &caller.reservations[binding.reservation.0];
+            assert_eq!(supplied.calls, [call.node]);
             let anchor = supplied.owner.unwrap();
             let events = &caller
                 .steps
@@ -605,8 +624,8 @@ fn externally_held_insertions_use_the_shared_input_and_frame_lifetimes() {
                 .forward_external(
                     caller,
                     caller_addresses,
-                    inserted.sequence,
-                    inserted.calls[0],
+                    actual,
+                    call.node,
                     StorageBase::Input(0),
                     callee,
                     callee_addresses,
@@ -645,4 +664,50 @@ fn externally_held_insertions_use_the_shared_input_and_frame_lifetimes() {
             );
         }
     }
+}
+
+#[test]
+fn forwarding_a_projected_input_supplies_distinct_linked_slots_at_each_call() {
+    let p = super::tests::planned(concat!(
+        "#(datastack:region_size=4K)struct Item{n:i64;new(){self.n=5;}}",
+        "struct Store{items:[Item];new(){}}",
+        "fn append(items:[Item]){items.push(Item::new());}",
+        "fn forward(store:Store){append(store.items);}",
+        "fn main(){let store=Store::new();forward(store);forward(store);}"
+    ));
+    let forward = named(&p, "forward");
+    let append = named(&p, "append");
+    let main = named(&p, "main");
+    let inner = forward
+        .calls
+        .iter()
+        .find(|call| call.callee == append.key)
+        .unwrap();
+    let requirement = forward
+        .owned_bindings
+        .iter()
+        .find(|b| b.body == append.key)
+        .unwrap();
+    let supplied = &forward.reservations[requirement.reservation.0];
+    assert_eq!(supplied.calls, [inner.node]);
+    assert_eq!(
+        attachment_root(&forward.reservations, &supplied.place),
+        Some(StorageBase::Input(0))
+    );
+    let mut slots = BTreeSet::new();
+    for call in main.calls.iter().filter(|c| c.callee == forward.key) {
+        let binding = main
+            .owned_bindings
+            .iter()
+            .find(|b| {
+                b.body == forward.key
+                    && b.requirement == supplied.id
+                    && main.reservations[b.reservation.0].calls == [call.node, inner.node]
+            })
+            .unwrap();
+        let slot = &main.reservations[binding.reservation.0];
+        assert!(slot.owner.is_some());
+        assert!(slots.insert(slot.place.clone()));
+    }
+    assert_eq!(slots.len(), 2);
 }

@@ -41,8 +41,8 @@ addresses by reservation. The shared address table maps values to places.
 `ScopeRange` records the entry mark and the current top symbolically.
 Concrete cursor positions belong to the running datastack.
 
-On an exit the planner checks the surviving members of each reservation.
-A reset crossing a live member fails planning. Ordinary exits and cancellation
+[Stage 95](95-memory-planning.md) indexes the reservations affected by each
+edge and checks all their surviving members. A reset crossing a live member fails planning. Ordinary exits and cancellation
 use the same check. A suspended scope remains live. Cleanup and restitution
 retain their original proof coordinates and order.
 
@@ -121,4 +121,5 @@ candidates and exercise both selections. The cleanup trace `XAXXBX` marks
 destruction with `X` and the caller's first observation with `A` or `B`.
 Each unselected value ends before its marker and each survivor ends after it.
 See [MEM-022](../ISSUES.md#mem-022--conditional-return-storage) for the
-broader suite's outstanding failures.
+broader suite's original failures and [Stage 95](95-memory-planning.md)
+for subsequent coverage.

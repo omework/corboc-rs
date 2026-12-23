@@ -82,6 +82,7 @@ pub(super) fn reserve_results(
                         offset: 0,
                     },
                     outputs: BTreeSet::new(),
+                    supplied_returns: BTreeMap::new(),
                 });
                 continue;
             }
@@ -168,6 +169,7 @@ pub(super) fn reserve_results(
                 reservation: Some(id),
                 result: place,
                 outputs: BTreeSet::new(),
+                supplied_returns: BTreeMap::new(),
             });
         }
     }
@@ -207,8 +209,10 @@ pub(super) fn route_outputs(
     ownership: &MemoryOwnership,
     bodies: &mut HashMap<BodyKey, BodyMemoryPlan>,
 ) -> Result<(), MemoryErrorKind> {
-    let returned: HashMap<_, _> = bodies.iter().map(|(key, plan)|
-        (key.clone(), plan.returned.clone())).collect();
+    let returned: HashMap<_, _> = bodies
+        .iter()
+        .map(|(key, plan)| (key.clone(), plan.returned.clone()))
+        .collect();
     let schemas: HashMap<_, Vec<_>> = bodies
         .iter()
         .map(|(key, plan)| {
@@ -265,9 +269,6 @@ pub(super) fn route_outputs(
             let Some(id) = deferred.reservation else {
                 continue;
             };
-            if deferred.outputs.is_empty() {
-                continue;
-            }
             let mut families = BTreeMap::new();
             let precise: BTreeMap<_, _> = deferred
                 .outputs
@@ -402,19 +403,94 @@ pub(super) fn route_outputs(
                 }
             }
             deferred.result = reservation.place.clone();
-            let creator = deferred
-                .descriptors
-                .iter()
-                .find_map(|a| plan.origins.get(a))
-                .ok_or_else(|| {
-                    MemoryErrorKind::MissingEvidence("missing deferred creation origin".into())
-                })?;
-            let prefix: Vec<_> = creator
-                .calls
-                .iter()
-                .copied()
-                .chain(std::iter::once(creator.site.node))
-                .collect();
+            let prefix = deferred.producer_path(plan).ok_or_else(|| {
+                MemoryErrorKind::MissingEvidence("missing deferred creation origin".into())
+            })?;
+            let supply =
+                |expected: Option<&StoragePlace>| -> Result<Option<StoragePlace>, MemoryErrorKind> {
+                    Ok(match expected {
+                        Some(StoragePlace {
+                            base: StorageBase::Result,
+                            offset,
+                        }) => Some(StoragePlace {
+                            base: deferred.result.base.clone(),
+                            offset: deferred
+                                .result
+                                .offset
+                                .checked_add(*offset)
+                                .ok_or(MemoryErrorKind::Overflow)?,
+                        }),
+                        Some(StoragePlace {
+                            base: StorageBase::Attached(required),
+                            offset,
+                        }) => {
+                            let record = plan
+                                .owned_bindings
+                                .iter()
+                                .find(|b| {
+                                    deferred.descriptors.contains(&b.owner)
+                                        && b.body == deferred.body
+                                        && b.requirement == *required
+                                })
+                                .map(|b| &plan.reservations[b.reservation.0]);
+                            let supplied = if let Some(record) = record {
+                                Some(record.place.clone())
+                            } else if let Some((source, calls)) = requirements
+                                .get(&deferred.body)
+                                .and_then(|r| r.get(required))
+                            {
+                                let places: BTreeSet<_> = plan
+                                    .reservations
+                                    .iter()
+                                    .filter(|r| {
+                                        let actual = match &r.kind {
+                                            ReservationKind::Linked { source }
+                                            | ReservationKind::Returned { source } => {
+                                                source.as_ref()
+                                            }
+                                            _ => &plan.sites[r.site.0].key,
+                                        };
+                                        actual == source
+                                            && r.calls
+                                                .iter()
+                                                .copied()
+                                                .eq(prefix.iter().chain(calls).copied())
+                                    })
+                                    .map(|r| r.place.clone())
+                                    .collect();
+                                if places.len() > 1 {
+                                    return Err(MemoryErrorKind::MissingEvidence(
+                                        "ambiguous transferred output requirement".into(),
+                                    ));
+                                }
+                                places.into_iter().next()
+                            } else {
+                                None
+                            };
+                            supplied
+                                .map(|p| {
+                                    Ok(StoragePlace {
+                                        base: p.base,
+                                        offset: p
+                                            .offset
+                                            .checked_add(*offset)
+                                            .ok_or(MemoryErrorKind::Overflow)?,
+                                    })
+                                })
+                                .transpose()?
+                        }
+                        _ => None,
+                    })
+                };
+            let mut supplied_returns = BTreeMap::new();
+            let producer = returned.get(&deferred.body).ok_or_else(|| {
+                MemoryErrorKind::MissingEvidence("missing deferred result schema".into())
+            })?;
+            for (&witness, place) in producer {
+                if let Some(slot) = supply(Some(place))? {
+                    supplied_returns.insert(witness, slot);
+                }
+            }
             let mut routes = vec![];
             for &output in &deferred.outputs {
                 let Some(origin) = plan.origins.get(&output) else {
@@ -449,94 +525,27 @@ pub(super) fn route_outputs(
                 }).collect::<BTreeSet<_>>();
                 let declared_place = (declared_places.len() == 1)
                     .then(|| declared_places.into_iter().next().unwrap());
-                let expected = declared_place.as_ref().or_else(|| schemas
-                    .get(&deferred.body)
-                    .into_iter()
-                    .flatten()
-                    .find(|(candidate, _)| {
-                        candidate.site == origin.site
-                            && origin
-                                .calls
-                                .iter()
-                                .copied()
-                                .eq(output_prefix.iter().chain(&candidate.calls).copied())
-                    })
-                    .map(|(_, place)| place));
-                let target = match expected {
-                    Some(StoragePlace {
-                        base: StorageBase::Result,
-                        offset,
-                    }) => Some(StoragePlace {
-                        base: deferred.result.base.clone(),
-                        offset: deferred
-                            .result
-                            .offset
-                            .checked_add(*offset)
-                            .ok_or(MemoryErrorKind::Overflow)?,
-                    }),
-                    Some(StoragePlace {
-                        base: StorageBase::Attached(required),
-                        offset,
-                    }) => {
-                        let record = plan
-                            .owned_bindings
-                            .iter()
-                            .find(|b| {
-                                deferred.descriptors.contains(&b.owner)
-                                    && b.body == deferred.body
-                                    && b.requirement == *required
-                            })
-                            .map(|b| &plan.reservations[b.reservation.0]);
-                        let supplied = if let Some(record) = record {
-                            Some(record.place.clone())
-                        } else if let Some((source, calls)) = requirements
-                            .get(&deferred.body)
-                            .and_then(|r| r.get(required))
-                        {
-                            let places: BTreeSet<_> = plan
-                                .reservations
-                                .iter()
-                                .filter(|r| {
-                                    let actual = match &r.kind {
-                                        ReservationKind::Linked { source }
-                                        | ReservationKind::Returned { source } => source.as_ref(),
-                                        _ => &plan.sites[r.site.0].key,
-                                    };
-                                    actual == source
-                                        && r.calls
-                                            .iter()
-                                            .copied()
-                                            .eq(prefix.iter().chain(calls).copied())
-                                })
-                                .map(|r| r.place.clone())
-                                .collect();
-                            if places.len() > 1 {
-                                return Err(MemoryErrorKind::MissingEvidence(
-                                    "ambiguous transferred output requirement".into(),
-                                ));
-                            }
-                            places.into_iter().next()
-                        } else {
-                            None
-                        };
-                        supplied
-                            .map(|p| {
-                                Ok(StoragePlace {
-                                    base: p.base,
-                                    offset: p
-                                        .offset
-                                        .checked_add(*offset)
-                                        .ok_or(MemoryErrorKind::Overflow)?,
-                                })
-                            })
-                            .transpose()?
-                    }
-                    _ => None,
-                };
+                let expected = declared_place.as_ref().or_else(|| {
+                    schemas
+                        .get(&deferred.body)
+                        .into_iter()
+                        .flatten()
+                        .find(|(candidate, _)| {
+                            candidate.site == origin.site
+                                && origin
+                                    .calls
+                                    .iter()
+                                    .copied()
+                                    .eq(output_prefix.iter().chain(&candidate.calls).copied())
+                        })
+                        .map(|(_, place)| place)
+                });
+                let target = supply(expected)?;
                 if let (Some(target), Some(old)) = (target, plan.addresses.get(&output)) {
                     routes.push((output, old.clone(), target));
                 }
             }
+            deferred.supplied_returns = supplied_returns;
             for a in &family {
                 let Some(place) = plan.addresses.get(a).cloned() else {
                     continue;
@@ -695,6 +704,7 @@ pub(super) fn resolve_transferred(
                 reservation: Some(reservation.id),
                 result: reservation.place.clone(),
                 outputs: BTreeSet::new(),
+                supplied_returns: BTreeMap::new(),
             });
         }
     }
@@ -705,7 +715,8 @@ fn capture_inventory(
     ownership: &MemoryOwnership,
     plan: &BodyMemoryPlan,
 ) -> BTreeMap<AddressId, BTreeMap<usize, BTreeSet<AddressId>>> {
-    ownership.body(&plan.key)
+    ownership
+        .body(&plan.key)
         .map(|body| body.proof.storage.indexed_children.clone())
         .unwrap_or_default()
 }

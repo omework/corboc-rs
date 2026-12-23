@@ -2580,7 +2580,11 @@ are recorded in measurement 93. No stopped diagnostic is a native-success claim.
 
 ### PERF-007 — physical lifetime publication repeatedly projects saved initialization facts
 
-Status: open. The completed unchanged full-client measurement after local-state
+[Stage 95](stages/95-memory-planning.md) resolved the repeated publication
+and release scans. See [measurement 99](measurements/99-memory-planning.md).
+The following numbers describe the earlier regression.
+
+The completed unchanged full-client measurement after local-state
 integration takes 827.496 seconds versus 326.253 in baseline 89. Ownership improves
 80.279 -> 23.697 seconds and evolution recording 60.592 -> 1.352 seconds, while
 memory grows 219.104 -> 777.109 seconds (consumer preparation 14.072 -> 90.271).
@@ -2598,7 +2602,7 @@ The sample is retained in `docs/measurements/93-memory-planning.sample.txt`.
 No state, lifetime witness, reachable guard or validation budget was removed to
 obtain the ownership improvement. Do not claim an end-to-end speedup from the
 ownership timer alone. Complete-run data and verification are saved in measurement 93;
-this issue remains open for consumer/query optimization using saved resources.
+the current implementation reuses the saved lifetime table for all physical consumers.
 
 ### OWN-069 — contract-only calls lack a policy for obligations appended into mutable inputs
 
@@ -2906,12 +2910,13 @@ incoming extent. See [Stage 91](stages/91-recursion-and-call-state.md).
 
 ### MEM-020 — Replacement and insertion inside helpers need storage evidence
 
-The nested enum replacement in Stage 91 passes ownership validation.
-Native lowering reports a missing linked requirement at the call. Creating
-an item inside an append helper and keeping it in the caller's sequence
-also exposes this downstream issue. These require physical proof composition.
-The tests for returning through recursion and cleaning a constructor prefix
-exercise separate successful native paths.
+[Stage 95](stages/95-memory-planning.md) resolves the finite helper paths.
+The callee can store a replacement or inserted item under an input even when
+it returns unit. The input may itself be a projection of an external formal.
+Propagate the linked requirement through each holder and invocation path
+until a reservation covers the lifetime. The nested enum program from Stage 91
+returns 42. The direct and forwarded append programs observe two live elements
+then exactly two cleanups. Unknown or repeated escapes still require proof.
 
 ### OWN-085 — Field installation accepted external restitution obligations
 
@@ -2967,10 +2972,10 @@ A related gap in MEM-020 affected unit-returning helpers that replace a
 component of a local input. The planner now instantiates the callee's saved
 requirement against that holder and preserves the exact invocation path.
 Tests check two distinct calls, bounded buffers and native execution.
-Dynamic input selection, repeated storage without a finite reuse proof and
-sequence insertion remain separate concerns.
+Stage 95 extends this to finite insertions. Dynamic input selection and
+repeated storage without a finite reuse proof remain separate concerns.
 
-#### Verification boundary
+#### Stage 94 verification boundary
 
 The memory suite moved from 141 passes and 18 failures to 154 passes and
 12 failures. Seven result tests were added. Three older tests now check
@@ -2987,3 +2992,45 @@ failures, 27 fixtures violate CORE-07. Others include unresolved storage
 evidence and missing runtime witnesses for conditional dispositions.
 All ten targeted native tests in [Stage 94](stages/94-memory-flow-planning.md)
 passed. The comparison used targeted reruns after the full run.
+
+### MEM-023 — A wrapper appeared to own the storage of a returned input
+
+After local call validation, a logical variant payload could project from a
+dying wrapper even when the saved callee output identified an input. An
+extraction with `?` then failed with `UnresolvedEscape`. The same disconnect
+prevented a retained constructor argument from using its containing slot.
+Reconcile all typed component sources per invocation. A unique source keeps
+its place. Only definitive roots can propose inline placement. A conflicting
+pair stays dynamic. Tests exercise extraction, a two-source payload and a
+retained constructor argument whose address is measured across construction.
+
+### MEM-024 — One await binding obscured several result slots
+
+A logical await output was counted as a physical candidate. Factory forwarding
+also looked up requirements at the outer call instead of the original future
+creation. Store the complete producer-to-slot map and use the creator path
+from the linked result. Validate all fresh destinations after convergence.
+Check both constant and unknown flags, direct calls, factories and unstarted
+futures. A selected capture uses its actual candidate for containment and
+the descriptor link for attachments. Missing and foreign selections leave
+the numeric target unchanged.
+
+### MEM-025 — Field writes invalidated the enclosing runtime disposition
+
+A write to a selected component invalidated the entire owner. No second
+runtime witness existed for the original selection, so lowering failed.
+Use path depth and two-way guarded equivalence to preserve the unchanged
+ancestor. At a closed callable exit, use the proved definitive predecessor
+of the settled result root. Leave synthetic components and input-dependent
+returns alone. Native checks exercise both choices, temporary mutation,
+scalar identity and propagation through a variant.
+
+### MEM-026 — Assertions mixed caller evidence with callee-local actions
+
+Several tests looked for callee insertion and placement events inside the
+caller or expected CORE-07 to allow external field debts. Check the owning
+body's original instruction and the caller's supplied reservation together.
+The updated fixtures use owned fields, test temporary access to an inserted
+element and observe actual cleanup order. Enum coverage checks use the
+conditional region table for alternative payloads and require the unconditional
+view to exclude them. See [Stage 95](stages/95-memory-planning.md).

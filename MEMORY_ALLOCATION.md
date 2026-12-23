@@ -1026,6 +1026,27 @@ The selected stack and slot identify the survivor even for zero-sized
 objects. Forwarded storage, inputs, projections, deferred results and
 dependent reservations keep their established lifetime schedules.
 
+### 7.1 Physical lifetime changes and call bindings
+
+The [physical lifetime index](docs/stages/95-memory-planning.md) records
+scope membership, live addresses and structural relationships once for each
+saved observation. On an edge, changed addresses and new reservations identify
+the candidates for release. Check all their members at the actual endpoints.
+Branch order, observation numbers and a repeated site alone cannot establish
+a lifetime or justify reuse. A reset still checks its complete exiting scope.
+
+A call uses its own binding to the other body's saved plan. A concrete
+component with one proven input source keeps that storage. Competing sources
+require runtime selection. A membership with no physical path cannot select
+an inline field. Only a definitively retained input may propose a new inline
+component destination, subject to all ordinary placement checks.
+
+When a helper leaves a value in an input, that input's holder supplies the
+surviving storage. A formal input can forward this requirement through its
+physical component path. Keep each invocation distinct. When a factory
+returns a future, preserve the original producer path and all supplied result
+slots. A single logical await result may select any of the proved bindings.
+
 ## 8. Pipeline
 
 ```text
@@ -1108,20 +1129,19 @@ well as functional output.
 
 ## 10. Deferred work
 
-The following are intentionally not specified yet:
+The bounded planner supports finite insertions, caller-supplied result
+slots, ordinary frame attachments and conditional reclamation. Native tests
+exercise these through the shared backend. See [Stage 95](docs/stages/95-memory-planning.md)
+for coverage and known limits.
 
-- Std container operations and source-level sequence growth/indexing APIs,
-  including preservation of applicable element-address guarantees. Sequence
-  descriptor/cell layouts, byte-capacity selection and backing reservation
-  plans are implemented; actual runtime execution remains separate.
-- Physical runtime execution of the ordinary owner-attached reservations used
-  by saved async frames; Stage 47 now plans and binds those addresses normally.
+The following work remains outside this strategy.
+
+- General container APIs in std and proofs for repeated growth where the
+  ownership stage cannot yet summarize the surviving contents.
 - Dynamic or non-finite escaping storage that cannot use the bounded linked
   requirements of Stage 49 or an already valid scope/result/frame destination.
 - Further inline storage reuse/packing optimizations; replacement now uses
   independent stable linked storage when direct placement is unavailable.
-- C++ emission of the compiler-owned layout and destination-passing convention
-  documented in Stages 42–45; native C++ layouts must not be assumed equivalent.
 - Pool hole-index implementation, selection, coalescing, top trimming
   and exhaustion behavior; Mow backing storage and concurrency allocation
   policies.

@@ -1405,3 +1405,56 @@ fn internal_materialization_origins_keep_their_saved_construction_location() {
             .any(|s| s.key.kind == AllocationKind::Copy)
     );
 }
+
+#[test]
+fn extracting_an_input_payload_preserves_its_address_after_the_wrapper_ends() {
+    let p = planned(concat!(
+        "struct Item{n:i64;new(){self.n=2;}}enum Maybe{Some(Item),#(?)None}",
+        "fn get(value:Item)Maybe #(return:value){return Maybe::Some(value);}",
+        "fn extract(value:Item)Item #(return:value){let result=get(value)?.return(Item::new());return result;}",
+        "fn main()i64{let item=Item::new();{let temporary=extract(item);temporary.n+=5;}let result=item.n;return result;}"
+    ));
+    let symbol = p.symbols().lookup(p.root_scope(), "extract").unwrap();
+    let declaration = p.symbols().symbol(symbol).unwrap().declaration;
+    let plan = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| b.key.declaration == declaration)
+        .unwrap();
+    let bases = plan
+        .returned
+        .values()
+        .map(|p| p.base.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        bases,
+        BTreeSet::from([StorageBase::Input(0), StorageBase::Result])
+    );
+}
+
+#[test]
+fn conflicting_component_sources_keep_runtime_selection() {
+    let p = planned(concat!(
+        "struct Item{n:i64;new(){self.n=2;}}enum Maybe{Some(Item),None}",
+        "fn get(flag:bool,a:Item,b:Item)Maybe #(return:a|b){",
+        "if flag{return Maybe::Some(a);}return Maybe::Some(b);}",
+        "fn run(flag:bool,a:Item,b:Item){let selected=get(flag,a,b);}"
+    ));
+    let symbol = p.symbols().lookup(p.root_scope(), "run").unwrap();
+    let declaration = p.symbols().symbol(symbol).unwrap().declaration;
+    let plan = p.memory().unwrap().bodies().find(|b| b.key.declaration == declaration).unwrap();
+    let mut checked = 0;
+    for link in p.ownership().unwrap().call_bindings().filter(|link| link.call.caller == plan.key) {
+        for row in link.output_regions.iter().filter(|row| row.path.len() == 1) {
+            for (_, logical) in &row.logical_components {
+                if let crate::ownership::BoundValue::Owned { storage, .. } = logical.value {
+                    assert!(matches!(plan.place(storage).unwrap().base,
+                        StorageBase::Projection(_, Component::Alternative(..))));
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 0);
+}
