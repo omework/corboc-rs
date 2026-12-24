@@ -101,6 +101,12 @@ impl EvolvingScopeState {
         let old = self.structural(&position, field.clone());
         let value = ConditionalFact::select(&self.guards, self.reachable, &value, &old)?;
         let index = self.frames.len() - 1;
+        if field == StructuralField::Region {
+            self.links.invalidate(position.owner);
+        }
+        self.frames[index]
+            .index
+            .track_child(&position, &field, Some(&value));
         let key = (position, field);
         let old = self.frames[index]
             .structure

@@ -267,3 +267,4 @@ defines the validation architecture; state storage alone is not a proof.
 - [99 — Planning with execution flow, state and mutations](99-independent-memory-flow.md)
 - [100 — Direct binding and component lookups](100-direct-bindings.md)
 - [101 — Direct resolution across the compiler](101-direct-resolution.md)
+- [102 — Direct lookups at ownership scope exits](102-ownership-exit-indexes.md)

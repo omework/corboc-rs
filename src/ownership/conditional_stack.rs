@@ -112,6 +112,32 @@ impl<E: Clone + Eq + Hash> ConditionalStacks<E> {
         }
         values
     }
+    /// Identity candidates for reverse lookup. The bool marks owners that
+    /// can occur below another push. Never use these edges as proof of
+    /// membership or of a predecessor on a particular guard.
+    pub(crate) fn member_candidates(&self, root: StackId) -> Vec<(&E, bool)> {
+        let mut pending = vec![(root, false)];
+        let mut seen = std::collections::HashSet::new();
+        let mut result = Vec::new();
+        while let Some((id, covered)) = pending.pop() {
+            if !seen.insert((id, covered)) {
+                continue;
+            }
+            match &self.nodes[id.node] {
+                Node::Empty | Node::Input(_) => {}
+                Node::Push { owner, below } => {
+                    result.push((owner, covered));
+                    pending.push((*below, true));
+                }
+                Node::Choice { yes, no, .. } => {
+                    pending.push((*yes, covered));
+                    pending.push((*no, covered));
+                }
+            }
+        }
+        result
+    }
+
     fn check(&self, id: StackId) -> Result<(), StackError> {
         if id.arena != self.id || id.node >= self.nodes.len() {
             Err(StackError::ForeignStack)

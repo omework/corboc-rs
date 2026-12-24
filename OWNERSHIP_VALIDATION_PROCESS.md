@@ -2128,3 +2128,15 @@ does not synthesize a release. Cancellation/resumption uses the established cont
 rule and must preserve the running descriptor lifetime. This is operation/lifetime
 evidence, not a new source owner, reference or restitution contract. See Stage 80
 for the replacement-component coverage and remaining normal-driver integration.
+
+### Direct lookups during settlement
+
+The evolving ledger maintains reverse lookups for activation owners,
+possible labels, stack memberships, possible restitution targets and
+selection parents. Mutations, rollback, exports and suspension must keep
+them consistent with the visible state. A lookup can narrow a search only.
+Resolve the actual binding and predecessor under the applicable guards,
+retain the order of cleanup and test all outstanding obligations. Omit an
+unrelated stack from a relationship query only if its links are known to
+respect the corresponding structural regions on every path. See
+[Stage 102](docs/stages/102-ownership-exit-indexes.md).

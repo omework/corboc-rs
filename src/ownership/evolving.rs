@@ -12,6 +12,8 @@ mod creation;
 mod declared_returns;
 mod ending_instruction;
 mod evaluated;
+mod exit_index;
+use exit_index::{FrameIndex, LinkIndex, LinkRole};
 mod field_ownership;
 mod finalization;
 mod initialization;
@@ -136,6 +138,7 @@ struct Continuation {
 }
 #[derive(Clone, Debug)]
 struct ScopeLedger {
+    index: FrameIndex,
     scope: ScopeId,
     activation: ActivationId,
     call_boundary: bool,
@@ -241,6 +244,8 @@ pub struct EvolvingScopeState {
     transaction_depth: usize,
     // Immutable creation provenance, separate from current liveness/possession.
     owner_origins: HashMap<OwnerId, ActivationId>,
+    by_activation: HashMap<ActivationId, HashSet<OwnerId>>,
+    links: LinkIndex,
     boolean_values: HashMap<AddressId, ConditionalFact<Option<GuardId>>>,
     constant_booleans: HashMap<ConstantValue, GuardId>,
     value_predicates: Vec<ValuePredicateOrigin>,
@@ -253,6 +258,7 @@ pub struct EvolvingScopeState {
 // The only full working-context copy here is the explicitly authorized
 // suspension/cancellation branch. Never use this for ordinary instructions.
 struct SuspendedContext {
+    links: LinkIndex,
     frames: Vec<ScopeLedger>,
     reachable: GuardId,
     cursor: InstructionCursor,
@@ -276,6 +282,7 @@ impl EvolvingScopeState {
                 instruction: 0,
             },
             frames: vec![ScopeLedger {
+                index: FrameIndex::default(),
                 scope: symbols.root_scope(),
                 activation: ActivationId::from_index(0),
                 call_boundary: true,
@@ -297,6 +304,8 @@ impl EvolvingScopeState {
             edits: vec![],
             transaction_depth: 0,
             owner_origins: HashMap::new(),
+            by_activation: HashMap::new(),
+            links: LinkIndex::default(),
             boolean_values: HashMap::new(),
             constant_booleans: HashMap::new(),
             value_predicates: vec![],
@@ -337,6 +346,7 @@ impl EvolvingScopeState {
             ));
         }
         let saved = SuspendedContext {
+            links: self.links.clone(),
             frames: self.frames.clone(),
             reachable: self.reachable,
             cursor: self.cursor.clone(),
@@ -436,6 +446,7 @@ impl EvolvingScopeState {
             );
         }
         self.frames = saved.frames;
+        self.links = saved.links;
         self.reachable = saved.reachable;
         self.cursor = saved.cursor;
         self.boolean_values = saved.booleans;
@@ -502,10 +513,22 @@ impl EvolvingScopeState {
                     }
                     Edit::ValuePredicateBirth(length) => self.value_predicates.truncate(length),
                     Edit::OwnerOrigin(owner, old) => {
+                        let activation = self.owner_origins[&owner];
+                        let owners = self.by_activation.get_mut(&activation).unwrap();
+                        owners.remove(&owner);
+                        if owners.is_empty() {
+                            self.by_activation.remove(&activation);
+                        }
+                        if let Some(previous) = old {
+                            self.by_activation
+                                .entry(previous)
+                                .or_default()
+                                .insert(owner);
+                        }
                         replace_entry(&mut self.owner_origins, owner, old);
                     }
                     Edit::Binding(frame, label, old) => {
-                        replace_entry(&mut self.frames[frame].bindings, label, old);
+                        self.frames[frame].write_binding(label, old);
                     }
                     Edit::Slot(frame, slot, old) => {
                         replace_entry(&mut self.frames[frame].slots, slot, old);
@@ -517,16 +540,25 @@ impl EvolvingScopeState {
                         replace_entry(&mut self.frames[frame].receivers, node, old);
                     }
                     Edit::Stack(frame, region, old) => {
-                        replace_entry(&mut self.frames[frame].stacks, region, old);
+                        let replaced = self.stack(&region);
+                        replace_entry(&mut self.frames[frame].stacks, region.clone(), old);
+                        self.index_stack(&region, replaced);
                     }
                     Edit::Position(frame, position, old) => {
                         replace_entry(&mut self.frames[frame].positions, position, old);
                     }
                     Edit::Structural(frame, key, old) => {
+                        self.frames[frame]
+                            .index
+                            .track_child(&key.0, &key.1, old.as_ref());
+                        let region = key.1 == StructuralField::Region;
                         let fields = self.frames[frame].structure.get_mut(&key.0).unwrap();
                         replace_entry(fields, key.1, old);
                         if fields.is_empty() {
                             self.frames[frame].structure.remove(&key.0);
+                        }
+                        if region {
+                            self.links.invalidate(key.0.owner);
                         }
                     }
                     Edit::Reachable(old) => self.reachable = old,
@@ -655,6 +687,10 @@ impl EvolvingScopeState {
                 Err(EvolvingError::ForeignScope)
             };
         }
+        self.by_activation
+            .entry(activation)
+            .or_default()
+            .insert(owner);
         let old = self.owner_origins.insert(owner, activation);
         self.note_edit(Edit::OwnerOrigin(owner, old));
         Ok(())
@@ -665,6 +701,7 @@ impl EvolvingScopeState {
     pub fn encountered_here(&self) -> usize {
         self.frames.last().unwrap().bindings.len()
     }
+    #[cfg(test)]
     pub(super) fn encountered_labels(&self) -> Vec<LabelId> {
         self.frames
             .iter()
@@ -685,6 +722,7 @@ impl EvolvingScopeState {
             .rev()
             .find_map(|frame| frame.stacks.get(region).copied())
     }
+    #[cfg(test)]
     pub(super) fn stack_regions(&self) -> Vec<StackRegion> {
         self.frames
             .iter()
@@ -765,14 +803,14 @@ impl EvolvingScopeState {
                 .cloned()
                 .unwrap_or_else(|| ConditionalFact::known(EncounteredBinding::Absent));
             let value = ConditionalFact::select(&self.guards, self.reachable, &binding, &old)?;
-            let previous = self.frames[target].bindings.insert(label, value);
+            let previous = self.frames[target].write_binding(label, Some(value));
             self.note_edit(Edit::Binding(target, label, previous));
         }
         Ok(())
     }
     fn put_binding(&mut self, label: LabelId, value: ConditionalFact<EncounteredBinding>) {
         let index = self.frames.len() - 1;
-        let old = self.frames[index].bindings.insert(label, value);
+        let old = self.frames[index].write_binding(label, Some(value));
         self.note_edit(Edit::Binding(index, label, old));
     }
     pub fn bind_slot(&mut self, slot: SlotId, label: Option<LabelId>) -> Result<(), EvolvingError> {
@@ -811,6 +849,7 @@ impl EvolvingScopeState {
             .select(&self.guards, self.reachable, value, previous)?;
         let index = self.frames.len() - 1;
         let old = self.frames[index].stacks.insert(region.clone(), value);
+        self.index_stack(&region, Some(previous));
         self.note_edit(Edit::Stack(index, region, old));
         Ok(())
     }
@@ -915,6 +954,7 @@ impl EvolvingScopeState {
             .checked_add(1)
             .expect("scope activation overflow");
         self.frames.push(ScopeLedger {
+            index: FrameIndex::default(),
             scope,
             activation,
             call_boundary,
@@ -1075,28 +1115,42 @@ impl EvolvingScopeState {
         // Current records belonging only to an ended child are not a history
         // of the parent. Keep inherited identities and explicitly carried
         // owners; their required past witnesses live in proof resources.
-        let mut surviving_owners = HashSet::new();
-        let always = self.guards.truth();
-        for frame in &self.frames[..index] {
-            for binding in frame.bindings.values() {
-                for (_, binding) in binding.guarded_values(&mut self.guards, always)? {
-                    if let EncounteredBinding::Position { position, .. } = binding {
-                        surviving_owners.insert(position.owner);
-                    }
-                }
+        let mut surviving_owners = self.frames[..index]
+            .iter()
+            .flat_map(|frame| frame.index.labels.keys().copied())
+            .collect::<HashSet<_>>();
+        for (&owner, labels) in &child.index.labels {
+            if labels.iter().any(|label| {
+                exports.contains(label)
+                    || self.frames[..index]
+                        .iter()
+                        .any(|frame| frame.bindings.contains_key(label))
+            }) {
+                surviving_owners.insert(owner);
             }
         }
-        for (&label, binding) in &child.bindings {
-            let inherited = self.frames[..index]
-                .iter()
-                .any(|frame| frame.bindings.contains_key(&label));
-            if inherited || exports.contains(&label) {
-                for (_, binding) in binding.guarded_values(&mut self.guards, always)? {
-                    if let EncounteredBinding::Position { position, .. } = binding {
-                        surviving_owners.insert(position.owner);
+        #[cfg(test)]
+        {
+            let mut scanned = HashSet::new();
+            let always = self.guards.truth();
+            for (depth, frame) in self.frames.iter().enumerate() {
+                for (label, binding) in &frame.bindings {
+                    if depth == index
+                        && !exports.contains(label)
+                        && !self.frames[..index]
+                            .iter()
+                            .any(|f| f.bindings.contains_key(label))
+                    {
+                        continue;
+                    }
+                    for (_, arm) in binding.guarded_values(&mut self.guards, always)? {
+                        if let EncounteredBinding::Position { position, .. } = arm {
+                            scanned.insert(position.owner);
+                        }
                     }
                 }
             }
+            assert_eq!(scanned, surviving_owners);
         }
         let child = self.frames.pop().unwrap();
         if self.record_resources {
@@ -1147,8 +1201,7 @@ impl EvolvingScopeState {
                 self.frames
                     .last_mut()
                     .unwrap()
-                    .bindings
-                    .insert(label, binding);
+                    .write_binding(label, Some(binding));
             }
         }
         if !child.call_boundary {
@@ -1234,14 +1287,15 @@ impl EvolvingScopeState {
             }
         }
         for (position, fields) in child.structure {
+            if fields.contains_key(&StructuralField::Region) {
+                self.links.invalidate(position.owner);
+            }
             if surviving_owners.contains(&position.owner) || self.position(&position).is_some() {
-                self.frames
-                    .last_mut()
-                    .unwrap()
-                    .structure
-                    .entry(position)
-                    .or_default()
-                    .extend(fields);
+                let parent = self.frames.last_mut().unwrap();
+                for (field, value) in &fields {
+                    parent.index.track_child(&position, field, Some(value));
+                }
+                parent.structure.entry(position).or_default().extend(fields);
             }
         }
         // Callee slots stay in their own namespace. The caller explicitly

@@ -3253,3 +3253,16 @@ answer can be valid.
 including reverse visits, shadowing, conditional replacement and placement.
 [Measurement 106](measurements/106-direct-resolution.md) checks the workload
 counts, native result and executable hash against measurement 105.
+
+## PERF-012 — Scope exit revisited unrelated bindings and stacks
+
+Ending one owner repeatedly evaluated conditional bindings in its callers.
+Rebasing and checking restitution targets traversed all storage stacks.
+Each ending array selection walked visible structures again.
+
+[Stage 102](stages/102-ownership-exit-indexes.md) maintains activation,
+binding, stack and selection lookups as the ownership state changes.
+Guarded validation still runs for candidates and for any stack whose
+structural consistency could not be established across every path.
+Test builds check the indexes against full walks. [Measurement 107](measurements/107-ownership-exits.md)
+records the stage times, candidate visits and native output comparison.

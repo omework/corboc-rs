@@ -22,6 +22,8 @@ mod declared_returns_tests;
 mod ending_instruction_tests;
 #[path = "evaluated_tests.rs"]
 mod evaluated_tests;
+#[path = "exit_index_tests.rs"]
+mod exit_index_tests;
 #[path = "finalization_tests.rs"]
 mod finalization_tests;
 #[path = "../evolving_flow_tests.rs"]

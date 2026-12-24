@@ -30,89 +30,99 @@ impl Engine<'_> {
                 else {
                     continue;
                 };
-                for label in state.encountered_labels() {
-                    let bindings = state.binding(label).unwrap().clone();
-                    for (live, binding) in bindings
-                        .guarded_values(&mut state.guards, under)
-                        .map_err(guard_error)?
-                    {
-                        let EncounteredBinding::Position { position, .. } = binding else {
-                            continue;
-                        };
-                        let mut pending = vec![position.clone()];
-                        while let Some(parent) = pending.pop() {
-                            for child in state.child_fields(&parent) {
-                                let present =
-                                    state.relevant_child_when(&parent, child).map_err(invalid)?;
-                                let active =
-                                    state.guards.and(live, present).map_err(guard_error)?;
-                                if state.guards.is_false(active).map_err(guard_error)? {
-                                    continue;
-                                }
-                                let mut position = parent.clone();
-                                position.path.push(child);
-                                if child == *component {
-                                    let free = self
-                                        .free_evolving_projection_when(state, &position, active)?;
-                                    if !state.guards.is_false(free).map_err(guard_error)? {
-                                        state.set_reachable(free).map_err(invalid)?;
-                                        self.discard_evolving_projection(state, &position)?;
-                                    }
-                                } else {
-                                    pending.push(position);
-                                }
-                            }
+                self.prune_indexed(state, Some(*component), under)?;
+            }
+        }
+        state.set_reachable(when).map_err(invalid)
+    }
+
+    pub fn prune_selections_evolving(
+        &self,
+        state: &mut EvolvingScopeState,
+    ) -> Result<(), ValidationError> {
+        state.transaction(|state| self.prune_indexed(state, None, state.reachable()))
+    }
+
+    /// Keep the binding guard and the exact route to each indexed parent.
+    /// A parent overlay may remain indexed while a child hides it. Recheck
+    /// every ancestor edge, including the active alternative of an enum.
+    fn prune_indexed(
+        &self,
+        state: &mut EvolvingScopeState,
+        selection: Option<Component>,
+        when: GuardId,
+    ) -> Result<(), ValidationError> {
+        let parents = state.selection_parents(selection);
+        let labels = state.labels_for(parents.iter().map(|p| p.owner));
+        for label in labels {
+            let bindings = state.binding(label).unwrap().clone();
+            for (live, binding) in bindings
+                .guarded_values(&mut state.guards, when)
+                .map_err(guard_error)?
+            {
+                let EncounteredBinding::Position { position: root, .. } = binding else {
+                    continue;
+                };
+                let mut matches: Vec<_> = parents
+                    .iter()
+                    .filter(|parent| {
+                        parent.owner == root.owner
+                            && parent.scope == root.scope
+                            && parent.address == root.address
+                            && parent.path.starts_with(&root.path)
+                    })
+                    .collect();
+                // Lexical pruning previously pushed children in ascending
+                // order onto a LIFO worklist. Preserve parent-before-child
+                // and reverse sibling order for overlapping descriptors.
+                if selection.is_some() {
+                    matches.sort_by(|a, b| {
+                        a.path
+                            .iter()
+                            .map(std::cmp::Reverse)
+                            .cmp(b.path.iter().map(std::cmp::Reverse))
+                    });
+                }
+                for parent in matches {
+                    let mut position = root.clone();
+                    let mut active = live;
+                    for &edge in &parent.path[root.path.len()..] {
+                        if Some(edge) == selection {
+                            active = state.guards.falsehood();
+                            break;
                         }
+                        let present = state
+                            .relevant_child_when(&position, edge)
+                            .map_err(invalid)?;
+                        active = state.guards.and(active, present).map_err(guard_error)?;
+                        if state.guards.is_false(active).map_err(guard_error)? {
+                            break;
+                        }
+                        position.path.push(edge);
+                    }
+                    if state.guards.is_false(active).map_err(guard_error)? {
+                        continue;
+                    }
+                    if let Some(key) = selection {
+                        let present = state.relevant_child_when(parent, key).map_err(invalid)?;
+                        active = state.guards.and(active, present).map_err(guard_error)?;
+                        if state.guards.is_false(active).map_err(guard_error)? {
+                            continue;
+                        }
+                        position.path.push(key);
+                        let free = self.free_evolving_projection_when(state, &position, active)?;
+                        if !state.guards.is_false(free).map_err(guard_error)? {
+                            state.set_reachable(free).map_err(invalid)?;
+                            self.discard_evolving_projection(state, &position)?;
+                        }
+                    } else {
+                        state.set_reachable(active).map_err(invalid)?;
+                        self.prune_evolving_free_children(state, parent)?;
                     }
                 }
             }
         }
         state.set_reachable(when).map_err(invalid)
-    }
-    pub fn prune_selections_evolving(
-        &self,
-        state: &mut EvolvingScopeState,
-    ) -> Result<(), ValidationError> {
-        fn walk(
-            engine: &Engine<'_>,
-            state: &mut EvolvingScopeState,
-            position: &OwnershipPosition,
-        ) -> Result<(), ValidationError> {
-            let when = state.reachable();
-            engine.prune_evolving_free_children(state, position)?;
-            for component in state.child_fields(position) {
-                let present = state
-                    .relevant_child_when(position, component)
-                    .map_err(invalid)?;
-                let under = state.guards.and(when, present).map_err(guard_error)?;
-                if state.guards.is_false(under).map_err(guard_error)? {
-                    continue;
-                }
-                let mut child = position.clone();
-                child.path.push(component);
-                state.set_reachable(under).map_err(invalid)?;
-                walk(engine, state, &child)?;
-            }
-            state.set_reachable(when).map_err(invalid)?;
-            Ok(())
-        }
-        state.transaction(|state| {
-            let when = state.reachable();
-            for label in state.encountered_labels() {
-                let bindings = state.binding(label).unwrap().clone();
-                for (under, binding) in bindings
-                    .guarded_values(&mut state.guards, when)
-                    .map_err(guard_error)?
-                {
-                    if let EncounteredBinding::Position { position, .. } = binding {
-                        state.set_reachable(under).map_err(invalid)?;
-                        walk(self, state, position)?;
-                    }
-                }
-            }
-            state.set_reachable(when).map_err(invalid)?;
-            Ok(())
-        })
     }
 
     pub fn finish_scalar_projection_evolving(

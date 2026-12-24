@@ -78,13 +78,22 @@ impl EvolvingSettlement {
                 // Cleanup may create new possessions in the ending activation.
                 // Query current creation identities again after its effects.
                 Ending::Activation(activation) => state
-                    .owner_origins
-                    .iter()
-                    .filter_map(|(&owner, &origin)| {
-                        (origin == *activation).then_some((owner, self.live))
-                    })
+                    .by_activation
+                    .get(activation)
+                    .into_iter()
+                    .flatten()
+                    .map(|&owner| (owner, self.live))
                     .collect(),
             };
+            #[cfg(test)]
+            if let Ending::Activation(active) = self.ending {
+                let scanned: HashSet<_> = state
+                    .owner_origins
+                    .iter()
+                    .filter_map(|(&owner, &origin)| (origin == active).then_some(owner))
+                    .collect();
+                assert_eq!(scanned, ending.keys().copied().collect());
+            }
             self.actions
                 .extend(engine.rebase_evolving_survivor_memberships(
                     state,
@@ -96,7 +105,15 @@ impl EvolvingSettlement {
             }
             let mut candidates = vec![];
             let mut pending = state.guards.falsehood();
+            let labels = state.labels_for(ending.keys().copied());
+            #[cfg(test)]
             for label in state.encountered_labels() {
+                let binding = state.binding(label).unwrap();
+                if binding.values().iter().any(|b| matches!(b, EncounteredBinding::Position{position,..} if ending.contains_key(&position.owner))) {
+                    assert!(labels.contains(&label), "missing ending label {label:?}");
+                }
+            }
+            for label in labels {
                 let binding = state.binding(label).unwrap().clone();
                 for (under, value) in binding
                     .guarded_values(&mut state.guards, self.live)
@@ -110,6 +127,9 @@ impl EvolvingSettlement {
                         .copied()
                         .unwrap_or(state.guards.falsehood());
                     let under = state.guards.and(under, ends).map_err(guard_error)?;
+                    if state.guards.is_false(under).map_err(guard_error)? {
+                        continue;
+                    }
                     let present = state.position_present_when(position).map_err(invalid)?;
                     let under = state.guards.and(under, present).map_err(guard_error)?;
                     pending = state.guards.or(pending, under).map_err(guard_error)?;
@@ -136,7 +156,9 @@ impl EvolvingSettlement {
             if !state.guards.is_false(pending).map_err(guard_error)? {
                 return Err(ValidationError::UnresolvedExit);
             }
-            for link in engine.evolving_relationships(state)? {
+            for link in
+                engine.evolving_relationships(state, ending.keys().copied(), LinkRole::Target)?
+            {
                 for (under, target) in link
                     .predecessor
                     .guarded_values(&mut state.guards, link.when)

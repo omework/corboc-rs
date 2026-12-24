@@ -111,7 +111,11 @@ impl Engine<'_> {
             loop {
                 state.set_reachable(when).map_err(invalid)?;
                 let mut selected = None;
-                for link in engine.evolving_relationships(state)? {
+                for link in engine.evolving_relationships(
+                    state,
+                    ending.keys().copied(),
+                    LinkRole::Target,
+                )? {
                     let holder_end = ending
                         .get(&link.holder.owner)
                         .copied()
@@ -199,7 +203,7 @@ impl Engine<'_> {
                             if !state.guards.implies(under,allow_definitive).map_err(guard_error)? { return Err(ValidationError::EscapingLocalTarget(source.clone())); }
                             // Promoting a whole value cannot promote a loan of
                             // only its ordinary subobject to definitive ownership.
-                            for link in engine.evolving_relationships(state)? {
+                            for link in engine.evolving_relationships(state, [source.owner], LinkRole::Target)? {
                                 for (_,target) in link.predecessor.guarded_values(&mut state.guards,link.when).map_err(guard_error)? {
                                     if let ConditionalTop::Owner(target) = target
                                         && target.owner == source.owner && target.path.starts_with(&source.path) && target.path != source.path {
@@ -213,7 +217,7 @@ impl Engine<'_> {
                             // Whole-value delegation is representable. Concrete
                             // contained links require the actual input receiver,
                             // not a fabricated endpoint/owner from its number.
-                            for link in engine.evolving_relationships(state)? {
+                            for link in engine.evolving_relationships(state, [source.owner], LinkRole::HolderOrTarget)? {
                                 let contained = link.holder.owner == source.owner && link.holder.path.starts_with(&source.path) && link.holder.path != source.path;
                                 for (_,target) in link.predecessor.guarded_values(&mut state.guards,link.when).map_err(guard_error)? {
                                     if (contained && *target != ConditionalTop::Empty)
@@ -263,10 +267,40 @@ impl Engine<'_> {
     pub(super) fn evolving_relationships(
         &self,
         state: &mut EvolvingScopeState,
+        owners: impl IntoIterator<Item = OwnerId>,
+        role: LinkRole,
     ) -> Result<Vec<Relationship>, ValidationError> {
         let when = state.reachable();
-        let mut result = vec![];
+        #[cfg(test)]
+        let owners = owners.into_iter().collect::<Vec<_>>();
+        #[cfg(test)]
+        let expected = owners.clone();
+        let regions = state.link_regions(owners, role).map_err(invalid)?;
+        // Compare omitted stacks with the complete guarded relationship walk.
+        #[cfg(test)]
         for region in state.stack_regions() {
+            if !regions.contains(&region) {
+                for link in self
+                    .evolving_region_relationships(state, &region, when)
+                    .expect("excluded stack must have valid links")
+                {
+                    assert!(
+                        role != LinkRole::HolderOrTarget || !expected.contains(&link.holder.owner)
+                    );
+                    for (_, target) in link
+                        .predecessor
+                        .guarded_values(&mut state.guards, link.when)
+                        .map_err(guard_error)?
+                    {
+                        assert!(
+                            !matches!(target, ConditionalTop::Owner(p) if expected.contains(&p.owner))
+                        );
+                    }
+                }
+            }
+        }
+        let mut result = vec![];
+        for region in regions {
             result.extend(self.evolving_region_relationships(state, &region, when)?);
         }
         Ok(result)
