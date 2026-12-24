@@ -156,6 +156,52 @@ impl std::fmt::Debug for LocalEvidence<'_, '_> {
 }
 
 impl LocalColumn<'_, OwnershipPosition, AddressId> {
+    /// A planner can revisit earlier points. The key changes on writes to
+    /// this owner, its stacks and its enclosing context, in either direction.
+    pub(crate) fn binding_revision(&self, p: &OwnershipPosition, point: StoragePointId) -> usize {
+        self.ctx.changes().revision(p.owner, point)
+    }
+
+    /// The bottom local position in a stack supplies the original name.
+    /// Input markers end the search at the formal parameter. A component
+    /// may inherit the mask of a containing value, so preserve its suffix.
+    pub(crate) fn mask_origins(
+        &self,
+        position: &OwnershipPosition,
+        point: StoragePointId,
+    ) -> Result<Vec<(GuardId, OwnershipPosition)>, GuardedResourceError> {
+        self.ctx.query(point, self.ctx.guards.truth(), |q| {
+            let mut roots = vec![];
+            let mut work = vec![(q.present(position)?, position.clone(), position.path.len())];
+            while let Some((mut pending, current, max_depth)) = work.pop() {
+                let mut parent = current.clone();
+                for depth in (0..=max_depth).rev() {
+                    if q.guards.is_false(pending)? {
+                        break;
+                    }
+                    parent.path.truncate(depth);
+                    for (selected, mut source) in q.mask_sources(&parent, pending)? {
+                        let other = q.guards.not(selected)?;
+                        pending = q.guards.and(pending, other)?;
+                        // A field can itself belong to a masked aggregate.
+                        // Continue only through its containing positions.
+                        let container = source.path.len().checked_sub(1);
+                        source.path.extend_from_slice(&current.path[depth..]);
+                        if let Some(depth) = container {
+                            work.push((selected, source, depth));
+                        } else {
+                            roots.push((selected, source));
+                        }
+                    }
+                }
+                if current != *position && !q.guards.is_false(pending)? {
+                    roots.push((pending, current));
+                }
+            }
+            Ok(roots)
+        })
+    }
+
     /// Actual storage-field updates, not a count invented for a lazy view.
     pub fn change_count(&self) -> usize {
         self.ctx.raw.storage.count()
@@ -170,67 +216,6 @@ impl LocalColumn<'_, OwnershipPosition, AddressId> {
     pub(crate) fn storage_edits(&self) -> Vec<Vec<OwnerId>> {
         self.ctx.changes().owners.clone()
     }
-    /// Reverse edges from committed mutations to the slots whose geometry
-    /// can change. Edges include old and new targets of every guarded rebind.
-    /// They authorize invalidation only, never selection of a live alternative.
-    /// None denotes an ancestry or visibility boundary.
-    pub(crate) fn binding_edits(&self) -> Vec<Option<BTreeSet<(ActivationId, SlotId)>>> {
-        let raw = &self.ctx.raw;
-        let mut edits = vec![Some(BTreeSet::new()); raw.frames.len()];
-        let mut labels = BTreeMap::<LabelId, BTreeSet<_>>::new();
-        for (&slot, rows) in &raw.slots.rows {
-            for (at, row) in rows {
-                edits[*at].as_mut().unwrap().insert(slot);
-                if let Some(row) = row {
-                    for value in row.raw.values() {
-                        if let SlotValue::Owned(label) = value {
-                            labels.entry(*label).or_default().insert(slot);
-                        }
-                    }
-                }
-            }
-        }
-        let mut observers = BTreeMap::<OwnerId, BTreeSet<_>>::new();
-        for (label, rows) in &raw.bindings.rows {
-            let Some(slots) = labels.get(label) else {
-                continue;
-            };
-            for (at, row) in rows {
-                edits[*at].as_mut().unwrap().extend(slots);
-                if let Some(row) = row {
-                    for value in row.value.values() {
-                        if let Some(SavedSlotValue::Owned(position)) = value {
-                            observers
-                                .entry(position.owner)
-                                .or_default()
-                                .extend(slots.iter().copied());
-                        }
-                    }
-                }
-            }
-        }
-
-        for (at, owners) in self.ctx.changes().owners.iter().enumerate() {
-            for owner in owners {
-                if let Some(slots) = observers.get(owner) {
-                    edits[at].as_mut().unwrap().extend(slots);
-                }
-            }
-        }
-        for (at, _) in raw.scopes.rows.values().flatten() {
-            edits[*at] = None;
-        }
-        for (at, _) in raw.exports.rows.values().flatten() {
-            edits[*at] = None;
-        }
-        for (at, pair) in raw.frames.windows(2).enumerate() {
-            if pair[0] != pair[1] {
-                edits[at + 1] = None;
-            }
-        }
-        edits
-    }
-
     pub(crate) fn origin(&self, owner: OwnerId) -> Option<ActivationId> {
         self.ctx.raw.origins.get(&owner).copied()
     }

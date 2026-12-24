@@ -292,6 +292,7 @@ struct Frame<'a> {
     groups: BTreeMap<Option<(BlockId, Option<usize>)>, Visits>,
     physical: Vec<bool>,
     cursor: observations::Cursor<'a>,
+    masks: masks::MaskOrigins<'a>,
     pending: Vec<BlockId>,
     visited: Vec<bool>,
     position: Option<(BlockId, usize)>,
@@ -372,6 +373,7 @@ impl<'a> Frame<'a> {
             groups,
             physical,
             cursor: observations::Cursor::new(&source.bindings),
+            masks: masks::MaskOrigins::new(&source.bindings),
             pending: vec![graph.entry],
             visited,
             position: None,
@@ -429,7 +431,12 @@ impl<'a> Frame<'a> {
             ..
         } = self;
         for &i in &visits.steps {
-            resolved.steps[i].resolve(&resolved.bindings, &self.source.descriptors, ids);
+            resolved.steps[i].resolve(
+                &resolved.bindings,
+                &self.source.descriptors,
+                ids,
+                &mut self.masks,
+            );
             let occurrence = state::Occurrence {
                 program,
                 info,
@@ -448,7 +455,15 @@ impl<'a> Frame<'a> {
             let exit = &self.source.updates.returns[index];
             resolved
                 .storage
-                .bind_return(exit.point, exit.when, &exit.positions);
+                .bind_return(exit.point, &exit.positions, |position| {
+                    self.masks.resolve(position, exit.point, exit.when)
+                })
+                .map_err(|why| {
+                    (
+                        resolved.bindings.points[exit.point.ordinal()].source.node,
+                        missing(&format!("invalid return storage: {why:?}")),
+                    )
+                })?;
         }
         for index in visits.suspensions {
             let suspension = &self.source.updates.suspensions[index];

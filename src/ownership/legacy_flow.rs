@@ -176,7 +176,6 @@ pub struct LifetimeEvidence {
 pub struct FlowResult {
     pub(super) stream: super::proof_stream::ProofStream,
     pub storage: StorageEvidence,
-    pub coverage: CoverageEvidence,
     pub entry: EntryResources,
     pub metadata: BTreeMap<(BlockId, Option<usize>), Vec<MetadataResource>>,
     pub callbacks: BTreeMap<(BlockId, Option<usize>), CallbackPlan>,

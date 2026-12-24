@@ -112,6 +112,23 @@ impl<E: Clone + Eq + Hash> ConditionalStacks<E> {
         }
         values
     }
+    /// Common case with no branches. A choice requires guarded resolution
+    /// even if a single owner sits above both alternatives.
+    pub(crate) fn linear_origin(&self, mut stack: StackId) -> Option<&E> {
+        self.check(stack).ok()?;
+        let mut origin = None;
+        loop {
+            match &self.nodes[stack.node] {
+                Node::Empty | Node::Input(_) => return origin,
+                Node::Choice { .. } => return None,
+                Node::Push { owner, below } => {
+                    origin = Some(owner);
+                    stack = *below;
+                }
+            }
+        }
+    }
+
     /// Identity candidates for reverse lookup. The bool marks owners that
     /// can occur below another push. Never use these edges as proof of
     /// membership or of a predecessor on a particular guard.

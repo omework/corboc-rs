@@ -325,20 +325,10 @@ reads have a cost, so use ordinary timing alone for comparisons with older
 builds. [Measurement 104](../measurements/104-address-coverage.md) describes
 the original query counts and the paired hex measurements.
 
-[Measurement 105](../measurements/105-direct-bindings.md) uses the same
-driver. `BindingIndex` counts per-body index construction. A candidate
-slot now contributes either one `BindingHits` event or one `Roots` query.
-The hit timer counts accesses and does not estimate the time saved.
-`RepeatedRoots` and `SymbolStorage` remain visible with zero calls.
-Their former work uses the selected roots and guarded storage rows directly.
-`Geometry` now spans the visit including publication, so compare the outer
-`memory.addresses` timer and individual query counts across versions.
-
-[Measurement 106](../measurements/106-direct-resolution.md) retains these
-timer boundaries. `ComponentStorage` includes the storage lookup, condition
-resolution and guard filtering. It counts requests even when their answers
-reuse a condition from a prior visit. Compare the total time at equal
-request counts. Other stage timers include building their local indexes.
+[Stage 104](104-exact-bindings.md) leaves four rows, `Reservations`,
+`Values`, `Dependencies` and `Bounds`. The counters for scanning slots,
+computing geometry and publishing coverage in measurements 104–106
+belong to the removed pass.
 
 The [full hex timing script](../measurements/80-time-hex-stages.py) invokes this
 same driver on the original hash-verified fixture. It records compiler/source

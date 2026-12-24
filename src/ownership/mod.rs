@@ -76,15 +76,12 @@ mod callback_resources;
 mod compact;
 mod metadata;
 pub use callback_resources::{CallbackKind, CallbackMode, CallbackPlan, CallbackResource};
-mod coverage_evidence;
 #[cfg(test)]
 mod proof_stream;
 pub use guarded_operands::RestitutionWitness;
-mod guarded_coverage;
 mod guarded_proof;
 #[cfg(test)]
 mod guarded_lifetimes;
-pub use guarded_coverage::{GuardedCoverageHole, GuardedCoverageOperand};
 mod guarded_operands;
 pub use guarded_operands::{
     GuardedInvocationResource, GuardedViewResource, RegionalAction, SavedRestitution,
@@ -104,12 +101,6 @@ mod storage_evidence;
 pub use compact::{AccessEffects, ProofOperation, Shared};
 #[cfg(test)]
 pub use compact::{CurrentOwnership, EffectWitness, OwnershipCheckpoint};
-#[cfg(test)]
-pub use coverage_evidence::CoverageEvidence;
-pub use coverage_evidence::{
-    CoverageHole, CoverageLength, CoveragePiece, CoveragePieceKind, CoverageRoot,
-    NameAddressResource,
-};
 pub use metadata::{MetadataMode, MetadataResource, MetadataSelection, MetadataValue};
 pub use resources::{EntryResources, InsertionResource};
 #[cfg(test)]
@@ -150,7 +141,6 @@ pub use constants::{ConstantOrigin, ConstantValue, Operand};
 #[cfg(test)]
 mod deferred;
 mod effects;
-pub(crate) use effects::BodyPlaces;
 mod finalizers;
 mod recursive;
 mod recursive_interface;

@@ -50,7 +50,14 @@ impl GuardedStorage {
         });
         let mut storage = Self::open(resources.bindings.clone(), descriptors);
         for (point, when, positions) in exits {
-            storage.bind_return(point, when, positions);
+            storage
+                .bind_return(point, positions, |position| {
+                    resources
+                        .storage
+                        .at(&resources.guards, position, point, when)
+                        .map(|rows| rows.into_iter().map(|(g, a)| (g, *a)).collect())
+                })
+                .unwrap();
         }
         for suspension in suspensions {
             storage.bind_suspension(suspension.point, &suspension.endings, ids);
@@ -62,9 +69,11 @@ impl GuardedStorage {
     pub(crate) fn bind_return(
         &mut self,
         point: StoragePointId,
-        when: GuardId,
         positions: &[(GuardId, OwnershipPosition)],
-    ) {
+        mut resolve: impl FnMut(
+            &OwnershipPosition,
+        ) -> Result<Vec<(GuardId, AddressId)>, GuardedResourceError>,
+    ) -> Result<(), GuardedResourceError> {
         if positions.is_empty() {
             self.exits.push(StorageExit {
                 point,
@@ -73,22 +82,18 @@ impl GuardedStorage {
             });
         }
         for (under, position) in positions {
-            for (stored, address) in self
-                .resources
-                .storage
-                .at(&self.resources.guards, position, point, when)
-                .expect("sealed storage domain")
-            {
+            for (stored, address) in resolve(position)? {
                 if self.possible(point, &[*under, stored]) {
                     let nodes = self.descendants(position, point, &[*under, stored]);
                     self.exits.push(StorageExit {
                         point,
-                        value: Some(*address),
+                        value: Some(address),
                         nodes,
                     });
                 }
             }
         }
+        Ok(())
     }
 
     /// A suspension pins the live roots. Cancellation has its own endings.

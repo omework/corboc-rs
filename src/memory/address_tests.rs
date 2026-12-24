@@ -138,7 +138,7 @@ fn source_names_resolve_to_saved_bounded_addresses_in_the_current_state() {
     let p = super::tests::planned("fn run(){let value=1;let other=value;}");
     let memory = p.memory().unwrap();
     let body = memory.bodies().next().unwrap();
-    let table = p.addresses().unwrap().body(&body.key).unwrap();
+    let table = p.bindings(&body.key).unwrap();
     let symbol = p
         .symbols()
         .symbols()
@@ -147,11 +147,10 @@ fn source_names_resolve_to_saved_bounded_addresses_in_the_current_state() {
         .unwrap()
         .id;
     let resolved = table
-        .coverage()
         .locations()
         .find_map(|location| {
             table
-                .resolve_symbol(symbol, location, CoverageSide::After)
+                .resolve_symbol(symbol, location, BindingSide::After)
                 .ok()
         })
         .unwrap();
@@ -288,7 +287,7 @@ fn unavailable_source_names_do_not_fall_back_to_an_older_owner() {
     let p = super::tests::planned("fn run(value:i64){let temporary:=value;}");
     let memory = p.memory().unwrap();
     let body = memory.bodies().next().unwrap();
-    let table = p.addresses().unwrap().body(&body.key).unwrap();
+    let table = p.bindings(&body.key).unwrap();
     let symbol = p
         .symbols()
         .symbols()
@@ -296,15 +295,11 @@ fn unavailable_source_names_do_not_fall_back_to_an_older_owner() {
         .find(|s| s.name == "value")
         .unwrap()
         .id;
-    assert!(
-        table
-            .coverage()
-            .locations()
-            .any(
-                |location| table.resolve_symbol(symbol, location, CoverageSide::After)
-                    == Err(AddressError::Unavailable)
-            )
-    );
+    assert!(table.locations().any(|location| table.resolve_symbol(
+        symbol,
+        location,
+        BindingSide::After
+    ) == Err(AddressError::Unavailable)));
 }
 
 #[test]
@@ -674,14 +669,9 @@ fn memory_locations_keep_calls_exits_and_specializations_separate() {
         .map(|call| call.point)
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(calls.len(), 3);
-    let coverage = program
-        .addresses()
-        .unwrap()
-        .body(&main.key)
-        .unwrap()
-        .coverage();
+    let bindings = program.bindings(&main.key).unwrap();
     for (block, index) in calls {
-        assert!(coverage.locations().any(|loc| loc.body == main.key
+        assert!(bindings.locations().any(|loc| loc.body == main.key
             && loc.block == block
             && loc.instruction == Some(index)
             && loc.calls.is_empty()));
@@ -700,31 +690,25 @@ fn memory_locations_keep_calls_exits_and_specializations_separate() {
     let second = instances.next().unwrap();
     assert_eq!(first.key.declaration, second.key.declaration);
     assert_ne!(first.key.arguments, second.key.arguments);
-    let table = program.addresses().unwrap().body(&first.key).unwrap();
+    let table = program.bindings(&first.key).unwrap();
     let point = table
-        .coverage()
         .locations()
         .find(|loc| {
             table
-                .resolve_symbol(symbol, loc, CoverageSide::Before)
+                .resolve_symbol(symbol, loc, BindingSide::Before)
                 .is_ok()
         })
         .unwrap();
-    let foreign = program.addresses().unwrap().body(&second.key).unwrap();
+    let foreign = program.bindings(&second.key).unwrap();
     assert_eq!(
-        foreign.resolve_symbol(symbol, point, CoverageSide::Before),
+        foreign.resolve_symbol(symbol, point, BindingSide::Before),
         Err(AddressError::UnknownAddress)
     );
     let mut absent = point.clone();
     absent.visit = usize::MAX;
     assert_eq!(
-        table.resolve_symbol(symbol, &absent, CoverageSide::Before),
+        table.resolve_symbol(symbol, &absent, BindingSide::Before),
         Err(AddressError::UnknownAddress)
     );
-    assert!(
-        table
-            .coverage()
-            .locations()
-            .any(|loc| loc.instruction.is_none())
-    );
+    assert!(table.locations().any(|loc| loc.instruction.is_none()));
 }

@@ -121,41 +121,19 @@ No additional growable/non-growable qualifier is needed for partial resources.
 
 ## 4. Representation
 
-All types use typed positions with flat physical coverage. The ownership mirror
-continues to describe availability, initialization and restitution. Memory
-planning publishes its resolved available regions using existing physical IDs:
+A partial keeps the same underlying storage. The compiler resolves each
+requested typed path in the saved state. Selecting `a` and `c` grants
+neither access to `b` nor permission to reuse its storage. The compiler
+does not build a list of the fields left over. A whole-value request
+requires whole-value availability.
 
-```rust
-pub struct PositionCoverage {
-    pub position: OwnershipPosition,
-    pub ty: TypeId,
-    pub regions: Vec<BoundedRegion>,
-    // Resolved instances additionally retain private bounded reservation tokens.
-}
-
-pub struct BoundedRegion {
-    pub path: Vec<Component>,
-    pub address: MemoryAddressId,
-    pub bounds: ByteRange,
-}
-```
-
-A struct acquisition selecting a and c has entries for a and c, with no entry for
-b. Nested paths flatten into corresponding bounded component regions. Tuples,
-active enum payloads, scalars and sequence intervals use the same list. Paths
-preserve zero-sized identities and variant conditions. Numeric enclosing bounds
-alone cannot authorize the holes. Each leaf follows its actual existing storage
-binding; separate allocations are not treated as one larger interval.
-
-The label still resolves to its existing ownership position. Programmer code
-accesses ordinary types and APIs; it does not manipulate these addresses. This
-resource does not change language value layouts or add runtime ownership trees.
-
-Fixed spans materialize directly. Runtime-sized spans use saved coverage recipes
-until actual initialized backing is bound, then produce the same flat coverage.
-Unknown bounds never mean unlimited access or zero length. No elements are
-constructed and no payload pages are committed merely by resolving coverage.
-See [Stage 63](docs/stages/63-flat-coverage.md) for APIs and verification.
+A holder maps to its origin for storage selection. Masking and restitution
+follow the conditional owner stacks. Nested paths keep their component
+identities, including zero-sized fields and active enum payloads.
+A sequence request checks its interval against the current initialized
+bounds and any conflicting acquisition. Runtime bounds are checked at
+binding and access. Resolving the address commits no payload pages.
+See [Stage 104](docs/stages/104-exact-bindings.md).
 
 ### Fixed identity and changing bounds
 
@@ -192,7 +170,7 @@ The derived set cannot bridge a hole, change component identity, or acquire a
 sibling sharing the same reservation. Grant, initialization and availability
 remain separate facts. Restitution restores the exact recorded positions;
 physical storage is not compacted or reclaimed because an acquisition makes a
-hole in its predecessor's coverage.
+component temporarily inaccessible to its predecessor.
 
 The reservation's usable capacity is fixed. The original growing value's
 accessible upper bound advances as elements are initialized; it is not frozen
@@ -294,7 +272,7 @@ String and str provide ordinary operations over their bounded [u8] data. UTF-8
 validation and conversion from character positions belong to those APIs. The
 compiler has no text-specific interval mode or Elements/Bytes discriminator.
 
-The flat coverage representation is implemented in the shared address resource.
+Direct binding lookups use saved flow positions and the shared address resource.
 The range(x, y) call protocol, byte interval selection and bounds updates use the
 shared ownership and address primitives. Empty results are allowed and mask no
 source bytes. Zero-stride item-count rules remain open in section 9.

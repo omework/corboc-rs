@@ -102,7 +102,7 @@ still require work. A hash lookup does not make these operations constant time.
   types for one expression.
 - In unit test builds the planner compares indexed policy answers with
   lexical walks and both reservation selections with full ordered scans.
-  The existing coverage tests compare reused and fresh bindings, including
-  holes. The detached-proof test checks the memory boundary.
+  The [direct lookup tests](104-exact-bindings.md) check masks,
+  sibling availability and restitution. The detached-proof test checks the memory boundary.
 - [Measurement 106](../measurements/106-direct-resolution.md) compares the
   full unchanged hex program through native execution with measurement 105.

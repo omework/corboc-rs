@@ -79,15 +79,9 @@ finalization, avoiding duplicate item destruction.
 ## Memory resources
 
 Element projections use existing StorageBase::Projection recipes. They reserve no
-independent payload and remain marked as requiring checked bounds. The planner
-uses the saved sequence cell layout, including alignment padding, to subtract
-known acquired elements from initialized backing coverage. Known byte intervals
-remain separate holes; nested interval endpoints are relative to the derived
-binding. The physical coverage never spans holes or grants spare capacity.
-
-Tracked linked items retain their exact payload paths and reservations. Restoring
-an element restores its original coverage. Numeric resource publication performs
-no payload access, page commitment, relocation or ownership reanalysis.
+independent payload and remain marked as requiring checked bounds. [The binding lookup](104-exact-bindings.md) uses the saved cell stride
+to check only requested byte intervals against overlapping acquisitions.
+Restitution restores the exact preceding bindings. No complement is built.
 
 ## Explicit unsupported cases
 
@@ -120,7 +114,7 @@ parsing/CST/AST/resolution/typing and ownership, including assignment projection
 loops, changed index variables, composite fields and inserted items. Failed
 analysis publishes no ownership certificate.
 
-[Coverage tests](../../src/memory/coverage_tests.rs) verify byte holes,
+[Binding tests](../../src/memory/binding_tests.rs) verify byte holes,
 non-byte padded cell strides, exact restoration, derived interval coordinates
 and checked projection resources. [Driver tests](../../tests/packages.rs) cover
 check through memory/constants, overlap rejection, emission/build and native

@@ -71,7 +71,7 @@ APIs and external dependency integration remain separate work; see the
 - [x] Emit cleanup, replacement and restitution for supported stored values.
 - [x] Emit integer-argument range calls and same-type bounded `[u8]` ranges.
 - [x] Preserve fixed storage identities, bounded accesses and forbidden tails.
-- [x] Publish flat typed coverage for struct holes, nested components and slice bounds.
+- [x] Resolve exact field and interval requests from saved state without a coverage pass. See [Stage 104](docs/stages/104-exact-bindings.md).
 - [x] Use the native runtime for virtual reservations and sparse page commitment.
 - [x] Expose validated restricted/non-null acquisitions and exception-free generated code.
 - [x] Provide optimized/debug profiles and explicit backend target configuration.
@@ -153,10 +153,11 @@ scope and unresolved native interface decisions.
 - [x] Enter concrete callees from execution flow, link their result slots and query storage by execution location. See [Stage 98](docs/stages/98-callable-memory-flow.md).
 - [x] Keep memory events limited to storage changes, including cancellation. Step and sequence lookups use execution locations.
 - [x] Plan storage from execution flow, committed state and mutations with the ownership proofs detached. See [Stage 99](docs/stages/99-independent-memory-flow.md).
-- [x] Map source nodes to slots and typed components. Reuse unchanged guarded bindings during address construction. See [direct lookups](docs/stages/100-direct-bindings.md) and [the full hex profile](docs/measurements/105-direct-bindings.md).
+- [x] Map source nodes to slots and typed components. Query the saved guarded binding on use. See [direct lookups](docs/stages/100-direct-bindings.md) and [the full hex profile](docs/measurements/105-direct-bindings.md).
 - [x] Index component storage on committed mutations and reuse unchanged conditions. Index repeated identity lookups across compiler stages. See [Stage 101](docs/stages/101-direct-resolution.md) and [the full hex comparison](docs/measurements/106-direct-resolution.md).
+- [x] Resolve used temporary holders to original storage in the planning frame. See [Stage 103](docs/stages/103-mask-origins.md).
 - [x] Index ending owners, restitution links and selection parents during ownership validation. See [Stage 102](docs/stages/102-ownership-exit-indexes.md) and [the hex comparison](docs/measurements/107-ownership-exits.md).
-- [x] Plan releases from lifetime changes, link retained insertions across helpers and preserve deferred result choices, component bindings and conditional enum coverage. See [Stage 95](docs/stages/95-memory-planning.md).
+- [x] Plan releases from lifetime changes, link retained insertions across helpers and preserve deferred result choices, component bindings and conditional enum bindings. See [Stage 95](docs/stages/95-memory-planning.md).
 - [x] Apply prepared AST ownership batches atomically to the shared evolving ledger, with exact field restitution and rollback, without resource-history recording. Write authorization belongs to the separate Permission pass.
 - [x] Complete AST RHS requests from saved concrete type/disposition facts and consume the resulting direct updates in the normal assignment dispatcher, with no missing-batch fallback. See [Stage 89](docs/stages/89-rhs-mutation-completion.md).
 - [x] Add an explicit state-only ownership endpoint with main-first signature calls, later local body conformance and no callee-body fallback. It returns counts, not the physical proof required by memory/backend; supported mappings and limitations are in [Stage 88](docs/stages/88-state-only-ownership.md).

@@ -89,24 +89,20 @@ The compiler's AddressId is an abstract storage identity, not a physical
 address. Memory planning maps these identities and their structural
 relationships onto actual storage.
 
-### Flat coverage of compound positions
+### Direct access to compound positions
 
-A typed position may cover several disjoint regions. Memory planning publishes
-`PositionCoverage` with `{path, MemoryAddressId, ByteRange}` entries, using the
-saved ownership state's available initialized components. Holes retain their
-original storage and lifetime; no payload compaction or allocator reuse follows.
-Each region keeps its actual component binding, including separate reservations
-introduced by replacement. Nested fields, tuples, enum payloads and slices share
-this representation. Enum conditions and zero-sized identities remain typed.
-Runtime extent recipes resolve to the same list once initialized backing is
-bound. Resolved coverage preserves reservation identity across address reuse.
-Known acquired sequence elements use saved logical coordinates and the concrete
-cell stride, including padding, to leave exact backing holes. Selected byte
-interval endpoints remain relative to each derived binding. Unknown selections
-must not fabricate a numeric complement. Element projections reuse checked
-address recipes rather than reserve a new payload; restoration recovers the
-original regions. See [Stage 74](docs/stages/74-array-partial-availability.md).
-See [Stage 63](docs/stages/63-flat-coverage.md). No earlier stage is rerun.
+The memory planner applies mutations to the current storage bindings. It
+does not publish the complement of the fields or bytes acquired by a holder.
+Consumers ask for the exact typed position at the execution location. A
+missing or masked binding grants no access. A field can still be available
+while the whole enclosing value is unavailable. Use the actual physical
+identity of the component, including after replacement or restitution.
+A masked component still occupies storage.
+
+For sequences, check just the requested interval against initialized bounds
+and conflicting selections. Preserve padded item strides, empty intervals,
+derived bounds, guards and reservation identity across numerical reuse.
+See [Stage 104](docs/stages/104-exact-bindings.md).
 
 ### 2.1 Bounded addresses are a compiler resource
 
@@ -419,8 +415,8 @@ repeated contents and incoming-prefix finalization remain unfinished.
 
 Finite retained composite insertions using link cells preserve the item's original storage
 through the shared reservation-retention and caller-requirement proof. The cell
-binds that storage; it does not relocate or copy a live payload. Flat coverage
-includes those actual inserted subtrees as well as initialized backing. Scalar
+binds that storage; it does not relocate or copy a live payload. Direct requests
+resolve inserted items independently from initialized backing. Scalar
 cell initialization uses the existing Copy primitive and creates a fresh stored
 identity. Its bounded destination is supplied at the append initialization point,
 inside the prepared cell (directly for raw `[u8]`, inside the existing inline
@@ -428,7 +424,7 @@ buffer for other scalar cells). No independent scratch reservation or relocation
 is needed for that copy. The input retain contract remains unchanged.
 LayoutTable publishes SequenceCellLayout for each concrete sequence element
 after building finite value layouts. The saved stride/alignment and optional
-link/inline field layout are shared by coverage, placement, finalization and
+link/inline field layout are shared by binding lookup, placement, finalization and
 backend lowering; later consumers do not recalculate the ABI.
 See [Stage 73](docs/stages/73-sequence-item-placement.md) and
 [Stage 75](docs/stages/75-sequence-execution.md).
@@ -1048,6 +1044,13 @@ The declaration can admit unused alternatives or an independent result.
 Neither fact identifies a physical slot. Resolve component bindings at the
 actual return, excluding earlier occupants of the same field. Preserve
 dynamic selection when the available exits disagree.
+
+A temporary masker names existing storage. Resolve a used masker directly
+to its original local position, retaining the actual component, bounds and
+branch condition. For a chain from a to b to c, the planner can map c to a
+while ownership still restitutes c to b and b to a. Keep a pre-sized lookup
+in the current planning frame. Introducing a masker alone requires neither
+a reservation nor a lookup entry. See [Stage 103](docs/stages/103-mask-origins.md).
 
 Look up storage by concrete body, block, instruction or terminator, call
 path and visit. Keep cancellation separate from ordinary execution.

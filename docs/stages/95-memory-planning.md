@@ -192,8 +192,8 @@ cargo test --test backend -- inserted_items_outlive appended_composites finite_s
 
 The [lifetime oracle](../../src/memory/planner/lifetime_query_tests.rs)
 compares both traversal directions with exhaustive guarded observations.
-[Enum tests](../../src/memory/coverage_tests.rs) check conditional payloads
-separately from unconditional coverage. The numeric tests check both direct
+[Enum tests](../../src/memory/binding_tests.rs) check that guarded payloads
+require the corresponding active variant. The numeric tests check both direct
 and factory-supplied slots, including rejected capture selections. The
 [native sequence tests](../../tests/support/backend_sequences.rs) observe
 stable addresses, restored element updates and exactly-once cleanup.

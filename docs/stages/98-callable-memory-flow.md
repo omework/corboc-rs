@@ -46,23 +46,20 @@ cannot turn a captured input into a new allocation by returning it.
 
 ## Queries
 
-Select a concrete address table through `program.addresses().body(key)`
-after checking the optional resources. Each `MemoryLocation` contains the
-specialized body, basic block, optional instruction, invocation path,
-cancellation source and visit within that coordinate. A missing instruction
-identifies the terminator. Use `CoverageSide::Before` or `After` to select
-which side of the instruction to inspect.
+Use [direct binding queries](104-exact-bindings.md) for a concrete body.
+A `MemoryLocation` contains the specialized body, basic block, optional
+instruction, invocation path, cancellation source and visit. A missing
+instruction identifies the terminator.
 
 ```rust,ignore
-for location in table.coverage().locations() {
-    let binding = table.resolve_symbol(symbol, location, CoverageSide::After);
-    let coverage = table.coverage().at(location, CoverageSide::After, slot);
+let bindings = program.bindings(key)?;
+for location in bindings.locations() {
+    let binding = bindings.resolve_symbol(symbol, location, BindingSide::After);
 }
 ```
 
-A masked position cannot expose an older binding. A conditional region
-keeps its guard and any holes. A location in a different specialization
-cannot select this body's local slot by coincidence.
+A masked position cannot expose an older binding. A location in a different
+specialization cannot select this body's local slot by coincidence.
 
 ## When a mutation takes effect
 

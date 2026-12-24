@@ -8,54 +8,9 @@ pub(crate) enum Phase {
     Values,
     Dependencies,
     Bounds,
-    Coverage,
-    Geometry,
-    SlotScan,
-    BindingIndex,
-    BindingHits,
-    Roots,
-    Descendants,
-    RepeatedRoots,
-    ComponentStorage,
-    Active,
-    Initialized,
-    Pieces,
-    SequenceBounds,
-    Holes,
-    HoleAvailability,
-    HoleMembership,
-    Symbols,
-    SymbolAvailability,
-    SymbolStorage,
-    Regions,
 }
 use Phase::*;
-const PHASES: &[Phase] = &[
-    Reservations,
-    Values,
-    Dependencies,
-    Bounds,
-    Coverage,
-    Geometry,
-    SlotScan,
-    BindingIndex,
-    BindingHits,
-    Roots,
-    Descendants,
-    RepeatedRoots,
-    ComponentStorage,
-    Active,
-    Initialized,
-    Pieces,
-    SequenceBounds,
-    Holes,
-    HoleAvailability,
-    HoleMembership,
-    Symbols,
-    SymbolAvailability,
-    SymbolStorage,
-    Regions,
-];
+const PHASES: &[Phase] = &[Reservations, Values, Dependencies, Bounds];
 
 #[derive(Default, Clone, Copy)]
 struct Total {
@@ -96,6 +51,7 @@ impl AddressProfile {
         })
     }
 
+    #[cfg(test)]
     pub fn measure<T>(&self, phase: Phase, run: impl FnOnce() -> T) -> T {
         let _sample = self.start(phase);
         run()
@@ -142,18 +98,18 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
-        profile.measure(Coverage, || {
+        profile.measure(Values, || {
             for _ in 0..3 {
-                profile.measure(Geometry, || profile.measure(Descendants, || {}));
+                profile.measure(Dependencies, || profile.measure(Bounds, || {}));
             }
         });
-        let root = profile.totals[Coverage as usize].get();
-        let geometry = profile.totals[Geometry as usize].get();
-        let descendants = profile.totals[Descendants as usize].get();
+        let root = profile.totals[Values as usize].get();
+        let geometry = profile.totals[Dependencies as usize].get();
+        let descendants = profile.totals[Bounds as usize].get();
         assert_eq!((root.calls, geometry.calls, descendants.calls), (1, 3, 3));
         assert_eq!(root.inclusive, root.own + geometry.inclusive);
         assert_eq!(geometry.inclusive, geometry.own + descendants.inclusive);
         assert_eq!(profile.accounted.get(), root.inclusive);
-        assert!(AddressProfile::default().start(Coverage).is_none());
+        assert!(AddressProfile::default().start(Values).is_none());
     }
 }

@@ -1,7 +1,6 @@
 //! Compiler-owned bounded storage identities. Source code uses resolved names;
 //! numerical virtual bases are supplied only by runtime reservation bindings.
 use super::*;
-use crate::symbol::SymbolId;
 use crate::timing::addresses::{AddressProfile, Phase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -76,16 +75,9 @@ pub struct AddressTable {
     entries: Vec<BoundedAddress>,
     values: BTreeMap<AddressId, MemoryAddressId>,
     dependencies: Vec<(MemoryAddressId, MemoryAddressId)>,
-    coverage: CoverageTable,
     sequence_data: BTreeMap<MemoryAddressId, (MemoryAddressId, Layout)>,
 }
 impl AddressTable {
-    pub fn coverage(&self) -> &CoverageTable {
-        &self.coverage
-    }
-    pub(super) fn bind_value(&mut self, value: AddressId, address: MemoryAddressId) {
-        self.values.insert(value, address);
-    }
     pub fn sequence_data(&self, descriptor: MemoryAddressId) -> Option<(MemoryAddressId, Layout)> {
         self.sequence_data.get(&descriptor).copied()
     }
@@ -198,20 +190,7 @@ impl AddressTable {
         });
         Ok(id)
     }
-    /// Look up the current binding without receiving a validation journal.
-    /// An unavailable binding cannot expose the bytes of a previous owner.
-    pub fn resolve_symbol(
-        &self,
-        symbol: SymbolId,
-        location: &MemoryLocation,
-        side: CoverageSide,
-    ) -> Result<&BoundedAddress, AddressError> {
-        let value = self.coverage.symbol(symbol, location, side)?;
-        self.value(value).ok_or(AddressError::UnknownAddress)
-    }
-
     pub(super) fn build(
-        info: &ExecutionFlow,
         layouts: &LayoutTable,
         plan: &BodyMemoryPlan,
         types: &crate::types::TypeTable,
@@ -235,9 +214,6 @@ impl AddressTable {
         drop(phase);
         let phase = timings.start(Phase::Values);
         for (&value, place) in &plan.addresses {
-            if place.base == StorageBase::Vacant {
-                continue;
-            }
             let ty = *plan
                 .value_types
                 .get(&value)
@@ -246,6 +222,11 @@ impl AddressTable {
                 .get(ty)
                 .ok_or(MemoryErrorKind::MissingLayout(ty))?
                 .layout;
+            // Zero-sized values still have distinct typed identities. A vacant
+            // nonempty destination has no materialized storage to publish.
+            if place.base == StorageBase::Vacant && layout.size != 0 {
+                continue;
+            }
             let id = if let Some(r) = plan
                 .reservations
                 .iter()
@@ -266,6 +247,18 @@ impl AddressTable {
                 id
             };
             table.values.insert(value, id);
+            // Register the data address once per descriptor. Its initialized
+            // extent comes from the actual binding at access time.
+            let cell = match types.get(ty) {
+                Some(crate::types::Type::Sequence(element)) => {
+                    super::regions::sequence_cell_layout(*element, layouts, types)?
+                }
+                Some(crate::types::Type::Builtin(crate::ast::BuiltinTypeKind::Str)) => {
+                    Layout { size: 1, align: 1 }
+                }
+                _ => continue,
+            };
+            table.sequence_data_address(id, cell);
         }
         drop(phase);
         let phase = timings.start(Phase::Dependencies);
@@ -309,9 +302,6 @@ impl AddressTable {
             }
         }
         drop(phase);
-        table.coverage = timings.measure(Phase::Coverage, || {
-            CoverageTable::build(info, layouts, types, plan, &mut table, timings)
-        })?;
         Ok(table)
     }
 }
@@ -324,7 +314,6 @@ impl AddressResource {
         self.bodies.get(key)
     }
     pub(super) fn build(
-        info: &ExecutionFlow,
         layouts: &LayoutTable,
         bodies: &HashMap<BodyKey, BodyMemoryPlan>,
         types: &crate::types::TypeTable,
@@ -334,7 +323,7 @@ impl AddressResource {
         for (key, plan) in bodies {
             result.bodies.insert(
                 key.clone(),
-                AddressTable::build(info, layouts, plan, types, &timings)?,
+                AddressTable::build(layouts, plan, types, &timings)?,
             );
         }
         timings.report();
@@ -390,25 +379,6 @@ impl AddressBindings {
         let view = cursor.derive_address(backing, 0, size, cell.align)?;
         self.sequence_views.insert(descriptor, view);
         Ok(())
-    }
-    pub fn access_coverage(
-        &self,
-        table: &AddressTable,
-        coverage: &PositionCoverage,
-        region: &BoundedRegion,
-        cursor: &mut CursorModel,
-        alignment: u64,
-    ) -> Result<u64, AddressError> {
-        coverage.check(table, region, alignment)?;
-        coverage.check_instance(region.address, self.resolve(table, region.address, cursor)?)?;
-        self.access(
-            table,
-            region.address,
-            cursor,
-            region.bounds.start,
-            region.bounds.len(),
-            alignment,
-        )
     }
     pub fn resolve(
         &self,

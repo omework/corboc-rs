@@ -84,11 +84,8 @@ result type supplies the layout. The body determines which values exist.
    destruction on cancellation. A loop slot is reusable only when storage
    and its dependencies are dead across all relevant reentries and back
    edges. Missing edges or incomplete boundaries prevent reuse.
-5. [Coverage](../../src/memory/coverage.rs) maps each location's available
-   initialized components through the ABI layout and bounded reservations.
-   It preserves holes, variant guards, narrowed views and activation identity.
-   Construction, reentry and back-edge results use the same `MemoryLocation`
-   keys as address queries. See [Stage 98](98-callable-memory-flow.md).
+5. [Exact lookups](104-exact-bindings.md) use the saved location index
+   and bounded addresses. No slot or projection scan runs after placement.
 
 [Backend operands](../../src/backend/operands.rs) are prepared during IR
 lowering. This is where executable dispositions, partial descriptors,
@@ -100,27 +97,20 @@ must include backend IR and total compilation to account for this change.
 
 - `memory_needs_only_the_published_flow_after_validation` drops the semantic
   result and checks weak handles to the body proofs and resource views.
-  Replanning must reproduce all body plans and before/after coverage for
-  every location and slot. The fixtures cover branching, repeated calls,
+  Replanning must reproduce the plans, address tables and before/after
+  input binding results. The fixtures cover branching, repeated calls,
   cleanup, suspension, sequence insertion and a retry loop. Dropping the
   flow itself must make planning fail.
 - `assignment_updates_the_open_frame_before_the_next_instruction` and
   `return_storage_is_selected_at_the_reached_terminator` stop the walk
   inside a live frame. Each checks state before the next instruction.
 - The reuse tests remove incoming edges and construction bindings. The
-  guarded coverage, evolving-state and native suites check disjoint partial
+  direct binding, evolving-state and native suites check disjoint partial
   descriptors, result selection, restitution, cancellation and cleanup.
 - [Measurement 103](../measurements/103-independent-memory-flow.md) reports
   the unchanged full hex client through native execution.
 
 ## Address construction cost
 
-[Measurement 104](../measurements/104-address-coverage.md) separates
-reservation setup and bounds checks from the guarded state queries used
-to build coverage. The [driver timing options](54-package-driver.md#address-construction-detail)
-enable these counters without changing which addresses are published.
-
-[Stage 100](100-direct-bindings.md) explains how the memory cursor reuses
-bindings across visits and how flow mutations invalidate dependent lookups.
-[Measurement 105](../measurements/105-direct-bindings.md) compares the
-result with the same full client.
+Measurements 104 and 105 describe the previous coverage pass.
+[Stage 104](104-exact-bindings.md) removes it and uses the same full client.

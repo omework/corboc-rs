@@ -277,7 +277,7 @@ fn index_reaches_conditional_return_payload_through_question_action() {
 /// production entry point allows planning from an unvalidated flow.
 #[test]
 fn memory_needs_only_the_published_flow_after_validation() {
-    use crate::memory::{CoverageSide, MemoryPlanner};
+    use crate::memory::MemoryPlanner;
     for src in [
         "fn choose(flag:bool)i64{if flag{return 11;}return 22;}fn run(flag:bool)i64{return choose(flag);}",
         "struct Item{n:i64;new(){self.n=1;}fn clean(self){self.n+=1;}}fn read_item(x:read Item)i64{let n=x.n;return n;}fn run()i64{let item=Item::new();let a=read_item(item);let b=read_item(item);return a+b;}",
@@ -289,6 +289,28 @@ fn memory_needs_only_the_published_flow_after_validation() {
         let planner = MemoryPlanner::new();
         planner.plan(&mut p).unwrap();
         let expected = p.memory_resource().unwrap();
+        let lookups = |program: &crate::Program| {
+            let mut rows = Vec::new();
+            for body in expected.bodies() {
+                let bindings = program.bindings(&body.key).unwrap();
+                for step in &body.steps {
+                    for input in &program.execution_flow().unwrap().bodies[&body.key]
+                        .effects
+                        .parameters
+                    {
+                        let place = crate::ownership::Place::whole(input.slot);
+                        for side in [
+                            crate::memory::BindingSide::Before,
+                            crate::memory::BindingSide::After,
+                        ] {
+                            rows.push(bindings.resolve(&step.location, side, &place).cloned());
+                        }
+                    }
+                }
+            }
+            rows
+        };
+        let expected_bindings = lookups(&p);
         let semantic = std::sync::Arc::downgrade(p.ownership.as_ref().unwrap());
         let witnesses = p
             .ownership()
@@ -313,20 +335,12 @@ fn memory_needs_only_the_published_flow_after_validation() {
         let actual = p.memory().unwrap();
         assert_eq!(expected.bodies, actual.bodies, "{src}");
         for body in expected.bodies() {
-            let before = expected.addresses.body(&body.key).unwrap().coverage();
-            let after = actual.addresses.body(&body.key).unwrap().coverage();
-            assert!(before.locations().eq(after.locations()));
-            for location in before.locations() {
-                for slot in before.slots() {
-                    for side in [CoverageSide::Before, CoverageSide::After] {
-                        assert_eq!(
-                            before.at(location, side, slot),
-                            after.at(location, side, slot)
-                        );
-                    }
-                }
-            }
+            assert_eq!(
+                expected.addresses.body(&body.key),
+                actual.addresses.body(&body.key)
+            );
         }
+        assert_eq!(expected_bindings, lookups(&p));
         p.execution = None;
         assert!(p.memory().is_none());
         assert!(planner.plan(&mut p).is_err());

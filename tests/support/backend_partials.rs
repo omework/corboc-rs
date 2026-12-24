@@ -91,18 +91,20 @@ fn selected_nested_variant_assignment_checks_tags_before_accessing_payload_cells
 }
 
 #[test]
-fn flat_coverage_keeps_disjoint_field_acquisitions_independent_through_the_pipeline() {
+fn direct_field_lookups_keep_disjoint_field_acquisitions_independent_through_the_pipeline() {
     let source = "struct Data{a:i64;b:i64;c:i64;new(){self.a=1;self.b=2;self.c=3;}}fn update(data:Data{a,c},other:i64){data.a+=other;data.c+=other;other+=1;}fn main()i64{let data=Data::new();{let b:=data.b;update(data,b);b+=1;}return data.a+data.b+data.c;}";
     for optimized in [false, true] {
         let p = ready(source);
+        let ir = p.backend().unwrap();
         assert!(
-            p.addresses()
-                .unwrap()
-                .body(&p.backend().unwrap().functions[p.backend().unwrap().entry].key)
-                .unwrap()
-                .coverage()
+            ir.functions[ir.entry]
+                .blocks
                 .iter()
-                .any(|c| c.regions.len() > 1)
+                .flat_map(|b| &b.instructions)
+                .any(|op| {
+                    matches!(&op.instruction, backend::Instruction::View { parts, .. }
+                if parts.iter().any(|part| part.fields.len() == 2))
+                })
         );
         let output = run_program(p, optimized);
         assert_eq!(output.status.code(), Some(12), "{output:?}");
@@ -110,7 +112,7 @@ fn flat_coverage_keeps_disjoint_field_acquisitions_independent_through_the_pipel
 }
 
 #[test]
-fn flat_nested_coverage_follows_replaced_component_storage_and_preserves_omitted_fields() {
+fn nested_binding_lookup_follows_replaced_component_storage_and_preserves_omitted_fields() {
     let source = "struct Pair{a:i64;b:i64;new(n:i64){self.a=n;self.b=n;}}struct Data{left:Pair;right:Pair;new(){self.left=Pair::new(1);self.right=Pair::new(2);}}fn update(data:Data{left.a,right.b}){data.left.a=4;data.right.b=5;}fn main()i64{let data=Data::new();data.left=Pair::new(9);update(data);return data.left.a+data.left.b+data.right.a+data.right.b;}";
     let output = run(source);
     assert_eq!(output.status.code(), Some(20), "{output:?}");

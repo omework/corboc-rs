@@ -10,12 +10,10 @@ impl Lowerer<'_> {
         types: &BTreeMap<SlotId, TypeId>,
     ) -> Result<Instruction, Error> {
         let mut selected = None;
-        let geometry = self
+        let bindings = self
             .program
-            .addresses()
-            .and_then(|resource| resource.body(&self.body.effects.key))
-            .ok_or_else(|| self.gap("missing body address table"))?
-            .coverage();
+            .bindings(&self.body.effects.key)
+            .ok_or_else(|| self.gap("missing body address table"))?;
         let mut visits = std::collections::HashMap::new();
         for row in &self.body.proof.steps {
             if (row.block, row.instruction) != point
@@ -34,8 +32,19 @@ impl Lowerer<'_> {
                 .as_ref()
                 .map_err(|why| self.gap(why.clone()))?;
             let location = crate::memory::MemoryLocation::visit(&row.source, &mut visits);
-            let coverage = geometry.at(&location, crate::memory::CoverageSide::After, target)
-                .ok_or_else(|| self.gap("missing saved partial coverage"))?;
+            let check = |path: &[crate::ownership::Component]| {
+                let field = path
+                    .iter()
+                    .fold(crate::ownership::Place::whole(target), |p, &c| {
+                        p.component(c)
+                    });
+                bindings
+                    .resolve(&location, crate::memory::BindingSide::After, &field)
+                    .map(|_| ())
+                    .map_err(|why| {
+                        self.gap(format!("missing bounded partial field {path:?}: {why:?}"))
+                    })
+            };
             let mut parts = vec![];
             let root = self.view_part(
                 descriptors,
@@ -43,7 +52,7 @@ impl Lowerer<'_> {
                 source,
                 types,
                 &mut parts,
-                &coverage,
+                &check,
                 &mut vec![],
             )?;
             let instruction = Instruction::View {
@@ -60,12 +69,15 @@ impl Lowerer<'_> {
     }
     fn view_part(
         &self,
-        descriptors: &BTreeMap<Vec<crate::ownership::Component>, Vec<crate::ownership::SavedResourceValue<crate::ownership::AddressId>>>,
+        descriptors: &BTreeMap<
+            Vec<crate::ownership::Component>,
+            Vec<crate::ownership::SavedResourceValue<crate::ownership::AddressId>>,
+        >,
         shape: &crate::ownership::ValueShape,
         source: &crate::ownership::Place,
         types: &BTreeMap<SlotId, TypeId>,
         parts: &mut Vec<ViewPart>,
-        coverage: &crate::memory::PositionCoverageTemplate,
+        check: &dyn Fn(&[crate::ownership::Component]) -> Result<(), Error>,
         path: &mut Vec<crate::ownership::Component>,
     ) -> Result<Location, Error> {
         let layout = self
@@ -75,17 +87,29 @@ impl Lowerer<'_> {
             .layouts
             .get(shape.ty)
             .ok_or_else(|| self.gap("missing partial layout"))?;
-        let candidates = descriptors.get(path).ok_or_else(|| self.gap("missing partial descriptor identity"))?;
-        let places = candidates.iter().map(|candidate| self.plan.place(candidate.value).ok_or_else(|| self.gap("missing partial descriptor storage"))).collect::<Result<Vec<_>, _>>()?;
-        let place = places.first().ok_or_else(|| self.gap("empty partial descriptor identity"))?;
-        if places.iter().any(|other| other != place) { return Err(self.gap("conditional partial descriptors need a common executable destination")); }
+        let candidates = descriptors
+            .get(path)
+            .ok_or_else(|| self.gap("missing partial descriptor identity"))?;
+        let places = candidates
+            .iter()
+            .map(|candidate| {
+                self.plan
+                    .place(candidate.value)
+                    .ok_or_else(|| self.gap("missing partial descriptor storage"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let place = places
+            .first()
+            .ok_or_else(|| self.gap("empty partial descriptor identity"))?;
+        if places.iter().any(|other| other != place) {
+            return Err(
+                self.gap("conditional partial descriptors need a common executable destination")
+            );
+        }
         let destination = self.location(place, layout.layout)?;
         let mut fields = vec![];
         for (component, child) in &shape.children {
             path.push(*component);
-            if !coverage.regions.iter().any(|r| r.path.starts_with(path)) {
-                return Err(self.gap("partial field lacks saved bounded coverage"));
-            }
             let selected = source.component(*component);
             let value = if matches!(
                 self.program.types().get(child.ty),
@@ -97,10 +121,11 @@ impl Lowerer<'_> {
                     &selected,
                     types,
                     parts,
-                    coverage,
+                    check,
                     path,
                 )?)
             } else {
+                check(path)?;
                 ViewSource::Value(self.place(&selected, types)?)
             };
             fields.push((self.cell(&layout.fields[component])?, value));

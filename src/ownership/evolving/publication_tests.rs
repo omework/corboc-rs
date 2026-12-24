@@ -125,7 +125,9 @@ fn a_child_loan_invalidates_saved_whole_availability_until_restitution() {
     let root = f.birth(a, &shape);
     let mut publisher = EvolvingResourcePublisher::default();
     observe(&mut f, &mut publisher);
-    f.acquire(Region::whole(a).component(Component::Index(0)), b, ACQUIRE);
+    let acquired = f.acquire(Region::whole(a).component(Component::Index(0)), b, ACQUIRE);
+    let all = f.state.guards.truth();
+    let holder = selected(&mut f, acquired, all);
     let borrowed = observe(&mut f, &mut publisher);
     f.restore(Region::whole(b));
     let restored = observe(&mut f, &mut publisher);
@@ -144,6 +146,12 @@ fn a_child_loan_invalidates_saved_whole_availability_until_restitution() {
             .at(&resources.guards, &root, restored, all)
             .unwrap(),
         vec![(all, &())]
+    );
+    let mut original = root.clone();
+    original.path.push(Component::Index(0));
+    assert_eq!(
+        resources.storage.mask_origins(&holder, borrowed).unwrap(),
+        vec![(all, original)]
     );
     let mut unaffected = root.clone();
     unaffected.path.push(Component::Index(1));
@@ -1026,5 +1034,70 @@ fn direct_component_storage_tracks_conditional_replacement_across_reverse_visits
             .storage
             .at(&saved.guards, &field, next, foreign.falsehood())
             .is_err()
+    );
+}
+
+#[test]
+fn mask_origins_preserve_the_guarded_bottom_and_immediate_restitution() {
+    let mut f = Fixture::new();
+    let [a, b, x, y] = [f.label(0), f.label(1), f.label(2), f.label(3)];
+    let pa = f.birth(a, &ValueShape::leaf(f.scalar));
+    let pb = f.birth(b, &ValueShape::leaf(f.scalar));
+    let g = f.state.guards.new_predicate();
+    let other = f.state.guards.not(g).unwrap();
+    let all = f.state.guards.truth();
+    let mut publisher = EvolvingResourcePublisher::default();
+    observe(&mut f, &mut publisher);
+    f.state.set_reachable(g).unwrap();
+    let first = f.acquire(Region::whole(a), x, ACQUIRE);
+    let mid = selected(&mut f, first, g);
+    f.state.set_reachable(other).unwrap();
+    f.acquire(Region::whole(b), x, ACQUIRE);
+    f.state.set_reachable(all).unwrap();
+    let last = f.acquire(Region::whole(x), y, ACQUIRE);
+    let ya = selected(&mut f, last.clone(), g);
+    let yb = selected(&mut f, last, other);
+    let live = observe(&mut f, &mut publisher);
+    f.restore(Region::whole(y));
+    let after = observe(&mut f, &mut publisher);
+    let r = publisher.finish(f.state.guards.save_proof(), &mut f.state, &f.ids, &f.types);
+    assert_eq!(r.storage.mask_origins(&ya, live).unwrap(), vec![(g, pa)]);
+    assert_eq!(
+        r.storage.mask_origins(&yb, live).unwrap(),
+        vec![(other, pb)]
+    );
+    assert_eq!(
+        r.predecessor.at(&r.guards, &ya, live, g).unwrap(),
+        vec![(g, &SavedPredecessor::Owner(mid))]
+    );
+    assert!(r.storage.mask_origins(&ya, after).unwrap().is_empty());
+}
+
+#[test]
+fn mask_origins_follow_a_selected_field_through_its_masked_container() {
+    let mut f = Fixture::new();
+    let [a, b, x] = [f.label(0), f.label(1), f.label(2)];
+    let shape = ValueShape {
+        ty: f.tuple,
+        children: BTreeMap::from([
+            (Component::Index(0), ValueShape::leaf(f.scalar)),
+            (Component::Index(1), ValueShape::leaf(f.scalar)),
+        ]),
+        opaque: false,
+    };
+    let mut root = f.birth(a, &shape);
+    let mut publisher = EvolvingResourcePublisher::default();
+    observe(&mut f, &mut publisher);
+    f.acquire(Region::whole(a), b, ACQUIRE);
+    let field = f.acquire(Region::whole(b).component(Component::Index(0)), x, ACQUIRE);
+    let all = f.state.guards.truth();
+    let holder = selected(&mut f, field, all);
+    let point = observe(&mut f, &mut publisher);
+    let r = publisher.finish(f.state.guards.save_proof(), &mut f.state, &f.ids, &f.types);
+    root.path.push(Component::Index(0));
+    assert_ne!(root.address, holder.address);
+    assert_eq!(
+        r.storage.mask_origins(&holder, point).unwrap(),
+        vec![(all, root)]
     );
 }

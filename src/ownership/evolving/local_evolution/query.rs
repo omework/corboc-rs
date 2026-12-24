@@ -313,6 +313,49 @@ impl LocalQuery<'_, '_> {
         }
         Ok(value)
     }
+    /// Return the bottom local owner only where this position belongs to
+    /// its stack and actually masks another owner.
+    pub(super) fn mask_sources(
+        &mut self,
+        p: &OwnershipPosition,
+        when: GuardId,
+    ) -> Result<Vec<(GuardId, OwnershipPosition)>, EvolvingError> {
+        let mut sources = vec![];
+        let regions = self.structural(p, StructuralField::Region);
+        for (under, value) in regions.guarded_values(self.guards, when)? {
+            let StructuralValue::Region(Some(region)) = value else {
+                continue;
+            };
+            let Some(stack) = self.stack(region) else {
+                continue;
+            };
+            let member = self.stacks.contains_when(self.guards, stack, p)?;
+            let live = self.guards.and(under, member)?;
+            if self.guards.is_false(live)? {
+                continue;
+            }
+            if let Some(origin) = self.stacks.linear_origin(stack) {
+                if origin != p {
+                    sources.push((live, origin.clone()));
+                }
+                continue;
+            }
+            for (source, guard, below) in self.stacks.entries(self.guards, stack, live)? {
+                if source == *p {
+                    continue;
+                }
+                let bottom = below.predicate(self.guards, |target| {
+                    !matches!(target, ConditionalTop::Owner(_))
+                })?;
+                let selected = self.guards.and(guard, bottom)?;
+                if !self.guards.is_false(selected)? {
+                    sources.push((selected, source));
+                }
+            }
+        }
+        Ok(sources)
+    }
+
     pub(super) fn present(&mut self, p: &OwnershipPosition) -> Result<GuardId, EvolvingError> {
         let live = self.owner_live_when(p.owner)?;
         if self.guards.is_false(live)? {
@@ -451,7 +494,7 @@ impl Changes {
         }
     }
 
-    fn revision(&self, owner: OwnerId, point: StoragePointId) -> usize {
+    pub(super) fn revision(&self, owner: OwnerId, point: StoragePointId) -> usize {
         let at = point.ordinal();
         let context = self.contexts[at];
         let Some(changes) = self.revisions.get(&owner) else {

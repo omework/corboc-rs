@@ -4,13 +4,6 @@
 use super::*;
 use crate::types::Type;
 
-#[derive(Clone, Copy)]
-enum Coordinates {
-    Element(Option<u64>),
-    Bytes(Option<ByteRange>),
-    Other,
-}
-
 /// Empty interval selections have a live identity/restitution link but cover
 /// no bytes of their parent. Shared by overlap and current-availability queries.
 pub(crate) fn component_is_empty(
@@ -26,22 +19,23 @@ pub(crate) fn component_is_empty(
     }
 }
 
-impl Engine<'_> {
-    fn coordinates(&self, component: Component) -> Coordinates {
+impl OwnershipIdentities {
+    /// The same logical coordinate drives disjointness and exact byte requests.
+    /// A dynamic index with no numeric proof can overlap any nonempty request.
+    pub(crate) fn component_selection(&self, component: Component) -> Option<SelectionRegion> {
         match component {
-            Component::Index(index) => Coordinates::Element(Some(index)),
-            Component::Interval(range, _) => Coordinates::Bytes(Some(range)),
-            Component::Selected(selection) | Component::Element(selection) => {
-                match self.ids.selection_region(selection) {
-                    Some(SelectionRegion::Element(index)) => Coordinates::Element(index),
-                    Some(SelectionRegion::Bytes(range)) => Coordinates::Bytes(range),
-                    None => Coordinates::Element(None),
-                }
-            }
-            _ => Coordinates::Other,
+            Component::Index(index) => Some(SelectionRegion::Element(Some(index))),
+            Component::Interval(range, _) => Some(SelectionRegion::Bytes(Some(range))),
+            Component::Selected(selection) | Component::Element(selection) => Some(
+                self.selection_region(selection)
+                    .unwrap_or(SelectionRegion::Element(None)),
+            ),
+            _ => None,
         }
     }
+}
 
+impl Engine<'_> {
     #[cfg(test)]
     pub(super) fn check_region_pair(
         &self,
@@ -60,8 +54,8 @@ impl Engine<'_> {
         left: Component,
         right: Component,
     ) -> Result<(), ValidationError> {
-        let a = self.coordinates(left);
-        let b = self.coordinates(right);
+        let a = self.ids.component_selection(left);
+        let b = self.ids.component_selection(right);
         if component_is_empty(self.ids, left) || component_is_empty(self.ids, right) {
             return Ok(());
         }
@@ -69,11 +63,21 @@ impl Engine<'_> {
             return Err(ValidationError::OverlappingRegions);
         }
         let overlap = match (a, b) {
-            (Coordinates::Other, Coordinates::Other) => Some(false),
-            (Coordinates::Element(Some(a)), Coordinates::Element(Some(b))) => Some(a == b),
-            (Coordinates::Bytes(Some(a)), Coordinates::Bytes(Some(b))) => Some(a.overlaps(b)),
-            (Coordinates::Element(Some(index)), Coordinates::Bytes(Some(range)))
-            | (Coordinates::Bytes(Some(range)), Coordinates::Element(Some(index))) => {
+            (None, None) => Some(false),
+            (Some(SelectionRegion::Element(Some(a))), Some(SelectionRegion::Element(Some(b)))) => {
+                Some(a == b)
+            }
+            (Some(SelectionRegion::Bytes(Some(a))), Some(SelectionRegion::Bytes(Some(b)))) => {
+                Some(a.overlaps(b))
+            }
+            (
+                Some(SelectionRegion::Element(Some(index))),
+                Some(SelectionRegion::Bytes(Some(range))),
+            )
+            | (
+                Some(SelectionRegion::Bytes(Some(range))),
+                Some(SelectionRegion::Element(Some(index))),
+            ) => {
                 let byte_storage = matches!(self.types.get(parent_type),
                     Some(Type::Sequence(element)) if matches!(self.types.get(*element), Some(Type::Builtin(crate::ast::BuiltinTypeKind::U8))));
                 byte_storage.then_some(range.start <= index && index < range.end)

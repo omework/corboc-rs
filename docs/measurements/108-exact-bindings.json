@@ -1,0 +1,341 @@
+{
+  "compiler_sha256": "9573e35a0571bb1f166dfd053fb137cd600392a709dd050deb8b290506767ee9",
+  "fixture": {
+    "client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d"
+  },
+  "before": [
+    {
+      "ms": {
+        "compilation": 12811.853667,
+        "source_loading": 206.995625,
+        "symbols": 3.3425,
+        "types": 50.799541,
+        "ownership": 1464.159458,
+        "memory": 2643.54875,
+        "memory.flow": 1309.69775,
+        "memory.placement": 703.944375,
+        "memory.addresses": 1328.92175,
+        "memory.linking": 4.224417,
+        "backend_ir": 2146.484458,
+        "cpp_emission": 1.391167,
+        "native": 6282.605542
+      },
+      "exit": 42
+    },
+    {
+      "ms": {
+        "compilation": 12659.531667,
+        "source_loading": 188.94575,
+        "symbols": 3.252,
+        "types": 50.346334,
+        "ownership": 1461.453708,
+        "memory": 2640.564792,
+        "memory.flow": 1311.422,
+        "memory.placement": 700.431335,
+        "memory.addresses": 1324.373208,
+        "memory.linking": 4.07475,
+        "backend_ir": 2142.864834,
+        "cpp_emission": 1.328417,
+        "native": 6160.596125
+      },
+      "exit": 42
+    },
+    {
+      "ms": {
+        "compilation": 12830.615709,
+        "source_loading": 186.999709,
+        "symbols": 3.162167,
+        "types": 50.212042,
+        "ownership": 1462.920875,
+        "memory": 2643.2085,
+        "memory.flow": 1311.00525,
+        "memory.placement": 702.767917,
+        "memory.addresses": 1327.548791,
+        "memory.linking": 3.993958,
+        "backend_ir": 2168.453084,
+        "cpp_emission": 1.360209,
+        "native": 6303.985959
+      },
+      "exit": 42
+    }
+  ],
+  "after": [
+    {
+      "ms": {
+        "compilation": 11549.889917,
+        "source_loading": 185.764958,
+        "symbols": 3.191417,
+        "types": 50.523959,
+        "ownership": 1484.823125,
+        "memory": 1358.782375,
+        "memory.flow": 1353.256708,
+        "memory.placement": 718.113999,
+        "memory.addresses": 0.368041,
+        "memory.linking": 4.481959,
+        "backend_ir": 2314.95375,
+        "cpp_emission": 1.34625,
+        "native": 6141.001416
+      },
+      "exit": 42
+    },
+    {
+      "ms": {
+        "compilation": 11542.221416,
+        "source_loading": 187.087791,
+        "symbols": 3.210292,
+        "types": 51.484916,
+        "ownership": 1465.890709,
+        "memory": 1310.485875,
+        "memory.flow": 1305.2405,
+        "memory.placement": 701.627083,
+        "memory.addresses": 0.384709,
+        "memory.linking": 4.219084,
+        "backend_ir": 2334.088125,
+        "cpp_emission": 1.44675,
+        "native": 6178.108875
+      },
+      "exit": 42
+    },
+    {
+      "ms": {
+        "compilation": 11435.731167,
+        "source_loading": 185.892042,
+        "symbols": 3.185166,
+        "types": 50.288625,
+        "ownership": 1461.349,
+        "memory": 1313.258458,
+        "memory.flow": 1308.046417,
+        "memory.placement": 704.091291,
+        "memory.addresses": 0.383458,
+        "memory.linking": 4.228708,
+        "backend_ir": 2302.130958,
+        "cpp_emission": 1.351083,
+        "native": 6108.696542
+      },
+      "exit": 42
+    }
+  ],
+  "previous_sha256": "087dec33f169ddfb94b18528ce7823a3f9ae18f4fdbd1b4dcadbb7f2d13c6589",
+  "order": [
+    "before",
+    "after",
+    "after",
+    "before",
+    "before",
+    "after"
+  ],
+  "method": "Cargo dev compiler, normal native build with CORBO_TIMINGS=1, CORBO_ADDRESS_TIMINGS=0. Stage time in milliseconds.",
+  "detailed": {
+    "before": [
+      {
+        "ms": {
+          "compilation": 11610.007083,
+          "source_loading": 171.136084,
+          "symbols": 3.00675,
+          "types": 46.050458,
+          "ownership": 1338.492959,
+          "memory": 2424.461667,
+          "memory.flow": 1191.412334,
+          "memory.placement": 635.361541,
+          "memory.addresses": 1228.688333,
+          "memory.linking": 3.772833,
+          "backend_ir": 1967.006125,
+          "cpp_emission": 1.244458,
+          "native": 5647.731583
+        },
+        "address_self_ns": {
+          "Reservations": 24458,
+          "Values": 304081,
+          "Dependencies": 5083,
+          "Bounds": 7459,
+          "Coverage": 3958221,
+          "Geometry": 303019235,
+          "SlotScan": 53124779,
+          "BindingIndex": 11291706,
+          "BindingHits": 206917,
+          "Roots": 270205181,
+          "Descendants": 60788243,
+          "RepeatedRoots": 0,
+          "ComponentStorage": 172699755,
+          "Active": 46772577,
+          "Initialized": 37268528,
+          "Pieces": 44699262,
+          "SequenceBounds": 8655189,
+          "Holes": 27900824,
+          "HoleAvailability": 48615832,
+          "HoleMembership": 17030653,
+          "Symbols": 22668094,
+          "SymbolAvailability": 70957547,
+          "SymbolStorage": 0,
+          "Regions": 27922708
+        },
+        "exit": 42
+      },
+      {
+        "ms": {
+          "compilation": 11685.521833,
+          "source_loading": 170.189292,
+          "symbols": 2.864458,
+          "types": 45.248917,
+          "ownership": 1342.180625,
+          "memory": 2429.852209,
+          "memory.flow": 1199.490542,
+          "memory.placement": 641.190291,
+          "memory.addresses": 1225.851875,
+          "memory.linking": 3.849,
+          "backend_ir": 2008.101708,
+          "cpp_emission": 1.243916,
+          "native": 5676.547041
+        },
+        "address_self_ns": {
+          "Reservations": 20960,
+          "Values": 327876,
+          "Dependencies": 5790,
+          "Bounds": 7167,
+          "Coverage": 3881984,
+          "Geometry": 303005028,
+          "SlotScan": 53455053,
+          "BindingIndex": 11523581,
+          "BindingHits": 205164,
+          "Roots": 269948114,
+          "Descendants": 60879671,
+          "RepeatedRoots": 0,
+          "ComponentStorage": 172378875,
+          "Active": 46470645,
+          "Initialized": 37193415,
+          "Pieces": 44688347,
+          "SequenceBounds": 8535404,
+          "Holes": 27898740,
+          "HoleAvailability": 47855741,
+          "HoleMembership": 16990782,
+          "Symbols": 22592546,
+          "SymbolAvailability": 70229920,
+          "SymbolStorage": 0,
+          "Regions": 27398409
+        },
+        "exit": 42
+      },
+      {
+        "ms": {
+          "compilation": 11707.312583,
+          "source_loading": 172.841667,
+          "symbols": 2.835792,
+          "types": 46.13,
+          "ownership": 1370.17025,
+          "memory": 2441.471083,
+          "memory.flow": 1208.600625,
+          "memory.placement": 645.623876,
+          "memory.addresses": 1228.414084,
+          "memory.linking": 3.855083,
+          "backend_ir": 1996.38975,
+          "cpp_emission": 1.234125,
+          "native": 5666.872875
+        },
+        "address_self_ns": {
+          "Reservations": 19291,
+          "Values": 329917,
+          "Dependencies": 5251,
+          "Bounds": 7207,
+          "Coverage": 3864117,
+          "Geometry": 304288205,
+          "SlotScan": 53325013,
+          "BindingIndex": 11321209,
+          "BindingHits": 204521,
+          "Roots": 270237457,
+          "Descendants": 60834356,
+          "RepeatedRoots": 0,
+          "ComponentStorage": 172330675,
+          "Active": 46460630,
+          "Initialized": 37088073,
+          "Pieces": 45060570,
+          "SequenceBounds": 8696508,
+          "Holes": 28077087,
+          "HoleAvailability": 48034850,
+          "HoleMembership": 17098089,
+          "Symbols": 22699166,
+          "SymbolAvailability": 70464955,
+          "SymbolStorage": 0,
+          "Regions": 27619894
+        },
+        "exit": 42
+      }
+    ],
+    "after": [
+      {
+        "ms": {
+          "compilation": 11546.8585,
+          "source_loading": 191.561875,
+          "symbols": 3.253708,
+          "types": 50.38825,
+          "ownership": 1467.216333,
+          "memory": 1324.836458,
+          "memory.flow": 1319.456334,
+          "memory.placement": 704.541334,
+          "memory.addresses": 0.45325,
+          "memory.linking": 4.297667,
+          "backend_ir": 2300.062166,
+          "cpp_emission": 1.351417,
+          "native": 6198.432875
+        },
+        "address_self_ns": {
+          "Reservations": 17709,
+          "Values": 338168,
+          "Dependencies": 5042,
+          "Bounds": 6832
+        },
+        "exit": 42
+      },
+      {
+        "ms": {
+          "compilation": 11579.291292,
+          "source_loading": 186.959917,
+          "symbols": 3.168625,
+          "types": 50.445,
+          "ownership": 1461.718209,
+          "memory": 1324.706541,
+          "memory.flow": 1319.255041,
+          "memory.placement": 710.083625,
+          "memory.addresses": 0.431167,
+          "memory.linking": 4.391666,
+          "backend_ir": 2301.772167,
+          "cpp_emission": 1.398125,
+          "native": 6239.439542
+        },
+        "address_self_ns": {
+          "Reservations": 12585,
+          "Values": 334251,
+          "Dependencies": 4915,
+          "Bounds": 6499
+        },
+        "exit": 42
+      },
+      {
+        "ms": {
+          "compilation": 11557.004083,
+          "source_loading": 188.223625,
+          "symbols": 3.218333,
+          "types": 50.922458,
+          "ownership": 1468.140459,
+          "memory": 1320.558208,
+          "memory.flow": 1315.236375,
+          "memory.placement": 705.02975,
+          "memory.addresses": 0.450042,
+          "memory.linking": 4.225292,
+          "backend_ir": 2293.829834,
+          "cpp_emission": 1.372958,
+          "native": 6221.072584
+        },
+        "address_self_ns": {
+          "Reservations": 12792,
+          "Values": 349706,
+          "Dependencies": 4916,
+          "Bounds": 6916
+        },
+        "exit": 42
+      }
+    ],
+    "method": "Earlier separate batches, CORBO_TIMINGS=1 and CORBO_ADDRESS_TIMINGS=1. Address breakdown in nanoseconds. Stage times in milliseconds."
+  }
+}

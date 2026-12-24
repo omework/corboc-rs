@@ -101,7 +101,6 @@ pub(super) struct CallbackEligibility {
 pub(super) struct ProofResources {
     pub entry: Option<EntryResources>,
     pub storage: StorageEvidence,
-    pub coverage: CoverageEvidence,
     pub metadata: ResourceColumns<Place, MetadataValue>,
     pub roots: ResourceColumns<SlotId, MetadataValue>,
     pub eligibility: ResourceColumns<Place, CallbackEligibility>,
@@ -129,7 +128,6 @@ impl ProofResources {
         types: &crate::types::TypeTable,
     ) -> StoragePointId {
         let point = self.storage.observe(state);
-        self.coverage.observe(state, point, ids, types);
         for value in super::metadata::metadata_values(state) {
             self.metadata.record(value.place.clone(), value, point);
         }

@@ -1,7 +1,6 @@
 //! Saved-resource queries for later passes. Conditions retain conjunctions of
 //! the relevant fields only; no ownership state or complete worlds are rebuilt.
 use super::*;
-use crate::timing::addresses::{AddressProfile, Phase};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceCondition {
@@ -136,12 +135,26 @@ impl BindingState<'_> {
         point: StoragePointId,
         when: GuardId,
     ) -> Result<Vec<SavedResourceValue<AddressId>>, GuardedResourceError> {
+        self.storage_at_with(namespace, source, point, when, |position| {
+            self.storage
+                .at(&self.guards, position, point, when)
+                .map(|values| values.into_iter().map(|(guard, address)| (guard, *address)))
+        })
+    }
+    pub(crate) fn storage_at_with<I: IntoIterator<Item = (GuardId, AddressId)>>(
+        &self,
+        namespace: ActivationId,
+        source: &Place,
+        point: StoragePointId,
+        when: GuardId,
+        mut resolve: impl FnMut(&OwnershipPosition) -> Result<I, GuardedResourceError>,
+    ) -> Result<Vec<SavedResourceValue<AddressId>>, GuardedResourceError> {
         let mut result = vec![];
         for value in self.place_at(namespace, source, point, when)? {
             let SavedSlotValue::Owned(position) = value.value else {
                 continue;
             };
-            for (under, &address) in self.storage.at(&self.guards, &position, point, when)? {
+            for (under, address) in resolve(&position)? {
                 if let Some(condition) = value.condition.and(&self.guards, under)? {
                     result.push(SavedResourceValue {
                         condition,
@@ -232,30 +245,13 @@ impl BindingState<'_> {
         GuardedResourceError,
     > {
         let roots = self.place_at(namespace, source, point, when)?;
-        self.descendants_from(&roots, point, when, None)
-    }
-
-    /// Expand the already selected alternatives. Re-resolving a slot for each
-    /// possible root repeats its ancestry, presence and guard checks.
-    pub(crate) fn descendants_from(
-        &self,
-        roots: &[SavedResourceValue<SavedSlotValue>],
-        point: StoragePointId,
-        when: GuardId,
-        timings: Option<&AddressProfile>,
-    ) -> Result<
-        Vec<SavedResourceValue<(Vec<Component>, OwnershipPosition, AddressId)>>,
-        GuardedResourceError,
-    > {
         let mut result = vec![];
-        for root in roots {
+        for root in &roots {
             let SavedSlotValue::Owned(root_position) = &root.value else {
                 continue;
             };
             for position in self.descendants.get(root_position).into_iter().flatten() {
-                let query = timings.and_then(|t| t.start(Phase::ComponentStorage));
                 let storage = self.storage.at(&self.guards, position, point, when)?;
-                drop(query);
                 for (stored, &address) in storage {
                     if let Some(condition) = root.condition.and(&self.guards, stored)? {
                         result.push(SavedResourceValue {

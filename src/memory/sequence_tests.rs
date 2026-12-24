@@ -373,7 +373,7 @@ fn multiple_returned_items_keep_distinct_storage_and_owned_fields() {
 }
 
 #[test]
-fn inserted_payload_coverage_keeps_actual_storage_and_typed_paths() {
+fn inserted_payload_lookup_keeps_actual_storage_and_typed_paths() {
     let p = super::tests::planned(
         "#(datastack:region_size=1K)struct Store{items:[i64];new(){}}fn run(){let store=Store::new();store.items.push(11);store.items.push(22);}",
     );
@@ -389,23 +389,25 @@ fn inserted_payload_coverage_keeps_actual_storage_and_typed_paths() {
     let FlowInstruction::AppendSequence { sequence, .. } = &loc.instruction else {
         panic!()
     };
-    let coverage = table
-        .coverage()
-        .at(&last.location, CoverageSide::After, sequence.slot)
-        .unwrap();
+    let bindings = p.bindings(&plan.key).unwrap();
     for insertion in &plan.sequence_insertions {
-        let address = table.value(insertion.item).unwrap().id;
-        assert!(coverage.regions.iter().any(|r| r.address == address
-            && r.path == vec![insertion.component]
-            && r.start == 0
-            && r.end == Some(8)));
+        let item = sequence.component(insertion.component);
+        let actual = bindings
+            .resolve(&last.location, BindingSide::After, &item)
+            .unwrap();
+        assert_eq!(Some(actual), table.value(insertion.item));
+        assert_eq!(actual.size.fixed(), Some(8));
     }
-    assert!(
-        coverage
-            .regions
-            .iter()
-            .any(|r| r.path.is_empty() && r.end == Some(32))
-    );
+    let bytes = |end| {
+        bindings.range(
+            &last.location,
+            BindingSide::After,
+            sequence,
+            crate::ownership::ByteRange { start: 0, end },
+        )
+    };
+    assert!(bytes(32).is_ok());
+    assert_eq!(bytes(33), Err(AddressError::OutOfBounds));
 }
 
 #[test]

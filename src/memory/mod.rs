@@ -2,14 +2,11 @@
 //! No parser, resolver, inference or ownership validator is invoked by this pass.
 use crate::ownership::execution::{BodyFlow, ExecutionFlow, FlowCode, Visit};
 mod address;
-mod coverage;
+mod bindings;
 mod storage_evidence;
 pub use storage_evidence::{MemoryPointId, PhysicalLifetimes};
 
-pub use coverage::{
-    BoundedRegion, CoverageSide, CoverageTable, MemoryLocation, PositionCoverage,
-    PositionCoverageTemplate, RegionTemplate,
-};
+pub use bindings::{BindingLookup, BindingSide, BoundedRegion, MemoryLocation};
 mod cursor;
 mod pages;
 pub use address::{
@@ -303,7 +300,7 @@ impl Default for AllocationContext {
     }
 }
 /// A finite shared-slot proof over one callable CFG. All witnesses use
-/// the same location keys as site lookup and physical coverage.
+/// the same location keys as site lookup and physical bindings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepeatReuseProof {
     pub site: SiteKey,
@@ -380,6 +377,8 @@ pub struct BlockMemoryPlan {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BodyMemoryPlan {
+    /// Index into the saved execution visits, including calls and exits.
+    visit_index: HashMap<MemoryLocation, usize>,
     /// Same indices as the saved flow graph. No duplicate graph or unrolled loops.
     pub blocks: Vec<BlockMemoryPlan>,
     pub candidates: Vec<ReturnCandidate>,
@@ -641,6 +640,6 @@ pub(crate) mod tests;
 mod constant_tests;
 
 #[cfg(test)]
-mod coverage_tests;
+mod binding_tests;
 #[cfg(test)]
 mod error_enum_tests;

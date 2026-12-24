@@ -442,14 +442,14 @@ the same datastack cursor. Overflow is a fatal runtime failure, not a recoverabl
 source Result. The numeric model tests the contract; do not claim OS protection
 or generated C++ exists. See docs/stages/47-bounded-addresses.md.
 
-Flat coverage is published by Program::addresses() from the binding state at each flow location.
-Use PositionCoverage/BoundedRegion with typed paths and existing MemoryAddressIds;
-never replace disjoint permissions with their enclosing byte span. Keep holes,
-zero-sized identities and enum conditions. Runtime-sized coverage uses saved
-initialized-backing recipes, not fabricated numeric bounds or payload capacity.
-Resolved coverage preserves existing reservation tokens across numerical address
-reuse. This is physical coverage, not another ownership/restitution validator or
-source reference type. See docs/stages/63-flat-coverage.md.
+The user removed flat coverage construction. Apply memory mutations directly.
+Query the requested binding at its execution location through Program::bindings.
+A holder's origin locates storage. Availability of the requested position and
+its branch guard determine whether it can be used. Never infer availability
+from a miss in the on-demand origin map. Keep holes inaccessible, preserve
+typed paths, zero-sized identities, enum conditions, initialized backing bounds
+and live reservation tokens. Do not enumerate the remaining available fields
+or ranges after each instruction. See docs/stages/104-exact-bindings.md.
 
 Datastacks first reserve virtual address capacity. Slot reservation, address
 derivation and frame/result binding must not commit payload pages. In the numeric

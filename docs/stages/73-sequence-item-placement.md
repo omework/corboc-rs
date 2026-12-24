@@ -87,21 +87,13 @@ instruction to initialize an item twice. A saved scalar copy must execute once
 from its acquired input; retained composites must not be copied. Construction, cell binding
 and initialized-count publication remain separate operations.
 
-## Flat coverage and restitution
+## Exact bindings and restitution
 
 Initialized cell backing alone does not include independently stored payloads.
-Coverage now descends through the saved inserted child trees and publishes their
-actual bounded addresses and typed paths alongside cell backing. Available linked
-items are not replaced with the enclosing backing span. Ordinary transferred
-children remain holes. [Stage 74](74-array-partial-availability.md) preserves
-known selected-element holes; unresolved coordinates still have no invented
-numeric complement.
-
-The planner retains the successful immutable ownership resource. It neither
-edits debts nor repeats cleanup validation. Source tests verify a contained
-temporary's exact original target before/after insertion, cleanup once per Item,
-and restoration after the container ends. Numeric tests exercise caller/result
-forwarding and child reset while checking the same physical address and token.
+[Direct requests](104-exact-bindings.md) select each inserted item's typed
+path and actual storage separately. The shared flow supplies mutations and
+the owner stack determines restitution. Neither querying a holder nor
+releasing it can widen the initialized backing.
 
 Reservation, forwarding and metadata resolution commit no payload pages. Actual
 checked accesses still use ordinary size/alignment/bounds checks. Release follows

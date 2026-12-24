@@ -65,7 +65,7 @@ failure behavior, and relevant tests. Planned work is identified explicitly.
 | Byte interval selection | Saved byte interfaces, owner positions and bounded reservations | Same-type ranges, label-bound extents, exact restitution and native byte descriptors | [60 — Byte intervals](60-byte-intervals.md) |
 | Backend completion ledger | Saved representations of the same compiler pipeline | Tested callable, partial, literal, finalization and async execution | [61 — Backend completion](61-backend-completion.md) |
 | Backend execution closure | Saved computations, selected predecessors, capture roots and immutable operands | Executable integer ranges, selected writes, input-rooted async reservations and constant captures | [62 — Backend execution gaps](62-backend-execution-gaps.md) |
-| Flat position coverage | Saved ownership witnesses, component layouts and bounded storage bindings | Typed flat permitted regions with holes, deferred sequence bounds and instance-safe narrowing | [63 — Flat coverage](63-flat-coverage.md) |
+| Exact position requests | Execution visits, saved bindings and bounded addresses | Selected field and interval lookups with instance-safe narrowing | [63 — Bounded access](63-flat-coverage.md) |
 | Standard library migration | Ordinary Corbo modules loaded through the existing driver | Verified initial source APIs, full reference inventory and explicit native boundary blockers | [64 — Standard library](64-standard-library.md) |
 | Native interoperation | Opaque CST bodies, resolved operands and saved ownership/address facts | Constant C++ pointer bindings with explicit unchecked execution contracts | [65 — Native blocks](65-native-blocks.md) |
 
@@ -230,7 +230,7 @@ defines the validation architecture; state storage alone is not a proof.
 | Repeated call-result placement | Saved CFG edges, convergence address correspondences and validated states | Finite caller reservations, saved reuse witnesses and native Timer integration | [70 — Repeated placement](70-repeated-placement.md) |
 | Stored sequence item ownership | Typed source calls, existing item trees, sequence state and insertion identities | Retained child mirrors and exact-prefix source check; repeated contents and native integration pending | [71 — Stored items](71-stored-sequence-items.md) |
 | Native growing bounds | Saved usable reservations and bounded initialization/range locations | ABI 3 current/optional growth bindings, checked prepare/commit and source-backed transport | [72 — Native growing bounds](72-native-growing-bounds.md) |
-| Sequence item placement | Saved append/copy witnesses, item trajectories, compiler cell layouts and invocation identities | Stable composite reservations, fresh scalar component destinations, caller requirements and flat coverage | [73 — Sequence item placement](73-sequence-item-placement.md) |
+| Sequence item placement | Saved append/copy witnesses, item trajectories, compiler cell layouts and invocation identities | Stable composite reservations, fresh scalar component destinations, caller requirements and typed item bindings | [73 — Sequence item placement](73-sequence-item-placement.md) |
 | Array partial availability | Saved index typing, captured coordinates, existing position trees and cell layouts | Shared overlap validation, scalar copy, exact restitution and physical holes | [74 — Array partial availability](74-array-partial-availability.md) |
 | Sequence execution and queries | Saved primitive calls, cell layouts, selected identities and insertion placement | Finite checked append/index execution, read len/capacity and source-to-native byte comparison | [75 — Sequence execution](75-sequence-execution.md) |
 | Scalar-prefix proof coverage | Successful primitive graph/proof, scalar types and immutable requirements | Saved coverage facts and reduced redundant prefix replay, preserving complete returns | [76 — Scalar prefix coverage](76-scalar-prefix-coverage.md) |
@@ -268,3 +268,5 @@ defines the validation architecture; state storage alone is not a proof.
 - [100 — Direct binding and component lookups](100-direct-bindings.md)
 - [101 — Direct resolution across the compiler](101-direct-resolution.md)
 - [102 — Direct lookups at ownership scope exits](102-ownership-exit-indexes.md)
+- [103 — Original storage of temporary holders](103-mask-origins.md)
+- [104 — Exact binding queries](104-exact-bindings.md)

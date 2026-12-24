@@ -116,11 +116,12 @@ impl BoundStep {
         resources: &BindingState<'_>,
         descriptors: &[DescriptorLifetime],
         ids: &OwnershipIdentities,
+        masks: &mut masks::MaskOrigins<'_>,
     ) {
         let namespace = resources.points[self.before.ordinal()].namespace;
 
-        let read = |source: &Place, at, when| {
-            resources
+        let mut read = |source: &Place, at, when| {
+            masks
                 .storage_at(namespace, source, at, when)
                 .map_err(|e| format!("invalid saved operand: {e:?}"))
         };

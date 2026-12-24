@@ -291,23 +291,11 @@ fn pipeline_timings_are_opt_in_and_preserve_emitted_cpp_and_failure_boundaries()
     assert_eq!(plain.stdout, detailed.stdout);
     assert!(details(&timed.stderr).is_empty());
     let samples = details(&detailed.stderr);
-    for phase in [
-        "Reservations",
-        "Values",
-        "Dependencies",
-        "Bounds",
-        "Coverage",
-        "Geometry",
-        "Roots",
-        "Descendants",
-        "BindingIndex",
-        "Regions",
-    ] {
+    // No implicit scan of all slots or projections during address construction.
+    assert_eq!(samples.len(), 4);
+    for phase in ["Reservations", "Values", "Dependencies", "Bounds"] {
         assert!(samples[phase].0 > 0, "missing {phase}");
     }
-    assert!(samples["Coverage"].1 >= samples["Geometry"].1);
-    assert_eq!(samples["RepeatedRoots"].0, 0);
-    assert_eq!(samples["SymbolStorage"].0, 0);
     let stages = timing_stages(&timed.stderr);
     for name in [
         "compilation",

@@ -6,6 +6,7 @@ mod deferred;
 mod fallback;
 mod flow;
 mod lifetime;
+mod masks;
 mod observations;
 mod operands;
 mod owned;
@@ -205,7 +206,7 @@ impl MemoryPlanner {
         flow::link_returns(planning.effects(), &mut bodies);
         drop(linking);
         let _addresses = crate::timing::Span::new("memory.addresses");
-        let addresses = AddressResource::build(&execution, &layouts, &bodies, program.types())
+        let addresses = AddressResource::build(&layouts, &bodies, program.types())
             .map_err(|e| vec![error(None, program.root_node(), e)])?;
         program.install_memory(MemoryInfo {
             flow: execution,
@@ -1083,6 +1084,7 @@ impl<'a> Pass<'a> {
             .collect();
         drop(visits);
         let sequence_insertions = self.plan_insertions(&addresses, &locations)?;
+        let mut visit_index = HashMap::with_capacity(locations.len());
         let copied_elements: BTreeSet<_> = sequence_insertions
             .iter()
             .filter(|i| i.copy)
@@ -1738,6 +1740,7 @@ impl<'a> Pass<'a> {
             stack.enter(frame, &mut entry);
         }
         for (i, (step, location)) in self.body.state.steps.iter().zip(locations).enumerate() {
+            visit_index.insert(location.clone(), i);
             if !self.body.state.storage.is_runtime_observation(step.before)
                 && step.creations.is_empty()
                 && step.endings.is_empty()
@@ -2036,6 +2039,7 @@ impl<'a> Pass<'a> {
             })
             .collect::<Result<_, _>>()?;
         Ok(BodyMemoryPlan {
+            visit_index,
             value_types,
             blocks,
             candidates: vec![],
