@@ -209,19 +209,90 @@ impl LocalColumn<'_, OwnershipPosition, AddressId> {
 }
 
 impl LocalColumn<'_, OwnershipPosition, AddressId> {
-    /// Invalidation keys for consumers of guarded storage. A structural write
-    /// can change the presence of every descendant. A stack can participate
-    /// in several owners, including a masked parent and its current holder.
-    /// The caller also accounts for changes of reach and frame ancestry.
-    pub(crate) fn storage_edits(&self) -> Vec<Vec<OwnerId>> {
-        self.ctx.changes().owners.clone()
+    /// Index the committed writes that can change this position's physical
+    /// binding. Use the same dependencies as LocalQuery::present. Neither a
+    /// bounds/read change nor an unrelated sibling writes this binding.
+    /// Scope entry/exit and the flow guard are handled by the flow walker.
+    pub(crate) fn storage_write_points(&self, p: &OwnershipPosition) -> Vec<usize> {
+        let raw = &self.ctx.raw;
+        let Some(storage) = raw.storage.rows.get(p) else {
+            return vec![];
+        };
+        let mut writes: Vec<_> = storage.iter().map(|&(at, _)| at).collect();
+        let first = writes[0];
+        let mut position = p.clone();
+        loop {
+            if let Some(rows) = raw.positions.rows.get(&position) {
+                for (i, (at, facts)) in rows.iter().enumerate() {
+                    if i > 0
+                        && let (Some(old), Some(new)) = (&rows[i - 1].1, facts)
+                        && old.initialization.same_node(&new.initialization)
+                    {
+                        continue;
+                    }
+                    writes.push(*at);
+                }
+            }
+            let mut field = |key| {
+                if let Some(rows) = raw.fields.rows.get(&(position.clone(), key)) {
+                    writes.extend(rows.iter().map(|&(at, _)| at));
+                }
+            };
+            field(StructuralField::Region);
+            if let Some(&component) = p.path.get(position.path.len()) {
+                field(StructuralField::Child(component));
+                if let Component::Alternative(tag, _) = component {
+                    field(StructuralField::Alternative(tag));
+                }
+            }
+            // A pop or push can change membership here or the active
+            // ancestor through which this position is reached.
+            for region in raw.regions_by_position.get(&position).into_iter().flatten() {
+                if let Some(rows) = raw.stacks.rows.get(region) {
+                    writes.extend(rows.iter().map(|&(at, _)| at));
+                }
+            }
+            if position.path.pop().is_none() {
+                break;
+            }
+        }
+        writes.retain(|&at| at >= first);
+        writes.sort_unstable();
+        writes.dedup();
+        writes
     }
+
+    /// A definite end clears this binding without a guarded lookup. A
+    /// conditional end must still pass through the shared field equations.
+    pub(crate) fn binding_ended(&self, p: &OwnershipPosition, point: StoragePointId) -> bool {
+        assert_eq!(self.ctx.raw.domain, Some(point.domain()));
+        assert!(point.ordinal() < self.ctx.raw.frames.len());
+        self.ctx
+            .raw
+            .positions
+            .at(p, point)
+            .and_then(Option::as_ref)
+            .is_none_or(|facts| facts.initialization.as_known() == Some(&Initialization::Ended))
+    }
+
     pub(crate) fn origin(&self, owner: OwnerId) -> Option<ActivationId> {
         self.ctx.raw.origins.get(&owner).copied()
     }
 }
 
 impl LocalColumn<'_, ActivationId, SavedScope> {
+    /// Entry and settlement guards can change without switching frames.
+    pub(crate) fn scope_write_points(&self, id: ActivationId) -> impl Iterator<Item = usize> + '_ {
+        self.ctx
+            .raw
+            .scopes
+            .rows
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|&(at, _)| at)
+    }
+
     /// An activation outside this immutable ancestry has a false live guard.
     /// Membership in the chain still needs the ordinary scope guard query.
     pub(crate) fn scope_candidates(&self, point: StoragePointId) -> &[ActivationId] {

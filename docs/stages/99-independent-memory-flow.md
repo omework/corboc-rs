@@ -76,8 +76,8 @@ result type supplies the layout. The body determines which values exist.
    component paths and insertion identities under their joint guards.
 3. At each return, select the live result and its current components. At
    each suspension, pin the live roots through continuation or cancellation.
-   The [cursor](../../src/memory/planner/observations.rs) updates physical
-   memberships for touched identities. It excludes nonphysical settlement
+   [Storage mutations](106-storage-mutations.md) update physical
+   memberships for changed positions. The planner excludes nonphysical settlement
    from runtime releases. A masked value still occupies storage.
 4. Placement uses the completed local state and links caller requirements
    before construction. Release follows the instruction's cleanup, including

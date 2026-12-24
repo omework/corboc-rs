@@ -247,7 +247,7 @@ fn edge_mutations_match_exhaustive_liveness_in_both_directions() {
         let (_, state) = flow::walk(&p, info, source, &policies).unwrap();
         let mut pass = Pass::new(&p, info, &memory.layouts, &policies, body, true, state);
         pass.settle().unwrap();
-        let index = &pass.observations;
+        let index = &pass.lifetimes;
         let mut previous = None;
         for &point in &pass.lifetime_points {
             let expected = pass.physical_snapshot(point);
@@ -303,10 +303,10 @@ fn flow_cursor_preserves_storage_and_slot_guards_across_branch_and_loop_seeks() 
         let r = &source.bindings;
         let mut previous = None;
         for &point in &state.lifetime_points {
-            let at = state.observations.id(point);
+            let at = state.lifetimes.id(point);
             backward |= previous.is_some_and(|prior| at.0 < prior);
             previous = Some(at.0);
-            let actual = &state.observations.storage;
+            let actual = &state.lifetimes.storage;
             let expected = occupancy(&body.state.storage, point);
             assert_eq!(actual.live(at).collect::<BTreeSet<_>>(), expected.live);
             let links = actual
@@ -341,4 +341,66 @@ fn flow_cursor_preserves_storage_and_slot_guards_across_branch_and_loop_seeks() 
         backward && selected,
         "exercise non-linear order and active slots"
     );
+}
+
+#[test]
+fn direct_interval_writes_match_every_physical_boundary_including_cancellation() {
+    let mut total = 0;
+    let mut pinned = false;
+    for source in [
+        concat!(
+            "struct Leaf{n:i64;new(n:i64){self.n=n;}}",
+            "struct Pair{a:Leaf;b:Leaf;new(){self.a=Leaf::new(1);self.b=Leaf::new(2);}}",
+            "fn work(p:Pair,flag:read bool){if flag{let x:=p.a;x.n+=1;}",
+            "else{let y:=p.b;y.n+=2;}p.a=Leaf::new(3);}",
+            "fn main(){let p=Pair::new();work(p,true);}"
+        ),
+        concat!(
+            "enum Choice{Left(i64),Right(i64)}",
+            "fn choose(flag:bool)Choice{if flag{return Choice::Left(1);}return Choice::Right(2);}",
+            "fn run(flag:bool){let c=choose(flag);c=Choice::Right(3);}"
+        ),
+        concat!(
+            "struct Data{value:i64;new(){self.value=1;}}",
+            "async fn leaf(value:Data){yield;}",
+            "async fn work(value:Data){let task=leaf(value);yield;task.await;}",
+            "fn main(){let value=Data::new();let task=work(value);}"
+        ),
+    ] {
+        let p = super::super::tests::planned(source);
+        let memory = p.memory().unwrap();
+        let policies = ScopedPolicies::new(&p, &memory.policies);
+        let info = &Planning::walked(&p);
+        for body in info.bodies() {
+            let code = &info.source.bodies[&body.effects.key];
+            let (walked, state) = flow::walk(&p, info, code, &policies).unwrap();
+            let index = &state.lifetimes;
+            let mut visits = 0;
+            for saved in &code.bindings.points {
+                let Some(at) = index.lookup(saved.id) else {
+                    assert!(!saved.runtime);
+                    continue;
+                };
+                visits += 1;
+                let expected = occupancy(&walked.state.storage, saved.id);
+                pinned |= !expected.pins.is_empty();
+                assert_eq!(index.frames(saved.id), expected.frames);
+                assert_eq!(index.pins(saved.id), expected.pins);
+                assert_eq!(
+                    index.storage.live(at).collect::<BTreeSet<_>>(),
+                    expected.live
+                );
+                let links = index
+                    .storage
+                    .parent_relations()
+                    .map(|(child, parent, component)| (child, (parent, component)))
+                    .filter(|&key| index.storage.has_link(at, key))
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(links, expected.parents);
+            }
+            assert_eq!(visits, index.storage.points().len());
+            total += visits;
+        }
+    }
+    assert!(total > 0 && pinned);
 }

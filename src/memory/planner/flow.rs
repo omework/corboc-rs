@@ -291,7 +291,7 @@ struct Frame<'a> {
     state: state::FlowState,
     groups: BTreeMap<Option<(BlockId, Option<usize>)>, Visits>,
     physical: Vec<bool>,
-    cursor: observations::Cursor<'a>,
+    storage: storage_mutations::StorageMutations,
     masks: masks::MaskOrigins<'a>,
     pending: Vec<BlockId>,
     visited: Vec<bool>,
@@ -365,6 +365,7 @@ impl<'a> Frame<'a> {
 
         let visited = vec![false; blocks.len()];
         state.blocks = blocks;
+        let storage = storage_mutations::StorageMutations::new(source, &mut state.storage);
         Self {
             source,
             resolved,
@@ -372,7 +373,7 @@ impl<'a> Frame<'a> {
             state,
             groups,
             physical,
-            cursor: observations::Cursor::new(&source.bindings),
+            storage,
             masks: masks::MaskOrigins::new(&source.bindings),
             pending: vec![graph.entry],
             visited,
@@ -426,7 +427,7 @@ impl<'a> Frame<'a> {
         let Self {
             resolved,
             state,
-            cursor,
+            storage,
             physical,
             ..
         } = self;
@@ -472,13 +473,11 @@ impl<'a> Frame<'a> {
                 .bind_suspension(suspension.point, &suspension.endings, ids);
         }
         for point in visits.points {
-            cursor.observe(
-                point,
-                &mut resolved.storage,
-                &mut state.observations,
-                &mut state.parents,
-                physical[point.ordinal()],
-            );
+            let physical = physical[point.ordinal()];
+            let mutation = storage.resolve(resolved, point, physical);
+            state
+                .storage
+                .apply(mutation, &mut state.lifetimes, &mut state.parents, resolved);
         }
 
         if let Some((block, Some(index))) = point {
@@ -496,6 +495,8 @@ impl<'a> Frame<'a> {
         while let Some(&point) = self.groups.keys().next() {
             self.apply(program, info, policies, point)?;
         }
+
+        std::mem::take(&mut self.state.storage).finish(&mut self.state.lifetimes);
 
         // CFG visitation order may differ from the execution coordinates.
         // Keep alternatives at one location in their original guard order.

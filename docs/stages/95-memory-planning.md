@@ -13,22 +13,20 @@ the executable schedule together. On failure it publishes none of them.
 
 ## 1. Build the lifetime table once
 
-[Observations](../../src/memory/planner/observations.rs) indexes the saved
-points of each concrete body. Repeated mentions of an observation use one
-physical ID. Different observations with identical contents keep their own
-IDs. The planner includes the endpoints needed for unwind and cancellation.
+[Stage 106](106-storage-mutations.md) replaces the observation cursor.
+Repeated mentions of one location use one physical ID. Different locations
+with identical contents keep their own IDs. The planner includes the
+endpoints needed for unwind and cancellation.
 
-1. Stream the changed position keys from the immutable ownership columns.
+1. Apply the committed position edits from the execution flow.
    A known end removes a key. Conditional positions remain candidates.
-2. At each requested point, check the owning activation, query the guarded
-   column and intersect it with reachability. A parent link requires the
+2. Resolve a changed binding under its activation and intersect its guard
+   with reachability. A parent link requires the
    child and parent guards to hold together. Two individually possible
    addresses alone never establish containment.
-3. Include capture pins and the holds of active call frames. Record live
-   addresses, parent links and scope membership in `PhysicalLifetimes`.
-   Append the keys that changed since the preceding indexed point. Discard
-   the working sets after projection. The preliminary descriptor index reads
-   only indexed children and their parents.
+3. Include capture pins and the holds of active call frames. Write completed
+   intervals to `PhysicalLifetimes` and retain the keys that changed. Reuse
+   the scope handle while its ancestry and guard remain unchanged.
 4. For an edge from P to Q, collect changed addresses between the two
    coordinates in either direction. A change on a different path may add a
    candidate. Only the actual endpoints can establish a release or new link.

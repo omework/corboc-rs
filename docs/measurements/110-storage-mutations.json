@@ -1,0 +1,315 @@
+{
+  "baseline_commit": "19c07c0",
+  "compiler_sha256": {
+    "base": "35f2246957d1ebe59be7db3e844b2acf1b09e3f623570ea83462056312a57b1c",
+    "after": "a17bf98d474f6ed9f8282b0ef0d3ff39606f12e48ecb6e3bcad1f2576e310294"
+  },
+  "fixture": {
+    "client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d"
+  },
+  "runs": [
+    {
+      "version": "base",
+      "ms": {
+        "compilation": 10943.904208,
+        "source_loading": 193.582708,
+        "symbols": 3.256,
+        "types": 49.082417,
+        "ownership": 1437.7995,
+        "memory": 831.664542,
+        "memory.flow": 826.435792,
+        "memory.placement": 236.91758399999998,
+        "memory.addresses": 0.380167,
+        "memory.linking": 4.19825,
+        "backend_ir": 2268.774833,
+        "cpp_emission": 1.38975,
+        "native": 6145.96525,
+        "constants": 0.380541
+      },
+      "exit": 42
+    },
+    {
+      "version": "after",
+      "ms": {
+        "compilation": 10594.231875,
+        "source_loading": 204.814083,
+        "symbols": 3.201625,
+        "types": 50.004042,
+        "ownership": 1440.550209,
+        "memory": 602.166041,
+        "memory.flow": 597.126833,
+        "memory.placement": 245.580791,
+        "memory.addresses": 0.373625,
+        "memory.linking": 4.025333,
+        "backend_ir": 2298.548916,
+        "cpp_emission": 1.488917,
+        "native": 5982.112292,
+        "constants": 0.367875
+      },
+      "exit": 42
+    },
+    {
+      "version": "after",
+      "ms": {
+        "compilation": 10852.439333,
+        "source_loading": 181.196167,
+        "symbols": 3.089708,
+        "types": 48.827542,
+        "ownership": 1431.002208,
+        "memory": 608.458917,
+        "memory.flow": 603.238584,
+        "memory.placement": 249.711748,
+        "memory.addresses": 0.357792,
+        "memory.linking": 4.2185,
+        "backend_ir": 2281.798542,
+        "cpp_emission": 1.363542,
+        "native": 6286.871209,
+        "constants": 0.370625
+      },
+      "exit": 42
+    },
+    {
+      "version": "base",
+      "ms": {
+        "compilation": 10954.586291,
+        "source_loading": 214.051125,
+        "symbols": 4.09025,
+        "types": 61.989959,
+        "ownership": 1529.32925,
+        "memory": 846.968625,
+        "memory.flow": 841.327458,
+        "memory.placement": 240.75408299999998,
+        "memory.addresses": 0.392333,
+        "memory.linking": 4.315042,
+        "backend_ir": 2280.213375,
+        "cpp_emission": 1.488459,
+        "native": 5998.516584,
+        "constants": 0.39825
+      },
+      "exit": 42
+    },
+    {
+      "version": "base",
+      "ms": {
+        "compilation": 10895.071583,
+        "source_loading": 182.069875,
+        "symbols": 3.085292,
+        "types": 48.772833,
+        "ownership": 1446.391833,
+        "memory": 833.065083,
+        "memory.flow": 827.843041,
+        "memory.placement": 236.009833,
+        "memory.addresses": 0.406625,
+        "memory.linking": 4.213083,
+        "backend_ir": 2285.470125,
+        "cpp_emission": 1.370417,
+        "native": 6084.897666,
+        "constants": 0.386917
+      },
+      "exit": 42
+    },
+    {
+      "version": "after",
+      "ms": {
+        "compilation": 10618.485167,
+        "source_loading": 206.021042,
+        "symbols": 3.142458,
+        "types": 49.721958,
+        "ownership": 1434.838042,
+        "memory": 600.716875,
+        "memory.flow": 595.531833,
+        "memory.placement": 247.30754000000002,
+        "memory.addresses": 0.38075,
+        "memory.linking": 4.178709,
+        "backend_ir": 2284.410833,
+        "cpp_emission": 1.335792,
+        "native": 6028.62975,
+        "constants": 0.395167
+      },
+      "exit": 42
+    }
+  ],
+  "diagnostic": {
+    "compiler_sha256": "58bddfbcde55c01a2c5fa672c940df4cd4e886e6134071b6db926da0e4d820e3",
+    "columns": [
+      "calls",
+      "inclusive_ms",
+      "exclusive_ms"
+    ],
+    "runs": [
+      {
+        "select": [
+          4438,
+          12.508238,
+          12.508238
+        ],
+        "bindings": [
+          4438,
+          158.890025,
+          158.890025
+        ],
+        "operands": [
+          1138,
+          38.925594,
+          38.925594
+        ],
+        "symbolic": [
+          1138,
+          33.904562,
+          33.904562
+        ],
+        "set": [
+          4438,
+          58.705018,
+          58.705018
+        ],
+        "finish": [
+          12,
+          0.075127,
+          0.075127
+        ],
+        "scopes_and_pins": [
+          4438,
+          10.251065,
+          10.251065
+        ],
+        "open": [
+          12,
+          27.762501,
+          17.702917
+        ],
+        "index": [
+          12,
+          10.059584,
+          10.059584
+        ],
+        "install": [
+          4438,
+          69.18907,
+          10.484052
+        ],
+        "resolve": [
+          4438,
+          185.875381,
+          4.226053
+        ]
+      },
+      {
+        "scopes_and_pins": [
+          4438,
+          10.229441,
+          10.229441
+        ],
+        "symbolic": [
+          1138,
+          33.82225,
+          33.82225
+        ],
+        "operands": [
+          1138,
+          38.998676,
+          38.998676
+        ],
+        "bindings": [
+          4438,
+          158.904025,
+          158.904025
+        ],
+        "select": [
+          4438,
+          12.589502,
+          12.589502
+        ],
+        "resolve": [
+          4438,
+          185.944876,
+          4.221908
+        ],
+        "install": [
+          4438,
+          69.092191,
+          10.470735
+        ],
+        "open": [
+          12,
+          27.270585,
+          17.39692
+        ],
+        "finish": [
+          12,
+          0.074752,
+          0.074752
+        ],
+        "index": [
+          12,
+          9.873665,
+          9.873665
+        ],
+        "set": [
+          4438,
+          58.621456,
+          58.621456
+        ]
+      },
+      {
+        "operands": [
+          1138,
+          39.913309,
+          39.913309
+        ],
+        "set": [
+          4438,
+          60.386823,
+          60.386823
+        ],
+        "scopes_and_pins": [
+          4438,
+          10.588925,
+          10.588925
+        ],
+        "open": [
+          12,
+          27.762626,
+          17.609294
+        ],
+        "symbolic": [
+          1138,
+          34.366746,
+          34.366746
+        ],
+        "resolve": [
+          4438,
+          195.917164,
+          4.286079
+        ],
+        "install": [
+          4438,
+          71.241726,
+          10.854903
+        ],
+        "finish": [
+          12,
+          0.072166,
+          0.072166
+        ],
+        "index": [
+          12,
+          10.153332,
+          10.153332
+        ],
+        "select": [
+          4438,
+          13.084951,
+          13.084951
+        ],
+        "bindings": [
+          4438,
+          167.957209,
+          167.957209
+        ]
+      }
+    ]
+  }
+}

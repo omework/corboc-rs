@@ -33,6 +33,20 @@ pub struct PointMembership {
     ranges: Vec<std::ops::Range<usize>>,
 }
 impl PointMembership {
+    /// Append one completed lifetime in physical visitation order. Adjacent
+    /// holds form a single interval, as with consecutive calls to add.
+    pub(crate) fn append_interval(&mut self, start: usize, end: usize) {
+        assert!(start < end);
+        if let Some(last) = self.ranges.last_mut() {
+            assert!(last.end <= start);
+            if last.end == start {
+                last.end = end;
+                return;
+            }
+        }
+        self.ranges.push(start..end);
+    }
+
     pub(crate) fn add(&mut self, point: usize) {
         if let Some(last) = self.ranges.last_mut() {
             if last.contains(&point) {

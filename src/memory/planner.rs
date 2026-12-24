@@ -6,10 +6,11 @@ mod deferred;
 mod fallback;
 mod flow;
 mod lifetime;
+mod lifetimes;
 mod masks;
-mod observations;
 mod operands;
 mod owned;
+mod storage_mutations;
 use operands::{BodyState, BoundStep, PlannedFlow, Planning};
 mod reuse;
 mod scope;
@@ -254,7 +255,7 @@ struct Pass<'a> {
     // Physical ordinals follow CFG visitation order. Only runtime points
     // participate in interference, even when other boundaries have storage.
     runtime_at: Vec<Option<StoragePointId>>,
-    observations: observations::Observations,
+    lifetimes: lifetimes::Lifetimes,
     input: BTreeMap<AddressId, StoragePlace>,
     parents: BTreeMap<AddressId, BTreeSet<(AddressId, Component)>>,
     own: Vec<bool>,
@@ -307,9 +308,9 @@ impl<'a> Pass<'a> {
         optimize: bool,
         state: state::FlowState,
     ) -> Self {
-        let mut runtime_at = vec![None; state.observations.storage.points().len()];
+        let mut runtime_at = vec![None; state.lifetimes.storage.points().len()];
         for &point in &state.lifetime_points {
-            runtime_at[state.observations.id(point).0] = Some(point);
+            runtime_at[state.lifetimes.id(point).0] = Some(point);
         }
         Self {
             program,
@@ -325,7 +326,7 @@ impl<'a> Pass<'a> {
             scopes: state.scopes,
             lifetime_points: state.lifetime_points,
             runtime_at,
-            observations: state.observations,
+            lifetimes: state.lifetimes,
             input: BTreeMap::new(),
             parents: state.parents,
             own: state.own,
@@ -405,7 +406,7 @@ impl<'a> Pass<'a> {
         a: AddressId,
         b: AddressId,
     ) -> impl Iterator<Item = StoragePointId> + '_ {
-        self.observations
+        self.lifetimes
             .storage
             .overlap(a, b)
             .filter_map(|at| self.runtime_at[at.0])
@@ -446,14 +447,14 @@ impl<'a> Pass<'a> {
     // Finalizer policy lookup also covers nonphysical flow coordinates.
     // These have no release events or cursor effects in the physical table.
     fn frames_at(&self, point: StoragePointId) -> Vec<ScopeInstance> {
-        self.observations
+        self.lifetimes
             .lookup(point)
-            .map(|id| self.observations.storage.scopes(id))
+            .map(|id| self.lifetimes.storage.scopes(id))
             .unwrap_or_else(|| frames(&self.body.state.storage, point))
     }
     fn live_at(&self, address: AddressId, point: StoragePointId) -> bool {
-        if let Some(id) = self.observations.lookup(point) {
-            return self.observations.storage.is_live(id, address);
+        if let Some(id) = self.lifetimes.lookup(point) {
+            return self.lifetimes.storage.is_live(id, address);
         }
         self.held_at(address, point)
     }
@@ -506,9 +507,9 @@ impl<'a> Pass<'a> {
                 .iter()
                 .take_while(|scope| {
                     if self
-                        .observations
+                        .lifetimes
                         .storage
-                        .has_scope(self.observations.id(point), **scope)
+                        .has_scope(self.lifetimes.id(point), **scope)
                     {
                         return true;
                     }
@@ -670,7 +671,7 @@ impl<'a> Pass<'a> {
             }
         }
         for (frame, addresses) in held {
-            self.observations
+            self.lifetimes
                 .hold(&self.body.state.storage, frame, &addresses);
         }
         // Static cycles conservatively block hoisting across their allocation scope.
@@ -1747,7 +1748,7 @@ impl<'a> Pass<'a> {
         }
         let mut scopes = std::mem::take(&mut self.scopes);
         let mut steps = vec![];
-        let record = |point| self.observations.id(point);
+        let record = |point| self.lifetimes.id(point);
         let stack = scope::ScopeStack::new(&self, &reservations, &addresses);
         let mut entry = vec![];
         if let Some(frame) = self.body.state.steps.first().and_then(|s| {
@@ -1778,11 +1779,11 @@ impl<'a> Pass<'a> {
                 continue;
             }
             let before_point = before_point(step);
-            let before_frames = self.observations.frames(before_point);
-            let before_pins = self.observations.pins(before_point);
+            let before_frames = self.lifetimes.frames(before_point);
+            let before_pins = self.lifetimes.pins(before_point);
             for end in after_points(step) {
-                let after_frames = self.observations.frames(end);
-                let after_pins = self.observations.pins(end);
+                let after_frames = self.lifetimes.frames(end);
+                let after_pins = self.lifetimes.pins(end);
                 let mut events = vec![];
                 for frame in &after_frames {
                     if !before_frames.contains(frame) {
@@ -1802,7 +1803,7 @@ impl<'a> Pass<'a> {
                 for &address in before_pins.difference(&after_pins) {
                     events.push(MemoryEvent::Unpin(address));
                 }
-                for (child, (parent, component)) in self.observations.linked(before_point, end) {
+                for (child, (parent, component)) in self.lifetimes.linked(before_point, end) {
                     if let Some(place) = addresses.get(&child) {
                         events.push(MemoryEvent::BindComponent {
                             parent,
@@ -1854,7 +1855,7 @@ impl<'a> Pass<'a> {
         let mut suspension_live = vec![];
         for suspension in &self.body.state.storage.suspensions {
             let mut places = BTreeSet::new();
-            for a in self.observations.storage.live(record(suspension.point)) {
+            for a in self.lifetimes.storage.live(record(suspension.point)) {
                 if let Some(place) = addresses.get(&a) {
                     places.insert(place.clone());
                 }
@@ -2112,7 +2113,7 @@ impl<'a> Pass<'a> {
             allocation_contexts: self.region_policies.clone(),
             finalization_contexts,
             deferred_results: vec![],
-            storage: self.observations.storage,
+            storage: self.lifetimes.storage,
             deferred_invocations,
             calls,
             supplied_bindings: BTreeMap::new(),

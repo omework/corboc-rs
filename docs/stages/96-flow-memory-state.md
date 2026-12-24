@@ -50,28 +50,15 @@ reached callee before resuming the caller. [Stage 99](99-independent-memory-flow
 replaces this stage's proof-backed input with flow visits and shared binding
 edits. The backend now owns cleanup recipes and executable metadata.
 
-## Moving between observations
+## Applying physical mutations
 
-[The storage cursor](../../src/memory/planner/observations.rs) keeps
-only the current contributions of owners. The saved field journal gives
-invalidation keys. Moving between two coordinates, in either direction,
-invalidates owners affected by position or structural edits, scope
-settlement, frame ancestry and changes to any participating owner stack.
-The cursor reads the affected fields at the destination. An ancestor
-edit invalidates its owner's descendants. Changing only reach reselects
-the guarded contributions without reading unchanged fields again.
-
-An address may be present through multiple positions and descriptor pins.
-The cursor counts these contributions. Only crossing zero changes physical
-membership. A parent link needs one compatible conjunction of the reach,
-parent guard and child guard. Separate possible endpoints cannot prove
-that link. The same selected links supply indexed children.
-
-Each distinct physical observation writes directly to the final compressed
-membership columns. No instruction stores a state snapshot. The order of
-physical IDs is an indexing choice. The actual CFG endpoints decide
-whether an address died, an attachment appeared or a scope ended.
-A proof-only settlement does not justify a runtime reset.
+[Stage 106](106-storage-mutations.md) replaces the former owner-wide
+observation cursor. Each flow visit supplies concrete binding edits.
+Changes to a parent also update the links to its children. The state
+counts holders and pins and writes an interval when the last contributor
+leaves. A guarded change selects only jointly reachable links. Physical
+IDs index these intervals. Actual control-flow endpoints still determine
+release, attachment and scope exit.
 
 ## Resolving storage after the walk
 

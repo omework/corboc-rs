@@ -7,7 +7,8 @@ use crate::ownership::Place;
 pub(super) struct FlowState {
     pub blocks: Vec<BlockMemoryPlan>,
     pub lifetime_points: Vec<StoragePointId>,
-    pub observations: observations::Observations,
+    pub lifetimes: lifetimes::Lifetimes,
+    pub storage: storage_mutations::StorageState,
     pub own: Vec<bool>,
     pub invocations: BTreeSet<usize>,
     pub parents: BTreeMap<AddressId, BTreeSet<(AddressId, Component)>>,

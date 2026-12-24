@@ -115,7 +115,7 @@ impl<'a> ScopeStack<'a> {
         // Every newly dead root either had a live member at the start
         // of this edge or was created and ended within this instruction.
         let mut touched = pass
-            .observations
+            .lifetimes
             .touched(before, after)
             .filter_map(|a| self.positions.get(&a).copied())
             .collect::<BTreeSet<_>>();
@@ -135,8 +135,8 @@ impl<'a> ScopeStack<'a> {
                 events.push(MemoryEvent::Release(r.id));
             }
         }
-        let remaining = pass.observations.frames(after);
-        for scope in pass.observations.frames(before).into_iter().rev() {
+        let remaining = pass.lifetimes.frames(after);
+        for scope in pass.lifetimes.frames(before).into_iter().rev() {
             if remaining.contains(&scope) {
                 continue;
             }

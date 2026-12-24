@@ -135,12 +135,12 @@ impl Pass<'_> {
                             .get(input)
                             .is_some_and(|p| p.contract.retain)
                     });
-                let Some(at) = self.observations.lookup(step.before) else {
+                let Some(at) = self.lifetimes.lookup(step.before) else {
                     options.insert(None);
                     continue;
                 };
                 let roots = actuals.iter().map(|actual| (at, actual.value)).collect();
-                let Some(inputs) = components(&self.observations.storage, roots, &source_path)
+                let Some(inputs) = components(&self.lifetimes.storage, roots, &source_path)
                 else {
                     options.insert(None);
                     continue;

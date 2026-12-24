@@ -393,10 +393,8 @@ impl LocalQuery<'_, '_> {
 }
 position_queries!(LocalQuery<'_, '_>);
 
-/// Sparse reverse index of the same committed changes used by the memory
-/// cursor. Context changes split all intervals without copying any state.
+/// Context changes split cached query intervals without copying any state.
 pub(super) struct Changes {
-    pub(super) owners: Vec<Vec<OwnerId>>,
     revisions: HashMap<OwnerId, Vec<usize>>,
     contexts: Vec<usize>,
 }
@@ -488,7 +486,6 @@ impl Changes {
             contexts[at] = contexts[at].max(contexts[at - 1]);
         }
         Self {
-            owners: edits,
             revisions,
             contexts,
         }

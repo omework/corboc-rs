@@ -381,3 +381,27 @@ fn forwarded_retained_components_keep_distinct_source_addresses() {
         42,
     );
 }
+
+#[test]
+fn component_handoffs_and_branch_replacement_keep_cleanup_order() {
+    assert_trace(
+        "struct Item{
+            n:i64;
+            new(n:i64){self.n=n;}
+            fn clean(self){mark(self.n);}
+        }
+        struct Box{item:Item;new(){self.item=Item::new(1);}}
+        fn update(b:Box,flag:read bool){
+            if flag {let temp:=b.item;temp.n+=2;}
+            else {let other:=b.item;other.n+=4;}
+            b.item=Item::new(9);
+        }
+        fn main()i64{
+            {let b=Box::new();update(b,true);}
+            {let b=Box::new();update(b,false);}
+            return 42;
+        }",
+        42,
+        &[3,9,5,9],
+    );
+}

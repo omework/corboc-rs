@@ -1068,11 +1068,18 @@ resource boundary. Return selections, suspension roots and loop boundaries
 are evaluated at their own flow locations. A loop can reuse a slot only if
 its dependencies are dead at every relevant boundary and incoming edge.
 
-The [physical lifetime index](docs/stages/95-memory-planning.md) records
-scope membership, live addresses and structural relationships once for each
-saved observation. On an edge, changed addresses and new reservations identify
+The [physical lifetime index](docs/stages/106-storage-mutations.md) follows
+resolved binding mutations during the flow walk. A physical location keeps
+its scope context. An address or component link opens an interval on its
+first live contribution and closes it on removal of the last. Apply all
+changes at one location together. A change of holder that preserves the
+address does not end its lifetime. Keep descriptor pins, exact activation
+holds and jointly reachable parent and child bindings. A change of path
+can select different bindings without a write to the value.
+
+On an edge, changed addresses and new reservations identify
 the candidates for release. Check all their members at the actual endpoints.
-Branch order, observation numbers and a repeated site alone cannot establish
+Branch order, location numbers and a repeated site alone cannot establish
 a lifetime or justify reuse. A reset still checks its complete exiting scope.
 
 During placement, check for an existing address binding before searching

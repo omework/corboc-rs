@@ -29,12 +29,33 @@ impl PhysicalLifetimes {
     ) -> MemoryPointId {
         self.record_iter(scopes, live.iter().copied(), parents.iter().copied())
     }
+    #[cfg(test)]
     pub(crate) fn record_iter(
         &mut self,
         scopes: &[ScopeInstance],
-        live: impl IntoIterator<Item=AddressId>,
-        parents: impl IntoIterator<Item=(AddressId, (AddressId, Component))>,
+        live: impl IntoIterator<Item = AddressId>,
+        parents: impl IntoIterator<Item = (AddressId, (AddressId, Component))>,
     ) -> MemoryPointId {
+        let point = self.begin_point(Some(scopes)).0;
+        for address in live {
+            self.live.entry(address).or_default().add(point);
+        }
+        for (child, (parent, component)) in parents {
+            self.parents
+                .entry((child, parent, component))
+                .or_default()
+                .add(point);
+        }
+        MemoryPointId(point)
+    }
+    /// Reuse the current scope handle until a frame or guard changes.
+    pub(super) fn begin_point(&mut self, scopes: Option<&[ScopeInstance]>) -> MemoryPointId {
+        let Some(scopes) = scopes else {
+            let at = MemoryPointId(self.points.len());
+            self.points
+                .push(*self.points.last().expect("initial scope chain"));
+            return at;
+        };
         let point = self.points.len();
         let mut context = None;
         for &scope in scopes {
@@ -50,17 +71,28 @@ impl PhysicalLifetimes {
             context = Some(id);
         }
         self.points.push(context);
-        for address in live {
-            self.live.entry(address).or_default().add(point);
-        }
-        for (child, (parent, component)) in parents {
-            self.parents
-                .entry((child, parent, component))
-                .or_default()
-                .add(point);
-        }
         MemoryPointId(point)
     }
+
+    pub(super) fn live_interval(&mut self, address: AddressId, start: usize, end: usize) {
+        self.live
+            .entry(address)
+            .or_default()
+            .append_interval(start, end);
+    }
+
+    pub(super) fn link_interval(
+        &mut self,
+        (child, (parent, component)): (AddressId, (AddressId, Component)),
+        start: usize,
+        end: usize,
+    ) {
+        self.parents
+            .entry((child, parent, component))
+            .or_default()
+            .append_interval(start, end);
+    }
+
     pub(super) fn extend_live(&mut self, point: usize, address: AddressId) -> bool {
         self.live.entry(address).or_default().insert(point)
     }
