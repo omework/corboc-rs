@@ -2,6 +2,70 @@
 //! never caches or reconstructs these complete maps inside placement searches.
 use super::*;
 
+#[test]
+fn fallback_scope_reuse_requires_the_exact_reservation_members() {
+    let p = super::super::tests::planned("fn main(){let a=1;let b=2;let c=3;}");
+    let body = p.memory().unwrap().bodies().next().unwrap();
+    let ids: Vec<_> = body.addresses.keys().copied().collect();
+    let scope = body.reservations.iter().find_map(|r| r.scope).unwrap();
+    let checked = fallback::Fallback::Scoped {
+        values: ids[..2].to_vec(),
+        scope,
+    };
+    assert_eq!(checked.scope_for(&ids[..2]), Some(scope));
+    assert_eq!(checked.scope_for(&ids[..1]), None);
+    assert_eq!(checked.scope_for(&ids[..3]), None);
+    assert_eq!(checked.scope_for(&ids[1..3]), None);
+    assert_eq!(fallback::Fallback::Done.scope_for(&ids[..2]), None);
+    assert_eq!(fallback::Fallback::Pending.scope_for(&ids[..2]), None);
+}
+
+#[test]
+fn missing_placements_match_exhaustive_search_with_partial_and_complete_maps() {
+    let p = super::super::tests::planned(concat!(
+        "struct Item{n:i64;new(n:i64){self.n=n;}}",
+        "fn make()Item{return Item::new(1);}",
+        "fn main(){let value=make();let n=value.n;}"
+    ));
+    let memory = p.memory().unwrap();
+    let policies = ScopedPolicies::new(&p, &memory.policies);
+    let info = &Planning::walked(&p);
+    let mut children = 0;
+    for body in info.bodies() {
+        let source = &info.source.bodies[&body.effects.key];
+        let (_, state) = flow::walk(&p, info, source, &policies).unwrap();
+        let mut pass = Pass::new(&p, info, &memory.layouts, &policies, body, true, state);
+        pass.settle().unwrap();
+        children += pass.parents.len();
+        let candidates: BTreeSet<_> = body
+            .state
+            .storage
+            .resource_ids()
+            .chain(pass.births.keys().copied())
+            .chain(pass.hold_frames.keys().copied())
+            .filter(|&id| pass.lifetime_points.iter().any(|&p| pass.live_at(id, p)))
+            .chain(pass.parents.keys().copied())
+            .collect();
+        let mut mapped = BTreeMap::new();
+        for &id in &candidates {
+            let expected = candidates
+                .iter()
+                .copied()
+                .filter(|a| !mapped.contains_key(a));
+            assert!(pass.missing_placements(&mapped).into_iter().eq(expected));
+            mapped.insert(
+                id,
+                StoragePlace {
+                    base: StorageBase::Result,
+                    offset: 0,
+                },
+            );
+        }
+        assert!(pass.missing_placements(&mapped).is_empty());
+    }
+    assert!(children > 0);
+}
+
 /// Reference the original observation lists, including repeated mentions, so
 /// this oracle detects lost intermediate, exit or cancellation coordinates.
 fn repeated_observations(body: &PlannedFlow) -> Vec<StoragePointId> {
@@ -122,6 +186,22 @@ fn direct_lifetime_queries_match_the_numeric_projection_for_nested_calls_and_sus
             .chain(pass.births.keys().copied())
             .chain(pass.hold_frames.keys().copied())
             .collect();
+        // The flow can visit points out of order. Compare exact runtime
+        // coordinates after including late holds and cancellation lifetimes.
+        for &a in &addresses {
+            for &b in &addresses {
+                let expected: HashSet<_> = pass
+                    .lifetime_points
+                    .iter()
+                    .copied()
+                    .filter(|&p| pass.live_at(a, p) && pass.live_at(b, p))
+                    .collect();
+                assert_eq!(
+                    pass.simultaneous_points(a, b).collect::<HashSet<_>>(),
+                    expected
+                );
+            }
+        }
         for &point in &pass.lifetime_points {
             let expected = pass.physical_snapshot(point);
             for &address in &addresses {

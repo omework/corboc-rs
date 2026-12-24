@@ -72,6 +72,7 @@ APIs and external dependency integration remain separate work; see the
 - [x] Emit integer-argument range calls and same-type bounded `[u8]` ranges.
 - [x] Preserve fixed storage identities, bounded accesses and forbidden tails.
 - [x] Resolve exact field and interval requests from saved state without a coverage pass. See [Stage 104](docs/stages/104-exact-bindings.md).
+- [x] Skip assigned placement candidates, reuse unchanged reservation scopes and intersect live intervals before guarded conflicts. See [Stage 105](docs/stages/105-placement-queries.md) and the [hex profile](docs/measurements/109-placement-queries.md).
 - [x] Use the native runtime for virtual reservations and sparse page commitment.
 - [x] Expose validated restricted/non-null acquisitions and exception-free generated code.
 - [x] Provide optimized/debug profiles and explicit backend target configuration.

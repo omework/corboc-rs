@@ -620,6 +620,27 @@ fn caller_reserves_distinct_result_slots_for_colive_choices() {
 }
 
 #[test]
+fn disjoint_and_simultaneous_return_slots_keep_both_call_results_alive() {
+    returns(
+        "struct Item { value:i64; new(n:i64){self.value=n;} }
+         fn choose(early:bool, left:bool) Item {
+             if early { return Item::new(2); }
+             let a=Item::new(11);
+             let b=Item::new(29);
+             if left { return a; }
+             return b;
+         }
+         fn main() i64 {
+             let first=choose(false,true);
+             let second=choose(false,false);
+             let third=choose(true,false);
+             return first.value+second.value+third.value;
+         }",
+        42,
+    );
+}
+
+#[test]
 fn forwarded_result_choices_keep_caller_storage_through_scope_exits() {
     for (flag, expected) in [("true", 11), ("false", 29)] {
         let source = format!(

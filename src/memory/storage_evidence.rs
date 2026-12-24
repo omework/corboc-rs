@@ -70,6 +70,20 @@ impl PhysicalLifetimes {
     pub fn is_live(&self, point: MemoryPointId, address: AddressId) -> bool {
         self.live.get(&address).is_some_and(|p| p.contains(point.0))
     }
+    /// Simultaneous physical presence is only a candidate for interference.
+    /// The caller still checks runtime reach and the two selection guards.
+    pub(super) fn overlap(
+        &self,
+        a: AddressId,
+        b: AddressId,
+    ) -> impl Iterator<Item = MemoryPointId> + '_ {
+        self.live
+            .get(&a)
+            .zip(self.live.get(&b))
+            .into_iter()
+            .flat_map(|(a, b)| a.intersection(b))
+            .map(MemoryPointId)
+    }
     pub fn live(&self, point: MemoryPointId) -> impl Iterator<Item = AddressId> + '_ {
         self.live
             .iter()
@@ -138,6 +152,32 @@ mod tests {
                 .collect(),
         )
     }
+    #[test]
+    fn interval_overlap_matches_every_pair_of_six_point_lifetimes() {
+        let (_, addresses) = resources(64);
+        let mut storage = PhysicalLifetimes::default();
+        for bit in 0..6 {
+            let live = addresses
+                .iter()
+                .enumerate()
+                .filter_map(|(mask, &id)| (mask & (1 << bit) != 0).then_some(id));
+            storage.record_iter(&[], live, []);
+        }
+        for &a in &addresses {
+            for &b in &addresses {
+                let expected = storage
+                    .points()
+                    .filter(|&p| storage.is_live(p, a) && storage.is_live(p, b));
+                assert!(storage.overlap(a, b).eq(expected));
+            }
+        }
+
+        // A late caller hold joins previously separate segments.
+        let (a, b) = (addresses[0b101], addresses[0b111]);
+        assert!(storage.extend_live(1, a));
+        assert!(storage.overlap(a, b).eq((0..3).map(MemoryPointId)));
+    }
+
     #[test]
     fn memberships_preserve_holes_parent_changes_and_ended_lifetimes() {
         let (scope, addresses) = resources(3);

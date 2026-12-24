@@ -2,6 +2,27 @@
 //! and lifetime. Selection uses saved physical trajectories, never AST cases.
 use super::*;
 
+/// One entry per reservation during this placement pass. The witness and
+/// its birth frames are fixed. Only the set of addresses using it can change.
+pub(super) enum Fallback {
+    Pending,
+    Visiting,
+    Done,
+    Scoped {
+        values: Vec<AddressId>,
+        scope: ScopeInstance,
+    },
+}
+
+impl Fallback {
+    pub(super) fn scope_for(&self, members: &[AddressId]) -> Option<ScopeInstance> {
+        match self {
+            Self::Scoped { values, scope } if values == members => Some(*scope),
+            _ => None,
+        }
+    }
+}
+
 impl Pass<'_> {
     pub(super) fn plan_fallbacks(
         &self,
@@ -10,11 +31,11 @@ impl Pass<'_> {
         addresses: &mut BTreeMap<AddressId, StoragePlace>,
         baseline: &BTreeMap<AddressId, StoragePlace>,
         placements: &mut Vec<Placement>,
-    ) -> Result<(), MemoryErrorKind> {
+    ) -> Result<Vec<Fallback>, MemoryErrorKind> {
+        let mut states: Vec<_> = reservations.iter().map(|_| Fallback::Pending).collect();
         if !self.optimize {
-            return Ok(());
+            return Ok(states);
         }
-        let mut done = BTreeSet::new();
         for id in 0..reservations.len() {
             self.fallback(
                 ReservationId(id),
@@ -23,12 +44,12 @@ impl Pass<'_> {
                 addresses,
                 baseline,
                 placements,
-                &mut BTreeSet::new(),
-                &mut done,
+                &mut states,
             )?;
         }
-        Ok(())
+        Ok(states)
     }
+
     fn fallback(
         &self,
         id: ReservationId,
@@ -37,30 +58,28 @@ impl Pass<'_> {
         addresses: &mut BTreeMap<AddressId, StoragePlace>,
         baseline: &BTreeMap<AddressId, StoragePlace>,
         placements: &mut Vec<Placement>,
-        active: &mut BTreeSet<ReservationId>,
-        done: &mut BTreeSet<ReservationId>,
+        states: &mut [Fallback],
     ) -> Result<(), MemoryErrorKind> {
-        if done.contains(&id) {
-            return Ok(());
-        }
-        if !active.insert(id) {
-            return Err(MemoryErrorKind::IncompatiblePlacement(
-                "cyclic linked storage requirement".into(),
-            ));
+        match states[id.0] {
+            Fallback::Done | Fallback::Scoped { .. } => return Ok(()),
+            Fallback::Visiting => {
+                return Err(MemoryErrorKind::IncompatiblePlacement(
+                    "cyclic linked storage requirement".into(),
+                ));
+            }
+            Fallback::Pending => states[id.0] = Fallback::Visiting,
         }
         let r = reservations[id.0].clone();
         let current = &addresses[&r.witness];
         if current.base != StorageBase::Reservation(id) || r.owner.is_some() {
-            active.remove(&id);
-            done.insert(id);
+            states[id.0] = Fallback::Done;
             return Ok(());
         }
         let birth = &self.births[&r.witness];
         let values = self.reservation_values(id, addresses);
-        let common = self.common_live_scopes(&values, &birth.frames);
-        let safe_scope = common.last().is_some_and(|scope| {
-            common.len() >= 2 && (r.scope == Some(*scope) || self.can_hoist(scope.scope, birth))
-        });
+        let safe_scope = self
+            .common_live_scope(&values, &birth.frames)
+            .filter(|scope| r.scope == Some(*scope) || self.can_hoist(scope.scope, birth));
         let persistent = self
             .body
             .state
@@ -68,9 +87,8 @@ impl Pass<'_> {
             .suspensions
             .iter()
             .any(|s| self.any_live_at(s.point, &values));
-        if safe_scope && !persistent {
-            active.remove(&id);
-            done.insert(id);
+        if let Some(scope) = safe_scope.filter(|_| !persistent) {
+            states[id.0] = Fallback::Scoped { values, scope };
             return Ok(());
         }
         let parent = common_parent(r.witness, &self.parents, &self.aliases);
@@ -104,8 +122,7 @@ impl Pass<'_> {
                         addresses,
                         baseline,
                         placements,
-                        active,
-                        done,
+                        states,
                     )?;
                     place = addresses[&holder].clone();
                 }
@@ -141,8 +158,7 @@ impl Pass<'_> {
                     reason: PlacementReason::RetainedReservation { holder },
                 });
             }
-            active.remove(&id);
-            done.insert(id);
+            states[id.0] = Fallback::Done;
             return Ok(());
         }
         let (parent, component) = parent.unwrap();
@@ -152,8 +168,7 @@ impl Pass<'_> {
             return Err(MemoryErrorKind::RepeatedEscape(r.witness));
         }
         let Some(parent_place) = addresses.get(&parent).cloned() else {
-            active.remove(&id);
-            done.insert(id);
+            states[id.0] = Fallback::Done;
             return Ok(());
         };
         let anchor = reservation_base(&parent_place, addresses, &mut BTreeSet::new());
@@ -168,8 +183,7 @@ impl Pass<'_> {
                 addresses,
                 baseline,
                 placements,
-                active,
-                done,
+                states,
             )?;
         }
         let parent_place = addresses[&parent].clone();
@@ -180,8 +194,7 @@ impl Pass<'_> {
             .ok_or_else(|| MemoryErrorKind::MissingEvidence("missing linked holder type".into()))?
             .ty;
         let Some(field) = self.layouts.get(ty).and_then(|l| l.fields.get(&component)) else {
-            active.remove(&id);
-            done.insert(id);
+            states[id.0] = Fallback::Done;
             return Ok(());
         };
         if field.ty != birth.key.ty {
@@ -261,8 +274,7 @@ impl Pass<'_> {
             after: place,
             reason: PlacementReason::LinkedComponent { parent, component },
         });
-        active.remove(&id);
-        done.insert(id);
+        states[id.0] = Fallback::Done;
         Ok(())
     }
     /// Find a stored descendant transported into a different owner. Its source

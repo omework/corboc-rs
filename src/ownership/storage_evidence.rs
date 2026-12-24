@@ -69,6 +69,28 @@ impl PointMembership {
             .get(index)
             .is_some_and(|range| range.contains(&point))
     }
+    /// Walk two ordered sets of half-open intervals. Only expand points
+    /// inside an overlap, so a caller can stop at the first actual conflict.
+    pub(crate) fn intersection<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = usize> + 'a {
+        let mut left = self.ranges.iter().peekable();
+        let mut right = other.ranges.iter().peekable();
+        std::iter::from_fn(move || loop {
+            let a = left.peek()?;
+            let b = right.peek()?;
+            let overlap = a.start.max(b.start)..a.end.min(b.end);
+            let (advance_left, advance_right) = (a.end <= b.end, b.end <= a.end);
+            if advance_left {
+                left.next();
+            }
+            if advance_right {
+                right.next();
+            }
+            if !overlap.is_empty() {
+                return Some(overlap);
+            }
+        })
+        .flatten()
+    }
     pub fn segment_count(&self) -> usize {
         self.ranges.len()
     }

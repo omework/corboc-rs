@@ -1075,6 +1075,16 @@ the candidates for release. Check all their members at the actual endpoints.
 Branch order, observation numbers and a repeated site alone cannot establish
 a lifetime or justify reuse. A reset still checks its complete exiting scope.
 
+During placement, check for an existing address binding before searching
+for a missing one. A component can require a projection even when it has no
+independent live interval. Within one body plan, the same reservation can
+reuse its checked scope while its birth frames, lifetime data and exact set
+of member addresses remain unchanged. After a redirection, compare the
+resolved members again. Intersect physical live intervals to locate possible
+conflicts, then check simultaneous reach at the corresponding runtime points
+with the existing invocation guards and holds. See
+[Stage 105](docs/stages/105-placement-queries.md).
+
 A call uses its own binding to the other body's saved plan. A concrete
 component with one proven input source keeps that storage. Competing sources
 require runtime selection. A membership with no physical path cannot select

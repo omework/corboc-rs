@@ -251,6 +251,9 @@ struct Pass<'a> {
     initialized: BTreeSet<AddressId>,
     scopes: BTreeMap<ScopeInstance, ScopeRange>,
     lifetime_points: Vec<StoragePointId>,
+    // Physical ordinals follow CFG visitation order. Only runtime points
+    // participate in interference, even when other boundaries have storage.
+    runtime_at: Vec<Option<StoragePointId>>,
     observations: observations::Observations,
     input: BTreeMap<AddressId, StoragePlace>,
     parents: BTreeMap<AddressId, BTreeSet<(AddressId, Component)>>,
@@ -304,6 +307,10 @@ impl<'a> Pass<'a> {
         optimize: bool,
         state: state::FlowState,
     ) -> Self {
+        let mut runtime_at = vec![None; state.observations.storage.points().len()];
+        for &point in &state.lifetime_points {
+            runtime_at[state.observations.id(point).0] = Some(point);
+        }
         Self {
             program,
             info,
@@ -317,6 +324,7 @@ impl<'a> Pass<'a> {
             initialized: state.initialized,
             scopes: state.scopes,
             lifetime_points: state.lifetime_points,
+            runtime_at,
             observations: state.observations,
             input: BTreeMap::new(),
             parents: state.parents,
@@ -392,17 +400,24 @@ impl<'a> Pass<'a> {
                     && a.calls == b.calls
             })
     }
+    fn simultaneous_points(
+        &self,
+        a: AddressId,
+        b: AddressId,
+    ) -> impl Iterator<Item = StoragePointId> + '_ {
+        self.observations
+            .storage
+            .overlap(a, b)
+            .filter_map(|at| self.runtime_at[at.0])
+    }
+
     fn co_live(&self, a: AddressId, b: AddressId) -> bool {
         if a != b && canonical_address(a, &self.aliases) == canonical_address(b, &self.aliases) {
             return false;
         }
         // Alternative exits of one invocation share its output buffer.
         let same_call = self.same_invocation(a, b);
-        self.lifetime_points.iter().any(|&point| {
-            // Presence is necessary, never sufficient for interference.
-            if !self.live_at(a, point) || !self.live_at(b, point) {
-                return false;
-            }
+        self.simultaneous_points(a, b).any(|point| {
             if same_call {
                 self.body.state.storage.coexist(a, b, point, true)
             } else {
@@ -473,12 +488,16 @@ impl<'a> Pass<'a> {
     fn any_live_at(&self, point: StoragePointId, values: &[AddressId]) -> bool {
         values.iter().any(|&address| self.live_at(address, point))
     }
-    fn common_live_scopes(
+    fn common_live_scope(
         &self,
         values: &[AddressId],
         initial: &[ScopeInstance],
-    ) -> Vec<ScopeInstance> {
-        let mut common = initial.to_vec();
+    ) -> Option<ScopeInstance> {
+        // A root alone gives no local scope in which to reserve storage.
+        if initial.len() < 2 {
+            return None;
+        }
+        let mut common = initial;
         for &point in &self.lifetime_points {
             if !self.any_live_at(point, values) {
                 continue;
@@ -518,12 +537,12 @@ impl<'a> Pass<'a> {
                     })
                 })
                 .count();
-            common.truncate(count);
-            if common.is_empty() {
-                break;
+            common = &common[..count];
+            if common.len() < 2 {
+                return None;
             }
         }
-        common
+        common.last().copied()
     }
     fn settle(&mut self) -> Result<(), MemoryErrorKind> {
         let mut call_results = vec![];
@@ -679,6 +698,32 @@ impl<'a> Pass<'a> {
         }
         Ok(())
     }
+    fn missing_placements(
+        &self,
+        addresses: &BTreeMap<AddressId, StoragePlace>,
+    ) -> BTreeSet<AddressId> {
+        let mut missing: BTreeSet<_> = self
+            .body
+            .state
+            .storage
+            .resource_ids()
+            .chain(self.births.keys().copied())
+            .chain(self.hold_frames.keys().copied())
+            .chain(self.parents.keys().copied())
+            .filter(|address| !addresses.contains_key(address))
+            .collect();
+        // A structural child may need a projection even without a separate
+        // live point. Check the other candidates only once per missing ID.
+        missing.retain(|address| {
+            self.parents.contains_key(address)
+                || self
+                    .lifetime_points
+                    .iter()
+                    .any(|&p| self.live_at(*address, p))
+        });
+        missing
+    }
+
     fn source_place(
         &self,
         address: AddressId,
@@ -1509,29 +1554,13 @@ impl<'a> Pass<'a> {
                 }
             }
         }
-        let all_addresses: BTreeSet<_> = self
-            .body
-            .state
-            .storage
-            .resource_ids()
-            .chain(self.births.keys().copied())
-            .chain(self.hold_frames.keys().copied())
-            .filter(|&address| {
-                self.lifetime_points
-                    .iter()
-                    .any(|&point| self.live_at(address, point))
-            })
-            .chain(self.parents.keys().copied())
-            .collect();
-        for address in all_addresses {
-            if !addresses.contains_key(&address) {
-                if let Some(p) = self.source_place(address, &addresses, &mut BTreeSet::new())? {
-                    addresses.insert(address, p);
-                }
+        for address in self.missing_placements(&addresses) {
+            if let Some(p) = self.source_place(address, &addresses, &mut BTreeSet::new())? {
+                addresses.insert(address, p);
             }
         }
         bindings::resolve_components(&mut addresses, &sources)?;
-        self.plan_fallbacks(
+        let fallbacks = self.plan_fallbacks(
             &sites,
             &mut reservations,
             &mut addresses,
@@ -1546,7 +1575,8 @@ impl<'a> Pass<'a> {
             &mut placements,
         );
         bindings::resolve_components(&mut addresses, &sources)?;
-        // Re-evaluate each independent reservation's lifetime using every saved path.
+        // Fallback and slot reuse can redirect members through projections.
+        // Only reuse a scope when the final membership is exactly unchanged.
         for r in &mut reservations {
             r.place = addresses[&r.witness].clone();
             r.direct = r.place != baseline[&r.witness];
@@ -1559,13 +1589,10 @@ impl<'a> Pass<'a> {
                 continue;
             }
             let values = self.reservation_values(r.id, &addresses);
-            let common = self.common_live_scopes(&values, &self.births[&r.witness].frames);
-            let Some(scope) = common.last().copied() else {
-                return Err(MemoryErrorKind::UnresolvedEscape(r.witness));
-            };
-            if common.len() < 2 {
-                return Err(MemoryErrorKind::UnresolvedEscape(r.witness));
-            }
+            let scope = fallbacks[r.id.0]
+                .scope_for(&values)
+                .or_else(|| self.common_live_scope(&values, &self.births[&r.witness].frames))
+                .ok_or(MemoryErrorKind::UnresolvedEscape(r.witness))?;
             if r.scope != Some(scope) {
                 if !self.optimize {
                     return Err(MemoryErrorKind::UnresolvedEscape(r.witness));

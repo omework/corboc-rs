@@ -270,3 +270,4 @@ defines the validation architecture; state storage alone is not a proof.
 - [102 — Direct lookups at ownership scope exits](102-ownership-exit-indexes.md)
 - [103 — Original storage of temporary holders](103-mask-origins.md)
 - [104 — Exact binding queries](104-exact-bindings.md)
+- [105 — Placement queries and lifetime intersections](105-placement-queries.md)

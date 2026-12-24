@@ -1,0 +1,134 @@
+{
+  "baseline_commit": "48b1b2e",
+  "compiler_sha256": {
+    "base": "8183f1d476c0426054bb3bdf3b2aecba0af3efbc11badfd3e85e456203db55c5",
+    "after": "35f2246957d1ebe59be7db3e844b2acf1b09e3f623570ea83462056312a57b1c"
+  },
+  "fixture": {
+    "client.crb": "920b778633ec2faefbf5e0792afdb2ed0cc4a2771b7115eebb04e5deb120d72d",
+    "stdlib/result.crb": "f9a5754594f1be76f0f2f00e8c39a217317de6776f68682a2576d9f2a80d7915",
+    "stdlib/encoding/hex/hex.crb": "4ac589dd5c93422736b4b8527caac3903ca7d4c010dccb50292babbeffb2392d"
+  },
+  "runs": [
+    {
+      "version": "base",
+      "ms": {
+        "compilation": 11289.995667,
+        "source_loading": 203.702417,
+        "symbols": 3.268542,
+        "types": 49.561666,
+        "ownership": 1424.830833,
+        "memory": 1264.853208,
+        "memory.flow": 1259.838583,
+        "memory.placement": 672.560207,
+        "memory.addresses": 0.377917,
+        "memory.linking": 4.019625,
+        "backend_ir": 2239.327708,
+        "cpp_emission": 1.33575,
+        "native": 6090.487,
+        "constants": 0.379917
+      },
+      "exit": 42
+    },
+    {
+      "version": "after",
+      "ms": {
+        "compilation": 10943.166583,
+        "source_loading": 191.310459,
+        "symbols": 3.305833,
+        "types": 51.257584,
+        "ownership": 1445.7995,
+        "memory": 832.655792,
+        "memory.flow": 827.755083,
+        "memory.placement": 236.13933400000002,
+        "memory.addresses": 0.363792,
+        "memory.linking": 3.93625,
+        "backend_ir": 2258.074542,
+        "cpp_emission": 1.447542,
+        "native": 6148.593625,
+        "constants": 0.369583
+      },
+      "exit": 42
+    },
+    {
+      "version": "after",
+      "ms": {
+        "compilation": 10811.187417,
+        "source_loading": 182.02525,
+        "symbols": 3.074625,
+        "types": 48.615208,
+        "ownership": 1436.080625,
+        "memory": 843.299875,
+        "memory.flow": 838.210333,
+        "memory.placement": 238.38424799999999,
+        "memory.addresses": 0.344291,
+        "memory.linking": 4.15075,
+        "backend_ir": 2247.956,
+        "cpp_emission": 1.30725,
+        "native": 6039.712375,
+        "constants": 0.354208
+      },
+      "exit": 42
+    },
+    {
+      "version": "base",
+      "ms": {
+        "compilation": 11522.08075,
+        "source_loading": 182.90725,
+        "symbols": 3.059375,
+        "types": 51.055791,
+        "ownership": 1479.1545,
+        "memory": 1285.073875,
+        "memory.flow": 1279.878916,
+        "memory.placement": 683.928457,
+        "memory.addresses": 0.386792,
+        "memory.linking": 4.185083,
+        "backend_ir": 2275.8135,
+        "cpp_emission": 1.322292,
+        "native": 6233.594625,
+        "constants": 0.384042
+      },
+      "exit": 42
+    },
+    {
+      "version": "base",
+      "ms": {
+        "compilation": 11324.096666,
+        "source_loading": 186.913583,
+        "symbols": 3.077625,
+        "types": 49.838834,
+        "ownership": 1444.51725,
+        "memory": 1285.108417,
+        "memory.flow": 1279.845458,
+        "memory.placement": 684.7930000000001,
+        "memory.addresses": 0.377833,
+        "memory.linking": 4.233334,
+        "backend_ir": 2268.727917,
+        "cpp_emission": 1.365,
+        "native": 6075.371166,
+        "constants": 0.386583
+      },
+      "exit": 42
+    },
+    {
+      "version": "after",
+      "ms": {
+        "compilation": 10985.576834,
+        "source_loading": 184.927584,
+        "symbols": 3.192875,
+        "types": 49.738792,
+        "ownership": 1473.999416,
+        "memory": 847.512667,
+        "memory.flow": 842.303333,
+        "memory.placement": 239.820418,
+        "memory.addresses": 0.378333,
+        "memory.linking": 4.204375,
+        "backend_ir": 2294.043791,
+        "cpp_emission": 1.332042,
+        "native": 6121.6045,
+        "constants": 0.381375
+      },
+      "exit": 42
+    }
+  ]
+}
