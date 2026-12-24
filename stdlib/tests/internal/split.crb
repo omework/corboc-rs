@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes { data: [u8]; new() {} }
+
+fn piece(cursor: SplitCursor, text: read [u8], separator: read [u8],
+         left: read usize, right: read usize) bool {
+    let (found,start,end) = cursor.step(text,separator);
+    if !found { return false; }
+    if start != left { return false; }
+    return end == right;
+}
+
+fn done(cursor: SplitCursor, text: read [u8], separator: read [u8]) bool {
+    let (found,start,end) = cursor.step(text,separator);
+    return !found;
+}
+
+fn main() i64 {
+    let text = Bytes::new();
+    let sep = Bytes::new();
+    let cursor = SplitCursor::new();
+    if !piece(cursor,text.data,sep.data,0,0) { return 1; }
+    if !piece(cursor,text.data,sep.data,0,0) { return 2; }
+    if !done(cursor,text.data,sep.data) { return 3; }
+
+    // One, two, three and four bytes per scalar.
+    text.data.push(65);
+    text.data.push(195); text.data.push(169);
+    text.data.push(226); text.data.push(130); text.data.push(172);
+    text.data.push(240); text.data.push(159); text.data.push(152); text.data.push(128);
+    let chars = SplitCursor::new();
+    if !piece(chars,text.data,sep.data,0,0) { return 4; }
+    if !piece(chars,text.data,sep.data,0,1) { return 5; }
+    if !piece(chars,text.data,sep.data,1,3) { return 6; }
+    if !piece(chars,text.data,sep.data,3,6) { return 7; }
+    if !piece(chars,text.data,sep.data,6,10) { return 8; }
+    if !piece(chars,text.data,sep.data,10,10) { return 9; }
+    if !done(chars,text.data,sep.data) { return 10; }
+
+    sep.data.push(195); sep.data.push(169);
+    let words = SplitCursor::new();
+    if !piece(words,text.data,sep.data,0,1) { return 11; }
+    if !piece(words,text.data,sep.data,3,10) { return 12; }
+    if !done(words,text.data,sep.data) { return 13; }
+
+    // "aaaaa" with separator "aa" consumes two non-overlapping matches.
+    let repeated = Bytes::new();
+    repeated.data.push(97); repeated.data.push(97); repeated.data.push(97);
+    repeated.data.push(97); repeated.data.push(97);
+    sep.data[0] = 97; sep.data[1] = 97;
+    let pairs = SplitCursor::new();
+    if !piece(pairs,repeated.data,sep.data,0,0) { return 14; }
+    if !piece(pairs,repeated.data,sep.data,2,2) { return 15; }
+    if !piece(pairs,repeated.data,sep.data,4,5) { return 16; }
+    if !done(pairs,repeated.data,sep.data) { return 17; }
+    let trailing = SplitCursor::new();
+    if !piece(trailing,repeated.data[0..2],sep.data,0,0) { return 18; }
+    if !piece(trailing,repeated.data[0..2],sep.data,2,2) { return 19; }
+    if !done(trailing,repeated.data[0..2],sep.data) { return 20; }
+    if !done(trailing,repeated.data[0..2],sep.data) { return 21; }
+    return 42;
+}

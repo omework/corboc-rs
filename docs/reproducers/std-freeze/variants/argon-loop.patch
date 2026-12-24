@@ -1,0 +1,81 @@
+--- src/crypto/argon2id/argon2id.crb
++++ src/crypto/argon2id/argon2id.crb
+@@ -238,6 +238,8 @@
+ 
+ fn fill(work: [u64], segment: read Segment, input: [u64], middle: [u64],
+         addresses: [u64], block: [u64]) {
++    let width = segment.length*4;
++    let base = segment.lane*width;
+     let independent = segment.pass == 0 && segment.slice < 2;
+     let position: usize = 0;
+     if segment.pass == 0 && segment.slice == 0 { position = 2; }
+@@ -250,42 +252,34 @@
+         input[5] = 2;
+     }
+     while position < segment.length {
+-        fill_block(work,segment,input,middle,addresses,block,position);
++        let local = segment.slice*segment.length+position;
++        let current = (base+local)*128;
++        let previous = (base+(local+width-1)%width)*128;
++        let pseudo: u64 = 0;
++        if independent {
++            let first = position == 2 && local == 2;
++            if position%128 == 0 || first {
++                input[6] = count(position/128+1);
++                address_block(input,middle);
++                address_block(middle,addresses);
++            }
++            pseudo = addresses[position%128];
++        } else { pseudo = work[previous]; }
++        let other = segment.reference(position,pseudo)*128;
++        let i: usize = 0;
++        while i < 128 {
++            block[i] = work[previous+i] ^ work[other+i];
++            i += 1;
++        }
++        shuffle(block);
++        i = 0;
++        while i < 128 {
++            let value = block[i] ^ work[previous+i] ^ work[other+i];
++            if segment.pass != 0 { value = value ^ work[current+i]; }
++            work[current+i] = value;
++            i += 1;
++        }
+         position += 1;
+-    }
+-}
+-
+-fn fill_block(work: [u64], segment: read Segment, input: [u64], middle: [u64],
+-              addresses: [u64], block: [u64], position: read usize) {
+-    let width = segment.length*4;
+-    let base = segment.lane*width;
+-    let independent = segment.pass == 0 && segment.slice < 2;
+-    let local = segment.slice*segment.length+position;
+-    let current = (base+local)*128;
+-    let previous = (base+(local+width-1)%width)*128;
+-    let pseudo: u64 = 0;
+-    if independent {
+-        let first = position == 2 && local == 2;
+-        if position%128 == 0 || first {
+-            input[6] = count(position/128+1);
+-            address_block(input,middle);
+-            address_block(middle,addresses);
+-        }
+-        pseudo = addresses[position%128];
+-    } else { pseudo = work[previous]; }
+-    let other = segment.reference(position,pseudo)*128;
+-    let i: usize = 0;
+-    while i < 128 {
+-        block[i] = work[previous+i] ^ work[other+i];
+-        i += 1;
+-    }
+-    shuffle(block);
+-    i = 0;
+-    while i < 128 {
+-        let value = block[i] ^ work[previous+i] ^ work[other+i];
+-        if segment.pass != 0 { value = value ^ work[current+i]; }
+-        work[current+i] = value;
+-        i += 1;
+     }
+ }
+ 

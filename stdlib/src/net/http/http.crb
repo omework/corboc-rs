@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded HTTP/1 head parsing. A line excludes its CRLF.
+//! Offsets are meaningful only in the same input line.
+#(type:E)
+pub enum ParseError {
+    Read(E), UnexpectedEof, InvalidStartLine, InvalidHeader, LineTooLong,
+    HeadersTooLarge, TooManyHeaders, InvalidFraming, InvalidChunk, InvalidReadCount
+}
+
+pub enum Version { Http10, Http11 }
+
+fn token_byte(b: read u8) bool {
+    if b >= 48 && b <= 57 { return true; }
+    if b >= 65 && b <= 90 { return true; }
+    if b >= 97 && b <= 122 { return true; }
+    if b >= 35 && b <= 39 { return true; }
+    if b == 33 || b == 42 || b == 43 || b == 45 || b == 46 { return true; }
+    return b == 94 || b == 95 || b == 96 || b == 124 || b == 126;
+}
+
+fn valid_text(line: read [u8], start: read usize) bool {
+    let i = start;
+    let size = line.len();
+    while i < size {
+        let b = line[i];
+        if b == 127 { return false; }
+        if b < 32 && b != 9 { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+fn version(line: read [u8]) bool {
+    if line.len() != 8 { return false; }
+    if line[0] != 72 || line[1] != 84 || line[2] != 84 || line[3] != 80 { return false; }
+    if line[4] != 47 || line[5] != 49 || line[6] != 46 { return false; }
+    return line[7] == 48 || line[7] == 49;
+}
+
+fn protocol(minor: read u8) Version {
+    if minor == 48 { return Version::Http10; }
+    return Version::Http11;
+}
+
+// A zero method width cannot be valid, so (0,0) signals invalid syntax.
+fn request_line(line: read [u8]) (usize,usize) {
+    let n = line.len();
+    let method: usize = 0;
+    while method < n {
+        if !token_byte(line[method]) { break; }
+        method += 1;
+    }
+    if method == 0 || method == n { return (0,0); }
+    if line[method] != 32 { return (0,0); }
+    let end = method+1;
+    while end < n {
+        if line[end] <= 32 || line[end] >= 127 { break; }
+        end += 1;
+    }
+    if end == method+1 || end == n { return (0,0); }
+    if line[end] != 32 { return (0,0); }
+    if !version(line[end+1..n]) { return (0,0); }
+    return (method,end);
+}
+
+fn response_status(line: read [u8]) u16 {
+    if line.len() < 13 { return 0; }
+    if !version(line[0..8]) { return 0; }
+    if line[8] != 32 || line[12] != 32 { return 0; }
+    let code: u16 = 0;
+    let i: usize = 9;
+    while i < 12 {
+        let b = line[i];
+        if b < 48 || b > 57 { return 0; }
+        let digit: u16 = 0;
+        unchecked { @c++ { ${digit} = ${b}-48; } }
+        code = code*10+digit;
+        i += 1;
+    }
+    if code < 100 || code > 599 { return 0; }
+    if !valid_text(line,13) { return 0; }
+    return code;
+}
+
+fn field_colon(line: read [u8]) usize {
+    let n = line.len();
+    let i: usize = 0;
+    while i < n {
+        if line[i] == 58 {
+            if valid_text(line,i+1) { return i; }
+            return 0;
+        }
+        if !token_byte(line[i]) { return 0; }
+        i += 1;
+    }
+    return 0;
+}
+
+fn same_name(bytes: read [u8], expected: read [u8]) bool {
+    let n = bytes.len();
+    if n != expected.len() { return false; }
+    let i: usize = 0;
+    while i < n {
+        let b = bytes[i];
+        if b >= 65 && b <= 90 { b += 32; }
+        if b != expected[i] { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+// The same overflow check applies to decimal Content-Length and hexadecimal
+// chunk sizes. A chunk extension starts at the first semicolon.
+fn payload_length(bytes: read [u8], chunk: read bool) (bool,u64) {
+    let base: u64 = 10;
+    if chunk { base = 16; }
+    let i: usize = 0;
+    let value: u64 = 0;
+    let n = bytes.len();
+    while i < n {
+        let b = bytes[i];
+        if chunk && b == 59 { break; }
+        let d: u8 = 0;
+        if b >= 48 && b <= 57 { d = b-48; }
+        else if b >= 65 && b <= 70 { d = b-55; }
+        else if b >= 97 && b <= 102 { d = b-87; }
+        else { return (false,0); }
+        let digit: u64 = 0;
+        unchecked { @c++ { ${digit} = ${d}; } }
+        if digit >= base { return (false,0); }
+        if value > (18446744073709551615-digit)/base { return (false,0); }
+        value = value*base+digit;
+        i += 1;
+    }
+    if i == 0 { return (false,0); }
+    while i < n {
+        if bytes[i] < 32 || bytes[i] > 126 { return (false,0); }
+        i += 1;
+    }
+    return (true,value);
+}
+
+struct Framing {
+    length_seen: bool;
+    chunked: bool;
+    length: u64;
+    content_name: [u8];
+    transfer_name: [u8];
+    chunk_name: [u8];
+
+    new() {
+        self.length_seen = false;
+        self.chunked = false;
+        self.length = 0;
+        // content-length
+        self.content_name.push(99); self.content_name.push(111); self.content_name.push(110); self.content_name.push(116);
+        self.content_name.push(101); self.content_name.push(110); self.content_name.push(116); self.content_name.push(45);
+        self.content_name.push(108); self.content_name.push(101); self.content_name.push(110); self.content_name.push(103);
+        self.content_name.push(116); self.content_name.push(104);
+        // transfer-encoding
+        self.transfer_name.push(116); self.transfer_name.push(114); self.transfer_name.push(97); self.transfer_name.push(110);
+        self.transfer_name.push(115); self.transfer_name.push(102); self.transfer_name.push(101); self.transfer_name.push(114);
+        self.transfer_name.push(45); self.transfer_name.push(101); self.transfer_name.push(110); self.transfer_name.push(99);
+        self.transfer_name.push(111); self.transfer_name.push(100); self.transfer_name.push(105); self.transfer_name.push(110);
+        self.transfer_name.push(103);
+        // chunked
+        self.chunk_name.push(99); self.chunk_name.push(104); self.chunk_name.push(117); self.chunk_name.push(110);
+        self.chunk_name.push(107); self.chunk_name.push(101); self.chunk_name.push(100);
+    }
+
+    fn accept(self, line: read [u8]) bool {
+        let colon = field_colon(line);
+        if colon == 0 { return false; }
+        let length = same_name(line[0..colon],self.content_name);
+        let transfer = same_name(line[0..colon],self.transfer_name);
+        if !length && !transfer { return true; }
+        if self.length_seen || self.chunked { return false; }
+        let begin = colon+1;
+        let end = line.len();
+        while begin < end {
+            if line[begin] != 32 && line[begin] != 9 { break; }
+            begin += 1;
+        }
+        while end > begin {
+            if line[end-1] != 32 && line[end-1] != 9 { break; }
+            end -= 1;
+        }
+        if transfer {
+            if !same_name(line[begin..end],self.chunk_name) { return false; }
+            self.chunked = true;
+        } else {
+            let (valid,value) = payload_length(line[begin..end],false);
+            if !valid { return false; }
+            self.length = value;
+            self.length_seen = true;
+        }
+        return true;
+    }
+}

@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Synthetic framing only. The placeholder point and signature convey no trust.
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn part0(self) {
+        self.data.push(48); self.data.push(129); self.data.push(197); self.data.push(48);
+        self.data.push(129); self.data.push(171); self.data.push(160); self.data.push(3);
+        self.data.push(2); self.data.push(1); self.data.push(2); self.data.push(2);
+        self.data.push(1); self.data.push(1); self.data.push(48); self.data.push(10);
+        self.data.push(6); self.data.push(8); self.data.push(42); self.data.push(134);
+        self.data.push(72); self.data.push(206); self.data.push(61); self.data.push(4);
+        self.data.push(3); self.data.push(2); self.data.push(48); self.data.push(12);
+        self.data.push(49); self.data.push(10); self.data.push(48); self.data.push(8);
+    }
+    fn part32(self) {
+        self.data.push(6); self.data.push(3); self.data.push(85); self.data.push(4);
+        self.data.push(3); self.data.push(12); self.data.push(1); self.data.push(97);
+        self.data.push(48); self.data.push(30); self.data.push(23); self.data.push(13);
+        self.data.push(50); self.data.push(52); self.data.push(48); self.data.push(49);
+        self.data.push(48); self.data.push(49); self.data.push(48); self.data.push(48);
+        self.data.push(48); self.data.push(48); self.data.push(48); self.data.push(48);
+        self.data.push(90); self.data.push(23); self.data.push(13); self.data.push(51);
+        self.data.push(48); self.data.push(48); self.data.push(49); self.data.push(48);
+    }
+    fn part64(self) {
+        self.data.push(49); self.data.push(48); self.data.push(48); self.data.push(48);
+        self.data.push(48); self.data.push(48); self.data.push(48); self.data.push(90);
+        self.data.push(48); self.data.push(12); self.data.push(49); self.data.push(10);
+        self.data.push(48); self.data.push(8); self.data.push(6); self.data.push(3);
+        self.data.push(85); self.data.push(4); self.data.push(3); self.data.push(12);
+        self.data.push(1); self.data.push(97); self.data.push(48); self.data.push(89);
+        self.data.push(48); self.data.push(19); self.data.push(6); self.data.push(7);
+        self.data.push(42); self.data.push(134); self.data.push(72); self.data.push(206);
+    }
+    fn part96(self) {
+        self.data.push(61); self.data.push(2); self.data.push(1); self.data.push(6);
+        self.data.push(8); self.data.push(42); self.data.push(134); self.data.push(72);
+        self.data.push(206); self.data.push(61); self.data.push(3); self.data.push(1);
+        self.data.push(7); self.data.push(3); self.data.push(66); self.data.push(0);
+        self.data.push(4); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn part128(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn part160(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(48); self.data.push(10); self.data.push(6);
+        self.data.push(8); self.data.push(42); self.data.push(134); self.data.push(72);
+        self.data.push(206); self.data.push(61); self.data.push(4); self.data.push(3);
+        self.data.push(2); self.data.push(3); self.data.push(9); self.data.push(0);
+    }
+    fn part192(self) {
+        self.data.push(48); self.data.push(6); self.data.push(2); self.data.push(1);
+        self.data.push(1); self.data.push(2); self.data.push(1); self.data.push(1);
+    }
+}
+fn main() i64 {
+    let encoded = Bytes::new();
+    encoded.part0();
+    encoded.part32();
+    encoded.part64();
+    encoded.part96();
+    encoded.part128();
+    encoded.part160();
+    encoded.part192();
+    match parse_certificate(encoded.data,1735689600) {
+        Result::Ok(cert) => {
+            if cert.tbs_start != 3 || cert.tbs_end != 177 { return 1; }
+            if cert.point != 112 || cert.signature_end != 200 { return 2; }
+        },
+        _ => { return 3; }
+    }
+    match parse_certificate(encoded.data,0) {
+        Result::Err(CertificateError::InvalidTime) => {},
+        _ => { return 4; }
+    }
+    // A zero serial and a mismatched algorithm must both fail.
+    encoded.data[13] = 0;
+    match parse_certificate(encoded.data,1735689600) {
+        Result::Err(CertificateError::InvalidCertificate) => {},
+        _ => { return 5; }
+    }
+    encoded.data[13] = 1;
+    encoded.data[188] = 3;
+    match parse_certificate(encoded.data,1735689600) {
+        Result::Err(CertificateError::InvalidCertificate) => {},
+        _ => { return 6; }
+    }
+    return 42;
+}

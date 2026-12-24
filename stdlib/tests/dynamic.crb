@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Dynamic Huffman member from Python gzip.
+use std::compression::gzip::{decompress,Error};
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let input=Bytes::new();
+    input.data.push(31); input.data.push(139); input.data.push(8); input.data.push(0);
+    input.data.push(0); input.data.push(0); input.data.push(0); input.data.push(0);
+    input.data.push(0); input.data.push(255); input.data.push(5); input.data.push(193);
+    input.data.push(1); input.data.push(1); input.data.push(0); input.data.push(0);
+    input.data.push(8); input.data.push(194); input.data.push(176); input.data.push(108);
+    input.data.push(120); input.data.push(78); input.data.push(255); input.data.push(72);
+    input.data.push(110); input.data.push(35); input.data.push(244); input.data.push(76);
+    input.data.push(180); input.data.push(89); input.data.push(149); input.data.push(237);
+    input.data.push(120); input.data.push(88); input.data.push(67); input.data.push(181);
+    input.data.push(76); input.data.push(22); input.data.push(0); input.data.push(0);
+    input.data.push(0);
+    let out=Bytes::new();
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0);
+    let expected=Bytes::new();
+    expected.data.push(70); expected.data.push(67); expected.data.push(65); expected.data.push(67);
+    expected.data.push(68); expected.data.push(66); expected.data.push(69); expected.data.push(65);
+    expected.data.push(65); expected.data.push(69); expected.data.push(69); expected.data.push(68);
+    expected.data.push(65); expected.data.push(70); expected.data.push(68); expected.data.push(69);
+    expected.data.push(69); expected.data.push(67); expected.data.push(70); expected.data.push(70);
+    expected.data.push(66); expected.data.push(67);
+    match decompress(input.data,out.data) {
+        Result::Ok(22)=>{},
+        _=>{return 1;}
+    }
+    let i:usize=0;
+    while i<22 {
+        if out.data[i]!=expected.data[i] {return 2;}
+        i+=1;
+    }
+    input.data[10]=7;
+    match decompress(input.data,out.data) {
+        Result::Err(Error::InvalidData)=>{},
+        _=>{return 3;}
+    }
+    return 42;
+}

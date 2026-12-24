@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The state holds table descriptions and repeat distances. The
+//! workspace and dictionary remain ordinary parameters of the codec.
+struct State {
+    huffman: usize;
+    literal: usize;
+    offset: usize;
+    matched: usize;
+    rep1: usize;
+    rep2: usize;
+    rep3: usize;
+    window: usize;
+    origin: usize;
+
+    new() {
+        self.huffman = 0;
+        self.literal = 99;
+        self.offset = 99;
+        self.matched = 99;
+        self.rep1 = 1;
+        self.rep2 = 4;
+        self.rep3 = 8;
+        self.window = 0;
+        self.origin = 0;
+    }
+}
+
+fn dictionary_number(bytes: read [u8]) u64 {
+    if bytes.len() < 8 { return 0; }
+    if little(bytes,0,4) != 3962610743 { return 0; }
+    return little(bytes,4,4);
+}
+
+/// Initialize the four decoding tables, reusing the weight scratch space
+/// for normalized frequencies. A failed parse invalidates table scratch
+/// but never publishes a partially decoded State.
+fn load_dictionary(bytes: read [u8], scratch: [u64], huffman: [u64], ll: [u64],
+                   off: [u64], ml: [u64], state: State) Result<usize,Error> {
+    let size = bytes.len();
+    if size == 0 { return Result::Ok(0); }
+    if size < 8 || size > 4294967295 { return Result::Err(Error::InvalidDictionary); }
+    if little(bytes,0,4) != 3962610743 { return Result::Ok(0); }
+    if dictionary_number(bytes) == 0 { return Result::Err(Error::InvalidDictionary); }
+
+    let (bits,start) = read_huffman(bytes,8,scratch,huffman);
+    if bits == 0 { return Result::Err(Error::InvalidDictionary); }
+    let offsets = read_fse(bytes,start,31,8,scratch,off);
+    if offsets == 0 { return Result::Err(Error::InvalidDictionary); }
+    let matches = read_fse(bytes,as_size(offsets & 4294967295),52,9,scratch,ml);
+    if matches == 0 { return Result::Err(Error::InvalidDictionary); }
+    let lengths = read_fse(bytes,as_size(matches & 4294967295),35,9,scratch,ll);
+    if lengths == 0 { return Result::Err(Error::InvalidDictionary); }
+    let at = as_size(lengths & 4294967295);
+    if at > size { return Result::Err(Error::InvalidDictionary); }
+    if size-at < 12 { return Result::Err(Error::InvalidDictionary); }
+    let first = as_size(little(bytes,at,4));
+    let second = as_size(little(bytes,at+4,4));
+    let third = as_size(little(bytes,at+8,4));
+    let available = size-at-12;
+    if first == 0 || first > available { return Result::Err(Error::InvalidDictionary); }
+    if second == 0 || second > available { return Result::Err(Error::InvalidDictionary); }
+    if third == 0 || third > available { return Result::Err(Error::InvalidDictionary); }
+
+    state.huffman = bits;
+    state.literal = as_size(lengths >> 32);
+    state.offset = as_size(offsets >> 32);
+    state.matched = as_size(matches >> 32);
+    state.rep1 = first;
+    state.rep2 = second;
+    state.rep3 = third;
+    return Result::Ok(at+12);
+}
+
+/// The encoder sees dictionary content and input as adjacent history.
+/// The search cursor guarantees that four bytes remain for each hash.
+fn history_byte(dictionary: read [u8], input: read [u8], at: read usize) u8 {
+    let size = dictionary.len();
+    if at < size {
+        let prior = dictionary[at];
+        return prior;
+    }
+    let current = input[at-size];
+    return current;
+}
+
+fn history_hash(dictionary: read [u8], input: read [u8], at: read usize) u64 {
+    let a = wide(history_byte(dictionary,input,at));
+    let b = wide(history_byte(dictionary,input,at+1));
+    let c = wide(history_byte(dictionary,input,at+2));
+    let d = wide(history_byte(dictionary,input,at+3));
+    let word = a | (b << 8) | (c << 16) | (d << 24);
+    return ((word * 2654435761) >> 20) & 4095;
+}

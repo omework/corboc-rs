@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+fn main() i64 {
+    let base = generator();
+    let x = coordinate(base.data,0);
+    let y = coordinate(base.data,8);
+    if !on_curve(x.data,y.data) { return 1; }
+    y.data[0] = 0;
+    if on_curve(x.data,y.data) { return 2; }
+    let identity = infinity();
+    let sum = point_add(base.data,identity.data);
+    let i: usize = 0;
+    while i < 24 {
+        if sum.data[i] != base.data[i] { return 3; }
+        i += 1;
+    }
+    return 42;
+}

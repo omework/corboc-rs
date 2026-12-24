@@ -1,0 +1,19 @@
+use std::sys::valid_file_path;
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+
+fn main() i64 {
+    let path=Bytes::new();
+    if valid_file_path(path.data) { return 1; }
+    path.data.push(0);
+    if valid_file_path(path.data) { return 2; }
+    path.data[0]=65;
+    path.data.push(66);
+    if valid_file_path(path.data) { return 3; }
+    path.data.push(0);
+    if !valid_file_path(path.data) { return 4; }
+    path.data[1]=0;
+    if valid_file_path(path.data) { return 5; }
+    return 42;
+}

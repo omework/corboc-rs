@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn grow(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+struct Table { data: [u64]; new() { self.data.push(0); } }
+
+fn main() i64 {
+    let src = Bytes::new();
+    let out = Bytes::new(); out.grow();
+    let dict = Bytes::new();
+    let scratch = Bytes::new(); scratch.grow();
+    let norm = Table::new();
+    let h = Table::new();
+    let l = Table::new();
+    let o = Table::new();
+    let m = Table::new();
+    let state = State::new();
+    state.window = 8;
+    // One literal A, three RLE tables, first repeat distance, match of 7.
+    src.data.push(8); src.data.push(65); src.data.push(1); src.data.push(84);
+    src.data.push(1); src.data.push(0); src.data.push(4); src.data.push(1);
+    let b1 = Block::new(0);
+    compressed(src.data,out.data,scratch.data,dict.data,norm.data,h.data,
+                     l.data,o.data,m.data,state,b1);
+    if b1.invalid || b1.written != 8 { return 1; }
+    if little(out.data,0,8) != 4702111234474983745 { return 3; }
+    src.data[3] = 252;
+    src.data[4] = 1;
+    src.data[1] = 66;
+    let b2 = Block::new(0);
+    compressed(src.data[0..5],out.data,scratch.data,dict.data,norm.data,h.data,
+                     l.data,o.data,m.data,state,b2);
+    if b2.invalid || b2.written != 8 || out.data[7] != 66 { return 4; }
+    src.data[4] = 0;
+    let b3 = Block::new(0);
+    compressed(src.data[0..5],out.data,scratch.data,dict.data,norm.data,h.data,
+                     l.data,o.data,m.data,state,b3);
+    if !b3.invalid { return 6; }
+    return 42;
+}

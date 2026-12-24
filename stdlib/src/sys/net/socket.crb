@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The socket owner closes its descriptor on every exit, including failed setup.
+
+#(if: target.os == "macos" || target.os == "linux")
+use std::sys::unix::native::socket;
+#(endif)
+#(if: target.os == "windows")
+use std::sys::win::native::socket;
+#(endif)
+use std::Result;
+use std::net::{SocketError,Datagram,datagram};
+use std::net::ipv4::{SocketAddr,from_parts};
+
+pub struct PlatformSocket {
+    handle: u64;
+
+    new(handle: read u64) { self.handle = handle; }
+
+    fn clean(self) {
+        socket::close(self.handle);
+        socket::cleanup();
+    }
+
+    pub fn accept(self) Result<PlatformSocket,SocketError> {
+        let (status,handle) = socket::accept(self.handle);
+        if status != 0 { return Result::Err(socket_error(status)); }
+        return adopt_socket(handle);
+    }
+
+    pub fn endpoint(self: read, remote: read u64) Result<SocketAddr,SocketError> {
+        let (status,peer) = socket::endpoint(self.handle,remote);
+        if status != 0 { return Result::Err(socket_error(status)); }
+        let (ip,port) = socket::decode_peer(peer);
+        return Result::Ok(from_parts(ip,port));
+    }
+
+    pub fn send(self, buffer: read [u8]) Result<usize,SocketError> {
+        let size = buffer.len();
+        let (status,count) = socket::send(self.handle,buffer,size);
+        if status != 0 { return Result::Err(socket_error(status)); }
+        return Result::Ok(count);
+    }
+
+    pub fn receive(self, buffer: [u8]) Result<usize,SocketError> {
+        let (status,count) = socket::receive(self.handle,buffer);
+        if status != 0 { return Result::Err(socket_error(status)); }
+        return Result::Ok(count);
+    }
+
+    pub fn send_to(self, buffer: read [u8], ip: read u32, port: read u16) Result<usize,SocketError> {
+        let size = buffer.len();
+        if size > 65507 { return Result::Err(SocketError::DatagramTooLarge); }
+        let (status,count) = socket::send_to(self.handle,buffer,size,ip,port);
+        if status != 0 { return Result::Err(socket_error(status)); }
+        return Result::Ok(count);
+    }
+
+    pub fn receive_from(self, buffer: [u8]) Result<Datagram,SocketError> {
+        let (status,count,peer) = receive_datagram(self.handle,buffer);
+        return datagram_result(status,count,peer);
+    }
+}
+
+#(if: target.os == "windows")
+pub fn socket_error(code: read i64) SocketError {
+    if code == -10048 { return SocketError::AddressInUse; }
+    if code == -10061 { return SocketError::ConnectionRefused; }
+    let status = code;
+    return SocketError::Os(status);
+}
+#(endif)
+#(if: target.os == "macos" || target.os == "linux")
+pub fn socket_error(code: read i64) SocketError {
+    let used = false;
+    let refused = false;
+    unchecked {
+        @c++(includes={"errno.h"}) {
+            ${used} = ${code} == -EADDRINUSE;
+            ${refused} = ${code} == -ECONNREFUSED;
+        }
+    }
+    if used { return SocketError::AddressInUse; }
+    if refused { return SocketError::ConnectionRefused; }
+    let status = code;
+    return SocketError::Os(status);
+}
+
+#(endif)
+
+pub fn socket_descriptor(value: read PlatformSocket) u64 {
+    let descriptor = value.handle;
+    return descriptor;
+}
+
+pub fn adopt_socket(handle: read u64) Result<PlatformSocket,SocketError> {
+    let status = socket::configure(handle);
+    if status != 0 {
+        socket::close(handle);
+        socket::cleanup();
+        return Result::Err(socket_error(status));
+    }
+    return Result::Ok(PlatformSocket::new(handle));
+}
+
+pub fn make_socket(kind: read i64) Result<PlatformSocket,SocketError> {
+    let startup = socket::startup();
+    if startup != 0 { return Result::Err(socket_error(startup)); }
+    let (status,handle) = socket::open(kind);
+    if status != 0 {
+        socket::cleanup();
+        return Result::Err(socket_error(status));
+    }
+    return adopt_socket(handle);
+}
+
+pub fn open_connection(kind: read i64, ip: read u32, port: read u16) Result<PlatformSocket,SocketError> {
+    let value = make_socket(kind)?;
+    let status = socket::connect(value.handle,ip,port);
+    if status != 0 { return Result::Err(socket_error(status)); }
+    return Result::Ok(value);
+}
+
+pub fn open_listener(kind: read i64, ip: read u32, port: read u16, backlog: read i32) Result<PlatformSocket,SocketError> {
+    let value = make_socket(kind)?;
+    let status = socket::bind(value.handle,ip,port);
+    if status == 0 && kind == 1 { status = socket::listen(value.handle,backlog); }
+    if status != 0 { return Result::Err(socket_error(status)); }
+    return Result::Ok(value);
+}
+
+pub fn receive_datagram(handle: read u64, buffer: [u8]) (i64,usize,u64) {
+    return socket::receive_from(handle,buffer);
+}
+
+pub fn datagram_result(status: read i64, count: read usize, peer: read u64) Result<Datagram,SocketError> {
+    if status == -65536 || status == -10040 { return Result::Err(SocketError::DatagramTooLarge); }
+    if status != 0 { return Result::Err(socket_error(status)); }
+    let size: u64 = 0;
+    unchecked { @c++ { ${size} = ${count}; } }
+    return Result::Ok(datagram(size,peer));
+}

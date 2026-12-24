@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Exercise both directions over an isolated local pipe without a network.
+fn exercise(queue: read i64, reader: read u64, writer: read u64) i64 {
+    if queue_watch(queue,writer,2,8)!=0 {return 1;}
+    if queue_wait(queue)!=10 {return 2;}
+    if queue_watch(queue,reader,1,16)!=0 {return 3;}
+    if queue_watch(queue,reader,1,20)!=0 {return 4;}
+    let sent=false;
+    unchecked {
+        @c++(includes={"unistd.h"}) {
+            const char byte = 42;
+            ${sent} = (::write(static_cast<int>(${writer}),&byte,1)==1);
+        }
+    }
+    if !sent {return 5;}
+    if queue_wait(queue)!=21 {return 6;}
+    if queue_watch(queue,reader,1,24)!=0 {return 7;}
+    if queue_wait(queue)!=25 {return 8;}
+    if queue_watch(queue,reader,1,3)==0 {return 9;}
+    return 42;
+}
+
+fn main() i64 {
+    let queue=queue_create();
+    if queue<0 {return 10;}
+    let reader:u64=0;
+    let writer:u64=0;
+    let made=false;
+    unchecked {
+        @c++(includes={"unistd.h"}) {
+            int pair[2];
+            if (::pipe(pair)==0) {
+                ${reader}=pair[0];
+                ${writer}=pair[1];
+                ${made}=true;
+            }
+        }
+    }
+    let result:i64=11;
+    if made {result=exercise(queue,reader,writer);}
+    unchecked {
+        @c++(includes={"unistd.h"}) {
+            if (${made}) {
+                ::close(static_cast<int>(${reader}));
+                ::close(static_cast<int>(${writer}));
+            }
+            ::close(static_cast<int>(${queue}));
+        }
+    }
+    return result;
+}

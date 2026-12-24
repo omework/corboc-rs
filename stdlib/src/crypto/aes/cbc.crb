@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! AES-256-CBC with PKCS#7 padding for private-key containers.
+//! CBC supplies no authentication. Use an authenticated mode for records.
+pub enum CbcError { BufferTooSmall, InvalidCiphertext, LengthMismatch }
+
+pub fn cbc_encrypt_padded(key: read [u8], iv: read [u8], input: read [u8],
+                          output: [u8]) Result<usize,CbcError> {
+    if key.len() != 32 || iv.len() != 16 { return Result::Err(CbcError::LengthMismatch); }
+    let size = input.len();
+    let extra = 16-size%16;
+    let room = output.len();
+    if size > room { return Result::Err(CbcError::BufferTooSmall); }
+    if extra > room-size { return Result::Err(CbcError::BufferTooSmall); }
+    let pad: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${pad} = static_cast<uint8_t>(${extra}); } }
+    if !encrypt_blocks(key,iv,input,output,pad,extra) { return Result::Err(CbcError::LengthMismatch); }
+    return Result::Ok(size+extra);
+}
+
+// Examine all sixteen bytes of the final block. Mask out positions before
+// the padding. A failed check clears the complete decrypted prefix.
+fn unpad(output: [u8], size: read usize) usize {
+    let pad = widen(output[size-1]);
+    let difference: u32 = 0;
+    let i: usize = 0;
+    let distance: u32 = 0;
+    while i < 16 {
+        let mask = ((255+pad-distance) >> 8)*255;
+        let value = widen(output[size-1-i]);
+        difference = difference | ((value ^ pad) & mask);
+        distance += 1;
+        i += 1;
+    }
+    let length: usize = 0;
+    if pad != 0 && pad <= 16 && difference == 0 {
+        let count: usize = 0;
+        unchecked { @c++ { ${count} = ${pad}; } }
+        length = size-count;
+    }
+    i = length;
+    while i < size { output[i] = 0; i += 1; }
+    if pad == 0 || pad > 16 || difference != 0 { let invalid = size; return invalid; }
+    return length;
+}
+
+pub fn cbc_decrypt_padded(key: read [u8], iv: read [u8], input: read [u8],
+                          output: [u8]) Result<usize,CbcError> {
+    if key.len() != 32 || iv.len() != 16 { return Result::Err(CbcError::LengthMismatch); }
+    let size = input.len();
+    if size < 16 || size%16 != 0 { return Result::Err(CbcError::InvalidCiphertext); }
+    if output.len() < size { return Result::Err(CbcError::BufferTooSmall); }
+    if !decrypt_blocks(key,iv,input,output) { return Result::Err(CbcError::LengthMismatch); }
+    let length = unpad(output,size);
+    if length == size { return Result::Err(CbcError::InvalidCiphertext); }
+    return Result::Ok(length);
+}
+
+fn decrypt_block(block: Block, schedule: read Schedule, input: read [u8],
+                 iv: read [u8], output: [u8], at: read usize) bool {
+    let i: usize = 0;
+    while i < 16 { block.data[i] = input[at+i]; i += 1; }
+    if !block.apply(schedule,true) { return false; }
+    i = 0;
+    while i < 16 {
+        let previous = iv[i];
+        if at != 0 { previous = input[at-16+i]; }
+        output[at+i] = block.data[i] ^ previous;
+        i += 1;
+    }
+    return true;
+}
+
+fn encrypt_block(block: Block, schedule: read Schedule, input: read [u8],
+                 output: [u8], at: read usize, pad: read u8) bool {
+    let size = input.len();
+    let i: usize = 0;
+    while i < 16 {
+        let value = pad;
+        if at+i < size { value = input[at+i]; }
+        let prior = block.data[i];
+        block.data[i] = prior ^ value;
+        i += 1;
+    }
+    if !block.apply(schedule,false) { return false; }
+    i = 0;
+    while i < 16 { output[at+i] = block.data[i]; i += 1; }
+    return true;
+}
+
+fn encrypt_blocks(key: read [u8], iv: read [u8], input: read [u8], output: [u8], pad: read u8, extra: read usize) bool {
+    let block = Block::new();
+    let size = input.len();
+    let schedule = Schedule::new();
+    let valid = schedule.expand(key);
+    let i: usize = 0;
+    while i < 16 { block.data[i] = iv[i]; i += 1; }
+    let at: usize = 0;
+    while valid && at < size+extra {
+        valid = encrypt_block(block,schedule,input,output,at,pad);
+        at += 16;
+    }
+    return valid;
+}
+
+fn decrypt_blocks(key: read [u8], iv: read [u8], input: read [u8], output: [u8]) bool {
+    let block = Block::new();
+    let size = input.len();
+    let schedule = Schedule::new();
+    let valid = schedule.expand(key);
+    let at: usize = 0;
+    while valid && at < size {
+        valid = decrypt_block(block,schedule,input,iv,output,at);
+        at += 16;
+    }
+    return valid;
+}

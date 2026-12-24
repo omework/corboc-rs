@@ -1,0 +1,92 @@
+#(datastack:region_size=8K)
+struct Bytes { data:[u8]; new(){} }
+struct ShortTable { data:[u64]; new(){ self.data.push(7); } }
+
+struct Table {
+    data:[u64];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn fingerprint(words: read [u64], n: read usize) u64 {
+    let i:usize=0;
+    let sum:u64=0;
+    while i<n {
+        sum += words[i] * size64(i+1);
+        i+=1;
+    }
+    return sum;
+}
+
+fn main() i64 {
+    let b=Bytes::new();
+    if checksum(b.data)!=17241709254077376921 {return 1;}
+    b.data.push(97); b.data.push(98); b.data.push(99);
+    if checksum(b.data)!=4952883123889572249 {return 2;}
+    match frame_size(b.data) {Result::Ok(0)=>{},_=>{return 3;}}
+    b.data[0]=40; b.data[1]=181; b.data[2]=47; b.data.push(253);
+    b.data.push(32); b.data.push(1); b.data.push(9); b.data.push(0); b.data.push(0);
+    match frame_size(b.data) {Result::Ok(0)=>{},_=>{return 4;}}
+    b.data.push(65);
+    match frame_size(b.data) {Result::Ok(10)=>{},_=>{return 5;}}
+    b.data[6]=7;
+    match frame_size(b.data) {Result::Err(Error::InvalidData)=>{},_=>{return 6;}}
+    b.data[0]=80; b.data[1]=42; b.data[2]=77; b.data[3]=24;
+    b.data[4]=1; b.data[5]=0; b.data[6]=0;
+    match frame_size(b.data) {Result::Ok(9)=>{},_=>{return 7;}}
+    let message=Bytes::new();
+    message.data.push(84); message.data.push(104); message.data.push(101); message.data.push(32);
+    message.data.push(113); message.data.push(117); message.data.push(105); message.data.push(99);
+    message.data.push(107); message.data.push(32); message.data.push(98); message.data.push(114);
+    message.data.push(111); message.data.push(119); message.data.push(110); message.data.push(32);
+    message.data.push(102); message.data.push(111); message.data.push(120); message.data.push(32);
+    message.data.push(106); message.data.push(117); message.data.push(109); message.data.push(112);
+    message.data.push(115); message.data.push(32); message.data.push(111); message.data.push(118);
+    message.data.push(101); message.data.push(114); message.data.push(32); message.data.push(116);
+    message.data.push(104); message.data.push(101); message.data.push(32); message.data.push(108);
+    message.data.push(97); message.data.push(122); message.data.push(121); message.data.push(32);
+    message.data.push(100); message.data.push(111); message.data.push(103);
+    if checksum(message.data)!=802816344064684476 {return 8;}
+    let bits=Bytes::new();
+    bits.data.push(173); bits.data.push(5);
+    let r=Reader::new(0,0,false);
+    if forward(bits.data,r,4)!=13 { return 9; }
+    if forward(bits.data,r,6)!=26 { return 10; }
+    if forward(bits.data,r,7)!=0 { return 11; }
+    if !r.bad || r.bit!=10 { return 12; }
+    let back=reverse_reader(bits.data,0,2);
+    if backward(bits.data,back,6)!=26 { return 13; }
+    if backward(bits.data,back,4)!=13 { return 14; }
+    if backward(bits.data,back,1)!=0 { return 15; }
+    if !back.bad { return 16; }
+    bits.data[1]=0;
+    let bad=reverse_reader(bits.data,1,2);
+    if !bad.bad { return 17; }
+    let table=Table::new();
+    if !predefined(0,table.data) { return 30; }
+    if fingerprint(table.data,64) != 2361016475 { return 40; }
+    if !predefined(1,table.data) { return 31; }
+    if fingerprint(table.data,32) != 65674456 { return 41; }
+    if !predefined(2,table.data) { return 32; }
+    if fingerprint(table.data,64) != 831446295 { return 42; }
+    let short=ShortTable::new();
+    if predefined(0,short.data) { return 50; }
+    if short.data[0]!=7 { return 51; }
+    return 42;
+}

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Region-backed collections. Each vector owns its initialized sequence.
+
+#(type:T)
+pub struct Vector {
+    data: [T];
+
+    pub new() {}
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn capacity(self: read) usize { return self.data.capacity(); }
+
+    pub fn is_empty(self: read) bool { return self.data.len() == 0; }
+
+    /// The region has a fixed capacity. Exhaustion is a fatal bounds failure.
+    pub fn push(self, value: retain T) { self.data.push(value); }
+
+    /// A selected element is restituted to this vector when its acquisition ends.
+    pub fn index(self, i: read usize) T
+    #(return: partial self.data in scope(i: unique)) {
+        return self.data[i];
+    }
+}

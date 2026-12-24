@@ -1,0 +1,1 @@
+fn main()i64{let a:u8=42;return a as i64;}

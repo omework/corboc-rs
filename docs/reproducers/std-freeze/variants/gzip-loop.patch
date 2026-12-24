@@ -1,0 +1,166 @@
+--- compression/gzip/bits.crb
++++ compression/gzip/bits.crb
+@@ -7,4 +7,2 @@
+     end_block: bool;
+-    invalid: bool;
+-    full: bool;
+
+@@ -15,4 +13,2 @@
+         self.end_block = false;
+-        self.invalid = false;
+-        self.full = false;
+     }
+@@ -38,6 +34,2 @@
+
+-    fn failed(self: read) bool {
+-        return self.truncated || self.invalid || self.full;
+-    }
+-
+     fn align(self) {
+--- compression/gzip/gzip.crb
++++ compression/gzip/gzip.crb
+@@ -102,7 +102,3 @@
+     let bits = Bits::new(at * 8);
+-    inflate(input,bits,output);
+-    if bits.truncated { return Result::Err(Error::TruncatedInput); }
+-    if bits.invalid { return Result::Err(Error::InvalidData); }
+-    if bits.full { return Result::Err(Error::BufferTooSmall); }
+-    let count = bits.written;
++    let count = inflate(input,bits,output)?;
+     let trailer = (bits.bit + 7) / 8;
+--- compression/gzip/inflate.crb
++++ compression/gzip/inflate.crb
+@@ -2,4 +2,5 @@
+ //! RFC 1951 stored, fixed and dynamic DEFLATE blocks.
++use std::Result;
+
+-fn stored(input: read [u8], bits: Bits, output: [u8]) {
++fn stored(input: read [u8], bits: Bits, output: [u8]) Result<(),Error> {
+     let written = bits.written;
+@@ -8,7 +9,7 @@
+     let inverse = bits.take(input,16);
+-    if bits.truncated { return; }
+-    if (n ^ inverse) != 65535 { bits.invalid = true; return; }
+-    if n > output.len()-written { bits.full = true; return; }
++    if bits.truncated { return Result::Err(Error::TruncatedInput); }
++    if (n ^ inverse) != 65535 { return Result::Err(Error::InvalidData); }
++    if n > output.len()-written { return Result::Err(Error::BufferTooSmall); }
+     let start = bits.bit / 8;
+-    if n > input.len()-start { bits.truncated = true; return; }
++    if n > input.len()-start { return Result::Err(Error::TruncatedInput); }
+     let i: usize = 0;
+@@ -20,2 +21,3 @@
+     bits.written += n;
++    return Result::Ok(());
+ }
+@@ -66,6 +68,6 @@
+ fn decode_one(input: read [u8], bits: Bits, output: [u8], lengths: read Lengths,
+-              literals: read Tree, distances: read Tree) {
++              literals: read Tree, distances: read Tree) Result<(),Error> {
+     let written = bits.written;
+     let code = decode_symbol(input,bits,lengths,literals,false);
+-    if bits.truncated { return; }
++    if bits.truncated { return Result::Err(Error::TruncatedInput); }
+     if code == 256 {
+@@ -73,3 +75,3 @@
+     } else if code < 256 {
+-        if written == output.len() { bits.full = true; return; }
++        if written == output.len() { return Result::Err(Error::BufferTooSmall); }
+         output[written] = octet(code);
+@@ -77,11 +79,11 @@
+     } else {
+-        if code > 285 { bits.invalid = true; return; }
++        if code > 285 { return Result::Err(Error::InvalidData); }
+         let n = read_length(input,bits,code);
+         let d = decode_symbol(input,bits,lengths,distances,true);
+-        if bits.truncated { return; }
+-        if d > 29 { bits.invalid = true; return; }
++        if bits.truncated { return Result::Err(Error::TruncatedInput); }
++        if d > 29 { return Result::Err(Error::InvalidData); }
+         let distance = read_distance(input,bits,d);
+-        if bits.truncated { return; }
+-        if distance > written { bits.invalid = true; return; }
+-        if n > output.len()-written { bits.full = true; return; }
++        if bits.truncated { return Result::Err(Error::TruncatedInput); }
++        if distance > written { return Result::Err(Error::InvalidData); }
++        if n > output.len()-written { return Result::Err(Error::BufferTooSmall); }
+         copy_match(output,written,distance,n);
+@@ -89,2 +91,3 @@
+     }
++    return Result::Ok(());
+ }
+@@ -92,11 +95,11 @@
+ fn decode_codes(input: read [u8], bits: Bits, output: [u8],
+-                lengths: read Lengths, literals: read Tree, distances: read Tree) {
++                lengths: read Lengths, literals: read Tree, distances: read Tree) Result<(),Error> {
+     bits.end_block = false;
+     while !bits.end_block {
+-        decode_one(input,bits,output,lengths,literals,distances);
+-        if bits.failed() { return; }
++        decode_one(input,bits,output,lengths,literals,distances)?;
+     }
++    return Result::Ok(());
+ }
+
+-fn dynamic_header(input: read [u8], bits: Bits, lengths: Lengths, total: read usize) {
++fn dynamic_header(input: read [u8], bits: Bits, lengths: Lengths, total: read usize) Result<(),Error> {
+     let count = bits.take(input,4)+4;
+@@ -108,12 +111,13 @@
+     }
+-    if bits.truncated { return; }
++    if bits.truncated { return Result::Err(Error::TruncatedInput); }
+     let codes = Tree::new(0,19);
+-    if !codes.build(widths,true,false) { bits.invalid = true; return; }
++    if !codes.build(widths,true,false) { return Result::Err(Error::InvalidData); }
+     if !read_lengths(input,bits,codes,widths,lengths,total) {
+-        if bits.truncated { return; }
+-        bits.invalid = true; return;
++        if bits.truncated { return Result::Err(Error::TruncatedInput); }
++        return Result::Err(Error::InvalidData);
+     }
++    return Result::Ok(());
+ }
+
+-fn coded(input: read [u8], bits: Bits, output: [u8], kind: read usize) {
++fn coded(input: read [u8], bits: Bits, output: [u8], kind: read usize) Result<(),Error> {
+     let n: usize = 0;
+@@ -123,4 +127,4 @@
+         m = bits.take(input,5)+1;
+-        if bits.truncated { return; }
+-        if n > 286 { bits.invalid = true; return; }
++        if bits.truncated { return Result::Err(Error::TruncatedInput); }
++        if n > 286 { return Result::Err(Error::InvalidData); }
+     }
+@@ -130,11 +134,10 @@
+     if kind == 2 {
+-        dynamic_header(input,bits,lengths,n+m);
+-        if bits.failed() { return; }
+-        if !literals.build(lengths,false,false) { bits.invalid = true; return; }
+-        if !distances.build(lengths,false,true) { bits.invalid = true; return; }
++        dynamic_header(input,bits,lengths,n+m)?;
++        if !literals.build(lengths,false,false) { return Result::Err(Error::InvalidData); }
++        if !distances.build(lengths,false,true) { return Result::Err(Error::InvalidData); }
+     }
+-    decode_codes(input,bits,output,lengths,literals,distances);
++    return decode_codes(input,bits,output,lengths,literals,distances);
+ }
+
+-fn inflate(input: read [u8], bits: Bits, output: [u8]) {
++fn inflate(input: read [u8], bits: Bits, output: [u8]) Result<usize,Error> {
+     loop {
+@@ -142,9 +145,10 @@
+         let kind = bits.take(input,2);
+-        if bits.truncated { return; }
+-        if kind == 3 { bits.invalid = true; return; }
+-        if kind == 0 { stored(input,bits,output); }
+-        else { coded(input,bits,output,kind); }
+-        if bits.failed() { return; }
++        if bits.truncated { return Result::Err(Error::TruncatedInput); }
++        if kind == 3 { return Result::Err(Error::InvalidData); }
++        if kind == 0 { stored(input,bits,output)?; }
++        else { coded(input,bits,output,kind)?; }
+         if last == 1 { break; }
+     }
++    let count = bits.written;
++    return Result::Ok(count);
+ }

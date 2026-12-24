@@ -1,0 +1,13 @@
+use std::io::{File,FileMode,FilePerm,FileError};
+use std::Result;
+#(datastack:region_size=4K)
+fn main() i64 {
+    match File::create("file",FileMode::READ_WRITE | FileMode::CREATE_NEW,FilePerm::Perm(384)) {
+        Result::Ok(fd) => {},
+        _ => { return 1; }
+    }
+    match File::delete("file") {
+        Result::Ok(value) => { return 42; },
+        _ => { return 2; }
+    }
+}

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// RFC 5869, test case 1
+use std::crypto::sha256::{hkdf_expand,hkdf_extract};
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let key=Bytes::new();
+    key.data.push(7); key.data.push(119); key.data.push(9); key.data.push(54);
+    key.data.push(44); key.data.push(46); key.data.push(50); key.data.push(223);
+    key.data.push(13); key.data.push(220); key.data.push(63); key.data.push(13);
+    key.data.push(196); key.data.push(123); key.data.push(186); key.data.push(99);
+    key.data.push(144); key.data.push(182); key.data.push(199); key.data.push(59);
+    key.data.push(181); key.data.push(15); key.data.push(156); key.data.push(49);
+    key.data.push(34); key.data.push(236); key.data.push(132); key.data.push(74);
+    key.data.push(215); key.data.push(194); key.data.push(179); key.data.push(229);
+    let info=Bytes::new();
+    info.data.push(240); info.data.push(241); info.data.push(242); info.data.push(243);
+    info.data.push(244); info.data.push(245); info.data.push(246); info.data.push(247);
+    info.data.push(248); info.data.push(249);
+    let output=Bytes::new();
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0); output.data.push(0); output.data.push(0);
+    output.data.push(0); output.data.push(0);
+    let expected=Bytes::new();
+    expected.data.push(60); expected.data.push(178); expected.data.push(95); expected.data.push(37);
+    expected.data.push(250); expected.data.push(172); expected.data.push(213); expected.data.push(122);
+    expected.data.push(144); expected.data.push(67); expected.data.push(79); expected.data.push(100);
+    expected.data.push(208); expected.data.push(54); expected.data.push(47); expected.data.push(42);
+    expected.data.push(45); expected.data.push(45); expected.data.push(10); expected.data.push(144);
+    expected.data.push(207); expected.data.push(26); expected.data.push(90); expected.data.push(76);
+    expected.data.push(93); expected.data.push(176); expected.data.push(45); expected.data.push(86);
+    expected.data.push(236); expected.data.push(196); expected.data.push(197); expected.data.push(191);
+    expected.data.push(52); expected.data.push(0); expected.data.push(114); expected.data.push(8);
+    expected.data.push(213); expected.data.push(184); expected.data.push(135); expected.data.push(24);
+    expected.data.push(88); expected.data.push(101);
+    let salt=Bytes::new();
+    salt.data.push(0); salt.data.push(1); salt.data.push(2); salt.data.push(3);
+    salt.data.push(4); salt.data.push(5); salt.data.push(6); salt.data.push(7);
+    salt.data.push(8); salt.data.push(9); salt.data.push(10); salt.data.push(11);
+    salt.data.push(12);
+    let ikm=Bytes::new();
+    ikm.data.push(11); ikm.data.push(11); ikm.data.push(11); ikm.data.push(11);
+    ikm.data.push(11); ikm.data.push(11); ikm.data.push(11); ikm.data.push(11);
+    ikm.data.push(11); ikm.data.push(11); ikm.data.push(11); ikm.data.push(11);
+    ikm.data.push(11); ikm.data.push(11); ikm.data.push(11); ikm.data.push(11);
+    ikm.data.push(11); ikm.data.push(11); ikm.data.push(11); ikm.data.push(11);
+    ikm.data.push(11); ikm.data.push(11);
+    match hkdf_extract(salt.data,ikm.data) {
+        Result::Ok(hash) => {
+            let at:usize = 0;
+            while at < 32 {
+                if hash.index(at) != key.data[at] { return 1; }
+                at += 1;
+            }
+        },
+        _ => { return 2; }
+    }
+    match hkdf_expand(info.data,key.data,output.data) {
+        Result::Err(InvalidPrkLength) => {},
+        _ => { return 3; }
+    }
+    match hkdf_expand(key.data,info.data,output.data) {
+        Result::Ok(done) => {},
+        _ => { return 4; }
+    }
+    let i:usize = 0;
+    while i < 42 {
+        if output.data[i] != expected.data[i] { return 5; }
+        i += 1;
+    }
+    return 42;
+}

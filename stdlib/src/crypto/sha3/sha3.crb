@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Shared streaming sponge with separate read and write lanes.
+struct Sponge {
+    lanes: [u64];
+    parity: [u64];
+    mixed: [u64];
+    used: usize;
+    rate: usize;
+
+    new(rate: read usize) {
+        self.rate = rate;
+        self.used = 0;
+        self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0);
+        self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0);
+        self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0);
+        self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0);
+        self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0); self.lanes.push(0);
+        self.parity.push(0); self.parity.push(0); self.parity.push(0); self.parity.push(0); self.parity.push(0);
+        self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0);
+        self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0);
+        self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0);
+        self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0);
+        self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0); self.mixed.push(0);
+    }
+
+    fn inject(self, byte: read u64) {
+        let i = self.used / 8;
+        let old = self.lanes[i];
+        self.lanes[i] = old ^ (byte << ((self.used % 8) * 8));
+    }
+
+    fn absorb(self, input: read [u8]) {
+        let size = input.len();
+        let i: usize = 0;
+        while i < size {
+            let byte = input[i];
+            let wide: u64 = 0;
+            unchecked { @c++ { ${wide} = ${byte}; } }
+            self.inject(wide);
+            self.used += 1;
+            if self.used == self.rate {
+                permute(self.lanes,self.parity,self.mixed);
+                self.used = 0;
+            }
+            i += 1;
+        }
+    }
+
+    fn squeeze(self, suffix: read u64, output: [u8]) {
+        self.inject(suffix);
+        let last = self.rate / 8 - 1;
+        let old = self.lanes[last];
+        self.lanes[last] = old ^ 9223372036854775808;
+        let size = output.len();
+        let i: usize = 0;
+        let at: usize = 0;
+        while i < size {
+            if at == 0 { permute(self.lanes,self.parity,self.mixed); }
+            let word = self.lanes[at / 8] >> ((at % 8) * 8);
+            let byte: u8 = 0;
+            unchecked { @c++(includes={"stdint.h"}) { ${byte} = static_cast<uint8_t>(${word}); } }
+            output[i] = byte;
+            at += 1;
+            if at == self.rate { at = 0; }
+            i += 1;
+        }
+    }
+}
+
+pub struct Digest224 {
+    data: [u8];
+
+    new(state: Sponge) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0);
+        state.squeeze(6,self.data);
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+pub struct Sha3x224 {
+    state: Sponge;
+
+    pub new() { self.state = Sponge::new(144); }
+
+    pub fn update(self, input: read [u8]) { self.state.absorb(input); }
+
+    pub fn finish(self: retain) Digest224 { return Digest224::new(self.state); }
+}
+
+pub fn digest224(input: read [u8]) Digest224 {
+    let hash = Sha3x224::new();
+    hash.update(input);
+    return hash.finish();
+}
+
+pub struct Digest256 {
+    data: [u8];
+
+    new(state: Sponge) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0);
+        state.squeeze(6,self.data);
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+pub struct Sha3x256 {
+    state: Sponge;
+
+    pub new() { self.state = Sponge::new(136); }
+
+    pub fn update(self, input: read [u8]) { self.state.absorb(input); }
+
+    pub fn finish(self: retain) Digest256 { return Digest256::new(self.state); }
+}
+
+pub fn digest256(input: read [u8]) Digest256 {
+    let hash = Sha3x256::new();
+    hash.update(input);
+    return hash.finish();
+}
+
+pub struct Digest384 {
+    data: [u8];
+
+    new(state: Sponge) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0);
+        state.squeeze(6,self.data);
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+pub struct Sha3x384 {
+    state: Sponge;
+
+    pub new() { self.state = Sponge::new(104); }
+
+    pub fn update(self, input: read [u8]) { self.state.absorb(input); }
+
+    pub fn finish(self: retain) Digest384 { return Digest384::new(self.state); }
+}
+
+pub fn digest384(input: read [u8]) Digest384 {
+    let hash = Sha3x384::new();
+    hash.update(input);
+    return hash.finish();
+}
+
+pub struct Digest512 {
+    data: [u8];
+
+    new(state: Sponge) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        state.squeeze(6,self.data);
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+pub struct Sha3x512 {
+    state: Sponge;
+
+    pub new() { self.state = Sponge::new(72); }
+
+    pub fn update(self, input: read [u8]) { self.state.absorb(input); }
+
+    pub fn finish(self: retain) Digest512 { return Digest512::new(self.state); }
+}
+
+pub fn digest512(input: read [u8]) Digest512 {
+    let hash = Sha3x512::new();
+    hash.update(input);
+    return hash.finish();
+}

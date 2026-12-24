@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::compression::zstd::{Params,compress,compress_with_dictionary};
+#(datastack:region_size=1M)
+struct Bytes { data:[u8]; new(){} }
+struct Words {
+    data: [u64];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn small(self) {
+        self.page(); self.page(); self.page(); self.page();
+        self.page(); self.page(); self.page(); self.page();
+    }
+    fn medium(self) {
+        self.small(); self.small(); self.small(); self.small();
+        self.small(); self.small(); self.small(); self.small();
+    }
+    fn large(self) {
+        self.medium(); self.medium(); self.medium(); self.medium();
+        self.medium(); self.medium(); self.medium(); self.medium();
+    }
+}
+
+fn main() i64 {
+    let src=Bytes::new();
+    let out=Bytes::new();
+    let w=Words::new();
+    src.data.push(97); src.data.push(98); src.data.push(99); src.data.push(97);
+    src.data.push(98); src.data.push(99); src.data.push(97); src.data.push(98);
+    src.data.push(99); src.data.push(97); src.data.push(98); src.data.push(99);
+    src.data.push(97); src.data.push(98); src.data.push(99);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255);
+    w.large(); w.large(); w.medium(); w.medium();
+    if w.data.len() != 36864 { return 1; }
+    let params = Params::new();
+    match compress(src.data,out.data,params,w.data) {
+        Result::Ok(size) => { if size != 23 { return 2; } },
+        _ => { return 3; }
+    }
+    // Verified independently with the zstd 1.5.7 decoder.
+    if out.data[0] != 40 { return 4; }
+    if out.data[1] != 181 { return 5; }
+    if out.data[2] != 47 { return 6; }
+    if out.data[3] != 253 { return 7; }
+    if out.data[4] != 36 { return 8; }
+    if out.data[5] != 15 { return 9; }
+    if out.data[6] != 85 { return 10; }
+    if out.data[7] != 0 { return 11; }
+    if out.data[8] != 0 { return 12; }
+    if out.data[9] != 24 { return 13; }
+    if out.data[10] != 97 { return 14; }
+    if out.data[11] != 98 { return 15; }
+    if out.data[12] != 99 { return 16; }
+    if out.data[13] != 1 { return 17; }
+    if out.data[14] != 84 { return 18; }
+    if out.data[15] != 3 { return 19; }
+    if out.data[16] != 2 { return 20; }
+    if out.data[17] != 9 { return 21; }
+    if out.data[18] != 6 { return 22; }
+    if out.data[19] != 215 { return 23; }
+    if out.data[20] != 172 { return 24; }
+    if out.data[21] != 101 { return 25; }
+    if out.data[22] != 181 { return 26; }
+    // Raw dictionary "abcabcabc". The first six bytes come from the
+    // dictionary, and the next nine overlap the newly decoded prefix.
+    let dictionary = Bytes::new();
+    dictionary.data.push(97); dictionary.data.push(98); dictionary.data.push(99); dictionary.data.push(97);
+    dictionary.data.push(98); dictionary.data.push(99); dictionary.data.push(97); dictionary.data.push(98);
+    dictionary.data.push(99);
+    let frame = Bytes::new();
+    frame.data.push(40); frame.data.push(181); frame.data.push(47); frame.data.push(253);
+    frame.data.push(132); frame.data.push(56); frame.data.push(15); frame.data.push(0);
+    frame.data.push(0); frame.data.push(0); frame.data.push(61); frame.data.push(0);
+    frame.data.push(0); frame.data.push(0); frame.data.push(1); frame.data.push(84);
+    frame.data.push(0); frame.data.push(3); frame.data.push(12); frame.data.push(9);
+    frame.data.push(215); frame.data.push(172); frame.data.push(101); frame.data.push(181);
+    match compress_with_dictionary(src.data,out.data,params,w.data,dictionary.data) {
+        Result::Ok(size) => { if size != frame.data.len() { return 27; } },
+        _ => { return 28; }
+    }
+    let at: usize = 0;
+    while at < frame.data.len() {
+        if out.data[at] != frame.data[at] { return 29; }
+        at += 1;
+    }
+    return 42;
+}

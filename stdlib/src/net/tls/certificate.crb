@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A TLS Certificate records offsets into the wire message. It does
+//! not retain the message or authenticate the enclosed certificates.
+use std::Result;
+
+pub enum HandshakeError {
+    BufferTooSmall,
+    Transport,
+    Protocol,
+    Authentication,
+    Crypto
+}
+
+pub struct Certificate {
+    context_size: usize;
+    entries: usize;
+    // Each entry occupies four slots, two for each half-open interval.
+    offsets: [usize];
+
+    new(context: usize) {
+        self.context_size = context;
+        self.entries = 0;
+        self.offsets.push(0); self.offsets.push(0); self.offsets.push(0); self.offsets.push(0);
+        self.offsets.push(0); self.offsets.push(0); self.offsets.push(0); self.offsets.push(0);
+        self.offsets.push(0); self.offsets.push(0); self.offsets.push(0); self.offsets.push(0);
+        self.offsets.push(0); self.offsets.push(0); self.offsets.push(0); self.offsets.push(0);
+        self.offsets.push(0); self.offsets.push(0); self.offsets.push(0); self.offsets.push(0);
+        self.offsets.push(0); self.offsets.push(0); self.offsets.push(0); self.offsets.push(0);
+        self.offsets.push(0); self.offsets.push(0); self.offsets.push(0); self.offsets.push(0);
+        self.offsets.push(0); self.offsets.push(0); self.offsets.push(0); self.offsets.push(0);
+    }
+
+    pub fn from_message(input: read [u8]) Result<Certificate,HandshakeError> {
+        let size = input.len();
+        if size < 8 { return Result::Err(HandshakeError::Protocol); }
+        if input[0] != 11 || get24(input,1) != size-4 {
+            return Result::Err(HandshakeError::Protocol);
+        }
+        let context = wide(input[4]);
+        let list = 8+context;
+        if size < list { return Result::Err(HandshakeError::Protocol); }
+        if get24(input,5+context) != size-list { return Result::Err(HandshakeError::Protocol); }
+        return decode_certificate_entries(input,list,context);
+    }
+
+    pub fn context_length(self: read) usize {
+        let size = self.context_size;
+        return size;
+    }
+
+    pub fn context_range(self: read) (usize,usize) {
+        return (5,5+self.context_size);
+    }
+
+    pub fn count(self: read) usize {
+        let n = self.entries;
+        return n;
+    }
+
+    pub fn der_range(self: read, index: read usize) (usize,usize) {
+        if index >= self.entries { return (0,0); }
+        let start = self.offsets[4*index];
+        let end = self.offsets[4*index+1];
+        return (start,end);
+    }
+
+    pub fn extensions_range(self: read, index: read usize) (usize,usize) {
+        if index >= self.entries { return (0,0); }
+        let start = self.offsets[4*index+2];
+        let end = self.offsets[4*index+3];
+        return (start,end);
+    }
+
+    pub fn supports_server_certificate(self: read) bool {
+        if self.context_size != 0 || self.entries == 0 { return false; }
+        let i: usize = 0;
+        while i < self.entries {
+            if self.offsets[4*i+2] != self.offsets[4*i+3] { return false; }
+            i += 1;
+        }
+        return true;
+    }
+}
+
+fn decode_certificate_entries(input: read [u8], start: read usize, context: read usize)
+    Result<Certificate,HandshakeError> {
+    let size = input.len();
+    let result = Certificate::new(context);
+    let at = start;
+    let count: usize = 0;
+    while at < size {
+        if count == 8 || size-at < 5 { return Result::Err(HandshakeError::Protocol); }
+        let length = get24(input,at);
+        let begin = at+3;
+        if length == 0 || length > size-begin-2 { return Result::Err(HandshakeError::Protocol); }
+        let end = begin+length;
+        let extension_length = get16(input,end);
+        let extension_start = end+2;
+        if extension_length > size-extension_start { return Result::Err(HandshakeError::Protocol); }
+        let next = extension_start+extension_length;
+        if !extensions_valid(input[extension_start..next]) { return Result::Err(HandshakeError::Protocol); }
+        result.offsets[4*count] = begin;
+        result.offsets[4*count+1] = end;
+        result.offsets[4*count+2] = extension_start;
+        result.offsets[4*count+3] = next;
+        count += 1;
+        at = next;
+    }
+    result.entries = count;
+    return Result::Ok(result);
+}

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::net::tls::keys;
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new(){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn main() i64 {
+    let traffic = Bytes::new();
+    let hash = Bytes::new();
+    let message = Bytes::new();
+    message.data[0] = 239;
+    message.data[1] = 173;
+    message.data[2] = 141;
+    message.data[3] = 88;
+    message.data[4] = 43;
+    message.data[5] = 12;
+    message.data[6] = 110;
+    message.data[7] = 161;
+    message.data[8] = 132;
+    message.data[9] = 135;
+    message.data[10] = 152;
+    message.data[11] = 168;
+    message.data[12] = 105;
+    message.data[13] = 51;
+    message.data[14] = 120;
+    message.data[15] = 245;
+    message.data[16] = 27;
+    message.data[17] = 204;
+    message.data[18] = 78;
+    message.data[19] = 200;
+    message.data[20] = 151;
+    message.data[21] = 167;
+    message.data[22] = 95;
+    message.data[23] = 124;
+    message.data[24] = 29;
+    message.data[25] = 228;
+    message.data[26] = 68;
+    message.data[27] = 68;
+    message.data[28] = 102;
+    message.data[29] = 20;
+    message.data[30] = 75;
+    message.data[31] = 36;
+    match keys::verify_finished(traffic.data, hash.data, message.data) {
+        Result::Ok(valid) => { if !valid { return 1; } },
+        _ => { return 2; }
+    }
+    message.data[31] = message.data[31] ^ 1;
+    match keys::verify_finished(traffic.data, hash.data, message.data) {
+        Result::Ok(valid) => { if valid { return 3; } },
+        _ => { return 4; }
+    }
+    match keys::verify_finished(traffic.data, hash.data, message.data[0..31]) {
+        Result::Ok(valid) => { if valid { return 5; } },
+        _ => { return 6; }
+    }
+    return 42;
+}

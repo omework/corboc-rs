@@ -1,0 +1,42 @@
+--- net/tls/keys/label.crb
++++ net/tls/keys/label.crb
+@@ -66,3 +66,3 @@
+ fn expand(secret: read [u8], label: read [u8], context: read [u8],
+-          output: [u8]) bool {
++          output: [u8]) Result<(),HashError> {
+     let n = output.len();
+@@ -72,14 +72,9 @@
+     while at < n {
+-        let previous = start;
++        let block = label_block(secret,fields,label,context,output[start..at])?;
+         start = at;
+-        match label_block(secret,fields,label,context,output[previous..start]) {
+-            Result::Ok(block)=>{
+-                let i: usize = 0;
+-                while i < 32 && at < n {
+-                    output[at] = block.index(i);
+-                    i += 1;
+-                    at += 1;
+-                }
+-            },
+-            _=>{ return false; }
++        let i: usize = 0;
++        while i < 32 && at < n {
++            output[at] = block.index(i);
++            i += 1;
++            at += 1;
+         }
+@@ -90,3 +85,3 @@
+     }
+-    return true;
++    return Result::Ok(());
+ }
+@@ -99,4 +94,6 @@
+     if output.len() > 8160 { return Result::Err(KeyError::OutputTooLong); }
+-    if !expand(secret,label,context,output) { return Result::Err(KeyError::HashFailed); }
+-    return Result::Ok(());
++    match expand(secret,label,context,output) {
++        Result::Ok(done)=>{ return Result::Ok(()); },
++        _=>{ return Result::Err(KeyError::HashFailed); }
++    }
+ }

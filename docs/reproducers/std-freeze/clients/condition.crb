@@ -1,0 +1,10 @@
+fn space(byte:read u8,wrapped:read bool)bool {
+    if wrapped && (byte == 9 || byte == 10 || byte == 13 || byte == 32) { return true; }
+    return false;
+}
+fn main()i64{
+    if space(90,true) {return 1;}
+    if !space(10,true){return 2;}
+    if space(10,false){return 3;}
+    return 42;
+}

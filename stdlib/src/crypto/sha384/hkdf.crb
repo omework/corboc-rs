@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! HKDF-SHA-384. The previous complete block is already stored in the destination.
+use std::Result;
+use std::crypto::sha512::{Digest384,HashError};
+
+pub enum KdfError { OutputTooLong, InvalidPrkLength, InputTooLong }
+
+pub fn hkdf_extract(salt: read [u8], input_key_material: read [u8]) Result<Digest384,HashError> {
+    return hmac(salt,input_key_material);
+}
+
+pub fn hkdf_expand(prk: read [u8], info: read [u8], output: [u8]) Result<(),KdfError> {
+    let length = output.len();
+    if length > 12240 { return Result::Err(KdfError::OutputTooLong); }
+    if prk.len() < 48 { return Result::Err(KdfError::InvalidPrkLength); }
+    if length == 0 { return Result::Ok(()); }
+    let written: usize = 0;
+    let start: usize = 0;
+    let counter: u8 = 1;
+    let suffix = Byte::new();
+    while written < length {
+        suffix.data[0] = counter;
+        match hmac_parts(prk,output[start..written],info,suffix.data) {
+            Result::Ok(block) => {
+                start = written;
+                let i: usize = 0;
+                while i < 48 && written < length {
+                    output[written] = block.index(i);
+                    written += 1;
+                    i += 1;
+                }
+            },
+            _ => { return Result::Err(KdfError::InputTooLong); }
+        }
+        if written < length { counter += 1; }
+    }
+    return Result::Ok(());
+}

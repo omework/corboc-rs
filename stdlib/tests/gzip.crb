@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Concatenated stored and compressed members from Python gzip.
+use std::compression::gzip::{decompress,Error};
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let input=Bytes::new();
+    input.data.push(31); input.data.push(139); input.data.push(8); input.data.push(0);
+    input.data.push(0); input.data.push(0); input.data.push(0); input.data.push(0);
+    input.data.push(4); input.data.push(255); input.data.push(1); input.data.push(3);
+    input.data.push(0); input.data.push(252); input.data.push(255); input.data.push(97);
+    input.data.push(98); input.data.push(99); input.data.push(194); input.data.push(65);
+    input.data.push(36); input.data.push(53); input.data.push(3); input.data.push(0);
+    input.data.push(0); input.data.push(0); input.data.push(31); input.data.push(139);
+    input.data.push(8); input.data.push(0); input.data.push(0); input.data.push(0);
+    input.data.push(0); input.data.push(0); input.data.push(0); input.data.push(255);
+    input.data.push(75); input.data.push(76); input.data.push(74); input.data.push(78);
+    input.data.push(68); input.data.push(66); input.data.push(0); input.data.push(163);
+    input.data.push(140); input.data.push(39); input.data.push(211); input.data.push(15);
+    input.data.push(0); input.data.push(0); input.data.push(0);
+    let out=Bytes::new();
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0);
+    match decompress(input.data,out.data) {
+        Result::Ok(18)=>{},
+        _=>{return 1;}
+    }
+    let i:usize=0;
+    while i<18 {
+        if out.data[i]!=out.data[i%3] {return 2;}
+        i+=1;
+    }
+    if out.data[0]!=97 || out.data[1]!=98 || out.data[2]!=99 {return 3;}
+    if out.data[18]!=0 {return 4;}
+    match decompress(input.data,out.data[0..17]) {
+        Result::Err(Error::BufferTooSmall)=>{},
+        _=>{return 5;}
+    }
+    let n=input.data.len();
+    match decompress(input.data[0..n-1],out.data) {
+        Result::Err(Error::TruncatedInput)=>{},
+        _=>{return 6;}
+    }
+    input.data[n-1]=1;
+    match decompress(input.data,out.data) {
+        Result::Err(Error::ChecksumMismatch)=>{},
+        _=>{return 7;}
+    }
+    return 42;
+}

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::crypto::sha256::{Sha256,digest,Digest};
+use std::Result;
+
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+
+// Compare every byte, grouping each expected digest in big-endian words.
+fn word(hash: read Digest, at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash.index(at+i);
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn same(hash: read Digest,a:u64,b:u64,c:u64,d:u64) bool {
+    if hash.len()!=32 {return false;}
+    if word(hash,0)!=a || word(hash,8)!=b {return false;}
+    if word(hash,16)!=c || word(hash,24)!=d {return false;}
+    return true;
+}
+
+fn main() i64 {
+    let input=Bytes::new();
+    input.data.push(97); input.data.push(98); input.data.push(99);
+    match digest(input.data) {
+        Result::Ok(hash)=>{if !same(hash,13436514500253700074,4702110809750118947,12683088330831133340,12975151322591401389) {return 2;}},
+        _=>{return 3;}
+    }
+    return 42;
+}

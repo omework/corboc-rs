@@ -1,0 +1,38 @@
+use std::Result;
+use std::encoding::binary::{LittleEndian,BigEndian,NativeEndian,Error};
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let b=Bytes::new();
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    match NativeEndian::write_bool(true,b.data) {Result::Ok(1)=>{},_=>{return 1;}}
+    match BigEndian::read_bool(b.data) {Result::Ok(true)=>{},_=>{return 2;}}
+    match BigEndian::write_u8(255,b.data) {Result::Ok(1)=>{},_=>{return 3;}}
+    match LittleEndian::read_u8(b.data) {Result::Ok(255)=>{},_=>{return 4;}}
+    match LittleEndian::write_i32(-257,b.data) {Result::Ok(4)=>{},_=>{return 5;}}
+    match LittleEndian::read_i32(b.data) {Result::Ok(n)=>{if n != -257 {return 6;}},_=>{return 7;}}
+    match BigEndian::write_usize(258,b.data) {Result::Ok(8)=>{},_=>{return 8;}}
+    match BigEndian::read_usize(b.data) {Result::Ok(258)=>{},_=>{return 9;}}
+    match LittleEndian::read_u16(b.data[6..8]) {Result::Ok(513)=>{},_=>{return 10;}}
+    // Preserve a quiet NaN payload exactly through conversion in both directions.
+    match BigEndian::write_u32(2143289345,b.data) {Result::Ok(4)=>{},_=>{return 11;}}
+    match BigEndian::read_f32(b.data) {
+        Result::Ok(value)=>{
+            match LittleEndian::write_f32(value,b.data) {Result::Ok(4)=>{},_=>{return 12;}}
+        }, _=>{return 13;}
+    }
+    match LittleEndian::read_u32(b.data) {Result::Ok(2143289345)=>{},_=>{return 14;}}
+    match BigEndian::write_u64(9223372036854775808,b.data) {Result::Ok(8)=>{},_=>{return 15;}}
+    match BigEndian::read_f64(b.data) {
+        Result::Ok(value)=>{
+            match LittleEndian::write_f64(value,b.data) {Result::Ok(8)=>{},_=>{return 16;}}
+        }, _=>{return 17;}
+    }
+    match LittleEndian::read_u64(b.data) {Result::Ok(v)=>{if v!=9223372036854775808{return 18;}},_=>{return 19;}}
+    match BigEndian::read_i32(b.data[0..2]) {Result::Err(Error::BufferTooSmall)=>{},_=>{return 20;}}
+    match NativeEndian::write_u16(258,b.data) {Result::Ok(2)=>{},_=>{return 21;}}
+    match NativeEndian::read_u16(b.data) {Result::Ok(258)=>{},_=>{return 22;}}
+    return 42;
+}

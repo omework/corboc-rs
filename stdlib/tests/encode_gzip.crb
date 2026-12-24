@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::compression::gzip::{Params,compress};
+#(datastack:region_size=1M)
+struct Bytes { data:[u8]; new(){} }
+struct Words {
+    data: [u64];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn small(self) {
+        self.page(); self.page(); self.page(); self.page();
+        self.page(); self.page(); self.page(); self.page();
+    }
+    fn medium(self) {
+        self.small(); self.small(); self.small(); self.small();
+        self.small(); self.small(); self.small(); self.small();
+    }
+    fn large(self) {
+        self.medium(); self.medium(); self.medium(); self.medium();
+        self.medium(); self.medium(); self.medium(); self.medium();
+    }
+}
+
+fn main() i64 {
+    let src=Bytes::new();
+    let out=Bytes::new();
+    let w=Words::new();
+    src.data.push(97); src.data.push(98); src.data.push(99); src.data.push(97);
+    src.data.push(98); src.data.push(99); src.data.push(97); src.data.push(98);
+    src.data.push(99); src.data.push(97); src.data.push(98); src.data.push(99);
+    src.data.push(97); src.data.push(98); src.data.push(99);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255);
+    w.large(); w.large(); w.medium(); w.medium();
+    if w.data.len() != 36864 { return 1; }
+    let params = Params::new();
+    match compress(src.data,out.data,params,w.data) {
+        Result::Ok(size) => { if size != 24 { return 2; } },
+        _ => { return 3; }
+    }
+    if out.data[0] != 31 { return 4; }
+    if out.data[1] != 139 { return 5; }
+    if out.data[2] != 8 { return 6; }
+    if out.data[3] != 0 { return 7; }
+    if out.data[4] != 0 { return 8; }
+    if out.data[5] != 0 { return 9; }
+    if out.data[6] != 0 { return 10; }
+    if out.data[7] != 0 { return 11; }
+    if out.data[8] != 0 { return 12; }
+    if out.data[9] != 255 { return 13; }
+    if out.data[10] != 75 { return 14; }
+    if out.data[11] != 76 { return 15; }
+    if out.data[12] != 74 { return 16; }
+    if out.data[13] != 70 { return 17; }
+    if out.data[14] != 70 { return 18; }
+    if out.data[15] != 0 { return 19; }
+    if out.data[16] != 163 { return 20; }
+    if out.data[17] != 140 { return 21; }
+    if out.data[18] != 39 { return 22; }
+    if out.data[19] != 211 { return 23; }
+    if out.data[20] != 15 { return 24; }
+    if out.data[21] != 0 { return 25; }
+    if out.data[22] != 0 { return 26; }
+    if out.data[23] != 0 { return 27; }
+    return 42;
+}

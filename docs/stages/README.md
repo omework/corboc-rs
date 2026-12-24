@@ -272,3 +272,4 @@ defines the validation architecture; state storage alone is not a proof.
 - [104 — Exact binding queries](104-exact-bindings.md)
 - [105 — Placement queries and lifetime intersections](105-placement-queries.md)
 - [106 — Direct physical storage mutations](106-storage-mutations.md)
+- [107 — Standard library migration with the compiler frozen](107-stdlib-migration.md)

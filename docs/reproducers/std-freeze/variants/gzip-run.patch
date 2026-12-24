@@ -1,0 +1,40 @@
+--- compression/gzip/tree.crb
++++ compression/gzip/tree.crb
+@@ -6,6 +6,4 @@
+     packed: [u64];
+-    filled: usize;
+
+     new() {
+-        self.filled = 0;
+         self.packed.push(0); self.packed.push(0); self.packed.push(0); self.packed.push(0);
+@@ -125,7 +123,6 @@
+ fn read_run(input: read [u8], bits: Bits, codes: read Tree, widths: read Lengths,
+-            lengths: Lengths, total: read usize) bool {
+-    let at = lengths.filled;
++            lengths: Lengths, at: read usize, total: read usize) usize {
+     let code = codes.decode(widths,input,bits);
+     let count = run_length(code,input,bits);
+-    if bits.truncated || count == 0 || count > total-at { return false; }
++    if bits.truncated || count == 0 || count > total-at { return 0; }
+     let width: usize = 0;
+@@ -133,3 +130,3 @@
+     else if code == 16 {
+-        if at == 0 { return false; }
++        if at == 0 { return 0; }
+         width = lengths.width(at-1);
+@@ -137,4 +134,3 @@
+     repeat_width(lengths,at,width,count);
+-    lengths.filled += count;
+-    return true;
++    return count;
+ }
+@@ -143,4 +139,7 @@
+                 lengths: Lengths, total: read usize) bool {
+-    while lengths.filled < total {
+-        if !read_run(input,bits,codes,widths,lengths,total) { return false; }
++    let i: usize = 0;
++    while i < total {
++        let count = read_run(input,bits,codes,widths,lengths,i,total);
++        if count == 0 { return false; }
++        i += count;
+     }

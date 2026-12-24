@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Winsock 2.2. Negative WSA codes and host-order IPv4 values cross the ABI.
+#(if: target.os == "windows")
+pub fn startup() i64 {
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"winsock2.h"}) {
+            WSADATA info{};
+            ${status} = -WSAStartup(MAKEWORD(2,2),&info);
+        }
+    }
+    return status;
+}
+
+pub fn cleanup() {
+    unchecked { @c++(includes={"winsock2.h"}) { WSACleanup(); } }
+}
+
+pub fn open(kind: read i64) (i64,u64) {
+    let status: i64 = 0;
+    let handle: u64 = 0;
+    unchecked {
+        @c++(includes={"winsock2.h"}) {
+            const int type = ${kind} == 1 ? SOCK_STREAM : SOCK_DGRAM;
+            SOCKET s = WSASocketW(AF_INET,type,0,nullptr,0,WSA_FLAG_OVERLAPPED);
+            if (s == INVALID_SOCKET) { ${status} = -WSAGetLastError(); }
+            else { ${handle} = s; }
+        }
+    }
+    return (status,handle);
+}
+
+pub fn configure(socket: read u64) i64 {
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"winsock2.h","windows.h"}) {
+            if (!SetHandleInformation(reinterpret_cast<HANDLE>(${socket}),HANDLE_FLAG_INHERIT,0)) {
+                ${status} = -static_cast<long long>(GetLastError());
+            }
+        }
+    }
+    return status;
+}
+
+pub fn close(socket: read u64) {
+    unchecked { @c++(includes={"winsock2.h"}) { closesocket(${socket}); } }
+}
+
+fn address_op(socket: read u64, ipv4: read u32, port: read u16, passive: read bool) i64 {
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"winsock2.h"}) {
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(${ipv4});
+            address.sin_port = htons(${port});
+            const auto* p = reinterpret_cast<const sockaddr*>(&address);
+            const int rc = ${passive} ? ::bind(${socket},p,sizeof(address)) : ::connect(${socket},p,sizeof(address));
+            if (rc == SOCKET_ERROR) { ${status} = -WSAGetLastError(); }
+        }
+    }
+    return status;
+}
+
+pub fn connect(socket: read u64, ipv4: read u32, port: read u16) i64 {
+    return address_op(socket,ipv4,port,false);
+}
+
+pub fn bind(socket: read u64, ipv4: read u32, port: read u16) i64 {
+    return address_op(socket,ipv4,port,true);
+}
+
+pub fn listen(socket: read u64, backlog: read i32) i64 {
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"winsock2.h"}) {
+            if (::listen(${socket},${backlog}) == SOCKET_ERROR) { ${status} = -WSAGetLastError(); }
+        }
+    }
+    return status;
+}
+
+// An accepted socket can outlive the listener. It needs a startup count
+// of its own, balanced by the same cleanup as an opened socket.
+pub fn accept(socket: read u64) (i64,u64) {
+    let status = startup();
+    if status != 0 { return (status,0); }
+    let handle: u64 = 0;
+    unchecked {
+        @c++(includes={"winsock2.h"}) {
+            SOCKET s = ::accept(${socket},nullptr,nullptr);
+            if (s == INVALID_SOCKET) { ${status} = -WSAGetLastError(); }
+            else { ${handle} = s; }
+        }
+    }
+    if status != 0 { cleanup(); }
+    return (status,handle);
+}
+
+pub fn endpoint(socket: read u64, remote: read u64) (i64,u64) {
+    let status: i64 = 0;
+    let peer: u64 = 0;
+    unchecked {
+        @c++(includes={"winsock2.h","stdint.h"}) {
+            sockaddr_in address{};
+            auto* p = reinterpret_cast<sockaddr*>(&address);
+            int size = sizeof(address);
+            const int rc = ${remote} ? getpeername(${socket},p,&size) : getsockname(${socket},p,&size);
+            if (rc == SOCKET_ERROR) { ${status} = -WSAGetLastError(); }
+            else { ${peer} = (static_cast<uint64_t>(ntohl(address.sin_addr.s_addr)) << 16) | ntohs(address.sin_port); }
+        }
+    }
+    return (status,peer);
+}
+
+pub fn decode_peer(peer: read u64) (u32,u16) {
+    let ip: u32 = 0;
+    let port: u16 = 0;
+    unchecked {
+        @c++(includes={"stdint.h"}) {
+            ${ip} = static_cast<uint32_t>(${peer} >> 16);
+            ${port} = static_cast<uint16_t>(${peer});
+        }
+    }
+    return (ip,port);
+}
+
+fn transmit(socket: read u64, buffer: read [u8], length: read usize, direct: read bool,
+            ipv4: read u32, port: read u16) (i64,usize) {
+    if length > buffer.len() { return (-10022,0); }
+    let size = length;
+    if size > 2147483647 {
+        if !direct { return (-10040,0); }
+        size = 2147483647;
+    }
+    let status: i64 = 0;
+    let count: usize = 0;
+    let dummy: u8 = 0;
+    unchecked {
+        let start = addrof(dummy);
+        if size != 0 { start = addrof(buffer[0]); }
+        @c++(includes={"winsock2.h"}) {
+            sockaddr_in address{};
+            address.sin_family = AF_INET;
+            address.sin_addr.s_addr = htonl(${ipv4});
+            address.sin_port = htons(${port});
+            const char* data = static_cast<const char*>(${start});
+            const int n = static_cast<int>(${size});
+            const int sent = ${direct} ? ::send(${socket},data,n,0)
+                : ::sendto(${socket},data,n,0,reinterpret_cast<const sockaddr*>(&address),sizeof(address));
+            if (sent == SOCKET_ERROR) { ${status} = -WSAGetLastError(); }
+            else { ${count} = sent; }
+        }
+    }
+    return (status,count);
+}
+
+pub fn send(socket: read u64, buffer: read [u8], length: read usize) (i64,usize) {
+    return transmit(socket,buffer,length,true,0,0);
+}
+
+pub fn send_to(socket: read u64, buffer: read [u8], length: read usize, ipv4: read u32, port: read u16) (i64,usize) {
+    return transmit(socket,buffer,length,false,ipv4,port);
+}
+
+pub fn receive(socket: read u64, buffer: [u8]) (i64,usize) {
+    let size = buffer.len();
+    if size == 0 { return (0,0); }
+    if size > 2147483647 { size = 2147483647; }
+    let status: i64 = 0;
+    let count: usize = 0;
+    unchecked {
+        let start = addrof(buffer[0]);
+        @c++(includes={"winsock2.h"}) {
+            int n = ::recv(${socket},static_cast<char*>(${start}),static_cast<int>(${size}),0);
+            if (n == SOCKET_ERROR) { ${status} = -WSAGetLastError(); }
+            else { ${count} = n; }
+        }
+    }
+    return (status,count);
+}
+
+pub fn receive_from(socket: read u64, buffer: [u8]) (i64,usize,u64) {
+    let size = buffer.len();
+    if size > 2147483647 { size = 2147483647; }
+    let status: i64 = 0;
+    let count: usize = 0;
+    let peer: u64 = 0;
+    let dummy: u8 = 0;
+    unchecked {
+        let start = addrof(dummy);
+        if size != 0 { start = addrof(buffer[0]); }
+        @c++(includes={"winsock2.h","stdint.h"}) {
+            sockaddr_in address{};
+            int len = sizeof(address);
+            const int capacity = static_cast<int>(${size});
+            int n = ::recvfrom(${socket},static_cast<char*>(${start}),capacity == 0 ? 1 : capacity,0,
+                               reinterpret_cast<sockaddr*>(&address),&len);
+            if (n == SOCKET_ERROR) { ${status} = -WSAGetLastError(); }
+            else if (n > capacity) { ${status} = -WSAEMSGSIZE; }
+            else {
+                ${count} = n;
+                ${peer} = (static_cast<uint64_t>(ntohl(address.sin_addr.s_addr)) << 16) | ntohs(address.sin_port);
+            }
+        }
+    }
+    return (status,count,peer);
+}
+#(endif)

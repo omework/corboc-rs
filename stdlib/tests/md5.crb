@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Compare all bytes against Python hashlib vectors for abc.
+use std::crypto::md5::{digest,Digest,Md5};
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn word(hash: read Digest, at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash.index(at+i);
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn main() i64 {
+    let input=Bytes::new();
+    input.data.push(97); input.data.push(98); input.data.push(99);
+    let hash = digest(input.data);
+    if hash.len() != 16 { return 1; }
+    if word(hash,0) != 10376663631224000432 { return 2; }
+    if word(hash,8) != 15462616177412505458 { return 10; }
+    let state = Md5::new();
+    let i: usize = 0;
+    while i < 30 {
+        state.update(input.data);
+        i += 1;
+    }
+    let stream = state.finish();
+    if word(stream,0) != 15755072007580755213 { return 2; }
+    if word(stream,8) != 16009391053734809962 { return 10; }
+    return 42;
+}

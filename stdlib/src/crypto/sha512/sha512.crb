@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! SHA-512 family streaming state. Byte counts exclude final padding.
+use std::Result;
+
+pub enum HashError { InputTooLong }
+
+fn byte_at(word: read u64, shift: read usize) u8 {
+    let value = word >> shift;
+    let byte: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${byte} = static_cast<uint8_t>(${value}); } }
+    return byte;
+}
+
+struct State {
+    words: [u64];
+    block: [u64];
+    offset: usize;
+    low: u64;
+    high: u64;
+
+    new(short: read bool) {
+        self.offset = 0;
+        self.low = 0;
+        self.high = 0;
+        let w0: u64 = 7640891576956012808;
+        let w1: u64 = 13503953896175478587;
+        let w2: u64 = 4354685564936845355;
+        let w3: u64 = 11912009170470909681;
+        let w4: u64 = 5840696475078001361;
+        let w5: u64 = 11170449401992604703;
+        let w6: u64 = 2270897969802886507;
+        let w7: u64 = 6620516959819538809;
+        if short {
+            w0 = 14680500436340154072;
+            w1 = 7105036623409894663;
+            w2 = 10473403895298186519;
+            w3 = 1526699215303891257;
+            w4 = 7436329637833083697;
+            w5 = 10282925794625328401;
+            w6 = 15784041429090275239;
+            w7 = 5167115440072839076;
+        }
+        self.words.push(w0);
+        self.words.push(w1);
+        self.words.push(w2);
+        self.words.push(w3);
+        self.words.push(w4);
+        self.words.push(w5);
+        self.words.push(w6);
+        self.words.push(w7);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+    }
+
+    fn append(self, byte: read u8) {
+        let slot = self.offset / 8;
+        let word: u64 = 0;
+        if self.offset % 8 != 0 { word = self.block[slot] << 8; }
+        let wide: u64 = 0;
+        unchecked { @c++ { ${wide} = ${byte}; } }
+        self.block[slot] = word | wide;
+        self.offset += 1;
+        if self.offset == 128 {
+            compress(self.words,self.block);
+            self.offset = 0;
+        }
+    }
+
+    fn update(self, input: read [u8]) Result<(),HashError> {
+        let n = input.len();
+        let size: u64 = 0;
+        unchecked { @c++ { ${size} = ${n}; } }
+        let low = add_word(self.low,size);
+        if low < self.low {
+            if self.high == 2305843009213693951 { return Result::Err(HashError::InputTooLong); }
+            self.high += 1;
+        }
+        self.low = low;
+        let i: usize = 0;
+        while i < n {
+            self.append(input[i]);
+            i += 1;
+        }
+        return Result::Ok(());
+    }
+
+    fn pad(self) {
+        let high = (self.high << 3) | (self.low >> 61);
+        let low = (self.low & 2305843009213693951) << 3;
+        self.append(128);
+        while self.offset != 112 { self.append(0); }
+        let i: usize = 8;
+        while i > 0 {
+            i -= 1;
+            self.append(byte_at(high,i * 8));
+        }
+        i = 8;
+        while i > 0 {
+            i -= 1;
+            self.append(byte_at(low,i * 8));
+        }
+    }
+}
+
+pub struct Digest384 {
+    data: [u8];
+
+    new(state: read [u64]) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        let i: usize = 0;
+        while i < 48 {
+            self.data[i] = byte_at(state[i / 8],(7 - i % 8) * 8);
+            i += 1;
+        }
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+pub struct Sha384 {
+    state: State;
+
+    pub new() { self.state = State::new(true); }
+
+    pub fn update(self, input: read [u8]) Result<(),HashError> {
+        return self.state.update(input);
+    }
+
+    pub fn finish(self: retain) Digest384 {
+        self.state.pad();
+        return Digest384::new(self.state.words);
+    }
+}
+
+pub fn digest384(input: read [u8]) Result<Digest384,HashError> {
+    let hash = Sha384::new();
+    hash.update(input)?;
+    return Result::Ok(hash.finish());
+}
+
+pub struct Digest512 {
+    data: [u8];
+
+    new(state: read [u64]) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        let i: usize = 0;
+        while i < 64 {
+            self.data[i] = byte_at(state[i / 8],(7 - i % 8) * 8);
+            i += 1;
+        }
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+pub struct Sha512 {
+    state: State;
+
+    pub new() { self.state = State::new(false); }
+
+    pub fn update(self, input: read [u8]) Result<(),HashError> {
+        return self.state.update(input);
+    }
+
+    pub fn finish(self: retain) Digest512 {
+        self.state.pad();
+        return Digest512::new(self.state.words);
+    }
+}
+
+pub fn digest512(input: read [u8]) Result<Digest512,HashError> {
+    let hash = Sha512::new();
+    hash.update(input)?;
+    return Result::Ok(hash.finish());
+}

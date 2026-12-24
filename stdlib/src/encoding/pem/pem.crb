@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Single labelled PEM blocks with 64 characters per full line.
+use std::Result;
+use std::encoding::base64;
+
+pub enum Error { InvalidEnvelope, InvalidBase64, BufferTooSmall }
+
+fn whitespace(byte: read u8) bool {
+    return byte == 9 || byte == 10 || byte == 13 || byte == 32;
+}
+
+// BEGIN and END use the same markers for both reading and writing.
+fn marker(index: read usize, begin: read bool) u8 {
+    let byte: u8 = 32;
+    if index < 5 { byte = 45; }
+    else if begin {
+        if index == 5 { byte = 66; }
+        if index == 6 { byte = 69; }
+        if index == 7 { byte = 71; }
+        if index == 8 { byte = 73; }
+        if index == 9 { byte = 78; }
+    } else {
+        if index == 5 { byte = 69; }
+        if index == 6 { byte = 78; }
+        if index == 7 { byte = 68; }
+    }
+    return byte;
+}
+
+fn boundary(input: read [u8], at: read usize, label: read [u8], begin: read bool) usize {
+    let prefix: usize = 9;
+    if begin { prefix = 11; }
+    let name = label.len();
+    let length = prefix + name + 5;
+    let i: usize = 0;
+    while i < length && i < input.len() - at {
+        let expected: u8 = 45;
+        if i < prefix { expected = marker(i,begin); }
+        else if i < prefix + name { expected = label[i-prefix]; }
+        if input[at+i] != expected { break; }
+        i += 1;
+    }
+    let next: usize = 0;
+    if i == length { next = at + length; }
+    return next;
+}
+
+fn skip_space(input: read [u8], at: read usize) usize {
+    let i = at;
+    while i < input.len() {
+        if !whitespace(input[i]) { break; }
+        i += 1;
+    }
+    return i;
+}
+
+fn start_line(input: read [u8], label: read [u8]) usize {
+    let at = skip_space(input,0);
+    let next = boundary(input,at,label,true);
+    if next == 0 || next == input.len() { return 0; }
+    if input[next] == 10 { return next + 1; }
+    if input[next] != 13 { return 0; }
+    next += 1;
+    if next < input.len() && input[next] == 10 { next += 1; }
+    return next;
+}
+
+// A closing marker is the first dash after the header. Check whitespace
+// after it independently so a second block is never silently accepted.
+fn find_dash(input: read [u8], start: read usize) usize {
+    let cursor = start;
+    let size = input.len();
+    while cursor < size {
+        let byte = input[cursor];
+        if byte == 45 { break; }
+        cursor += 1;
+    }
+    return cursor;
+}
+
+fn footer(input: read [u8], label: read [u8], end: read usize) bool {
+    let preceding = input[end-1];
+    if preceding != 10 && preceding != 13 { return false; }
+    let next = boundary(input,end,label,false);
+    if next == 0 { return false; }
+    return skip_space(input,next) == input.len();
+}
+
+/// Decode a single block with the caller's exact label. Reject trailing blocks.
+pub fn decode(input: read [u8], label: read [u8], output: [u8]) Result<usize,Error> {
+    if label.len() == 0 || label.len() > 64 { return Result::Err(Error::InvalidEnvelope); }
+    let start = start_line(input,label);
+    if start == 0 { return Result::Err(Error::InvalidEnvelope); }
+    let end = find_dash(input,start);
+    if end == start || end == input.len() { return Result::Err(Error::InvalidEnvelope); }
+    if !footer(input,label,end) { return Result::Err(Error::InvalidEnvelope); }
+    match base64::decode_wrapped(input[start..end],output) {
+        Result::Ok(count)=>{
+            if count == 0 { return Result::Err(Error::InvalidEnvelope); }
+            return Result::Ok(count);
+        },
+        Result::Err(BufferTooSmall)=>{ return Result::Err(Error::BufferTooSmall); },
+        _=>{ return Result::Err(Error::InvalidBase64); }
+    }
+}
+
+fn valid_label(label: read [u8]) bool {
+    let size = label.len();
+    if size == 0 || size > 64 { return false; }
+    let previous_separator = true;
+    let i: usize = 0;
+    while i < size {
+        let byte = label[i];
+        let separator = byte == 32 || byte == 45;
+        if separator {
+            if previous_separator { return false; }
+        } else if byte < 65 || byte > 90 {
+            if byte < 48 || byte > 57 { return false; }
+        }
+        previous_separator = separator;
+        i += 1;
+    }
+    return !previous_separator;
+}
+
+fn write_boundary(label: read [u8], output: [u8], begin: read bool) {
+    let prefix: usize = 9;
+    if begin { prefix = 11; }
+    let i: usize = 0;
+    while i < prefix {
+        output[i] = marker(i,begin);
+        i += 1;
+    }
+    while i < prefix + label.len() {
+        output[i] = label[i-prefix];
+        i += 1;
+    }
+    while i < prefix + label.len() + 5 {
+        output[i] = 45;
+        i += 1;
+    }
+    output[i] = 10;
+}
+
+/// Validate the label and the entire output capacity before writing the header.
+pub fn encode(input: read [u8], label: read [u8], output: [u8]) Result<usize,Error> {
+    let size = input.len();
+    if size == 0 || !valid_label(label) { return Result::Err(Error::InvalidEnvelope); }
+    let first = label.len() + 17;
+    let last = label.len() + 15;
+    let capacity = output.len();
+    let lines = (size - 1) / 48 + 1;
+    let groups = (size - 1) / 3 + 1;
+    let envelope = first + last;
+    if capacity < envelope || lines > capacity - envelope || groups > (capacity - envelope - lines) / 4 {
+        return Result::Err(Error::BufferTooSmall);
+    }
+    write_boundary(label,output,true);
+    let encoded = groups * 4;
+    let stop = first + encoded;
+    match base64::encode(input,output[first..stop]) {
+        Result::Ok(count)=>{},
+        _=>{ return Result::Err(Error::BufferTooSmall); }
+    }
+    // Expand backwards in the same output so each source byte is read
+    // before a later line can overwrite it. Every line ends in LF.
+    let written = first + encoded + lines;
+    let remaining = encoded;
+    while remaining > 0 {
+        let line = (remaining - 1) / 64;
+        output[first + remaining + line] = 10;
+        while remaining > line * 64 {
+            remaining -= 1;
+            let byte = output[first + remaining];
+            output[first + remaining + line] = byte;
+        }
+    }
+    let end = written + last;
+    write_boundary(label,output[written..end],false);
+    return Result::Ok(written + last);
+}

@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::crypto::sha256::{Sha256,digest,Digest};
+use std::Result;
+
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+
+// Compare every byte, grouping each expected digest in big-endian words.
+fn word(hash: read Digest, at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash.index(at+i);
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn same(hash: read Digest,a:u64,b:u64,c:u64,d:u64) bool {
+    if hash.len()!=32 {return false;}
+    if word(hash,0)!=a || word(hash,8)!=b {return false;}
+    if word(hash,16)!=c || word(hash,24)!=d {return false;}
+    return true;
+}
+
+fn main() i64 {
+    let input=Bytes::new();
+    let state=Sha256::portable();
+    let empty=state.snapshot();
+    if !same(empty,16406829232824261652,11167788843400149284,2859295262623109964,11859553537011923029) {return 1;}
+    input.data.push(97); input.data.push(98); input.data.push(99);
+    match digest(input.data) {
+        Result::Ok(hash)=>{if !same(hash,13436514500253700074,4702110809750118947,12683088330831133340,12975151322591401389) {return 2;}},
+        _=>{return 3;}
+    }
+    let i:usize=0;
+    while i<56 {
+        match state.update(input.data[0..1]) {Result::Ok(done)=>{},_=>{return 4;}}
+        i+=1;
+    }
+    let padded=state.snapshot();
+    if !same(padded,12922016610263173448,13174992516605218655,6416752123616063632,17255947041084175242) {return 5;}
+    while i<65 {
+        match state.update(input.data[0..1]) {Result::Ok(done)=>{},_=>{return 6;}}
+        i+=1;
+    }
+    let full=state.finish();
+    if !same(full,7157171729607551665,4726782271387565850,4713119723484260628,7867820774557158112) {return 7;}
+    return 42;
+}

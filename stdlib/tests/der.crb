@@ -1,0 +1,24 @@
+use std::encoding::der::{der,write_der_header,der_header_size,oid_valid,uint_valid,copy_der,bytes_equal};
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let b=Bytes::new();
+    b.data.push(2); b.data.push(2); b.data.push(0); b.data.push(128);
+    let parsed=der(b.data,0,4,2);
+    if parsed.body!=2 || parsed.end!=4 {return 1;}
+    if !uint_valid(b.data,2,4) || oid_valid(b.data,2,4) {return 2;}
+    b.data[3]=1;
+    if uint_valid(b.data,2,4) || !oid_valid(b.data,2,4) {return 3;}
+    b.data[1]=129;
+    let invalid=der(b.data,0,4,2);
+    if invalid.end!=0 {return 4;}
+    if write_der_header(48,256,b.data)!=4 {return 5;}
+    if b.data[0]!=48 || b.data[1]!=130 || b.data[2]!=1 || b.data[3]!=0 {return 6;}
+    if write_der_header(2,65536,b.data)!=0 || b.data[0]!=48 {return 7;}
+    if der_header_size(4294967296)!=0 {return 8;}
+    let c=Bytes::new();
+    c.data.push(0); c.data.push(0); c.data.push(0); c.data.push(0);
+    if copy_der(b.data,c.data)!=4 || !bytes_equal(b.data,c.data) {return 9;}
+    return 42;
+}

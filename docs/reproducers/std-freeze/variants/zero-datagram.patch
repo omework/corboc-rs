@@ -1,0 +1,31 @@
+--- src/sys/unix/native/socket/abi.crb
++++ src/sys/unix/native/socket/abi.crb
+@@ -223,8 +223,7 @@
+     return (status,count);
+ }
+ 
+-/// A zero-byte iovec can hide truncation. Receive one byte into the local
+-/// dummy in that case, then compare the count with the actual capacity.
++/// MSG_TRUNC records a consumed datagram that did not fit, even at capacity zero.
+ pub fn receive_from(socket: read u64, buffer: [u8]) (i64,usize,u64) {
+     let length=buffer.len();
+     let status:i64=0;
+@@ -236,8 +235,7 @@
+         if length != 0 { start=addrof(buffer[0]); }
+         @c++(includes={"sys/socket.h","sys/uio.h","arpa/inet.h","netinet/in.h","errno.h","limits.h","stdint.h"}) {
+             sockaddr_in address{};
+-            const size_t capacity = ${length};
+-            iovec bytes{${start},capacity == 0 ? 1 : capacity};
++            iovec bytes{${start},${length}};
+             msghdr message{};
+             message.msg_name=&address;
+             message.msg_namelen=sizeof(address);
+@@ -247,7 +245,7 @@
+             else {
+                 const ssize_t got=::recvmsg(static_cast<int>(${socket}),&message,0);
+                 if (got<0) { ${status}=-errno; }
+-                else if ((message.msg_flags & MSG_TRUNC) || static_cast<size_t>(got) > capacity) { ${status}=-65536; }
++                else if (message.msg_flags & MSG_TRUNC) { ${status}=-65536; }
+                 else {
+                     ${count}=got;
+                     ${peer}=(static_cast<uint64_t>(ntohl(address.sin_addr.s_addr))<<16)|ntohs(address.sin_port);

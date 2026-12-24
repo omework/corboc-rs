@@ -1,0 +1,9 @@
+use std::sys::time::{clock,pause};
+
+fn main() i64 {
+    let (begin_status,begin)=clock();
+    if begin_status!=0 || pause(1)!=0 {return 1;}
+    let (end_status,end)=clock();
+    if end_status!=0 || end<begin {return 2;}
+    return 42;
+}

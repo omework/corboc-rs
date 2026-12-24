@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! TLS_AES_128_GCM_SHA256 key schedule. All outputs have their own regions.
+
+struct Labels {
+    derived: [u8];
+    key: [u8];
+    iv: [u8];
+    finished: [u8];
+    empty: [u8];
+
+    new() {
+        self.derived.push(100); self.derived.push(101); self.derived.push(114);
+        self.derived.push(105); self.derived.push(118); self.derived.push(101); self.derived.push(100);
+        self.key.push(107); self.key.push(101); self.key.push(121);
+        self.iv.push(105); self.iv.push(118);
+        self.finished.push(102); self.finished.push(105); self.finished.push(110); self.finished.push(105);
+        self.finished.push(115); self.finished.push(104); self.finished.push(101); self.finished.push(100);
+    }
+}
+
+struct TrafficLabel {
+    data: [u8];
+
+    new(traffic: read Traffic) {
+        // Start with "c hs traffic". Only the endpoint and phase differ.
+        self.data.push(99); self.data.push(32); self.data.push(104); self.data.push(115);
+        self.data.push(32); self.data.push(116); self.data.push(114); self.data.push(97);
+        self.data.push(102); self.data.push(102); self.data.push(105); self.data.push(99);
+        match traffic {
+            Traffic::ClientHandshake=>{},
+            Traffic::ServerHandshake=>{ self.data[0] = 115; },
+            Traffic::ClientApplication=>{ self.data[2] = 97; self.data[3] = 112; },
+            Traffic::ServerApplication=>{ self.data[0] = 115; self.data[2] = 97; self.data[3] = 112; }
+        }
+    }
+}
+
+fn expand_secret(secret: read [u8], label: read [u8], context: read [u8]) Result<Secret,KeyError> {
+    let result = Secret::new();
+    hkdf_expand_label(secret,label,context,result.data)?;
+    return Result::Ok(result);
+}
+
+pub fn derive_secret(secret: read [u8], label: read [u8], transcript_hash: read [u8]) Result<Secret,KeyError> {
+    if transcript_hash.len() != 32 { return Result::Err(KeyError::InvalidContext); }
+    return expand_secret(secret,label,transcript_hash);
+}
+
+pub fn derived_secret(secret: read [u8]) Result<Secret,KeyError> {
+    let labels = Labels::new();
+    let empty = Sha256::new();
+    let digest = empty.finish();
+    let context = Secret::new();
+    let i: usize = 0;
+    while i < 32 { context.data[i] = digest.index(i); i += 1; }
+    return derive_secret(secret,labels.derived,context.data);
+}
+
+pub fn handshake_secret(early: read [u8], shared: read [u8]) Result<Secret,KeyError> {
+    if shared.len() != 32 { return Result::Err(KeyError::InvalidSecret); }
+    let salt = derived_secret(early)?;
+    return extract(salt.data,shared);
+}
+
+pub fn master_secret(handshake: read [u8]) Result<Secret,KeyError> {
+    let salt = derived_secret(handshake)?;
+    let zero = Secret::new();
+    return extract(salt.data,zero.data);
+}
+
+pub fn traffic_secret(secret: read [u8], transcript_hash: read [u8], traffic: read Traffic) Result<Secret,KeyError> {
+    let label = TrafficLabel::new(traffic);
+    return derive_secret(secret,label.data,transcript_hash);
+}
+
+pub struct RecordKey {
+    pub data: [u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+pub struct RecordIv {
+    pub data: [u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+pub fn aes128_key(traffic: read [u8]) Result<RecordKey,KeyError> {
+    let labels = Labels::new();
+    let key = RecordKey::new();
+    hkdf_expand_label(traffic,labels.key,labels.empty,key.data)?;
+    return Result::Ok(key);
+}
+
+pub fn traffic_iv(traffic: read [u8]) Result<RecordIv,KeyError> {
+    let labels = Labels::new();
+    let iv = RecordIv::new();
+    hkdf_expand_label(traffic,labels.iv,labels.empty,iv.data)?;
+    return Result::Ok(iv);
+}
+
+pub fn finished_key(traffic: read [u8]) Result<Secret,KeyError> {
+    let labels = Labels::new();
+    return expand_secret(traffic,labels.finished,labels.empty);
+}
+
+pub fn finished_verify_data(traffic: read [u8], transcript_hash: read [u8]) Result<Secret,KeyError> {
+    if transcript_hash.len() != 32 { return Result::Err(KeyError::InvalidContext); }
+    let key = finished_key(traffic)?;
+    return extract(key.data,transcript_hash);
+}
+
+pub fn verify_finished(traffic: read [u8], transcript_hash: read [u8],
+                       received: read [u8]) Result<bool,KeyError> {
+    if received.len() != 32 { return Result::Ok(false); }
+    let expected = finished_verify_data(traffic,transcript_hash)?;
+    let diff: u8 = 0;
+    let i: usize = 0;
+    while i < 32 {
+        diff = diff | (received[i] ^ expected.data[i]);
+        i += 1;
+    }
+    return Result::Ok(diff == 0);
+}

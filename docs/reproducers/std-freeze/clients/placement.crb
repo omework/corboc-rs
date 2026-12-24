@@ -1,0 +1,14 @@
+use std::Result;
+struct Item { value:i64; new(){self.value=42;} fn clean(self){} }
+struct Owner {
+    item: Item;
+    new(item:retain Item) #(return: item) { self.item=item; }
+}
+fn make() Result<Item,i64> { return Result::Ok(Item::new()); }
+fn wrap() Result<Owner,i64> {
+    let item=make()?;
+    return Result::Ok(Owner::new(item));
+}
+fn main()i64{
+    match wrap(){Result::Ok(owner)=>{let out=owner.item.value;return out;},_=>{return 1;}}
+}

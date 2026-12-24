@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::pkcs8::{encrypt_der,decrypt_der,Error};
+#(datastack:region_size=4K)
+struct Bytes { data: [u8]; new() {} }
+struct Scratch {
+    data: [u8];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let input = Bytes::new();
+    input.data.push(48);
+    input.data.push(11);
+    input.data.push(2);
+    input.data.push(1);
+    input.data.push(0);
+    input.data.push(48);
+    input.data.push(3);
+    input.data.push(6);
+    input.data.push(1);
+    input.data.push(42);
+    input.data.push(4);
+    input.data.push(1);
+    input.data.push(66);
+    let pass = Bytes::new(); pass.data.push(120);
+    let sealed = Scratch::new();
+    sealed.page(); sealed.page(); sealed.page(); sealed.page();
+    let plain = Scratch::new(); plain.page();
+    let used = encrypt_der(input.data,pass.data,1,sealed.data);
+    match used {
+        Result::Ok(size) => { if size != 116 { return 1; } },
+        _ => { return 2; }
+    }
+    match decrypt_der(sealed.data[0..116],pass.data,0,plain.data) {
+        Result::Err(Error::IterationLimit) => {},
+        _ => { return 3; }
+    }
+    match decrypt_der(sealed.data[0..116],pass.data,1,plain.data) {
+        Result::Ok(n) => { if n != 13 { return 4; } },
+        _ => { return 5; }
+    }
+    let i: usize = 0;
+    while i < 13 {
+        if input.data[i] != plain.data[i] { return 6; }
+        i += 1;
+    }
+    sealed.data[14] = 0;
+    match decrypt_der(sealed.data[0..116],pass.data,1,plain.data) {
+        Result::Err(Error::InvalidEnvelope) => {},
+        _ => { return 7; }
+    }
+    return 42;
+}

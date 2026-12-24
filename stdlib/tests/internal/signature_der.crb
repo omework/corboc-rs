@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+struct Words { data:[u64]; new(){} }
+fn main() i64 {
+    let r=Words::new();
+    let s=Words::new();
+    let out=Bytes::new();
+    let value=Bytes::new();
+    r.data.push(128); r.data.push(0); r.data.push(0); r.data.push(0);
+    r.data.push(0); r.data.push(0); r.data.push(0); r.data.push(0);
+    s.data.push(1); s.data.push(0); s.data.push(0); s.data.push(0);
+    s.data.push(0); s.data.push(0); s.data.push(0); s.data.push(0);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    out.data.push(7); out.data.push(7); out.data.push(7); out.data.push(7);
+    value.data.push(255); value.data.push(255); value.data.push(255); value.data.push(255);
+    value.data.push(255); value.data.push(255); value.data.push(255); value.data.push(255);
+    value.data.push(255); value.data.push(255); value.data.push(255); value.data.push(255);
+    value.data.push(255); value.data.push(255); value.data.push(255); value.data.push(255);
+    value.data.push(255); value.data.push(255); value.data.push(255); value.data.push(255);
+    value.data.push(255); value.data.push(255); value.data.push(255); value.data.push(255);
+    value.data.push(255); value.data.push(255); value.data.push(255); value.data.push(255);
+    value.data.push(255); value.data.push(255); value.data.push(255); value.data.push(255);
+    if encode_signature(r.data,s.data,out.data)!=9 {return 1;}
+    if out.data[0]!=48 || out.data[1]!=7 || out.data[2]!=2 || out.data[3]!=2 {return 2;}
+    if out.data[4]!=0 || out.data[5]!=128 || out.data[6]!=2 || out.data[7]!=1 {return 3;}
+    if out.data[8]!=1 || out.data[9]!=7 {return 4;}
+    if decode_integer(out.data,2,value.data)!=6 {return 5;}
+    if value.data[0]!=0 || value.data[30]!=0 || value.data[31]!=128 {return 6;}
+    out.data[5]=127;
+    if decode_integer(out.data,2,value.data)!=0 {return 7;}
+    if value.data[31]!=128 {return 8;}
+    out.data[8]=128;
+    if decode_integer(out.data,6,value.data)!=0 {return 9;}
+    if encode_signature(r.data,s.data,out.data[0..71])!=0 {return 10;}
+    return 42;
+}

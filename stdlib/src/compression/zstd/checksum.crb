@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Allocation-free XXH64 content checksum for Zstandard frames.
+
+/// Adds modulo 2^64 using representable half-word arithmetic.
+fn add64(a: u64, b: u64) u64 {
+    let low = (a & 4294967295) + (b & 4294967295);
+    let high = ((a >> 32) + (b >> 32) + (low >> 32)) & 4294967295;
+    return (low & 4294967295) | (high << 32);
+}
+
+/// Multiplies modulo 2^64 without overflowing a checked intermediate.
+fn mul64(a: u64, b: u64) u64 {
+    let low = (a & 4294967295) * (b & 4294967295);
+    let high = ((low >> 32) + (((a >> 32) * (b & 4294967295)) & 4294967295)
+        + (((b >> 32) * (a & 4294967295)) & 4294967295)) & 4294967295;
+    return (low & 4294967295) | (high << 32);
+}
+
+/// Rotates a word by a nonzero count smaller than sixty-four.
+fn rot(value: u64, count: u64) u64 {
+    return ((value & (18446744073709551615 >> count)) << count) | (value >> (64 - count));
+}
+
+/// Applies one XXH64 stripe lane round.
+fn round64(state: u64, word: u64) u64 {
+    return mul64(rot(add64(state, mul64(word, 14029467366897019727)), 31), 11400714785074694791);
+}
+
+/// Combines one stripe lane into the content checksum.
+fn merge64(state: u64, word: u64) u64 {
+    return add64(mul64(state ^ round64(0, word), 11400714785074694791), 9650029242287828579);
+}
+
+/// Computes the seed-zero XXH64 checksum specified for Zstandard content.
+fn checksum(input: read [u8]) u64 {
+    let size = input.len();
+    let at: usize = 0;
+    let hash: u64 = 2870177450012600261;
+    if size >= 32 {
+        let a = add64(11400714785074694791, 14029467366897019727);
+        let b: u64 = 14029467366897019727;
+        let c: u64 = 0;
+        let d: u64 = 7046029288634856825;
+        while size - at >= 32 {
+            a = round64(a, little(input, at, 8));
+            b = round64(b, little(input, at + 8, 8));
+            c = round64(c, little(input, at + 16, 8));
+            d = round64(d, little(input, at + 24, 8));
+            at += 32;
+        }
+        hash = add64(add64(rot(a, 1), rot(b, 7)), add64(rot(c, 12), rot(d, 18)));
+        hash = merge64(hash, a);
+        hash = merge64(hash, b);
+        hash = merge64(hash, c);
+        hash = merge64(hash, d);
+    }
+    hash = add64(hash, size64(size));
+    while size - at >= 8 {
+        hash = add64(mul64(rot(hash ^ round64(0, little(input, at, 8)), 27), 11400714785074694791), 9650029242287828579);
+        at = at + 8;
+    }
+    if size - at >= 4 {
+        hash = add64(mul64(rot(hash ^ mul64(little(input, at, 4), 11400714785074694791), 23), 14029467366897019727), 1609587929392839161);
+        at = at + 4;
+    }
+    while at < size {
+        hash = mul64(rot(hash ^ mul64(wide(input[at]), 2870177450012600261), 11), 11400714785074694791);
+        at = at + 1;
+    }
+    hash = mul64(hash ^ (hash >> 33), 14029467366897019727);
+    hash = mul64(hash ^ (hash >> 29), 1609587929392839161);
+    return hash ^ (hash >> 32);
+}

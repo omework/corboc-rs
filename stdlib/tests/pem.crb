@@ -1,0 +1,37 @@
+use std::Result;
+use std::encoding::pem::{encode,decode,Error};
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let label=Bytes::new(); label.data.push(65);
+    let message=Bytes::new(); message.data.push(102);
+    let block=Bytes::new();
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    block.data.push(0); block.data.push(0); block.data.push(0); block.data.push(0);
+    match encode(message.data,label.data,block.data) {Result::Ok(39)=>{},_=>{return 1;}}
+    if block.data[5]!=66 || block.data[18]!=90 || block.data[19]!=103 || block.data[38]!=10 || block.data[39]!=0 {return 2;}
+    message.data[0]=0;
+    match decode(block.data[0..39],label.data,message.data) {Result::Ok(1)=>{},_=>{return 3;}}
+    if message.data[0]!=102 {return 4;}
+    match decode(block.data[0..39],label.data,message.data[0..0]) {
+        Result::Err(Error::BufferTooSmall)=>{}, _=>{return 6;}
+    }
+    block.data[19]=104;
+    match decode(block.data[0..39],label.data,message.data) {
+        Result::Err(Error::InvalidBase64)=>{}, _=>{return 7;}
+    }
+    if message.data[0]!=102 {return 8;}
+    block.data[19]=103;
+    label.data[0]=66;
+    match decode(block.data[0..39],label.data,message.data) {Result::Err(Error::InvalidEnvelope)=>{},_=>{return 5;}}
+    return 42;
+}

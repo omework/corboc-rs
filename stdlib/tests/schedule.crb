@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::net::tls::keys;
+use std::net::tls::keys::Traffic;
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new(){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn part_word(hash: read [u8], at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash[at+i];
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn main() i64 {
+    let key=Bytes::new();
+    let ctx=Bytes::new();
+    match keys::derived_secret(key.data) {
+        Result::Ok(value)=>{
+            if part_word(value.data,0)!=8102921274335605276 {return 1;}
+            if part_word(value.data,8)!=2269864302979049210 {return 1;}
+            if part_word(value.data,16)!=14106551068196981496 {return 1;}
+            if part_word(value.data,24)!=14526750567516453848 {return 1;}
+        },
+        _=>{return 2;}
+    }
+    match keys::handshake_secret(key.data,ctx.data) {
+        Result::Ok(value)=>{
+            if part_word(value.data,0)!=9293671298395245240 {return 3;}
+            if part_word(value.data,8)!=16759001045355888457 {return 3;}
+            if part_word(value.data,16)!=8027913882108553698 {return 3;}
+            if part_word(value.data,24)!=117750709162466853 {return 3;}
+        },
+        _=>{return 4;}
+    }
+    match keys::master_secret(key.data) {
+        Result::Ok(value)=>{
+            if part_word(value.data,0)!=9293671298395245240 {return 5;}
+            if part_word(value.data,8)!=16759001045355888457 {return 5;}
+            if part_word(value.data,16)!=8027913882108553698 {return 5;}
+            if part_word(value.data,24)!=117750709162466853 {return 5;}
+        },
+        _=>{return 6;}
+    }
+    match keys::finished_verify_data(key.data,ctx.data) {
+        Result::Ok(value)=>{
+            if part_word(value.data,0)!=17270615555854593697 {return 7;}
+            if part_word(value.data,8)!=9549769383949334773 {return 7;}
+            if part_word(value.data,16)!=2003062557717782396 {return 7;}
+            if part_word(value.data,24)!=2153921582351010596 {return 7;}
+        },
+        _=>{return 8;}
+    }
+    return 42;
+}

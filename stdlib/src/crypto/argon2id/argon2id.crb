@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Argon2id v1.3. The caller supplies initialized words in 128-word blocks.
+use std::Result;
+
+pub struct Params {
+    passes: u32;
+    lanes: u32;
+    pub new(passes: read u32, lanes: read u32) {
+        self.passes = passes;
+        self.lanes = lanes;
+    }
+}
+
+pub enum Error { InvalidParams, InvalidMemory, InvalidOutput, InputTooLong }
+
+struct Octets {
+    data: [u8];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn block(self) {
+        self.page(); self.page(); self.page(); self.page();
+    }
+    fn kilo(self) {
+        self.block(); self.block(); self.block(); self.block();
+        self.block(); self.block(); self.block(); self.block();
+    }
+}
+
+struct Words {
+    data: [u64];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn block(self) {
+        self.page(); self.page(); self.page(); self.page();
+    }
+}
+
+fn count(n: read usize) u64 {
+    let value: u64 = 0;
+    unchecked { @c++ { ${value} = ${n}; } }
+    return value;
+}
+
+fn dimension(n: read u32) usize {
+    let value: usize = 0;
+    unchecked { @c++ { ${value} = ${n}; } }
+    return value;
+}
+
+fn octet(n: read u64) u8 {
+    let value: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${value} = static_cast<uint8_t>(${n}); } }
+    return value;
+}
+
+// H' emits 32-byte prefixes and a digest sized to the remaining suffix.
+// The hash has consumed its input before the next digest replaces it.
+fn next_digest(buffer: [u8], size: read usize) {
+    let hash = Blake2b::new(count(size));
+    hash.update(buffer);
+    hash.finish(buffer[0..size]);
+}
+
+fn extended(input: read [u8], output: [u8]) {
+    let size = output.len();
+    if size <= 64 {
+        let short = Blake2b::new(count(size));
+        short.le32(count(size));
+        short.update(input);
+        short.finish(output);
+        return;
+    }
+    let digest = Octets::new();
+    digest.page(); digest.page();
+    let hash = Blake2b::new(64);
+    hash.le32(count(size));
+    hash.update(input);
+    hash.finish(digest.data);
+    let at: usize = 0;
+    while size-at > 64 {
+        let i: usize = 0;
+        while i < 32 {
+            output[at+i] = digest.data[i];
+            i += 1;
+        }
+        at += 32;
+        let width = size-at;
+        if width > 64 { width = 64; }
+        next_digest(digest.data,width);
+    }
+    let j: usize = 0;
+    while at < size {
+        output[at] = digest.data[j];
+        at += 1;
+        j += 1;
+    }
+}
+
+fn seed_block(seed: [u8], ordinal: read usize, lane: read usize, bytes: [u8],
+              work: [u64], start: read usize) {
+    let i: usize = 0;
+    while i < 4 {
+        seed[64+i] = octet(count(ordinal) >> (8*i));
+        seed[68+i] = octet(count(lane) >> (8*i));
+        i += 1;
+    }
+    extended(seed,bytes);
+    i = 0;
+    while i < 128 {
+        let word: u64 = 0;
+        let j: usize = 0;
+        while j < 8 {
+            let b = bytes[i*8+j];
+            let wide: u64 = 0;
+            unchecked { @c++ { ${wide} = ${b}; } }
+            word = word | (wide << (8*j));
+            j += 1;
+        }
+        work[start+i] = word;
+        i += 1;
+    }
+}
+
+fn blamka(a: read u64, b: read u64) u64 {
+    let product = (a & 4294967295) * (b & 4294967295);
+    return add(add(a,b),(product & 9223372036854775807) << 1);
+}
+
+// Apply the row permutation directly to the block, then process columns
+// in adjacent pairs. No temporary owners of individual words escape.
+fn coordinate(group: read usize, word: read usize) usize {
+    if group < 8 { return group*16+word; }
+    return word/2*16+(group-8)*2+word%2;
+}
+
+fn quarter(v: [u64], i: read usize, j: read usize, k: read usize, l: read usize) {
+    let a = v[i];
+    let b = v[j];
+    let c = v[k];
+    let d = v[l];
+    a = blamka(a,b);
+    d = rotate(d ^ a,32);
+    c = blamka(c,d);
+    b = rotate(b ^ c,24);
+    a = blamka(a,b);
+    d = rotate(d ^ a,16);
+    c = blamka(c,d);
+    b = rotate(b ^ c,63);
+    v[i] = a; v[j] = b; v[k] = c; v[l] = d;
+}
+
+fn shuffle(v: [u64]) {
+    let group: usize = 0;
+    while group < 16 {
+        let step: usize = 0;
+        while step < 8 {
+            let row = step/4;
+            let col = step%4;
+            let a = coordinate(group,col);
+            let b = coordinate(group,4+(col+row)%4);
+            let c = coordinate(group,8+(col+2*row)%4);
+            let d = coordinate(group,12+(col+3*row)%4);
+            quarter(v,a,b,c,d);
+            step += 1;
+        }
+        group += 1;
+    }
+}
+
+// For data-independent addressing one input is the all-zero block.
+fn address_block(input: read [u64], out: [u64]) {
+    let i: usize = 0;
+    while i < 128 { out[i] = input[i]; i += 1; }
+    shuffle(out);
+    i = 0;
+    while i < 128 {
+        let value = out[i] ^ input[i];
+        out[i] = value;
+        i += 1;
+    }
+}
+
+struct Segment {
+    pass: usize;
+    slice: usize;
+    lane: usize;
+    lanes: usize;
+    length: usize;
+    passes: usize;
+
+    new(passes: read usize, lanes: read usize, length: read usize) {
+        self.pass = 0;
+        self.slice = 0;
+        self.lane = 0;
+        self.passes = passes;
+        self.lanes = lanes;
+        self.length = length;
+    }
+
+    fn reference(self: read, position: read usize, pseudo: read u64) usize {
+        let length = self.length;
+        let width = length*4;
+        let other: usize = 0;
+        unchecked { @c++ { ${other} = ${pseudo} >> 32; } }
+        other = other%self.lanes;
+        if self.pass == 0 && self.slice == 0 { other = self.lane; }
+        let area = width-length;
+        if self.pass == 0 { area = self.slice*length; }
+        if other == self.lane { area = area+position-1; }
+        else if position == 0 { area -= 1; }
+        let low = pseudo & 4294967295;
+        let delta = (count(area)*((low*low) >> 32)) >> 32;
+        let shift: usize = 0;
+        unchecked { @c++ { ${shift} = ${delta}; } }
+        let start: usize = 0;
+        if self.pass != 0 && self.slice != 3 { start = (self.slice+1)*length; }
+        return other*width+(start+area-1-shift)%width;
+    }
+}
+
+fn fill(work: [u64], segment: read Segment, input: [u64], middle: [u64],
+        addresses: [u64], block: [u64]) {
+    let independent = segment.pass == 0 && segment.slice < 2;
+    let position: usize = 0;
+    if segment.pass == 0 && segment.slice == 0 { position = 2; }
+    if independent {
+        input[0] = count(segment.pass);
+        input[1] = count(segment.lane);
+        input[2] = count(segment.slice);
+        input[3] = count(4*segment.length*segment.lanes);
+        input[4] = count(segment.passes);
+        input[5] = 2;
+    }
+    while position < segment.length {
+        fill_block(work,segment,input,middle,addresses,block,position);
+        position += 1;
+    }
+}
+
+fn fill_block(work: [u64], segment: read Segment, input: [u64], middle: [u64],
+              addresses: [u64], block: [u64], position: read usize) {
+    let width = segment.length*4;
+    let base = segment.lane*width;
+    let independent = segment.pass == 0 && segment.slice < 2;
+    let local = segment.slice*segment.length+position;
+    let current = (base+local)*128;
+    let previous = (base+(local+width-1)%width)*128;
+    let pseudo: u64 = 0;
+    if independent {
+        let first = position == 2 && local == 2;
+        if position%128 == 0 || first {
+            input[6] = count(position/128+1);
+            address_block(input,middle);
+            address_block(middle,addresses);
+        }
+        pseudo = addresses[position%128];
+    } else { pseudo = work[previous]; }
+    let other = segment.reference(position,pseudo)*128;
+    let i: usize = 0;
+    while i < 128 {
+        block[i] = work[previous+i] ^ work[other+i];
+        i += 1;
+    }
+    shuffle(block);
+    i = 0;
+    while i < 128 {
+        let value = block[i] ^ work[previous+i] ^ work[other+i];
+        if segment.pass != 0 { value = value ^ work[current+i]; }
+        work[current+i] = value;
+        i += 1;
+    }
+}
+
+fn populate(work: [u64], segment: Segment) {
+    let input = Words::new();
+    let middle = Words::new();
+    let addresses = Words::new();
+    let block = Words::new();
+    input.block(); middle.block(); addresses.block(); block.block();
+    while segment.pass < segment.passes {
+        segment.slice = 0;
+        while segment.slice < 4 {
+            segment.lane = 0;
+            while segment.lane < segment.lanes {
+                fill(work,segment,input.data,middle.data,addresses.data,block.data);
+                segment.lane += 1;
+            }
+            segment.slice += 1;
+        }
+        segment.pass += 1;
+    }
+}
+
+fn finalize(work: [u64], lanes: read usize, width: read usize, bytes: [u8], output: [u8]) {
+    let i: usize = 0;
+    while i < 128 {
+        let value: u64 = 0;
+        let lane: usize = 0;
+        while lane < lanes {
+            value = value ^ work[((lane+1)*width-1)*128+i];
+            lane += 1;
+        }
+        let j: usize = 0;
+        while j < 8 {
+            bytes[i*8+j] = octet(value >> (j*8));
+            j += 1;
+        }
+        i += 1;
+    }
+    extended(bytes,output);
+    i = 0;
+    while i < width*lanes*128 { work[i] = 0; i += 1; }
+}
+
+/// Each 128 initialized words costs one KiB in the algorithm. Cost includes
+/// whole blocks past the last full slice, which remain untouched.
+pub fn derive(password: read [u8], salt: read [u8], params: read Params,
+              work: [u64], output: [u8]) Result<(),Error> {
+    let lanes = dimension(params.lanes);
+    let passes = dimension(params.passes);
+    let memory = work.len()/128;
+    if lanes == 0 || lanes > 16777215 || passes == 0 { return Result::Err(Error::InvalidParams); }
+    if work.len()%128 != 0 || memory < 8*lanes || memory > 4294967295 {
+        return Result::Err(Error::InvalidMemory);
+    }
+    if output.len() < 4 || output.len() > 4294967295 { return Result::Err(Error::InvalidOutput); }
+    if password.len() > 4294967295 || salt.len() > 4294967295 { return Result::Err(Error::InputTooLong); }
+
+    #(stack_region:max_size=4K) {
+        let hash = Blake2b::new(64);
+        hash.le32(count(lanes));
+        hash.le32(count(output.len()));
+        hash.le32(count(memory));
+        hash.le32(count(passes));
+        hash.le32(19);
+        hash.le32(2);
+        hash.le32(count(password.len()));
+        hash.update(password);
+        hash.le32(count(salt.len()));
+        hash.update(salt);
+        hash.le32(0);
+        hash.le32(0);
+        let seed = Octets::new();
+        seed.page(); seed.page();
+        seed.data.push(0); seed.data.push(0); seed.data.push(0); seed.data.push(0);
+        seed.data.push(0); seed.data.push(0); seed.data.push(0); seed.data.push(0);
+        hash.finish(seed.data[0..64]);
+        let bytes = Octets::new();
+        bytes.kilo();
+        let length = memory/(4*lanes);
+        let width = length*4;
+        let lane: usize = 0;
+        while lane < lanes {
+            let start = lane*width*128;
+            seed_block(seed.data,0,lane,bytes.data,work,start);
+            seed_block(seed.data,1,lane,bytes.data,work,start+128);
+            lane += 1;
+        }
+        let segment = Segment::new(passes,lanes,length);
+        populate(work,segment);
+        finalize(work,lanes,width,bytes.data,output);
+    }
+    return Result::Ok(());
+}

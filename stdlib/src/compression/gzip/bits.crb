@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded DEFLATE bit cursor. The member checks the bit extent once.
+struct Bits {
+    bit: usize;
+    truncated: bool;
+    written: usize;
+    end_block: bool;
+    invalid: bool;
+    full: bool;
+
+    new(start: read usize) {
+        self.bit = start;
+        self.truncated = false;
+        self.written = 0;
+        self.end_block = false;
+        self.invalid = false;
+        self.full = false;
+    }
+
+    fn take(self, input: read [u8], count: read usize) usize {
+        if self.truncated { return 0; }
+        let limit = input.len() * 8;
+        if count > limit - self.bit {
+            self.truncated = true;
+            return 0;
+        }
+        let value: usize = 0;
+        let i: usize = 0;
+        while i < count {
+            let at = self.bit + i;
+            let bit = (wide(input[at / 8]) >> (at % 8)) & 1;
+            value = value | (bit << i);
+            i += 1;
+        }
+        self.bit += count;
+        return value;
+    }
+
+    fn failed(self: read) bool {
+        return self.truncated || self.invalid || self.full;
+    }
+
+    fn align(self) {
+        let pad = (8 - self.bit % 8) % 8;
+        self.bit += pad;
+    }
+}
+
+fn reverse(code: read usize, size: read usize) usize {
+    let value: usize = 0;
+    let i: usize = 0;
+    while i < size {
+        value = (value << 1) | ((code >> i) & 1);
+        i += 1;
+    }
+    return value;
+}

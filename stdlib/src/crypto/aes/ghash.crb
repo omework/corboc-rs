@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! GHASH in network byte order. The first bit of the high word is the
+//! coefficient of x^0. Shifting right multiplies by x in this encoding.
+
+fn length64(n: read usize) u64 {
+    let value: u64 = 0;
+    unchecked { @c++ { ${value} = ${n}; } }
+    return value;
+}
+
+fn read_padded(data: read [u8], at: read usize, size: read usize) u64 {
+    let result: u64 = 0;
+    let i: usize = 0;
+    while i < size {
+        let b = data[at+i];
+        let word: u64 = 0;
+        unchecked { @c++ { ${word} = ${b}; } }
+        result = result | (word << ((7-i)*8));
+        i += 1;
+    }
+    return result;
+}
+
+struct Ghash {
+    h: u64;
+    l: u64;
+    high: u64;
+    low: u64;
+
+    new(key: read [u8]) {
+        self.h = read_padded(key,0,8);
+        self.l = read_padded(key,8,8);
+        self.high = 0;
+        self.low = 0;
+    }
+
+    fn absorb(self, a: read u64, b: read u64) {
+        let first = self.high ^ a;
+        let last = self.low ^ b;
+        let top = self.h;
+        let bottom = self.l;
+        let x: u64 = 0;
+        let y: u64 = 0;
+        let i: usize = 0;
+        while i < 128 {
+            let word = first;
+            if i >= 64 { word = last; }
+            let mask = ((word >> (63-i%64)) & 1)*18446744073709551615;
+            x = x ^ (top & mask);
+            y = y ^ (bottom & mask);
+            let reduction = (bottom & 1)*16212958658533785600;
+            bottom = (bottom >> 1) | ((top & 1) << 63);
+            top = (top >> 1) ^ reduction;
+            i += 1;
+        }
+        self.high = x;
+        self.low = y;
+    }
+
+    // Each call pads its own final partial block, separating AAD from text.
+    fn update(self, input: read [u8]) {
+        let at: usize = 0;
+        let n = input.len();
+        while at < n {
+            let size = n-at;
+            if size > 16 { size = 16; }
+            let a = size;
+            if a > 8 { a = 8; }
+            let x = read_padded(input,at,a);
+            let y = read_padded(input,at+a,size-a);
+            self.absorb(x,y);
+            at += size;
+        }
+    }
+
+    fn lengths(self, aad: read usize, size: read usize) {
+        let a = length64(aad)*8;
+        let b = length64(size)*8;
+        self.absorb(a,b);
+    }
+}

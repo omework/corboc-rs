@@ -108,7 +108,7 @@ scope and unresolved native interface decisions.
 - [x] Inventory all reference modules and preserve provenance/third-party notices.
 - [x] Port min_i64, text error enums and Duration; verify imports through native execution.
 - [x] Add Result/Option, I/O option types and POSIX clock/Instant with source-to-native tests.
-- [x] Port IPv4 numeric construction, socket errors and datagram metadata through check/build/run; text parsing remains pending.
+- [x] Port IPv4 numeric construction, decimal address parsing, socket errors and datagram metadata through check/build/run.
 - [x] Propagate declared errors and support explicitly written error mappings through the shared pipeline.
 - Deferred: cumulative Error absorption, implicit from and unpublished-result promotion; see [the design record](docs/design/error-absorption.md).
 - [x] Fix primitive-input scheduling for the generic-source and full IPv4 CST growth regressions; see [Stage 69](docs/stages/69-parser-growth-blocker.md).
@@ -123,9 +123,9 @@ scope and unresolved native interface decisions.
 - [x] Implement approved read len/capacity queries, including narrowed-range capacities, through the shared pipeline.
 - [x] Port byte content comparison and verify its actual source through native execution.
 - [x] Prove read-only scalar prefix coverage and preserve complete return/storage witnesses; see [Stage 76](docs/stages/76-scalar-prefix-coverage.md).
-- [x] Share append-only proof histories and measure the complete hex client; its ownership-state budget remains a blocker. See [Stage 77](docs/stages/77-shared-proof-histories.md).
+- [x] Share append-only proof histories and measure the complete hex client at the historical ownership-state budget. See [Stage 77](docs/stages/77-shared-proof-histories.md).
 - [x] Separate compact current ownership facts, effects and lifetime witnesses; preserve required proofs and immutable branch facts. See [Stage 78](docs/stages/78-compact-ownership-evidence.md).
-- [x] Represent CanBe facts and shared conditional acquisition relationships; retain all reachable cases/proofs through the common engine. Transition case enumeration and the hex budget remain explicit limits. See [Stage 79](docs/stages/79-conditional-ownership.md).
+- [x] Represent CanBe facts and shared conditional acquisition relationships; retain all reachable cases/proofs through the common engine. Stage 80 supersedes this intermediate strategy. See [Stage 79](docs/stages/79-conditional-ownership.md).
 - [x] Integrate the evolving scope state and conditional owner stacks into normal flow, parametric callable contracts, cleanup, memory and backend evidence. Production uses guarded resource fields and ordered witnesses without complete-case enumeration or per-instruction ownership snapshots; the original full hex client builds and runs natively. See [Stage 80](docs/stages/80-evolving-scope-state.md) for proof contracts, verification and measurements.
 - [x] Deduplicate physical observation IDs before collecting guarded parent relationships, preserving every distinct point and the exact parent union. See [Stage 80](docs/stages/80-evolving-scope-state.md), the [regression checks](docs/measurements/85-parent-query-verification.json) and the [unchanged full hex comparison](docs/measurements/85-parent-query-profile.md).
 - [x] Handle known and unreachable ownership-resource queries directly after domain/guard validation, preserving exact values and conditions. See [Stage 80](docs/stages/80-evolving-scope-state.md), [the verification record](docs/measurements/86-terminal-query-verification.json) and [the full hex ownership comparison](docs/measurements/86-ownership-terminal-query-profile.md).
@@ -168,6 +168,29 @@ scope and unresolved native interface decisions.
 - [x] Eliminate repeated physical lifetime publication and whole-body release scans in the normal planner. See [PERF-007](docs/ISSUES.md) and [the full hex comparison](docs/measurements/99-memory-planning.md).
 - [ ] Prove uncertain runtime-region disjointness and preserve conditional stored-item identities for dynamic composite indexing.
 - [ ] Integrate source-level sequence push through finite repetition, prefix finalization, memory planning and native execution.
+- [x] Run installed hex, binary orders, Base64, DER and PEM clients through native execution. See [Stage 107](docs/stages/107-stdlib-migration.md).
+- [x] Test finite Vector insertion, explicit indexing and region queries.
+- [x] Exercise Unix file operations, PlatformSocket loopback and OS randomness on macOS.
+- [x] Verify portable SHA-256, snapshots, HMAC and HKDF against known results.
+- [x] Test SHA-384, SHA-512, SHA-3, SHAKE, PBKDF2-HMAC-SHA-256 and legacy MD5 checksums.
+- [x] Decode stored, fixed and dynamic Gzip blocks and check concatenated members, truncation and checksum failures.
+- [x] Verify public Gzip encoding with the full initialized match workspace and force a dynamic block in the private round-trip test.
+- [x] Check RSA key-container conversions, including both PEM label families.
+- [x] Test the minimum Argon2id workspace against OpenSSL and check clearing the used words.
+- [x] Read and write a P-256 public key in DER and PEM and reject an off-curve point.
+- [x] Check file, socket, random and clock clients for Windows and emit Linux C++ on both architectures.
+- [x] Parse X.509 v3 framing and test P-256 field operations and addition with the identity.
+- [ ] Verify certificate signatures and trust paths through the public API.
+- [x] Check Zstandard frame scanning, XXH64, bit readers, FSE tables and Huffman literal sections independently of block coding.
+- [x] Verify Zstandard frame coding with full workspaces and check table reuse and overlapping matches.
+- [x] Test portable AES, GHASH, detached authentication, TLS record framing, protected closure and transcript snapshots.
+- [x] Compare AES-256-CBC with OpenSSL and exercise PKCS#8 encryption and decryption in DER and PEM.
+- [x] Test HTTP start lines and framing independently of the body reader.
+- [x] Verify TLS hello framing, traffic keys and Finished messages.
+- [x] Test one-shot kqueue readiness and emit Linux epoll code. Task wake integration remains pending.
+- [x] Check P-256 SPKI and DER integer framing and unkeyed BLAKE2b against known bytes.
+- [x] Check DNS labels, single-label wildcards, DER time intervals and certificate extensions.
+- [x] Test UTF-8 split boundaries and empty pieces with the private byte cursor.
 - [ ] Implement and integrate std Vector/String APIs, including initialization and growth.
 - [ ] Implement std Pool/A facilities and their resource contracts.
 - [ ] Expose the std executor/thread APIs over the native runtime.

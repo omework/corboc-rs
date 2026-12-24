@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// AES-256-GCM, empty message, empty associated data and zero nonce.
+use std::crypto::aes;
+use std::crypto::aes::Error;
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn check(data:read [u8], at:read usize, expected:read u32) bool {
+    let value:u32=0;
+    let i:usize=0;
+    while i<4 {
+        let b=data[at+i];
+        let word:u32=0;
+        unchecked { @c++ { ${word}=${b}; } }
+        value=(value << 8) | word;
+        i+=1;
+    }
+    return value==expected;
+}
+struct Key {
+    data:[u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn main() i64 {
+    let key=Key::new();
+    let nonce=Bytes::new();
+    let aad=Bytes::new();
+    let plain=Bytes::new();
+    let cipher=Bytes::new();
+    let good=aes::AES256GCM::new(key.data);
+    let bad=aes::AES256GCM::new(key.data[0..16]);
+    cipher.data[0]=42;
+    match bad.seal(nonce.data[0..12],aad.data,plain.data,cipher.data) {
+        Result::Err(Error::LengthMismatch)=>{},
+        _=>{return 1;}
+    }
+    match good.seal(nonce.data,aad.data,plain.data,cipher.data) {
+        Result::Err(Error::LengthMismatch)=>{},
+        _=>{return 2;}
+    }
+    match good.seal(nonce.data[0..12],aad.data,plain.data,cipher.data[0..15]) {
+        Result::Err(Error::LengthMismatch)=>{},
+        _=>{return 3;}
+    }
+    match good.seal(nonce.data[0..12],aad.data[0..0],plain.data[0..0],cipher.data[0..0]) {
+        Result::Ok(tag)=>{
+            if !check(tag.data,0,1393527547) {return 4;}
+            if !check(tag.data,4,3343201977) {return 5;}
+            if !check(tag.data,8,2841883889) {return 6;}
+            if !check(tag.data,12,3301667723) {return 7;}
+        },
+        _=>{return 8;}
+    }
+    if cipher.data[0]!=42 {return 9;}
+    return 42;
+}

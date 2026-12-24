@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Blocking IPv4 UDP sockets with ordinary ownership and cleanup.
+#(if: target.os == "macos" || target.os == "linux")
+use std::Result;
+use std::net::Datagram;
+use std::net::SocketError;
+use std::net::ipv4::{SocketAddr,from_parts};
+use std::sys::net::{PlatformSocket,open_connection,open_listener};
+
+pub struct Connection {
+    inner: PlatformSocket;
+    local: SocketAddr;
+    remote: SocketAddr;
+
+    new(inner: retain PlatformSocket, local: retain SocketAddr, remote: retain SocketAddr)
+    #(return: (inner,local,remote)) {
+        self.inner = inner;
+        self.local = local;
+        self.remote = remote;
+    }
+
+    pub fn addr(self: read) SocketAddr {
+        let ip = self.local.ipv4_bits();
+        let port = self.local.port();
+        return from_parts(ip,port);
+    }
+
+    pub fn peer(self: read) SocketAddr {
+        let ip = self.remote.ipv4_bits();
+        let port = self.remote.port();
+        return from_parts(ip,port);
+    }
+
+    pub fn send(self, buffer: read [u8]) Result<usize,SocketError> {
+        if buffer.len() > 65507 { return Result::Err(SocketError::DatagramTooLarge); }
+        return self.inner.send(buffer);
+    }
+
+    pub fn recv(self, buffer: [u8]) Result<usize,SocketError> {
+        let packet = self.inner.receive_from(buffer)?;
+        return Result::Ok(packet.count());
+    }
+}
+
+pub struct Listener {
+    inner: PlatformSocket;
+    local: SocketAddr;
+
+    new(inner: retain PlatformSocket, local: retain SocketAddr)
+    #(return: (inner,local)) {
+        self.inner = inner;
+        self.local = local;
+    }
+
+    pub fn addr(self: read) SocketAddr {
+        let ip = self.local.ipv4_bits();
+        let port = self.local.port();
+        return from_parts(ip,port);
+    }
+
+    pub fn bind(address: read SocketAddr) Result<Listener,SocketError> {
+        let ip = address.ipv4_bits();
+        let port = address.port();
+        let inner = open_listener(2,ip,port,0)?;
+        let local = inner.endpoint(0)?;
+        return Result::Ok(Listener::new(inner,local));
+    }
+
+    pub fn recv(self, buffer: [u8]) Result<Datagram,SocketError> {
+        return self.inner.receive_from(buffer);
+    }
+
+    pub fn send(self, buffer: read [u8], destination: read SocketAddr) Result<usize,SocketError> {
+        let ip = destination.ipv4_bits();
+        let port = destination.port();
+        return self.inner.send_to(buffer,ip,port);
+    }
+}
+
+pub fn connect(address: read SocketAddr) Result<Connection,SocketError> {
+    let ip = address.ipv4_bits();
+    let port = address.port();
+    let inner = open_connection(2,ip,port)?;
+    let local = inner.endpoint(0)?;
+    let remote = from_parts(ip,port);
+    return Result::Ok(Connection::new(inner,local,remote));
+}
+#(endif)

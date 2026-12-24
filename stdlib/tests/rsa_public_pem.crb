@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Synthetic integers exercise container syntax only.
+use std::Result;
+use std::crypto::rsa;
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let source = Bytes::new();
+    source.data.push(48); source.data.push(6); source.data.push(2); source.data.push(1);
+    source.data.push(5); source.data.push(2); source.data.push(1); source.data.push(3);
+    let encoded = Bytes::new();
+    let out = Bytes::new();
+    out.page();
+    encoded.page(); encoded.page();
+    encoded.page(); encoded.page(); encoded.page();
+    let scratch = Bytes::new();
+    scratch.page(); scratch.page();
+    let n: usize = 0;
+    let i: usize = 0;
+    match rsa::public_to_pem(source.data,scratch.data,encoded.data) {
+        Result::Ok(size) => { n = size; },
+        _ => { return 1; }
+    }
+    match rsa::public_from_pem(encoded.data[0..n],scratch.data,out.data) {
+        Result::Ok(size) => { if size != 8 { return 2; } },
+        _ => { return 3; }
+    }
+    i = 0;
+    while i < 8 {
+        if out.data[i] != source.data[i] { return 4; }
+        out.data[i] = 0;
+        i += 1;
+    }
+    match rsa::public_to_pkcs1_pem(source.data,encoded.data) {
+        Result::Ok(size) => { n = size; },
+        _ => { return 1; }
+    }
+    match rsa::public_from_pem(encoded.data[0..n],scratch.data,out.data) {
+        Result::Ok(size) => { if size != 8 { return 2; } },
+        _ => { return 3; }
+    }
+    i = 0;
+    while i < 8 {
+        if out.data[i] != source.data[i] { return 4; }
+        out.data[i] = 0;
+        i += 1;
+    }
+    return 42;
+}

@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let src=Bytes::new();
+    let name=Bytes::new();
+    src.data.push(48); src.data.push(74); src.data.push(48); src.data.push(18);
+    src.data.push(6); src.data.push(3); src.data.push(85); src.data.push(29);
+    src.data.push(19); src.data.push(1); src.data.push(1); src.data.push(255);
+    src.data.push(4); src.data.push(8); src.data.push(48); src.data.push(6);
+    src.data.push(1); src.data.push(1); src.data.push(255); src.data.push(2);
+    src.data.push(1); src.data.push(3); src.data.push(48); src.data.push(11);
+    src.data.push(6); src.data.push(3); src.data.push(85); src.data.push(29);
+    src.data.push(15); src.data.push(4); src.data.push(4); src.data.push(3);
+    src.data.push(2); src.data.push(2); src.data.push(132); src.data.push(48);
+    src.data.push(19); src.data.push(6); src.data.push(3); src.data.push(85);
+    src.data.push(29); src.data.push(37); src.data.push(4); src.data.push(12);
+    src.data.push(48); src.data.push(10); src.data.push(6); src.data.push(8);
+    src.data.push(43); src.data.push(6); src.data.push(1); src.data.push(5);
+    src.data.push(5); src.data.push(7); src.data.push(3); src.data.push(1);
+    src.data.push(48); src.data.push(18); src.data.push(6); src.data.push(3);
+    src.data.push(85); src.data.push(29); src.data.push(17); src.data.push(1);
+    src.data.push(1); src.data.push(255); src.data.push(4); src.data.push(8);
+    src.data.push(48); src.data.push(6); src.data.push(130); src.data.push(4);
+    src.data.push(97); src.data.push(46); src.data.push(105); src.data.push(111);
+    name.data.push(65); name.data.push(46); name.data.push(73); name.data.push(79);
+    let p=Properties::new();
+    if !certificate_extensions(src.data,0,76,p) {return 1;}
+    if !p.is_ca || p.path_limit!=3 {return 2;}
+    if p.usage!=132 || !p.server_usage || !p.san_critical {return 3;}
+    if check_san(src.data,p.san,p.san_end,name.data)!=2 {return 4;}
+    name.data[0]=66;
+    if check_san(src.data,p.san,p.san_end,name.data)!=1 {return 5;}
+    src.data[8]=25;
+    if certificate_extensions(src.data,0,76,p) {return 6;}
+    src.data[8]=17;
+    if certificate_extensions(src.data,0,76,p) {return 7;}
+    src.data[8]=19;
+    src.data[10]=0;
+    if certificate_extensions(src.data,0,76,p) {return 8;}
+    return 42;
+}

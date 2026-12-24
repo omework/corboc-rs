@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Zstandard direct weight headers can encode at most 128 explicit
+//! weights and one inferred weight. Each merge combines two groups of
+//! symbols. Only their frequencies and the final depths are needed.
+
+struct Alphabet {
+    counts: [u64];
+    groups: [u64];
+    depths: [u64];
+    codes: [u64];
+    highest: usize;
+    maximum: usize;
+    sizes: [u64];
+
+    new() {
+        self.highest = 0;
+        self.maximum = 0;
+        self.sizes.push(0); self.sizes.push(0); self.sizes.push(0); self.sizes.push(0);
+    }
+
+    fn initialize(self) {
+        initialize_256(self.counts);
+        initialize_256(self.groups);
+        initialize_256(self.depths);
+        initialize_256(self.codes);
+    }
+
+    fn frequencies(self, input: read [u8]) bool {
+        self.highest = 0;
+        self.maximum = 0;
+        let i: usize = 0;
+        while i <= 128 {
+            self.counts[i] = 0;
+            self.groups[i] = size64(i);
+            self.depths[i] = 0;
+            i += 1;
+        }
+        let length = input.len();
+        let used: usize = 0;
+        i = 0;
+        while i < length {
+            let symbol = as_size(wide(input[i]));
+            if symbol > 128 { return false; }
+            let previous = self.counts[symbol];
+            if previous == 0 { used += 1; }
+            self.counts[symbol] = previous+1;
+            if symbol > self.highest { self.highest = symbol; }
+            i += 1;
+        }
+        if used == 1 {
+            if self.highest == 0 { self.highest = 1; self.counts[1] = 1; }
+            else { self.counts[0] = 1; }
+        }
+        return used != 0;
+    }
+
+    fn smallest(self: read, skip: read usize) usize {
+        let best: usize = 129;
+        let least: u64 = 131074;
+        let i: usize = 0;
+        while i <= self.highest {
+            let weight = self.counts[i];
+            if i != skip && weight != 0 {
+                if weight < least { best = i; least = weight; }
+            }
+            i += 1;
+        }
+        return best;
+    }
+
+    fn merge(self, first: read usize, second: read usize) bool {
+        let a = self.counts[first];
+        let b = self.counts[second];
+        self.counts[first] = a+b;
+        self.counts[second] = 0;
+        let x = size64(first);
+        let y = size64(second);
+        let i: usize = 0;
+        while i <= self.highest {
+            let group_id = self.groups[i];
+            if group_id == x || group_id == y {
+                let depth = self.depths[i]+1;
+                if depth > 11 { return false; }
+                self.depths[i] = depth;
+                self.groups[i] = x;
+                if as_size(depth) > self.maximum { self.maximum = as_size(depth); }
+            }
+            i += 1;
+        }
+        return true;
+    }
+
+    fn prepare(self, input: read [u8]) bool {
+        if !self.frequencies(input) { return false; }
+        loop {
+            let first = self.smallest(129);
+            let second = self.smallest(first);
+            if second == 129 { break; }
+            if !self.merge(first,second) { return false; }
+        }
+        // Zstandard orders by ascending weight, then by symbol.
+        let depth = self.maximum;
+        let next: usize = 0;
+        while depth > 0 {
+            let i: usize = 0;
+            while i <= self.highest {
+                if as_size(self.depths[i]) == depth {
+                    self.codes[i] = size64(next >> (self.maximum-depth));
+                    next += 1 << (self.maximum-depth);
+                }
+                i += 1;
+            }
+            depth -= 1;
+        }
+        return next == (1 << self.maximum);
+    }
+
+    fn weight(self: read, symbol: read usize) usize {
+        if symbol >= self.highest { return 0; }
+        let depth = as_size(self.depths[symbol]);
+        if depth == 0 { return 0; }
+        return self.maximum+1-depth;
+    }
+
+    fn measure(self, input: read [u8], streams: read usize, span: read usize) usize {
+        let total = 1+(self.highest+1)/2;
+        if streams == 4 { total += 6; }
+        let stream: usize = 0;
+        let size = input.len();
+        while stream < streams {
+            let begin = stream*span;
+            let end = begin+span;
+            if end > size { end = size; }
+            let bits: usize = 1;
+            let i = begin;
+            while i < end {
+                let symbol = as_size(wide(input[i]));
+                bits += as_size(self.depths[symbol]);
+                i += 1;
+            }
+            let bytes = (bits+7)/8;
+            self.sizes[stream] = size64(bytes);
+            total += bytes;
+            stream += 1;
+        }
+        return total;
+    }
+
+    fn write_stream(self: read, input: read [u8], output: [u8], start: read usize) {
+        let cursor = start*8;
+        let i = input.len();
+        while i > 0 {
+            i -= 1;
+            let symbol = as_size(wide(input[i]));
+            let code = as_size(self.codes[symbol]);
+            let depth = as_size(self.depths[symbol]);
+            cursor = put_bits(output,cursor,code,depth);
+        }
+        put_bits(output,cursor,1,1);
+    }
+}
+
+// Return zero to leave the caller free to select raw or sequence coding.
+// Check the entire candidate before modifying any destination bytes.
+fn entropy_block(input: read [u8], output: [u8], start: read usize,
+                 last: read bool, tree: Alphabet) usize {
+    let count = input.len();
+    if count < 64 || count > 131072 { return 0; }
+    if !tree.prepare(input) { return 0; }
+    let streams: usize = 1;
+    if count > 1023 { streams = 4; }
+    let span = (count+streams-1)/streams;
+    let size = tree.measure(input,streams,span);
+    let header: usize = 3;
+    let field = 2 | (count << 4) | (size << 14);
+    if streams == 4 {
+        if count < 16384 && size < 16384 {
+            header = 4;
+            field = 10 | (count << 4) | (size << 18);
+        } else {
+            header = 5;
+            field = 14 | (count << 4) | (size << 22);
+        }
+    }
+    let payload = header+size+1;
+    if payload >= count || start > output.len() { return 0; }
+    if output.len()-start < 3+payload { return 0; }
+    let prefix = (payload << 3) | 4;
+    if last { prefix += 1; }
+    put_little(output,start,size64(prefix),3);
+    let at = start+3;
+    put_little(output,at,size64(field),header);
+    at += header;
+    output[at] = symbol_byte(size64(127+tree.highest));
+    at += 1;
+    let i: usize = 0;
+    while i < tree.highest {
+        let a = tree.weight(i);
+        let b = tree.weight(i+1);
+        output[at] = symbol_byte(size64((a << 4) | b));
+        i += 2;
+        at += 1;
+    }
+    if streams == 4 {
+        put_little(output,at,tree.sizes[0],2);
+        put_little(output,at+2,tree.sizes[1],2);
+        put_little(output,at+4,tree.sizes[2],2);
+        at += 6;
+    }
+    let stream: usize = 0;
+    while stream < streams {
+        let begin = stream*span;
+        let end = begin+span;
+        if end > count { end = count; }
+        tree.write_stream(input[begin..end],output,at);
+        at += as_size(tree.sizes[stream]);
+        stream += 1;
+    }
+    output[at] = 0;
+    return at+1;
+}

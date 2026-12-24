@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! SubjectPublicKeyInfo framing for id-ecPublicKey with named curve P-256.
+use std::encoding::der::der;
+
+fn extent(bytes: read [u8]) u64 {
+    let n = bytes.len();
+    let value: u64 = 0;
+    unchecked { @c++ { ${value} = ${n}; } }
+    return value;
+}
+
+fn offset(value: read u64) usize {
+    let index: usize = 0;
+    unchecked { @c++ { ${index} = ${value}; } }
+    return index;
+}
+
+// Both identifiers share the 1.2.840.10045 prefix. Compare in place.
+fn ec_prefix(input: read [u8], at: read usize) bool {
+    if input[at]!=42 || input[at+1]!=134 || input[at+2]!=72 { return false; }
+    return input[at+3]==206 && input[at+4]==61;
+}
+
+fn p256_algorithm(input: read [u8], at: read usize) bool {
+    if input[at]!=48 || input[at+1]!=19 || input[at+2]!=6 || input[at+3]!=7 { return false; }
+    if !ec_prefix(input,at+4) { return false; }
+    if input[at+9]!=2 || input[at+10]!=1 || input[at+11]!=6 || input[at+12]!=8 { return false; }
+    if !ec_prefix(input,at+13) { return false; }
+    return input[at+18]==3 && input[at+19]==1 && input[at+20]==7;
+}
+
+/// Pass the contents of the outer sequence. Zero indicates bad framing.
+/// This finds the 65 encoded bytes. It does not validate the point.
+pub fn spki_point_offset(input: read [u8], start: read u64, end: read u64) u64 {
+    if end > extent(input) || start > end { return 0; }
+    if end-start != 89 { return 0; }
+    if !p256_algorithm(input,offset(start)) { return 0; }
+    let bits = der(input,start+21,end,3);
+    if bits.end != end || bits.end-bits.body != 66 { return 0; }
+    if input[offset(bits.body)] != 0 { return 0; }
+    return bits.body+1;
+}

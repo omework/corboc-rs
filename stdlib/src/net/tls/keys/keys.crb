@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! TLS 1.3 SHA-256 transcript. Callers supply handshake bytes in wire
+//! order including handshake headers and excluding record headers.
+use std::Result;
+use std::crypto::sha256::{Sha256,Digest,hkdf_extract};
+
+pub enum KeyError {
+    InvalidLabel, InvalidContext, InvalidSecret, OutputTooLong, HashFailed
+}
+
+pub enum Traffic {
+    ClientHandshake, ServerHandshake, ClientApplication, ServerApplication
+}
+
+pub struct Transcript {
+    hash: Sha256;
+
+    pub new() { self.hash = Sha256::new(); }
+
+    pub fn append(self, message: read [u8]) Result<(),KeyError> {
+        match self.hash.update(message) {
+            Result::Ok(done)=>{ return Result::Ok(()); },
+            _=>{ return Result::Err(KeyError::HashFailed); }
+        }
+    }
+
+    pub fn digest(self: read) Digest { return self.hash.snapshot(); }
+}
+
+pub struct Secret {
+    pub data: [u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn extract(salt: read [u8], material: read [u8]) Result<Secret,KeyError> {
+    match hkdf_extract(salt,material) {
+        Result::Ok(value)=>{
+            let secret = Secret::new();
+            let i: usize = 0;
+            while i < 32 {
+                secret.data[i] = value.index(i);
+                i += 1;
+            }
+            return Result::Ok(secret);
+        },
+        _=>{ return Result::Err(KeyError::HashFailed); }
+    }
+}
+
+pub fn early_secret() Result<Secret,KeyError> {
+    let salt = Secret::new();
+    let input = Secret::new();
+    return extract(salt.data,input.data);
+}

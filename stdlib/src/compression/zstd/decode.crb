@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: (MIT OR Apache-2.0) AND BSD-3-Clause
+//! Decode concatenated frames. Each history starts at its own output
+//! origin. Only the initialized dictionary suffix precedes that history.
+// Copyright 2023 The Go Authors. All rights reserved.
+// Additional BSD-3-Clause terms: stdlib/THIRD_PARTY_NOTICES.txt.
+
+// The four tables persist across blocks. Frequency counts and Huffman
+// weights have disjoint lifetimes and share one scratch region.
+struct Tables {
+    norm: [u64];
+    huffman: [u64];
+    ll: [u64];
+    off: [u64];
+    ml: [u64];
+
+    new() {}
+
+    fn initialize(self) {
+        initialize_256(self.norm);
+        initialize_256(self.off);
+        initialize_256(self.ll); initialize_256(self.ll);
+        initialize_256(self.ml); initialize_256(self.ml);
+        initialize_256(self.huffman); initialize_256(self.huffman);
+        initialize_256(self.huffman); initialize_256(self.huffman);
+        initialize_256(self.huffman); initialize_256(self.huffman);
+        initialize_256(self.huffman); initialize_256(self.huffman);
+    }
+}
+
+fn initialize_256(table: [u64]) {
+    initialize_32(table); initialize_32(table); initialize_32(table); initialize_32(table);
+    initialize_32(table); initialize_32(table); initialize_32(table); initialize_32(table);
+}
+
+fn initialize_32(table: [u64]) {
+    table.push(0); table.push(0); table.push(0); table.push(0);
+    table.push(0); table.push(0); table.push(0); table.push(0);
+    table.push(0); table.push(0); table.push(0); table.push(0);
+    table.push(0); table.push(0); table.push(0); table.push(0);
+    table.push(0); table.push(0); table.push(0); table.push(0);
+    table.push(0); table.push(0); table.push(0); table.push(0);
+    table.push(0); table.push(0); table.push(0); table.push(0);
+    table.push(0); table.push(0); table.push(0); table.push(0);
+}
+
+// A frame result advances both cursors together. Skippable frames consume
+// input without producing bytes or initializing a new history window.
+struct Frame {
+    used: usize;
+    written: usize;
+    buffer_too_small: bool;
+    checksum_mismatch: bool;
+    dictionary_mismatch: bool;
+    dictionary_required: bool;
+    invalid_data: bool;
+    invalid_dictionary: bool;
+    truncated_input: bool;
+
+    new() {
+        self.used = 0;
+        self.written = 0;
+        self.buffer_too_small = false;
+        self.checksum_mismatch = false;
+        self.dictionary_mismatch = false;
+        self.dictionary_required = false;
+        self.invalid_data = false;
+        self.invalid_dictionary = false;
+        self.truncated_input = false;
+    }
+
+    fn failed(self: read) bool {
+        if self.buffer_too_small { return true; }
+        if self.checksum_mismatch { return true; }
+        if self.dictionary_mismatch { return true; }
+        if self.dictionary_required { return true; }
+        if self.invalid_data { return true; }
+        if self.invalid_dictionary { return true; }
+        if self.truncated_input { return true; }
+        return false;
+    }
+}
+
+// Advance one block. The input cursor and failure flags live until the
+// frame ends. An error never advances to another block.
+fn decode_block(input: read [u8], output: [u8], workspace: [u8], dictionary: read [u8],
+                tables: Tables, state: State, single: read bool, block: Block) {
+    let size = input.len();
+    let at = block.at;
+    if size-at < 3 { block.truncated = true; return; }
+    let header = as_size(little(input,at,3));
+    at += 3;
+    let kind = (header >> 1) & 3;
+    let count = header >> 3;
+    if count > 131072 || kind == 3 { block.invalid = true; return; }
+    let stored = count;
+    if kind == 1 { stored = 1; }
+    if stored > size-at { block.truncated = true; return; }
+    let end = at+stored;
+    if kind == 2 {
+        compressed(input[at..end],output,workspace,dictionary,tables.norm,tables.huffman,
+                   tables.ll,tables.off,tables.ml,state,block);
+    } else {
+        if !single && count > state.window { block.invalid = true; return; }
+        if count > output.len()-block.written { block.full = true; return; }
+        let i: usize = 0;
+        while i < count {
+            if kind == 0 { output[block.written] = input[at+i]; }
+            else { output[block.written] = input[at]; }
+            block.written += 1;
+            i += 1;
+        }
+    }
+    block.at = end;
+    block.last = (header & 1) != 0;
+}
+
+fn decode_frame(input: read [u8], output: [u8], workspace: [u8],
+                dictionary: read [u8], tables: Tables, frame: Frame) {
+    let size = input.len();
+    let room = output.len();
+    if size < 4 { frame.truncated_input = true; return; }
+    let magic = little(input,0,4);
+    if magic >= 407710288 && magic <= 407710303 {
+        if size < 8 { frame.truncated_input = true; return; }
+        let length = as_size(little(input,4,4));
+        if length > size-8 { frame.truncated_input = true; return; }
+        frame.used += 8+length; return;
+    }
+    if magic != 4247762216 { frame.invalid_data = true; return; }
+    if size == 4 { frame.truncated_input = true; return; }
+    let flags = as_size(wide(input[4]));
+    if (flags & 8) != 0 { frame.invalid_data = true; return; }
+    let single = (flags & 32) != 0;
+    let at: usize = 5;
+    let state = State::new();
+    if !single {
+        if at == size { frame.truncated_input = true; return; }
+        let descriptor = as_size(wide(input[at]));
+        at += 1;
+        let base: usize = 1 << ((descriptor >> 3)+10);
+        state.window = base+(base/8)*(descriptor & 7);
+    }
+
+    let field = flags & 3;
+    let width: usize = 0;
+    if field != 0 { width = 1 << (field-1); }
+    if width > size-at { frame.truncated_input = true; return; }
+    let expected = little(input,at,width);
+    if expected != 0 {
+        if dictionary.len() == 0 { frame.dictionary_required = true; return; }
+        if dictionary_number(dictionary) != expected { frame.dictionary_mismatch = true; return; }
+    }
+    at += width;
+    let flag = flags >> 6;
+    width = 0;
+    if flag != 0 { width = 1 << flag; }
+    else if single { width = 1; }
+    if width > size-at { frame.truncated_input = true; return; }
+    let content = as_size(little(input,at,width));
+    at += width;
+    if flag == 1 { content += 256; }
+    if single { state.window = content; }
+    if width != 0 && content > room { frame.buffer_too_small = true; return; }
+    let origin: usize = 0;
+    match load_dictionary(dictionary,tables.norm,tables.huffman,tables.ll,
+                                 tables.off,tables.ml,state) {
+        Result::Ok(value) => { origin = value; },
+        _ => { frame.invalid_dictionary = true; return; }
+    }
+    let limit = dictionary.len();
+    let block = Block::new(at);
+    while !block.last {
+        decode_block(input,output,workspace,dictionary[origin..limit],tables,state,single,block);
+        if block.invalid { frame.invalid_data = true; return; }
+        if block.full { frame.buffer_too_small = true; return; }
+        if block.truncated { frame.truncated_input = true; return; }
+    }
+    at = block.at;
+    let written = block.written;
+    if width != 0 && content != written { frame.invalid_data = true; return; }
+    if (flags & 4) != 0 {
+        if size-at < 4 { frame.truncated_input = true; return; }
+        let trailer = little(input,at,4);
+        if trailer != (checksum(output[0..written]) & 4294967295) {
+            frame.checksum_mismatch = true; return;
+        }
+        at += 4;
+    }
+    frame.used += at;
+    frame.written += written;
+}
+
+pub fn decompress_with_dictionary(input: read [u8], output: [u8], workspace: [u8],
+                                  dictionary: read [u8]) Result<usize,Error> {
+    if workspace.len() < 131072 { return Result::Err(Error::WorkspaceTooSmall); }
+    let size = input.len();
+    let room = output.len();
+    if size == 0 { return Result::Err(Error::TruncatedInput); }
+    let frame = Frame::new();
+    #(stack_region:max_size=64K) {
+        let tables = Tables::new();
+        tables.initialize();
+        while frame.used < size {
+            let at = frame.used;
+            let written = frame.written;
+            decode_frame(input[at..size],output[written..room],workspace,dictionary,tables,frame);
+            if frame.failed() { break; }
+        }
+    }
+    if frame.buffer_too_small { return Result::Err(Error::BufferTooSmall); }
+    if frame.checksum_mismatch { return Result::Err(Error::ChecksumMismatch); }
+    if frame.dictionary_mismatch { return Result::Err(Error::DictionaryMismatch); }
+    if frame.dictionary_required { return Result::Err(Error::DictionaryRequired); }
+    if frame.invalid_data { return Result::Err(Error::InvalidData); }
+    if frame.invalid_dictionary { return Result::Err(Error::InvalidDictionary); }
+    if frame.truncated_input { return Result::Err(Error::TruncatedInput); }
+    let total = frame.written;
+    return Result::Ok(total);
+}
+
+struct Empty { bytes: [u8]; new() {} }
+
+pub fn decompress(input: read [u8], output: [u8], workspace: [u8]) Result<usize,Error> {
+    let dictionary = Empty::new();
+    return decompress_with_dictionary(input,output,workspace,dictionary.bytes);
+}

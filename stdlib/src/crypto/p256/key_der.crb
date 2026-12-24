@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! SubjectPublicKeyInfo framing for id-ecPublicKey with named curve P-256.
+use std::encoding::der::{der,der_octet,uint_valid};
+use std::crypto::p256::spki;
+
+fn extent(bytes: read [u8]) u64 {
+    let n = bytes.len();
+    let value: u64 = 0;
+    unchecked { @c++ { ${value} = ${n}; } }
+    return value;
+}
+
+fn offset(value: read u64) usize {
+    let index: usize = 0;
+    unchecked { @c++ { ${index} = ${value}; } }
+    return index;
+}
+
+/// Returns the point offset after checking the SPKI envelope and algorithm.
+pub fn spki_point_offset(input: read [u8], start: read u64, end: read u64) u64 {
+    return spki::spki_point_offset(input,start,end);
+}

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! RFC 1952 members. Output is always a caller-owned initialized prefix.
+use std::Result;
+
+pub enum Error {
+    InvalidParams, WorkspaceTooSmall, BufferTooSmall, InvalidData,
+    TruncatedInput, ChecksumMismatch, InvalidState, FrameTooLarge
+}
+
+pub struct Params {
+    level: u32;
+    pub new() { self.level = 6; }
+}
+
+fn wide(byte: read u8) usize {
+    let n: usize = 0;
+    unchecked { @c++ { ${n} = ${byte}; } }
+    return n;
+}
+
+fn octet(n: read usize) u8 {
+    let byte: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${byte} = static_cast<uint8_t>(${n}); } }
+    return byte;
+}
+
+fn crc32(input: read [u8]) usize {
+    let crc: usize = 4294967295;
+    let n = input.len();
+    let i: usize = 0;
+    while i < n {
+        crc = crc ^ wide(input[i]);
+        let bit: usize = 0;
+        while bit < 8 {
+            let low = crc & 1;
+            crc = (crc >> 1) ^ (low * 3988292384);
+            bit += 1;
+        }
+        i += 1;
+    }
+    return crc ^ 4294967295;
+}
+
+fn le16(input: read [u8], i: read usize) usize {
+    return wide(input[i]) | (wide(input[i+1]) << 8);
+}
+
+fn le32(input: read [u8], i: read usize) usize {
+    return le16(input,i) | (le16(input,i+2) << 16);
+}
+
+fn skip_string(input: read [u8], start: read usize) Result<usize,Error> {
+    let i = start;
+    let size = input.len();
+    while i < size {
+        if input[i] == 0 { return Result::Ok(i+1); }
+        i += 1;
+    }
+    return Result::Err(Error::TruncatedInput);
+}
+
+fn header(input: read [u8]) Result<usize,Error> {
+    let size = input.len();
+    if size < 10 { return Result::Err(Error::TruncatedInput); }
+    if input[0] != 31 || input[1] != 139 || input[2] != 8 { return Result::Err(Error::InvalidData); }
+    let flags = input[3];
+    if (flags & 224) != 0 { return Result::Err(Error::InvalidData); }
+    let at: usize = 10;
+    if (flags & 4) != 0 {
+        if size - at < 2 { return Result::Err(Error::TruncatedInput); }
+        let length = le16(input,at);
+        at += 2;
+        if length > size - at { return Result::Err(Error::TruncatedInput); }
+        at += length;
+    }
+    if (flags & 8) != 0 { at = skip_string(input,at)?; }
+    if (flags & 16) != 0 { at = skip_string(input,at)?; }
+    if (flags & 2) != 0 {
+        if size - at < 2 { return Result::Err(Error::TruncatedInput); }
+        let expected = le16(input,at);
+        let actual = crc32(input[0..at]);
+        if (actual & 65535) != expected { return Result::Err(Error::ChecksumMismatch); }
+        at += 2;
+    }
+    return Result::Ok(at);
+}
+
+// Limit each history lookup to this member's output. A later member can
+// never copy bytes from an earlier member even in the same destination.
+struct Frame {
+    used: usize;
+    produced: usize;
+    new(used: read usize, produced: read usize) {
+        self.used = used;
+        self.produced = produced;
+    }
+}
+
+fn member(input: read [u8], output: [u8]) Result<Frame,Error> {
+    let at = header(input)?;
+    if input.len() > 2305843009213693951 { return Result::Err(Error::FrameTooLarge); }
+    let bits = Bits::new(at * 8);
+    inflate(input,bits,output);
+    if bits.truncated { return Result::Err(Error::TruncatedInput); }
+    if bits.invalid { return Result::Err(Error::InvalidData); }
+    if bits.full { return Result::Err(Error::BufferTooSmall); }
+    let count = bits.written;
+    let trailer = (bits.bit + 7) / 8;
+    if input.len() - trailer < 8 { return Result::Err(Error::TruncatedInput); }
+    let expected = le32(input,trailer);
+    let length = le32(input,trailer+4);
+    if length != (count & 4294967295) { return Result::Err(Error::ChecksumMismatch); }
+    if crc32(output[0..count]) != expected { return Result::Err(Error::ChecksumMismatch); }
+    return Result::Ok(Frame::new(trailer+8,count));
+}
+
+pub fn decompress(input: read [u8], output: [u8]) Result<usize,Error> {
+    let size = input.len();
+    let room = output.len();
+    if size == 0 { return Result::Err(Error::TruncatedInput); }
+    let at: usize = 0;
+    let written: usize = 0;
+    while at < size {
+        let frame = member(input[at..size],output[written..room])?;
+        at += frame.used;
+        written += frame.produced;
+    }
+    return Result::Ok(written);
+}

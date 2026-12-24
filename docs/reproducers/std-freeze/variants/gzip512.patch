@@ -1,0 +1,43 @@
+--- tests/internal/dynamic_encode.crb
++++ tests/internal/dynamic_encode.crb
+@@ -47,31 +47,31 @@
+     let out = Bytes::new();
+     let plain = Bytes::new();
+     let work = Words::new();
+-    source.small();
+-    plain.small();
+-    out.small(); out.small();
++    source.small(); source.small();
++    plain.small(); plain.small();
++    out.small(); out.small(); out.small();
+     work.medium();
+     // A small alphabet with few long matches favors a dynamic literal tree.
+     let x: usize = 1;
+     let i: usize = 0;
+-    while i < 256 {
++    while i < 512 {
+         x = (x*48271)%2147483647;
+-        source.data[i] = octet(x%4);
++        source.data[i] = octet(x%16);
+         i += 1;
+     }
+     let size: usize = 0;
+-    match write_member(source.data,out.data,6,work.data,4,1) {
++    match write_member(source.data,out.data,6,work.data,1024,1024) {
+         Result::Ok(n) => { size = n; },
+         _ => { return 1; }
+     }
+     if (out.data[10] & 7) != 5 { return 2; }
+-    if size >= 256 { return 3; }
++    if size >= 512 { return 3; }
+     match decompress(out.data[0..size],plain.data) {
+-        Result::Ok(n) => { if n != 256 { return 4; } },
++        Result::Ok(n) => { if n != 512 { return 4; } },
+         _ => { return 5; }
+     }
+     i = 0;
+-    while i < 256 {
++    while i < 512 {
+         if plain.data[i] != source.data[i] { return 6; }
+         i += 1;
+     }

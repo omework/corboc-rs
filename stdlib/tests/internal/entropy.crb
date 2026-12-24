@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Workspace {
+    data:[u64];
+    new() {
+        self.data.push(1); self.data.push(1); self.data.push(2); self.data.push(4);
+        self.data.push(9); self.data.push(9); self.data.push(9); self.data.push(9);
+        self.data.push(9); self.data.push(9); self.data.push(9); self.data.push(9);
+        self.data.push(9); self.data.push(9); self.data.push(9); self.data.push(9);
+        self.data.push(9); self.data.push(9); self.data.push(9); self.data.push(9);
+    }
+}
+fn main() i64 {
+    let w=Workspace::new();
+    if entropy_lengths(w.data,5,15) { return 1; }
+    if entropy_lengths(w.data,4,2) { return 2; }
+    if !entropy_lengths(w.data,4,3) { return 3; }
+    if w.data[16]!=3 || w.data[17]!=3 { return 4; }
+    if w.data[18]!=2 || w.data[19]!=1 { return 5; }
+    w.data[0]=0; w.data[1]=0; w.data[2]=0;
+    if !entropy_lengths(w.data,4,1) { return 6; }
+    if w.data[16]!=1 || w.data[19]!=1 { return 7; }
+    if w.data[17]!=0 || w.data[18]!=0 { return 8; }
+    assign_codes(w.data,4);
+    if w.data[0]!=0 || w.data[3]!=1 {return 10;}
+    w.data[0]=0; w.data[3]=0;
+    if entropy_lengths(w.data,4,15) { return 9; }
+    return 42;
+}

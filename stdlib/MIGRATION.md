@@ -16,134 +16,67 @@ Source snapshot digest (sorted relative paths and file bytes, separated by NUL):
 `2d7c3161025793978c889424806582244e164c08315dc2c0b9a389d417138adc`.
 
 SPDX notices are preserved on rewritten files. `THIRD_PARTY_NOTICES.txt` is
-retained for the reference's Go Zstandard adaptations; those algorithms have
-not yet been ported.
+retained for the reference's Go Zstandard adaptations.
 
 ## Current integration
 
-The byte batch adds ordinary Corbo `std::bytes::content_eq` with actual-source
-check, C++ emission, native build and execution. It covers empty data, equal bytes,
-first/middle/last mismatches, length mismatches and narrowed range capacities.
+The driver and runtime stay frozen at b719982. Run the package suite and the
+[standalone native clients](tests/run.py) against the installed source tree.
+[Stage 107](../docs/stages/107-stdlib-migration.md) documents storage, native
+boundaries and test scope. The constant policy remains **provisional and to
+be challenged**.
 
-The initial batch implements `std::num::min_i64`, `std::text::SliceError`,
-`std::text::Utf8Error`, `std::time::Duration`, `std::time::Instant`, the ordinary
-`std::Result`/`std::Option` enums, shared I/O option types and the POSIX clock/pause
-interface using current syntax and native blocks.
-Duration is split from the old clock-dependent time file. Its dedicated
-constructor and static factories retain checked u64 arithmetic; `as_nanos`
-uses the ordinary `self: read` contract. Text error declarations do not imply
-that String/UTF-8 conversion APIs are implemented.
+Hex and binary are now installed. Both the original full hex client and
+the binary known-empty case pass. Historical failures, measurements and
+their fixes remain in [Stage 80](../docs/stages/80-evolving-scope-state.md)
+and [the issue ledger](../docs/ISSUES.md). The latest memory planner uses
+[direct flow mutations](../docs/stages/106-storage-mutations.md).
 
-`tests/packages.rs` imports these actual sources through CORBO_STDLIB_DIR and
-checks/builds/runs them through the normal driver. It checks argument restitution,
-unit enum selection, duration conversions and fatal overflow. There is no
-alternate std parser or source-to-C++ path. The whole constant model remains
-**provisional and to be challenged**.
+Current source contracts include exact getters, alternatives, partial
+sources and scoped unique index keys. Return contracts remain provisional.
+Constant pointer bindings and OS calls live in visible unchecked std code.
+See [native blocks](../docs/stages/65-native-blocks.md). Generated state
+machines, finalizers and ABI adaptation remain compiler responsibilities.
+Errors are explicitly typed. Automatic error absorption is deferred.
 
-## Provisional return ownership declarations
+A native entry below means a behavior client ran on macOS. Target-specific
+Linux file, socket, entropy and clock sources have reached C++ emission.
+Windows file, socket, entropy and clock clients pass check. Windows execution,
+general sequence insertion in loops, pop and the
+higher-level TCP/UDP wrappers remain open. See the [reproducers](../docs/reproducers/std-freeze/README.md).
+Private helper coverage is listed separately from public codec coverage.
 
-The Stage 83 migration declares `#(return: left | right)` on min_i64, exact
-self-field sources on Duration/FileStats/SocketAddr getters, and the retained
-deadline on Timer construction/at. These are visible source contracts, consumed
-by the ordinary signature/type/ownership pipeline. A caller's scalar assignment
-still copies; direct returns preserve their source acquisition. Transporting a
-retain input records identity and creates no restitution obligation.
+The compiler remains frozen by agreement. Keep STD-013 open for the mixed
+Boolean result and STD-014 open for returned socket owners. Do not install
+the TCP and UDP candidates until their end-to-end regressions pass. The
+platform socket layer has independent loopback tests.
 
-The notation remains provisional. Element/variant-payload source selectors await
-user decisions. Conditional `when` clauses have been removed from return
-annotations; only source paths, alternatives and joint groups remain.
-Contract-only caller enforcement remains unfinished. Do not broaden a selected
-source to its whole parent or infer an extra public clause by inspecting the
-callee body.
-Nine affected driver integration cases pass, including imported selectors/getters,
-IPv4/I/O metadata, duration overflow and Timer success/error restitution through
-native execution. Two compiler native fixtures still require unselected return
-source forms; this batch does not complete level analysis or std migration.
-See [Stage 83](../docs/stages/83-return-annotations.md).
+Remaining dependencies are grouped by what prevents completion.
 
-## Native implementation and remaining boundaries
+| Area | Remaining work |
+| --- | --- |
+| Collections, text, iteration | General repeated insertion, pop, generic indexing and same-type text ranges. Iterators must respect definitive fields. |
+| Buffered I/O, streaming compression, HTTP | Legacy descriptors kept temporary acquisitions in fields. CORE-07 requires an owned design or separate per-call inputs. |
+| File and socket wrappers | Typed error translation and escaping nested owners. See STD-014 and STD-031. |
+| Async, synchronization, process APIs | Executor wake and blocking offload, channel and mutex lifetime contracts, argument and metric resources. |
+| Cryptography and TLS | Private P-256 keys, signature and agreement, trust paths, handshake and transport integration, acceleration and external provider bindings. |
+| Platforms | IOCP completion and cancellation, Windows emission and linking, native execution on Windows and Linux. |
 
-The selected source interface is `@c`, `@c++` and `@asm`, always inside
-`unchecked`, with `addrof(value)` and inverse `valueof<T>(address)`. Address
-operands enter C++ as constant pointer bindings: assigning the pointer is rejected,
-while writing through it is possible. This is an unchecked responsibility boundary,
-not a checked reference type or an inference of ownership from foreign bytes.
+### Reading the 107 source entries
 
-C++ blocks with scalar/address operands and addrof have source-to-binary tests.
-C emission, assembly emission, valueof execution and direct aggregate operands
-remain explicitly unsupported. See [Stage 65](../docs/stages/65-native-blocks.md).
-These execution boundaries must be completed before the whole migration is done.
+| Status | Files | Evidence |
+| --- | ---: | --- |
+| Complete | 7 | Previously ported source with native regression coverage |
+| Native | 50 | At least one migrated behavior ran on macOS, including private helpers |
+| Windows | 5 | Checked on both Windows targets |
+| Linux | 2 | C++ emitted on both Linux targets |
+| Partial | 14 | A named part is available, with explicit gaps in the row |
+| Blocked | 3 | File, TCP and UDP wrappers have reproducible compilation failures |
+| Pending | 26 | Source still to port |
 
-The runtime implementation is maintained in `native/runtime/`, and generated
-C++ access helpers in `native/compiler-support.hpp`. The driver packages these
-same public sources; there is no separate hidden compiler implementation.
-Compiler-generated state machines, finalizers and ABI glue remain compiler work.
-
-Sequence length, initialization/growth and finalization must use their shared
-bounded sequence primitives. Native code cannot invent checked initialization,
-move a live payload, discard restitution obligations or substitute native sizeof
-for the compiler ABI. Platform and external interfaces retain explicit target,
-effect and failure contracts.
-
-Explicit `()` types/values and reserved return/break/continue are implemented.
-Result/Option, I/O options and clock/Instant have source-to-native tests.
-Timer/sleep is installed in src/time/timer.crb. The shared planner proves finite
-reuse of repeated call-result storage, tracking origins across ownership
-convergence and preserving original addresses. Native tests exercise repeated
-waits, sleep, and clock failure inside wait with receiver restitution. No alternate
-Timer implementation or hidden error allocation is used. Stage 70 documents it.
-
-Cumulative Error integration and implicit from selection are deferred. Migration
-continues with ordinary explicitly declared errors, compatible question propagation
-and source-written mappings. No Error stub or hidden cumulative storage is installed.
-The retained ideas are in [the design record](../docs/design/error-absorption.md).
-The generic/IPv4 parser growth regressions are fixed through shared primitive
-input prediction and recorded in stage 69.
-
-The IPv4 batch packs octets in network order without assuming host byte order.
-It preserves ports including zero and 65535, and retains input acquisitions only
-for each ordinary call. Native conversions operate on scalars through addrof;
-there is no aggregate memcpy or compiler-recognized address type. Source tests
-check/build/run the installed complete module. SocketAddr::parse is not exported
-yet: its rewrite is still pending. Common sequence length and scalar index access
-are now executable; Vector/String initialization and growth remain in progress. `push(self, item: retain T)` is approved;
-its shared inserted-possession representation and ownership primitive are
-implemented, together with source call selection, typing and ownership lowering.
-Finite tracked prefixes now pass check, emission, build and native execution.
-General repeated insertion and saved incoming-prefix finalization remain pending;
-native growth authority now uses the validated ABI 3 bounded-position extension.
-Finite link-cell insertions now retain stable item reservations through returns
-and child scopes, including nested obligations and growing-field capacities.
-Scalar cell initialization now uses the existing copy primitive with a fresh
-checked destination, including raw `[u8]`; its earlier placement blocker is removed.
-See [Stage 73](../docs/stages/73-sequence-item-placement.md).
-The user approved read len/capacity queries; they are implemented through native
-execution, with capacity restricted to the narrowed extent of partial ranges.
-Pop extraction still requires a contract decision. See
-STD-001 through STD-006 in [the issue ledger](../docs/ISSUES.md).
-
-SocketError and Datagram are also installed: the Os variant preserves its i64
-code, and datagram/count/sender retain the existing packed peer format. Native
-scalar conversion checks count representability before writing usize. These data
-APIs do not implement socket creation, send or receive. Their actual-source
-check/build/run regression covers every error variant and sender/port boundaries.
-
-Darwin descriptor operations now continue the migration after Timer: stats,
-seek, close, sync_all and unsupported_permissions are ordinary std functions
-with visible native implementation. Native ABI structs remain inside unchecked;
-only typed scalar outputs cross into Corbo tuples. Handle/origin narrowing is
-checked, negative errno status is preserved, close is not retried, and sync_all
-retains fsync plus F_FULLFSYNC with EINTR retry. The native regression uses a real
-temporary file, verifies byte counts and offsets, and checks invalid/closed
-handles. Path and buffer operations remain unported; completion of finite sequence
-access does not implement their native resource contracts.
-This batch is Darwin-only; no Linux or Windows execution is claimed.
-
-Other reference differences must be addressed as they are reached: source
-references/mut, fixed-array forms, numeric casts, expression-valued if/match,
-implicit returns and compiler-provided container names. Do not retain native
-memcpy/sizeof or empty Vector/Pool declarations as substitutes for Corbo layouts
-and ordinary std types. No additional language rule is inferred from old source.
+One reference file may map to multiple installed files or share an implementation
+with another row. The counts measure the state of the source inventory.
+They do not measure API parity or test coverage as a percentage.
 
 ## File inventory
 
@@ -173,170 +106,108 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 | --- | --- | --- |
 | `bytes/content_eq.crb` | Complete — `src/bytes/content_eq.crb`, actual-source native regression | ordinary read contracts and checked scalar indexing |
 | `collections/string_value.crb` | Pending | native C++, refs, fixed arrays |
-| `collections/vector_value.crb` | Pending | native C++, refs |
-| `collections.crb` | Pending | refs, fixed arrays |
-| `compression/gzip/entropy.crb` | Pending | refs, fixed arrays, casts |
-| `compression/gzip/gzip.crb` | Pending | refs, fixed arrays, casts |
+| `collections/vector_value.crb` | Partial — std::Vector finite push, len, capacity, is_empty and explicit index | native C++, refs |
+| `collections.crb` | Partial — Vector installed in src/collections.crb | refs, fixed arrays |
+| `compression/gzip/entropy.crb` | Native — bounded Huffman lengths, canonical codes and dynamic selection | refs, fixed arrays, casts |
+| `compression/gzip/gzip.crb` | Native — stored, fixed and dynamic coding, full default workspace, STD-030 timing limit | refs, fixed arrays, casts |
 | `compression/gzip/stream.crb` | Pending | refs, casts |
-| `compression/zstd/bits.crb` | Pending | refs, fixed arrays, casts |
-| `compression/zstd/checksum.crb` | Pending | refs, casts |
-| `compression/zstd/dictionary.crb` | Pending | refs, fixed arrays, casts |
-| `compression/zstd/encode.crb` | Pending | refs, fixed arrays, casts |
-| `compression/zstd/entropy.crb` | Pending | refs, fixed arrays, casts |
-| `compression/zstd/frame.crb` | Pending | refs, casts |
-| `compression/zstd/huffman.crb` | Pending | refs, fixed arrays, casts |
+| `compression/zstd/bits.crb` | Native private readers, normalized counts and FSE table construction | refs, fixed arrays, casts |
+| `compression/zstd/checksum.crb` | Native private XXH64 checks | refs, casts |
+| `compression/zstd/dictionary.crb` | Native private raw and formatted dictionary decoder, history hashing | refs, fixed arrays, casts |
+| `compression/zstd/encode.crb` | Native — public LZ77 frame, checksum and raw dictionary encoding | refs, fixed arrays, casts |
+| `compression/zstd/entropy.crb` | Native — one- and four-stream literal encoding, jump lengths and output bounds | refs, fixed arrays, casts |
+| `compression/zstd/frame.crb` | Partial — native frame sizing and header checks | refs, casts |
+| `compression/zstd/huffman.crb` | Native private literal and Huffman readers, direct and compressed weights | refs, fixed arrays, casts |
 | `compression/zstd/stream.crb` | Pending | refs, casts |
-| `compression/zstd/tables.crb` | Pending | refs, fixed arrays |
-| `compression/zstd/zstd.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/aes/aes.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/aes/cbc.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/aes/gcm.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/aes/ghash.crb` | Pending | refs, fixed arrays, casts |
+| `compression/zstd/tables.crb` | Native — all three predefined FSE tables | refs, fixed arrays |
+| `compression/zstd/zstd.crb` | Native — public compression and decompression, raw dictionary, sequence reuse and concatenated frames | refs, fixed arrays, casts |
+| `crypto/aes/aes.crb` | Native portable AES-128 and AES-256 block vectors | refs, fixed arrays, casts |
+| `crypto/aes/cbc.crb` | Native — AES-256-CBC with padding, rejection and output clearing | refs, fixed arrays, casts |
+| `crypto/aes/gcm.crb` | Native AES-128-GCM seal/open and AES-256-GCM seal | refs, fixed arrays, casts |
+| `crypto/aes/ghash.crb` | Native portable GHASH | refs, fixed arrays, casts |
 | `crypto/aes/hardware.crb` | Pending | native asm, refs, fixed arrays |
-| `crypto/argon2id/argon2id.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/argon2id/blake2b.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/md5/md5.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/p256/der.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/p256/key_der.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/p256/p256.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/p256/point.crb` | Pending | refs, fixed arrays, casts |
+| `crypto/argon2id/argon2id.crb` | Native — single lane and pass, minimal workspace, slow execution in STD-032 | refs, fixed arrays, casts |
+| `crypto/argon2id/blake2b.crb` | Native private unkeyed BLAKE2b, two output sizes and multiblock input | refs, fixed arrays, casts |
+| `crypto/md5/md5.crb` | Native — legacy checksum and streaming | refs, fixed arrays, casts |
+| `crypto/p256/der.crb` | Native private canonical signature framing | refs, fixed arrays, casts |
+| `crypto/p256/key_der.crb` | Partial — native spki_point_offset, private key formats pending | refs, fixed arrays, casts |
+| `crypto/p256/p256.crb` | Partial — native public DER and PEM import and export, private keys and agreement pending | refs, fixed arrays, casts |
+| `crypto/p256/point.crb` | Partial — native generator, equation and identity addition, full scalar multiplication unverified | refs, fixed arrays, casts |
 | `crypto/p256/signature.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/p256/words.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/pbkdf2/pbkdf2.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/pkcs8/pkcs8.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/random/random.crb` | Pending | refs |
-| `crypto/rsa/rsa.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/sha256/compression.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/sha256/hardware.crb` | Pending | native asm, refs, fixed arrays |
-| `crypto/sha256/hkdf.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/sha256/hmac.crb` | Pending | refs, fixed arrays |
-| `crypto/sha256/sha256.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/sha3/permutation.crb` | Pending | refs, fixed arrays |
-| `crypto/sha3/sha3.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/sha3/shake.crb` | Pending | refs |
-| `crypto/sha384/hkdf.crb` | Pending | refs, fixed arrays |
-| `crypto/sha384/hmac.crb` | Pending | refs, fixed arrays |
-| `crypto/sha512/compression.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/sha512/sha512.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/x509/certificate.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/x509/extensions.crb` | Pending | refs, fixed arrays, casts |
-| `crypto/x509/identity.crb` | Pending | refs, casts |
-| `encoding/base64/base64.crb` | Pending | refs, fixed arrays |
-| `encoding/binary/binary.crb` | Blocked byte/bool candidate in `docs/reproducers/std-binary/` — guarded known-empty indexing loses its length predicate; OWN-011 | wider formats remain pending; full failed client preserved |
-| `encoding/binary/orders.crb` | Pending | refs |
-| `encoding/der/der.crb` | Pending | refs, casts |
-| `encoding/hex/hex.crb` | Candidate in `docs/reproducers/std-hex/` now passes normal native compilation and the full client returns 42; compiler blockers STD-012/MEM-006 resolved by Stage 80 | full source retained; installation/migration remains separate |
-| `encoding/pem/pem.crb` | Pending | refs, fixed arrays, casts |
+| `crypto/p256/words.crb` | Partial — native field and order arithmetic, inversion unverified | refs, fixed arrays, casts |
+| `crypto/pbkdf2/pbkdf2.crb` | Native — SHA-256, two rounds and partial second block | refs, fixed arrays, casts |
+| `crypto/pkcs8/pkcs8.crb` | Native — PBES2 DER and PEM round trips, iteration limit and malformed envelopes | refs, fixed arrays, casts |
+| `crypto/random/random.crb` | Native Unix fill, Windows checked | refs |
+| `crypto/rsa/rsa.crb` | Native — public and private PKCS#1, SPKI, PrivateKeyInfo, wrapped and traditional PEM | refs, fixed arrays, casts |
+| `crypto/sha256/compression.crb` | Native portable rolling schedule | refs, fixed arrays, casts |
+| `crypto/sha256/hardware.crb` | Pending — portable path reports false | native asm, refs, fixed arrays |
+| `crypto/sha256/hkdf.crb` | Native — extract and expand, RFC 5869 case 1 | refs, fixed arrays, casts |
+| `crypto/sha256/hmac.crb` | Native — hmac and hmac_parts | refs, fixed arrays |
+| `crypto/sha256/sha256.crb` | Native — digest, streaming, snapshot, owned Digest | refs, fixed arrays, casts |
+| `crypto/sha3/permutation.crb` | Native — Keccak-f shared by all rates | refs, fixed arrays |
+| `crypto/sha3/sha3.crb` | Native — SHA3-224, 256, 384 and 512 | refs, fixed arrays, casts |
+| `crypto/sha3/shake.crb` | Native — SHAKE128 and SHAKE256 | refs |
+| `crypto/sha384/hkdf.crb` | Native — complete extract and two-block expansion | refs, fixed arrays |
+| `crypto/sha384/hmac.crb` | Native — HMAC via extract and expand | refs, fixed arrays |
+| `crypto/sha512/compression.crb` | Native — rolling 80-round schedule | refs, fixed arrays, casts |
+| `crypto/sha512/sha512.crb` | Native — Sha384 and Sha512, owned digests | refs, fixed arrays, casts |
+| `crypto/x509/certificate.crb` | Partial — private native v3 parser and date checks, no signature or path validation | refs, fixed arrays, casts |
+| `crypto/x509/extensions.crb` | Native private extension parsing, SAN and usage checks | refs, fixed arrays, casts |
+| `crypto/x509/identity.crb` | Native — DNS syntax, wildcard matching and validity dates | refs, casts |
+| `encoding/base64/base64.crb` | Native — encode, decode and decode_wrapped | refs, fixed arrays |
+| `encoding/binary/binary.crb` | Native — integer, boolean and float prefixes | refs, casts |
+| `encoding/binary/orders.crb` | Native — BigEndian, LittleEndian and NativeEndian | refs |
+| `encoding/der/der.crb` | Native — bounds, canonical forms and serialization helpers | refs, casts |
+| `encoding/hex/hex.crb` | Native — original full client | refs, casts |
+| `encoding/pem/pem.crb` | Native — wrapping, label and payload validation | refs, fixed arrays, casts |
 | `env/args.crb` | Pending | refs |
 | `io/asyn/buffered/buffered.crb` | Pending | refs, casts |
 | `io/asyn/file.crb` | Pending | refs, casts |
 | `io/buffered/buffered.crb` | Pending | refs, casts |
-| `io/file.crb` | Pending | refs, fixed arrays, casts |
+| `io/file.crb` | Blocked — STD-031, path preparation native, resource wrapper outside installed sources | refs, fixed arrays, casts |
 | `io/options.crb` | Complete — `src/io/options.crb` | ordinary ownership and public methods |
 | `iter/iter.crb` | Pending | refs, casts |
 | `net/asyn/tcp/socket.crb` | Pending | refs |
 | `net/asyn/udp/socket.crb` | Pending | refs |
-| `net/http/http.crb` | Pending | refs, fixed arrays, casts |
-| `net/ipv4/address.crb` | Partial — Addr/SocketAddr construction, metadata and from_parts in src/net/ipv4/address.crb; text parse pending | numeric native conversions visible in std |
+| `net/http/http.crb` | Partial — private native start lines and framing, body reader pending | refs, fixed arrays, casts |
+| `net/ipv4/address.crb` | Native — numeric endpoints and SocketAddr::parse | numeric native conversions visible in std |
 | `net/socket.crb` | Complete — src/net/socket.crb | ordinary error payloads, metadata, checked native scalar conversions |
-| `net/tcp/socket.crb` | Pending | refs |
-| `net/tls/codec.crb` | Pending | refs, fixed arrays, casts |
+| `net/tcp/socket.crb` | Blocked — STD-014, candidate outside installed sources | refs |
+| `net/tls/codec.crb` | Partial — native hello and certificate framing, verification pending | refs, fixed arrays, casts |
 | `net/tls/handshake.crb` | Pending | refs, fixed arrays, casts |
-| `net/tls/keys/keys.crb` | Pending | refs, fixed arrays, casts |
+| `net/tls/keys/keys.crb` | Native — transcript, HKDF schedule, record keys and Finished verification | refs, fixed arrays, casts |
 | `net/tls/openssl/connection.crb` | Pending | refs, casts |
 | `net/tls/openssl/openssl.crb` | Pending | native asm, refs |
-| `net/tls/record/record.crb` | Pending | refs, fixed arrays, casts |
+| `net/tls/record/record.crb` | Partial — native plaintext and protected records, TCP operations pending | refs, fixed arrays, casts |
 | `net/tls/transport.crb` | Pending | refs, casts |
-| `net/udp/socket.crb` | Pending | refs |
+| `net/udp/socket.crb` | Blocked — STD-014, candidate outside installed sources | refs |
 | `num/min.crb` | Complete — `src/num/min.crb` | ordinary syntax rewrite |
 | `runtime/metrics/metrics.crb` | Pending | native C++, refs |
 | `sync/asyn/channel/channel.crb` | Pending | native C++, refs |
 | `sync/asyn/mutex.crb` | Pending | native C++, refs, casts |
 | `sync/channel/channel.crb` | Pending | native C++, refs |
 | `sync/mutex.crb` | Pending | native C++, refs, casts |
-| `sys/file.crb` | Pending | refs |
+| `sys/file.crb` | Native — valid_file_path | refs |
 | `sys/net/asyn/iocp.crb` | Pending | native asm, refs, fixed arrays, casts |
 | `sys/net/asyn/socket.crb` | Pending | refs, fixed arrays, casts |
 | `sys/net/reactor/iocp.crb` | Pending | native asm, refs |
-| `sys/net/reactor/queue.crb` | Pending | native asm |
-| `sys/net/socket.crb` | Pending | refs, fixed arrays, casts |
-| `sys/time/time.crb` | Partial — POSIX clock/pause in `src/sys/time/time.crb`; other platforms pending | native boundary rewrite |
-| `sys/unix/file.crb` | Pending | refs, casts |
-| `sys/unix/linux/x86_64/file.crb` | Pending | native asm, refs |
-| `sys/unix/linux/x86_64/socket/abi.crb` | Pending | native asm, refs, casts |
-| `sys/unix/native/file.crb` | Partial — stats/seek/close/sync_all/unsupported_permissions installed; path and buffer operations pending | visible native C++ scalar ABI |
-| `sys/unix/native/socket/abi.crb` | Pending | native asm, refs, casts |
-| `sys/unix/random/random.crb` | Pending | native asm, refs |
-| `sys/win/file.crb` | Pending | refs |
-| `sys/win/native/file.crb` | Pending | native asm, refs, fixed arrays |
-| `sys/win/native/file_security.crb` | Pending | native asm, refs, fixed arrays |
-| `sys/win/native/positioned.crb` | Pending | native asm, refs |
-| `sys/win/native/socket/abi.crb` | Pending | native asm, refs, casts |
-| `sys/win/random/random.crb` | Pending | native asm, refs |
+| `sys/net/reactor/queue.crb` | Partial — native kqueue and emitted epoll, task wake pending | native asm |
+| `sys/net/socket.crb` | Native — Unix PlatformSocket TCP and UDP, Windows checked | refs, fixed arrays, casts |
+| `sys/time/time.crb` | Native POSIX clock and pause, Windows checked | native boundary rewrite |
+| `sys/unix/file.crb` | Native — File descriptor owner, permissions and operations | refs, casts |
+| `sys/unix/linux/x86_64/file.crb` | Linux C++ emitted via shared POSIX file module | native asm, refs |
+| `sys/unix/linux/x86_64/socket/abi.crb` | Linux C++ emitted via shared POSIX socket module | native asm, refs, casts |
+| `sys/unix/native/file.crb` | Native — POSIX paths, buffers, offsets, metadata and sync | visible native C++ scalar ABI |
+| `sys/unix/native/socket/abi.crb` | Native — POSIX endpoints and byte transfers | native asm, refs, casts |
+| `sys/unix/random/random.crb` | Native — bounded getentropy chunks | native asm, refs |
+| `sys/win/file.crb` | Windows x86_64 and aarch64 checked, sequential and positioned handles | refs |
+| `sys/win/native/file.crb` | Windows checked — Win32 byte transfers, metadata and path operations | native asm, refs, fixed arrays |
+| `sys/win/native/file_security.crb` | Windows checked — requested permissions and opened descriptor comparison | native asm, refs, fixed arrays |
+| `sys/win/native/positioned.crb` | Windows checked — OVERLAPPED companion and per-operation event | native asm, refs |
+| `sys/win/native/socket/abi.crb` | Partial — Windows checked synchronous Winsock calls, IOCP pending | native asm, refs, casts |
+| `sys/win/random/random.crb` | Windows x86_64 and aarch64 checked | native asm, refs |
 | `text/slice_error.crb` | Complete — `src/text/slice_error.crb` | ordinary syntax rewrite |
-| `text/split.crb` | Pending | refs |
+| `text/split.crb` | Partial — private UTF-8 split cursor tested natively, public str iterator pending | refs |
 | `text/utf8.crb` | Complete — `src/text/utf8.crb` | ordinary syntax rewrite |
 | `time/asyn/asyn.crb` | Pending | refs, casts |
 | `time/time.crb` | Complete — Duration, Instant, Timer and sleep installed | current contracts, shared repeated-result storage |
-
-Array partial availability now accepts distinguishable element/byte-range loans
-and scalar copies through the complete native pipeline. Dynamic stored-composite
-identity and uncertain competing runtime regions remain explicit boundaries; this does
-not yet unblock executable Vector/String push. See
-[Stage 74](../docs/stages/74-array-partial-availability.md).
-
-The hex candidate is not a completed installed API. Its full combined client is
-retained for diagnosis; ownership replay expansion and the isolated decoder's
-RepeatedEscape are tracked separately in [the issue ledger](../docs/ISSUES.md).
-No loop cap, native hex replacement or skipped semantic stage resolves them.
-The approved scalar-prefix coverage proof is implemented and tested (Stage 76):
-nibble retains four complete return witnesses and drops 24 redundant prefixes.
-A complete-client retry still grew to about 5 GiB and was stopped. Shared
-append-only histories are now implemented first. The unchanged complete client
-ran 38.20 seconds at 5.98 GiB peak RSS and stopped at the existing ownership-state
-budget; the isolated module still reaches RepeatedEscape in memory planning.
-The subsequently approved compact representation separates current facts, access
-effects and lifetime/requirement witnesses and shares immutable current snapshots
-(Stage 78). A fresh full-client build took 28.63 seconds / 298.05 MiB and still
-hit the unchanged ownership budget. Isolated decode took 11.37 seconds / 103.25 MiB
-and still failed MEM-006. These are single-run observations, not a controlled
-paired benchmark. Hex remains blocked with its complete client preserved. See
-[the measurement](../docs/measurements/78-compact-ownership-hex.json).
-
-After Stage 78's full hex measurement, migration resumed with the binary byte/bool
-API candidate. Its module checks, but calling a guarded byte read with known empty
-input is rejected before emission (OWN-011). The candidate, minimal reproducer and
-full attempted native client are preserved under docs/reproducers/std-binary; no
-incomplete API is installed. Shared guarded length/access requirements are the
-next proof representation gap, not permission to relax bounds or use native code
-to avoid validation.
-
-Stage 79 implements CanBe and shared conditional acquisition relationships,
-including boolean call/copy predicates. All required proofs and the original
-state budget remain. The unchanged full client still fails ownership validation:
-28.57 seconds / 356.70 MiB, compared serially on the same host with the saved
-Stage 78 binary at 27.43 seconds / 298.00 MiB. This run shows no performance gain;
-the kernel still checks each reachable combination. Isolated decode still fails
-MEM-006 (11.42 seconds / 103.23 MiB). See
-[Stage 79](../docs/stages/79-conditional-ownership.md) and
-[the measurement](../docs/measurements/79-canbe-ownership-hex.json).
-Hex and the OWN-011 binary candidate remain outside installed std; this batch
-does not mark either migration complete or bypass its remaining proof obligations.
-
-
-### Stage 80 normal integration
-
-The approved evolving scope state and conditional stacks now drive normal
-ownership flow, callable/cleanup/cancellation execution and proof consumers.
-Canonical case enumeration and instruction ownership snapshots are test-only
-oracles. Recursive input modes and correlated field/prefix equations retain
-complete construction/lifetime/restitution witnesses and require discharged
-simulation certificates. Memory queries consume saved resource fields directly.
-
-The original complete hex client now builds and returns 42 through the normal
-pipeline. Its native package regression is active, and the original isolated
-module build checks success rather than the old RepeatedEscape diagnostic.
-Neither source was shortened or replaced by a native algorithm. The compiler
-blockers above are historical; Stage 80 records the final verification and paired
-measurement. Installing the candidate and finishing other std modules remain
-separate migration work. Binary's numeric-predicate issue OWN-011 remains explicit.

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Synthetic integers exercise container syntax only.
+use std::Result;
+use std::crypto::rsa;
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let source = Bytes::new();
+    source.data.push(48); source.data.push(27); source.data.push(2); source.data.push(1);
+    source.data.push(0); source.data.push(2); source.data.push(1); source.data.push(5);
+    source.data.push(2); source.data.push(1); source.data.push(3); source.data.push(2);
+    source.data.push(1); source.data.push(1); source.data.push(2); source.data.push(1);
+    source.data.push(1); source.data.push(2); source.data.push(1); source.data.push(1);
+    source.data.push(2); source.data.push(1); source.data.push(1); source.data.push(2);
+    source.data.push(1); source.data.push(1); source.data.push(2); source.data.push(1);
+    source.data.push(1);
+    let encoded = Bytes::new();
+    let out = Bytes::new();
+    out.page();
+    encoded.page(); encoded.page();
+    match rsa::private_to_der(source.data,encoded.data) {
+        Result::Ok(size) => { if size != 51 { return 1; } },
+        _ => { return 2; }
+    }
+    match rsa::private_from_der(encoded.data[0..51],out.data) {
+        Result::Ok(size) => { if size != 29 { return 3; } },
+        _ => { return 4; }
+    }
+    let i: usize = 0;
+    while i < 29 {
+        if out.data[i] != source.data[i] { return 5; }
+        i += 1;
+    }
+    encoded.data[9] = 0;
+    match rsa::private_from_der(encoded.data[0..51],out.data) {
+        Result::Err(InvalidKey) => {},
+        _ => { return 6; }
+    }
+    source.data[7] = 4;
+    match rsa::private_to_der(source.data,encoded.data) {
+        Result::Err(InvalidKey) => {},
+        _ => { return 7; }
+    }
+    return 42;
+}

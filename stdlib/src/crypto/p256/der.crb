@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Canonical DER framing of an ECDSA scalar pair. Range validation belongs
+//! to the signature operation. Each scalar occupies eight low-first words.
+
+fn magnitude_byte(words: read [u64], index: read usize) u8 {
+    let reverse = 31-index;
+    let shift: u64 = 0;
+    unchecked { @c++ { ${shift} = (${reverse} % 4) * 8; } }
+    let limb = words[reverse/4];
+    return der_octet(limb,shift);
+}
+
+fn encode_integer(words: read [u64], output: [u8], start: read usize) usize {
+    let i: usize = 0;
+    while i < 31 {
+        if magnitude_byte(words,i) != 0 { break; }
+        i += 1;
+    }
+    let at = start+2;
+    output[start] = 2;
+    if magnitude_byte(words,i) >= 128 {
+        output[at] = 0;
+        at += 1;
+    }
+    while i < 32 {
+        output[at] = magnitude_byte(words,i);
+        at += 1;
+        i += 1;
+    }
+    let count = at-start-2;
+    let size: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${size} = static_cast<uint8_t>(${count}); } }
+    output[start+1] = size;
+    return at;
+}
+
+fn encode_signature(r: read [u64], s: read [u64], output: [u8]) usize {
+    if r.len() != 8 || s.len() != 8 || output.len() < 72 { return 0; }
+    let first = encode_integer(r,output,2);
+    let end = encode_integer(s,output,first);
+    output[0] = 48;
+    let size: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${size} = static_cast<uint8_t>(${end}-2); } }
+    output[1] = size;
+    return end;
+}
+
+// Validate the complete INTEGER before touching the destination. Explicitly
+// clear leading bytes so reusing a larger previous scalar cannot change it.
+fn decode_integer(input: read [u8], start: read u64, output: [u8]) u64 {
+    if output.len() < 32 { return 0; }
+    let size = extent(input);
+    let item = der(input,start,size,2);
+    if item.end == 0 { return 0; }
+    if !uint_valid(input,item.body,item.end) { return 0; }
+    let src = offset(item.body);
+    let end = offset(item.end);
+    if input[src] == 0 { src += 1; }
+    let count = end-src;
+    if count > 32 { return 0; }
+    let i: usize = 0;
+    while i < 32-count { output[i] = 0; i += 1; }
+    while src < end {
+        output[i] = input[src];
+        i += 1;
+        src += 1;
+    }
+    let next = item.end;
+    return next;
+}

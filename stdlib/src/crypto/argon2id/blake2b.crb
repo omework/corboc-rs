@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Unkeyed BLAKE2b for the bounded Argon2id input fields.
+
+fn iv(index: read usize) u64 {
+    match index {
+        0 => { return 7640891576956012808; },
+        1 => { return 13503953896175478587; },
+        2 => { return 4354685564936845355; },
+        3 => { return 11912009170470909681; },
+        4 => { return 5840696475078001361; },
+        5 => { return 11170449401992604703; },
+        6 => { return 2270897969802886507; },
+        _ => { return 6620516959819538809; }
+    }
+}
+
+// One nibble per message index, low nibble first.
+fn schedule(round: read usize) u64 {
+    match round % 10 {
+        0 => { return 18364758544493064720; },
+        1 => { return 3853709921291437230; },
+        2 => { return 5266788149650328715; },
+        3 => { return 10305543691612001175; },
+        4 => { return 15242093322790139145; },
+        5 => { return 10515720223929181890; },
+        6 => { return 13270197634454188380; },
+        7 => { return 11702690517083809725; },
+        8 => { return 6503616966983130870; },
+        _ => { return 991893350865389610; }
+    }
+}
+
+fn add(a: read u64, b: read u64) u64 {
+    let low = (a & 4294967295) + (b & 4294967295);
+    let high = (a >> 32) + (b >> 32) + (low >> 32);
+    return ((high & 4294967295) << 32) | (low & 4294967295);
+}
+
+fn rotate(word: read u64, count: read usize) u64 {
+    let shift = 64-count;
+    return (word >> count) | ((word & (18446744073709551615 >> shift)) << shift);
+}
+
+fn mix(v: [u64], i: read usize, j: read usize, k: read usize, l: read usize,
+       x: read u64, y: read u64) {
+    let a = v[i];
+    let b = v[j];
+    let c = v[k];
+    let d = v[l];
+    a = add(add(a,b),x);
+    d = rotate(d ^ a,32);
+    c = add(c,d);
+    b = rotate(b ^ c,24);
+    a = add(add(a,b),y);
+    d = rotate(d ^ a,16);
+    c = add(c,d);
+    b = rotate(b ^ c,63);
+    v[i] = a; v[j] = b; v[k] = c; v[l] = d;
+}
+
+fn index(order: read u64, shift: read usize) usize {
+    let nibble = (order >> shift) & 15;
+    let value: usize = 0;
+    unchecked { @c++ { ${value} = ${nibble}; } }
+    return value;
+}
+
+fn permute(v: [u64], message: read [u64], order: read u64) {
+    let step: usize = 0;
+    while step < 8 {
+        let row = step/4;
+        let i = step%4;
+        let j = 4+(i+row)%4;
+        let k = 8+(i+2*row)%4;
+        let l = 12+(i+3*row)%4;
+        let x = message[index(order,step*8)];
+        let y = message[index(order,step*8+4)];
+        mix(v,i,j,k,l,x,y);
+        step += 1;
+    }
+}
+
+struct Blake2b {
+    hash: [u64];
+    block: [u64];
+    work: [u64];
+    used: usize;
+    count: u64;
+    length: u64;
+
+    new(length: read u64) {
+        self.length = length;
+        self.count = 0;
+        self.used = 0;
+        self.hash.push(0); self.hash.push(0); self.hash.push(0); self.hash.push(0);
+        self.hash.push(0); self.hash.push(0); self.hash.push(0); self.hash.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.work.push(0); self.work.push(0); self.work.push(0); self.work.push(0);
+        self.work.push(0); self.work.push(0); self.work.push(0); self.work.push(0);
+        self.work.push(0); self.work.push(0); self.work.push(0); self.work.push(0);
+        self.work.push(0); self.work.push(0); self.work.push(0); self.work.push(0);
+        let i: usize = 0;
+        while i < 8 { self.hash[i] = iv(i); i += 1; }
+        self.hash[0] = iv(0) ^ 16842752 ^ length;
+    }
+
+    fn compress(self, last: read bool) {
+        let i: usize = 0;
+        while i < 8 {
+            self.work[i] = self.hash[i];
+            self.work[8+i] = iv(i);
+            i += 1;
+        }
+        self.work[12] = iv(4) ^ self.count;
+        if last { self.work[14] = iv(6) ^ 18446744073709551615; }
+        let round: usize = 0;
+        while round < 12 {
+            permute(self.work,self.block,schedule(round));
+            round += 1;
+        }
+        i = 0;
+        while i < 8 {
+            let word = self.hash[i] ^ self.work[i] ^ self.work[8+i];
+            self.hash[i] = word;
+            self.block[i] = 0;
+            self.block[8+i] = 0;
+            i += 1;
+        }
+        self.used = 0;
+    }
+
+    // Leave a full final block pending until another byte actually arrives.
+    fn feed(self, byte: read u64) {
+        if self.used == 128 { self.compress(false); }
+        let at = self.used/8;
+        let shift = 8*(self.used%8);
+        let old = self.block[at];
+        self.block[at] = old | ((byte & 255) << shift);
+        self.used += 1;
+        self.count += 1;
+    }
+
+    fn le32(self, value: read u64) {
+        self.feed(value & 255);
+        self.feed(value >> 8);
+        self.feed(value >> 16);
+        self.feed(value >> 24);
+    }
+
+    fn update(self, input: read [u8]) {
+        let i: usize = 0;
+        let n = input.len();
+        while i < n {
+            let byte = input[i];
+            let word: u64 = 0;
+            unchecked { @c++ { ${word} = ${byte}; } }
+            self.feed(word);
+            i += 1;
+        }
+    }
+
+    fn finish(self: retain, output: [u8]) bool {
+        let n = output.len();
+        let size: u64 = 0;
+        unchecked { @c++ { ${size} = ${n}; } }
+        if size == 0 || size > 64 || size != self.length { return false; }
+        self.compress(true);
+        let i: usize = 0;
+        while i < n {
+            let word = self.hash[i/8] >> (8*(i%8));
+            let byte: u8 = 0;
+            unchecked { @c++(includes={"stdint.h"}) { ${byte} = static_cast<uint8_t>(${word}); } }
+            output[i] = byte;
+            i += 1;
+        }
+        return true;
+    }
+}

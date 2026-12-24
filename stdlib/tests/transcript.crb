@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::crypto::sha256::Digest;
+use std::Result;
+use std::net::tls::keys::{Transcript,early_secret};
+
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+
+// Compare every byte, grouping each expected digest in big-endian words.
+fn word(hash: read Digest, at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash.index(at+i);
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn same(hash: read Digest,a:u64,b:u64,c:u64,d:u64) bool {
+    if hash.len()!=32 {return false;}
+    if word(hash,0)!=a || word(hash,8)!=b {return false;}
+    if word(hash,16)!=c || word(hash,24)!=d {return false;}
+    return true;
+}
+
+fn part_word(hash: read [u8], at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash[at+i];
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn secret_is(hash: read [u8],a:u64,b:u64,c:u64,d:u64) bool {
+    if hash.len()!=32 {return false;}
+    if part_word(hash,0)!=a || part_word(hash,8)!=b {return false;}
+    if part_word(hash,16)!=c || part_word(hash,24)!=d {return false;}
+    return true;
+}
+
+fn main() i64 {
+    let transcript=Transcript::new();
+    let part=Bytes::new();
+    part.data.push(1); part.data.push(0); part.data.push(0); part.data.push(1);
+    let first=transcript.digest();
+    match transcript.append(part.data) {
+        Result::Ok(done)=>{},
+        _=>{return 1;}
+    }
+    let second=transcript.digest();
+    match transcript.append(part.data[0..1]) {
+        Result::Ok(done)=>{},
+        _=>{return 2;}
+    }
+    let third=transcript.digest();
+    if !same(first,16406829232824261652,11167788843400149284,2859295262623109964,11859553537011923029) {return 3;}
+    if !same(second,12657174892344548386,15214812576029549725,1552949359540658793,15480015744520462600) {return 4;}
+    if !same(third,9623656559350480888,7318566106695700271,12754020506371256937,13993375937879240737) {return 5;}
+    match early_secret() {
+        Result::Ok(hash)=>{if !secret_is(hash.data,3723643583899549755,713483646176595170,1201883859757508192,16263111854693349674) {return 6;}},
+        _=>{return 7;}
+    }
+    return 42;
+}

@@ -1,0 +1,1 @@
+#(datastack:region_size=1K) struct Bytes{data:[u8];new(){}}fn main()i64{let b=Bytes::new();let i:usize=0;while i<3 { b.data.push(5); i+=1; } if b.data.len()==3 {return 42;}return 1;}

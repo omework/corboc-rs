@@ -1,0 +1,54 @@
+use std::Result;
+use std::sys::net::{open_listener,open_connection};
+use std::net::SocketError;
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+
+fn udp() Result<i64,SocketError> {
+    let server=open_listener(2,2130706433,0,0)?;
+    let target=server.endpoint(0)?;
+    let client=open_connection(2,2130706433,target.port())?;
+    let data=Bytes::new(); data.data.push(77);
+    let sent=client.send(data.data)?;
+    if sent!=1 {return Result::Ok(2);}
+    data.data[0]=0;
+    let packet=server.receive_from(data.data)?;
+    if packet.count()!=1 || data.data[0]!=77 {return Result::Ok(3);}
+    let sender=packet.sender();
+    let local=client.endpoint(0)?;
+    if sender.port()!=local.port() {return Result::Ok(4);}
+    let size=server.send_to(data.data[0..0],2130706433,sender.port())?;
+    if size!=0 {return Result::Ok(5);}
+    let empty=client.receive_from(data.data[0..0])?;
+    if empty.count()!=0 {return Result::Ok(6);}
+    let last=client.send(data.data)?;
+    if last!=1 {return Result::Ok(13);}
+    match server.receive_from(data.data[0..0]) {
+        Result::Err(SocketError::DatagramTooLarge)=>{return Result::Ok(42);},
+        _=>{return Result::Ok(7);}
+    }
+}
+
+fn tcp() Result<i64,SocketError> {
+    let server=open_listener(1,2130706433,0,1)?;
+    let target=server.endpoint(0)?;
+    if target.port()==0 {return Result::Ok(8);}
+    let client=open_connection(1,2130706433,target.port())?;
+    let stream=server.accept()?;
+    let remote=stream.endpoint(1)?;
+    let local=client.endpoint(0)?;
+    if remote.port()!=local.port() {return Result::Ok(9);}
+    let data=Bytes::new(); data.data.push(77);
+    let sent=client.send(data.data)?;
+    if sent!=1 {return Result::Ok(10);}
+    data.data[0]=0;
+    let count=stream.receive(data.data)?;
+    if count!=1 || data.data[0]!=77 {return Result::Ok(11);}
+    return Result::Ok(42);
+}
+
+fn main() i64 {
+    match tcp() {Result::Ok(42)=>{},Result::Ok(code)=>{return code;},_=>{return 1;}}
+    match udp() {Result::Ok(code)=>{return code;},_=>{return 12;}}
+}

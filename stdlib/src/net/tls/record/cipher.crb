@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A cipher owns the key schedule and IV for exactly one traffic direction.
+use std::crypto::aes;
+
+const GCM_RECORD_LIMIT: u64 = 16777216;
+const ACTIVE: u8 = 0;
+const CLOSED: u8 = 1;
+const FAILED: u8 = 2;
+
+struct Inputs {
+    nonce: [u8];
+    aad: [u8];
+    tag: [u8];
+
+    new(iv: read [u8], sequence: read u64) {
+        self.nonce.push(0); self.nonce.push(0); self.nonce.push(0); self.nonce.push(0);
+        self.nonce.push(0); self.nonce.push(0); self.nonce.push(0); self.nonce.push(0);
+        self.nonce.push(0); self.nonce.push(0); self.nonce.push(0); self.nonce.push(0);
+        self.aad.push(0); self.aad.push(0); self.aad.push(0); self.aad.push(0); self.aad.push(0);
+        self.tag.push(0); self.tag.push(0); self.tag.push(0); self.tag.push(0);
+        self.tag.push(0); self.tag.push(0); self.tag.push(0); self.tag.push(0);
+        self.tag.push(0); self.tag.push(0); self.tag.push(0); self.tag.push(0);
+        self.tag.push(0); self.tag.push(0); self.tag.push(0); self.tag.push(0);
+        let i: usize = 0;
+        while i < 12 {
+            let b: u8 = 0;
+            if i >= 4 {
+                let v = sequence >> (8*(11-i));
+                unchecked { @c++(includes={"stdint.h"}) { ${b} = static_cast<uint8_t>(${v}); } }
+            }
+            self.nonce[i] = iv[i] ^ b;
+            i += 1;
+        }
+    }
+}
+
+struct AlertBytes {
+    data: [u8];
+    new() { self.data.push(1); self.data.push(0); }
+}
+
+fn valid_content(kind: read u8, size: read usize) bool {
+    if kind == APPLICATION_DATA { return true; }
+    if kind == HANDSHAKE { return size != 0; }
+    return kind == ALERT && size == 2;
+}
+
+fn prepare_inner(content: read [u8], kind: read u8, inner: read usize, scratch: [u8]) {
+    let n = content.len();
+    let i: usize = 0;
+    while i < n { scratch[i] = content[i]; i += 1; }
+    scratch[n] = kind;
+    i = n+1;
+    while i < inner { scratch[i] = 0; i += 1; }
+}
+
+pub struct RecordCipher {
+    cipher: aes::AES128GCM;
+    iv: [u8];
+    sequence: u64;
+    sending: bool;
+    status: u8;
+
+    new(key: read [u8], iv: read [u8], sending: read bool) {
+        self.cipher = aes::AES128GCM::new(key);
+        self.sequence = 0;
+        self.sending = sending;
+        self.status = FAILED;
+        if key.len() == 16 && iv.len() == 12 {
+            self.iv.push(0); self.iv.push(0); self.iv.push(0); self.iv.push(0);
+            self.iv.push(0); self.iv.push(0); self.iv.push(0); self.iv.push(0);
+            self.iv.push(0); self.iv.push(0); self.iv.push(0); self.iv.push(0);
+            let i: usize = 0;
+            while i < 12 { self.iv[i] = iv[i]; i += 1; }
+            self.status = ACTIVE;
+        }
+    }
+
+    pub fn writer(key: read [u8], iv: read [u8]) RecordCipher {
+        return RecordCipher::new(key,iv,true);
+    }
+
+    pub fn reader(key: read [u8], iv: read [u8]) RecordCipher {
+        return RecordCipher::new(key,iv,false);
+    }
+
+    fn may_use(self: read, writing: read bool) Result<(),Error> {
+        if self.sending != writing { return Result::Err(Error::WrongDirection); }
+        if self.status == CLOSED { return Result::Err(Error::Closed); }
+        if self.status == FAILED { return Result::Err(Error::Failed); }
+        if writing && self.sequence >= GCM_RECORD_LIMIT { return Result::Err(Error::KeyLimit); }
+        if self.sequence == 18446744073709551615 { return Result::Err(Error::KeyLimit); }
+        return Result::Ok(());
+    }
+
+    fn accept(self, kind: read u8, content: read [u8]) bool {
+        self.sequence += 1;
+        if kind == ALERT {
+            if content[1] == 0 { self.status = CLOSED; return true; }
+            if content[1] != 90 { self.status = FAILED; }
+        }
+        return false;
+    }
+
+    pub fn seal(self, kind: read u8, content: read [u8], padding: read usize,
+                scratch: [u8], wire: [u8]) Result<usize,Error> {
+        self.may_use(true)?;
+        let n = content.len();
+        if n > CONTENT_LIMIT { return Result::Err(Error::RecordOverflow); }
+        if padding > CONTENT_LIMIT-n { return Result::Err(Error::RecordOverflow); }
+        if !valid_content(kind,n) { return Result::Err(Error::InvalidRecord); }
+        if kind == ALERT {
+            if content[1] == 0 && content[0] != 1 { return Result::Err(Error::InvalidRecord); }
+        }
+        let inner = n+1+padding;
+        let end = HEADER_SIZE+inner;
+        let total = end+TAG_SIZE;
+        if scratch.len() < inner || wire.len() < total { return Result::Err(Error::BufferTooSmall); }
+        let meta = Inputs::new(self.iv,self.sequence);
+        header(APPLICATION_DATA,3,inner+TAG_SIZE,meta.aad);
+        prepare_inner(content,kind,inner,scratch);
+        match self.cipher.seal(meta.nonce,meta.aad,scratch[0..inner],wire[HEADER_SIZE..end]) {
+            Result::Ok(tag)=>{
+                let i: usize = 0;
+                while i < HEADER_SIZE { wire[i] = meta.aad[i]; i += 1; }
+                i = 0;
+                while i < TAG_SIZE { wire[end+i] = tag.data[i]; i += 1; }
+            },
+            _=>{ self.status = FAILED; return Result::Err(Error::Failed); }
+        }
+        self.accept(kind,content);
+        return Result::Ok(total);
+    }
+
+    pub fn seal_close_notify(self, scratch: [u8], wire: [u8]) Result<usize,Error> {
+        let alert = AlertBytes::new();
+        return self.seal(ALERT,alert.data,0,scratch,wire);
+    }
+
+    pub fn open(self, wire: read [u8], plaintext: [u8]) Result<Record,Error> {
+        self.may_use(false)?;
+        let total = wire.len();
+        if total < HEADER_SIZE { self.status = FAILED; return Result::Err(Error::InvalidRecord); }
+        if wire[0] != APPLICATION_DATA { self.status = FAILED; return Result::Err(Error::InvalidRecord); }
+        let body = body_len(wire);
+        if body > INNER_LIMIT + TAG_SIZE { self.status = FAILED; return Result::Err(Error::RecordOverflow); }
+        if body <= TAG_SIZE || total != HEADER_SIZE+body {
+            self.status = FAILED;
+            return Result::Err(Error::InvalidRecord);
+        }
+        let inner = body-TAG_SIZE;
+        if plaintext.len() < inner { return Result::Err(Error::BufferTooSmall); }
+        let end = total-TAG_SIZE;
+        let meta = Inputs::new(self.iv,self.sequence);
+        let i: usize = 0;
+        while i < HEADER_SIZE { meta.aad[i] = wire[i]; i += 1; }
+        i = 0;
+        while i < TAG_SIZE { meta.tag[i] = wire[end+i]; i += 1; }
+        match self.cipher.open(meta.nonce,meta.aad,wire[HEADER_SIZE..end],meta.tag,plaintext[0..inner]) {
+            Result::Ok(done)=>{},
+            _=>{ self.status = FAILED; return Result::Err(Error::AuthenticationFailed); }
+        }
+        let count = inner;
+        while count > 0 {
+            if plaintext[count-1] != 0 { break; }
+            count -= 1;
+        }
+        if count == 0 { self.status = FAILED; return Result::Err(Error::InvalidRecord); }
+        let n = count-1;
+        let kind = plaintext[n];
+        if !valid_content(kind,n) { self.status = FAILED; return Result::Err(Error::InvalidRecord); }
+        let closing = self.accept(kind,plaintext);
+        return Result::Ok(Record::new(kind,n,closing));
+    }
+}

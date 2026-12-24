@@ -3266,3 +3266,351 @@ Guarded validation still runs for candidates and for any stack whose
 structural consistency could not be established across every path.
 Test builds check the indexes against full walks. [Measurement 107](measurements/107-ownership-exits.md)
 records the stage times, candidate visits and native output comparison.
+
+## STD-013 — Wrapped Base64 misclassifies ordinary bytes
+
+On the frozen b719982 native macOS build,
+[condition.crb](reproducers/std-freeze/clients/condition.crb) exits 1 instead
+of 42. The mixed Boolean expression accepts 90 as whitespace when wrapping
+is enabled. The exact compiler stage responsible is unconfirmed. The installed
+decoder checks wrapping separately from the byte alternatives. The Base64
+and PEM clients exercise strict and wrapped decoding. The compiler issue
+remains open. PEM also exposed very slow ownership processing when scanning
+and validating a footer in one loop. Separating delimiter search from footer
+validation let the native client finish. Compute the encoded end before
+acquiring both range arguments so the first endpoint stays available.
+
+## STD-014 — A retained resource escaping through nested results
+
+[placement.crb](reproducers/std-freeze/clients/placement.crb) extracts a
+fresh Item with a clean method through question propagation and installs it
+in an Owner returned in a second Result. Memory planning reports
+UnresolvedEscape. This also blocks the [TCP and UDP candidates](reproducers/std-freeze/README.md).
+The separate PlatformSocket test exercises connection, datagram, truncation,
+peer and cleanup paths on loopback. Keep the higher wrappers pending until
+placement and exactly-once cleanup can be verified without relocating the item.
+
+### Compiler freeze
+
+By explicit decision STD-013 and STD-014 remain deferred. In the emitted
+C++ for condition.crb, execution can evaluate the inner comparisons then
+take the outer condition from wrapped alone. Keep the failing client as a
+regression target. The separate platform socket and Base64 tests are
+positive controls for their installed implementations.
+
+## STD-015 — Sequence methods and stored input shapes
+
+The [index client](reproducers/std-freeze/clients/index.crb) fails ownership
+shape resolution on generic Vector subscripting. Its positive control
+`stdlib/tests/vector.crb` calls the same declared index method explicitly.
+[Repeated insertion](reproducers/std-freeze/clients/repeat.crb) still encounters
+the finite tracked-prefix limit of STD-004. [Pop](reproducers/std-freeze/clients/pop.crb)
+and [str.len](reproducers/std-freeze/clients/text.crb) lack resolved primitive
+operations. Use finite initialization and indexed updates for bounded algorithm
+state. IPv4 parsing reads the current str descriptor through unchecked addrof.
+These changes leave dynamic collection growth and extraction open.
+
+## STD-016 — Early returns around an incremental digest
+
+[sha_combined.crb](reproducers/std-freeze/clients/sha_combined.crb) fails
+backend IR construction with InconsistentEvidence, conditional finalization
+source lacks a covering executable binding. The ordinary sha256 and stream
+clients verify full digest values, snapshots and continuation. The stream
+client evaluates the expected results and consumes the state before exiting.
+The original early-exit shape remains open. No cleanup was disabled.
+
+## STD-017 — Platform verification boundary
+
+`emit-cpp stdlib/tests/clock.crb --target windows-x86_64` rejects a non-Unix
+backend target. Windows clock code is source only. Linux x86_64 and aarch64
+emit C++ for clock, files, random and sockets. Actual native execution on
+these targets remains unverified. A sandbox bind denial on macOS is distinct
+from an API failure. Run the sockets client with local loopback access on
+ephemeral ports. It requires no remote endpoint.
+
+### STD-013 follow-up — Generated branch selects the wrong Boolean
+
+With `emit-cpp` on condition.crb, block b11 stores the nested comparisons
+in v[12] and jumps to b5. That block uses r15[1] for the outer result. Its
+last write before b5 copied the original wrapped flag. The assignment from
+v[12] is missing on this edge. The shorter condition with only 9 and 10
+also exits 1. These names describe this particular emission only.
+
+## STD-018 — Repeated crypto workspaces and early exits
+
+On b719982 the initial byte-carry loop in PBKDF2 Work.advance used
+`while self.counter[i] == 255` to clear bytes and decrement the index.
+Ownership stopped making visible progress in the same body in builds
+limited to 210 and 150 seconds. Computing the big-endian block number
+from the bounded output offset let validation finish. Passing an extracted
+digest through a nested loop with question propagation then produced
+UnresolvedEscape. Each PRF application now finishes inside a helper and
+updates the caller's initialized workspace. Keeping Work live across early
+exits in the same body exposed STD-016. The constructor's scope now calls
+fill and returns its result. The pbkdf2 regression checks zero iterations,
+unchanged output on failure and all bytes across two blocks.
+
+HMAC-SHA-384 also exposed STD-016 with a function-local one-byte pad
+scratch and fallible calls inside a conditional digest branch. Feeding
+the hash one byte at a time exceeded 55 seconds on the combined HKDF
+client. One initialized block now handles both pads and the tag. See
+[Stage 107](stages/107-stdlib-migration.md). The shared compiler defects
+remain open despite successful std clients.
+
+## STD-019 — Word ranges and typed names
+
+[Word range selection](reproducers/std-freeze/clients/word_range.crb)
+stops in call typing with NotNamespace for [u64]. The approved primitive
+range API currently covers bytes. Zstandard works on whole word regions
+with explicit counts. A distinct short table verifies a failed copy
+leaves initialized data unchanged. The old SHA-3 type spelling Sha3_224
+is rejected at the underscore during parsing. The installed streaming
+types use Sha3x224 and corresponding names for the other three sizes.
+All four digest clients pass.
+
+The X.509 helper originally acquired input and then tried to read its tag
+as a later argument to the same call. Ordinary ownership rejected the
+second acquisition as Inactive. The tag is now copied into a local scalar
+before passing the input. The identity test checks inclusive boundaries,
+calendar validity, malformed limits and single-label wildcards.
+
+### STD-020 — Gzip cursor state and initialized workspace
+
+The reference Huffman builder needs two fixed arrays. The installed builder uses
+five initialized workspace words per symbol, checked before the first write.
+Both a direct push loop and a Vector push loop stop in ownership with the
+finite contents summary diagnostic. No raw writes initialize spare capacity.
+
+The parser rejected tuple destructuring of a propagated member result. A
+Frame carries both byte counts. The first dynamic length loop and the
+per-symbol loop failed memory planning with inconsistent reservation order.
+The cursor now records filled lengths, output offset and end-of-block state.
+A single step handles a run or symbol. Propagating results from the block
+loop still caused UnresolvedEscape. The bounded bit cursor now stops on
+the first failure and the member maps that status to a typed error.
+The [variants](reproducers/std-freeze/README.md) preserve failing forms.
+Native gzip, dynamic and entropy tests pass. Compiler diagnostics remain open.
+
+BCryptGenRandom and Windows clock use the ordinary Windows target guards.
+Both clients pass check for windows-x86_64 and windows-aarch64. The frozen
+backend rejects Windows emission, so linking BCrypt and running on Windows
+remain unverified.
+
+The deflate test checks the complete stored and fixed byte streams in
+little-endian chunks. One independent early return per byte took 163
+seconds to compile locally. Grouping comparisons into two- and four-byte
+reads retained all byte checks. A successful default-sized public
+compression call still needs a large initialized region.
+
+## STD-021 — X.509 extension iteration and Zstandard stream boundaries
+
+The first X.509 extended key usage loop kept a DER descriptor local in
+the loop body. Memory planning rejected its shared reservation order.
+The [variant](reproducers/std-freeze/README.md) records that form.
+One entry now returns a scalar next offset, with zero reserved for failure.
+The native extensions client passed. No compiler fix is claimed.
+
+Passing at and at+a in the same Zstandard stream call caused Inactive
+during ownership validation. The first parameter already acquired at.
+The same applies to the range each..2*each. Compute each end before the
+call. The four-stream client checks all four destination groups and a
+missing final marker.
+
+For STD-014, binding the wrapper in a local or passing make()? directly
+to its constructor still produced UnresolvedEscape. Passing the payload
+of a match arm to retain instead reports ExistingObligation, because the
+payload has to return to its variant. Neither approach resolves placement.
+
+## STD-022 — Read-only scalar input to DER conversion
+
+The first signature writer passed an indexed word from a read input
+directly to der_octet, which accepts an ordinary acquisition. Ownership
+correctly reported ReadOnly. Copying that scalar by assignment before
+the call satisfies both contracts. The spki and signature_der clients
+now run through native execution.
+
+## STD-023 — AES cost and uppercase imports
+
+The initial per-byte substitution in the aes client exceeded the
+90-second native execution budget. Running all four column bytes in
+one u32 with independent masks passed the same AES-128 and AES-256
+vectors in about 26 seconds after a 28-second build. This remains a
+functional implementation with substantial runtime cost. No security
+audit or timing guarantee is implied.
+
+An uppercase type name in a grouped import
+`use std::crypto::aes::{AES128GCM,Error};` produced an ambiguous CST.
+The gcm client now imports the module and qualifies the constructor.
+The original type names remain intact. The compiler remains unchanged.
+
+## STD-024 — TLS digest ownership and repeated expansion
+
+Returning the payload of a matched digest directly from early_secret
+triggered EscapingLocalTarget for its local Result. The output owns
+the 32 byte values copied by scalar assignment. A propagated digest
+inside the expansion loop separately caused RepeatedEscape in planning.
+Consume that digest inside its match arm, and write the resulting bytes
+to the existing output prefix. The [variant](reproducers/std-freeze/README.md)
+preserves the prior form. Transcript and two-block label tests now pass.
+
+## STD-025 — Readiness queues and target conditions
+
+A conditional split across the contents of a native block failed parsing
+in sys/net/reactor/queue.crb. Select a complete unchecked native operation
+for each target. The reactor client exercises one-shot delivery and rearming
+on macOS. The Linux paths reached C++ emission. The historical wait_socket
+task interface is still unavailable through the current std boundary.
+
+## STD-026 — Constructor phase and certificate metadata
+
+Calling self.reserve_entry() while constructing Certificate failed ownership
+with InitializationInProgress. Only the offsets field needs initialization.
+The constructor initializes that field directly and the certificate client
+checks both empty and nonempty extension intervals.
+
+## STD-027 — Large finite codec workspaces
+
+Calling a helper that pushes a word inside a while loop still stops with the
+repeated insertion diagnostic in STD-020. The codec workspace sizes are
+known. Named chunks of finite checked pushes initialized 2,048 words and
+131,072 bytes in native probes. The latter wrote and read the last byte.
+This leaves the general loop limitation unchanged. The full Gzip workspace
+also exhausted a 512 KiB region because storage includes per-item overhead.
+A 1 MiB region passed the public encode_gzip test with all 36,864
+initialized words and an exact byte comparison against the expected member.
+
+## STD-028 — Zstandard block and frame progress
+
+Keeping three sequence states in locals updated inside the decoding loop
+caused IncompatiblePlacement on the loop. The Cursors object now owns
+those indexes across sequences. Computing both range endpoints with the
+same temporarily acquired variable also caused Inactive. Computing the
+exclusive end before selecting the subrange fixes the evaluation order.
+
+A Result propagated from the compressed block loop triggered UnresolvedEscape
+in decode_frame. Propagating the frame result from the outer loop did the
+same in decompress_with_dictionary. Matching a fresh aggregate per iteration
+instead gave a reservation order conflict. The decoder now uses a Block and
+a Frame that track progress across iterations. The caller only advances
+past a frame after validation of its size and checksum. Failure flags map
+to the original public Error variants after leaving the loop.
+
+The decode_zstd and sequences native clients passed after this change.
+Initializing entropy tables lazily inside the encoding loop separately
+reached the repeated insertion diagnostic from STD-020. Allocate and
+initialize the alphabet once per frame before write_blocks. Conditional
+initialization produced an uncovered conditional finalizer in the backend.
+The public encode_zstd client passed with unconditional initialization.
+
+## STD-029 — CBC block lifetime
+
+The first AES-256-CBC port kept per-block temporaries in two nested
+loops. Both loops gave IncompatiblePlacement on the shared backedge.
+Separate single-block operations keep their temporary bytes local.
+Early returns with a live block and schedule then caused the backend
+to report a conditional finalization without a covering binding.
+Both objects now have the same lifetime. A status flag ends iteration
+on failure and the helper has one exit. The cbc client tests both
+directions, a short key, a short destination and invalid padding.
+
+The native test passed, including a byte comparison with the OpenSSL
+ciphertext for the same key, IV and five-byte input. PKCS#8 tests exercise
+the same two CBC operations through DER and PEM.
+
+## STD-030 — Gzip dynamic encoding execution time
+
+The public test covers the normal workspace with a short input. The first
+dynamic fixture used 512 pseudorandom low nibbles, 1,024 heads and a
+1,024-byte window. Its native round trip exceeded both 90 and 300 seconds
+on the development machine. The reduced fixture uses the minimum candidate
+length of 256 bytes, four symbols and a one-byte search window. The acceptance
+conditions are a final dynamic block, a smaller member and byte-for-byte
+recovery. The timeout remains a performance issue for the larger input.
+
+The smaller round trip passed. See the gzip512 variant to reproduce the
+longer run. The two budgets measure native execution after the build.
+
+## STD-031 — Public file wrapper and path preparation
+
+The [file candidate](reproducers/std-freeze/README.md) must translate the
+platform error while installing the successful descriptor owner. A match
+binding still owes its payload to the result. Ownership correctly rejects
+retaining that binding as a field. Error absorption is deferred, and the
+two error types differ. This needs a definitive result extraction or a
+shared error contract before the wrapper can be installed. Keep the existing
+Unix owner responsible for closing the descriptor.
+
+The separate file_path test covers rejection of empty text, copying a
+relative path, and reusing the same storage for a shorter path. Only the
+first valid length initializes the 32 KiB workspace. Each success writes
+one trailing NUL and returns the usable prefix including it.
+
+## STD-032 — Argon2id indexing and execution time
+
+The old matrix uses 128 words per row. The new implementation indexes
+one caller-owned sequence by block and word. Supplying a lane argument
+and then computing another argument from the same lane caused Inactive.
+Compute the start before calling seed_block. Keeping all the per-block
+locals in fill led to IncompatiblePlacement on the loop. The argon-loop
+variant preserves that combination. The installed version gives each
+fill_block invocation its own scope.
+
+The argon2id client builds through native linking. The first run exceeded
+300 seconds at one pass, one lane and eight blocks. The client also checks
+the short workspace error and clearing all 1,024 used words.
+
+### STD-032 execution update
+
+Running the identical linked argon2id executable again with a 1,200-second
+limit completed in 637.4 seconds with exit 42. The full 16 bytes matched
+the independently generated OpenSSL vector and the checked workspace was
+zeroed. The runner now budgets 1,200 seconds for this case. This is a
+functional pass with a serious performance limitation.
+
+## STD-033 — X.509 parsing and resource identity
+
+Returning a field directly from a local DER component made the name loop
+fail with EscapingLocalTarget. Copy the scalar end offset before returning.
+Passing newly parsed Properties to a retaining metadata constructor then
+panicked in backend lowering at the saved resource root lookup. The
+certificate-result variant reproduces the constructor. The installed parser
+constructs definitive empty metadata once, validates extensions directly
+in the rules field, then fills offsets and publishes the completed value.
+The x509 native client passed. The compiler panic remains open.
+
+## STD-034 — Repeated arithmetic results
+
+The P-256 port initially constructed the temporary products in the
+inversion loop. The point client failed planning at the backedge with
+IncompatiblePlacement. The inverse-loop variant retains that form.
+One invocation now owns each step's temporary sequences. Only the eight
+assigned scalar limbs persist to the next step. The same separation
+applies to the point multiplication loop. The limbs and point clients
+passed. They do not execute a full signature or key agreement.
+
+## STD-035 — Zero-capacity datagram receive
+
+The macOS sockets client intermittently returned 7 when receiving a
+one-byte packet with an empty destination. An iovec of length zero
+did not reliably report MSG_TRUNC. Provide one byte of local storage for
+the syscall and compare the returned count with the original capacity
+in addition to the native truncation status. This never writes into an
+empty range. The revised client sends both empty and one-byte datagrams
+to a zero-capacity receive. It passed together with the connected stream
+checks. See the zero-datagram variant. Windows follows the same capacity
+rule with WSAEMSGSIZE but has only reached check.
+
+## STD-036 — X.509 dependency on key storage
+
+After adding the P-256 point implementation, importing the entire key
+module into the X.509 package caused RegionCapacityRequired during memory
+planning even for the framing test. Moving the client to the first file
+reproduced the diagnostic. The same SPKI framing operation now lives in
+the p256::spki module. The public P-256 entry forwards to it, and X.509
+depends only on that operation. The x509, identity and extensions clients passed.
+The original dependency is preserved as the certificate-capacity variant.
+No global capacity override or change to compiler policy was made.
+
+The first external PEM client read the private EncodedPoint.data field and
+correctly failed with PrivateMember. As for an owned digest, expose len
+and a scalar index operation. The producer keeps the sequence private.

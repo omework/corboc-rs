@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Two blocks, two rounds and a partial final block. Compare with Python hashlib.
+use std::crypto::pbkdf2::derive_sha256;
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let password=Bytes::new();
+    password.data.push(112); password.data.push(97); password.data.push(115); password.data.push(115);
+    password.data.push(119); password.data.push(111); password.data.push(114); password.data.push(100);
+    let salt=Bytes::new();
+    salt.data.push(115); salt.data.push(97); salt.data.push(108); salt.data.push(116);
+    let output=Bytes::new();
+    output.data.push(77); output.data.push(77); output.data.push(77); output.data.push(77);
+    output.data.push(77); output.data.push(77); output.data.push(77); output.data.push(77);
+    output.data.push(77); output.data.push(77); output.data.push(77); output.data.push(77);
+    output.data.push(77); output.data.push(77); output.data.push(77); output.data.push(77);
+    output.data.push(77); output.data.push(77); output.data.push(77); output.data.push(77);
+    output.data.push(77); output.data.push(77); output.data.push(77); output.data.push(77);
+    output.data.push(77); output.data.push(77); output.data.push(77); output.data.push(77);
+    output.data.push(77); output.data.push(77); output.data.push(77); output.data.push(77);
+    output.data.push(77);
+    let expected=Bytes::new();
+    expected.data.push(174); expected.data.push(77); expected.data.push(12); expected.data.push(149);
+    expected.data.push(175); expected.data.push(107); expected.data.push(70); expected.data.push(211);
+    expected.data.push(45); expected.data.push(10); expected.data.push(223); expected.data.push(249);
+    expected.data.push(40); expected.data.push(240); expected.data.push(109); expected.data.push(208);
+    expected.data.push(42); expected.data.push(48); expected.data.push(63); expected.data.push(142);
+    expected.data.push(243); expected.data.push(194); expected.data.push(81); expected.data.push(223);
+    expected.data.push(214); expected.data.push(226); expected.data.push(216); expected.data.push(90);
+    expected.data.push(149); expected.data.push(71); expected.data.push(76); expected.data.push(67);
+    expected.data.push(131);
+    match derive_sha256(password.data,salt.data,0,output.data) {
+        Result::Err(InvalidIterations) => {},
+        _ => { return 1; }
+    }
+    if output.data[0] != 77 { return 2; }
+    match derive_sha256(password.data,salt.data,2,output.data) {
+        Result::Ok(done) => {},
+        _ => { return 3; }
+    }
+    let i:usize = 0;
+    while i < 33 {
+        if output.data[i] != expected.data[i] { return 4; }
+        i += 1;
+    }
+    return 42;
+}

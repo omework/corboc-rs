@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Darwin descriptor operations. Path/buffer operations await sequence access.
-#(if: target.os == "macos")
-pub fn unsupported_permissions() i64 { return -45; }
+//! POSIX descriptor operations over initialized, contiguous byte ranges.
+#(if: target.os == "macos" || target.os == "linux")
+use std::sys::valid_file_path;
+
+pub fn unsupported_permissions() i64 {
+    let code: i64 = 0;
+    unchecked { @c++(includes={"errno.h"}) { ${code} = -ENOTSUP; } }
+    return code;
+}
 
 /// Returns status, nonnegative byte size and the low nine permission bits.
 pub fn stats(fd:read i64) (i64,u64,u32) {
@@ -62,7 +68,7 @@ pub fn close(fd:read i64) {
     }
 }
 
-/// Requests fsync followed by Darwin F_FULLFSYNC, preserving native failures.
+/// Requests fsync followed on Darwin by F_FULLFSYNC, preserving native failures.
 pub fn sync_all(fd:read i64) i64 {
     let status:i64=0;
     unchecked {
@@ -73,12 +79,217 @@ pub fn sync_all(fd:read i64) i64 {
                 int result;
                 do {
                     result=fsync(static_cast<int>(${fd}));
+#ifdef __APPLE__
                     if(result==0){result=fcntl(static_cast<int>(${fd}),F_FULLFSYNC);}
+#endif
                 } while(result!=0 && errno==EINTR);
                 if(result!=0){*static_cast<int64_t*>(${output})=-static_cast<int64_t>(errno);}
             }
         }
     }
     return status;
+}
+
+#(if: target.os == "macos")
+/// Returns (valid path, descriptor or negative errno). Explicit permissions
+/// on Darwin install an empty, non-inheriting ACL at creation.
+pub fn open(path: read [u8], mode: read i64, create: read bool, perm: read u32) (bool,i64) {
+    if !valid_file_path(path) { return (false,0); }
+    let raw: i64 = 0;
+    unchecked {
+        let start = addrof(path[0]);
+        @c++(includes={"sys/acl.h","unistd.h","fcntl.h","errno.h","stdint.h"}) {
+            const char* name = static_cast<const char*>(${start});
+            int flags = O_CLOEXEC | static_cast<int>(${mode} & 3);
+            if (${mode} & 4) flags |= O_APPEND;
+            if (${mode} & 8) flags |= O_TRUNC;
+            if (${create}) flags |= O_CREAT;
+            if (${mode} & 32) flags |= O_EXCL;
+            if (${mode} & 64) flags |= O_SYNC;
+            const mode_t bits = ${perm} == UINT32_MAX ? 0666 : static_cast<mode_t>(${perm});
+            int fd = -1;
+            if (${perm} != UINT32_MAX) {
+                filesec_t security = filesec_init();
+                if (security) {
+                    acl_t acl = acl_init(0);
+                    if (acl) {
+                        acl_flagset_t mask;
+                        if (acl_get_flagset_np(acl, &mask) == 0 &&
+                            acl_add_flag_np(mask, ACL_FLAG_NO_INHERIT) == 0 &&
+                            filesec_set_property(security, FILESEC_MODE, &bits) == 0 &&
+                            filesec_set_property(security, FILESEC_ACL, &acl) == 0) {
+                            fd = openx_np(name, flags, security);
+                        }
+                        const int why = errno;
+                        acl_free(acl);
+                        errno = why;
+                    }
+                    const int why = errno;
+                    filesec_free(security);
+                    errno = why;
+                }
+            } else
+            { fd = ::open(name, flags, bits); }
+            ${raw} = fd < 0 ? -errno : fd;
+        }
+    }
+    return (true,raw);
+}
+
+#(endif)
+#(if: target.os == "linux")
+/// Returns (valid path, descriptor or negative errno). Explicit permissions
+/// on Darwin install an empty, non-inheriting ACL at creation.
+pub fn open(path: read [u8], mode: read i64, create: read bool, perm: read u32) (bool,i64) {
+    if !valid_file_path(path) { return (false,0); }
+    let raw: i64 = 0;
+    unchecked {
+        let start = addrof(path[0]);
+        @c++(includes={"unistd.h","fcntl.h","errno.h","stdint.h"}) {
+            const char* name = static_cast<const char*>(${start});
+            int flags = O_CLOEXEC | static_cast<int>(${mode} & 3);
+            if (${mode} & 4) flags |= O_APPEND;
+            if (${mode} & 8) flags |= O_TRUNC;
+            if (${create}) flags |= O_CREAT;
+            if (${mode} & 32) flags |= O_EXCL;
+            if (${mode} & 64) flags |= O_SYNC;
+            const mode_t bits = ${perm} == UINT32_MAX ? 0666 : static_cast<mode_t>(${perm});
+            int fd = -1;
+            { fd = ::open(name, flags, bits); }
+            ${raw} = fd < 0 ? -errno : fd;
+        }
+    }
+    return (true,raw);
+}
+
+#(endif)
+
+pub fn read(fd: read i64, buffer: [u8]) (i64,usize) {
+    let length = buffer.len();
+    if length == 0 { return (0,0); }
+    let status: i64 = 0;
+    let transferred: usize = 0;
+    unchecked {
+        let start = addrof(buffer[0]);
+        @c++(includes={"limits.h","stdint.h","errno.h","unistd.h"}) {
+            const size_t size = ${length} > SSIZE_MAX ? SSIZE_MAX : ${length};
+            if (${fd} < 0 || ${fd} > INT_MAX) { ${status} = -EBADF; }
+            else {
+                ssize_t count;
+                count = ::read(static_cast<int>(${fd}), ${start}, size);
+                if (count < 0) { ${status} = -errno; }
+                else { ${status} = count; ${transferred} = static_cast<size_t>(count); }
+            }
+        }
+    }
+    return (status,transferred);
+}
+
+pub fn write(fd: read i64, buffer: read [u8]) (i64,usize) {
+    let length = buffer.len();
+    if length == 0 { return (0,0); }
+    let status: i64 = 0;
+    let transferred: usize = 0;
+    unchecked {
+        let start = addrof(buffer[0]);
+        @c++(includes={"limits.h","stdint.h","errno.h","unistd.h"}) {
+            const size_t size = ${length} > SSIZE_MAX ? SSIZE_MAX : ${length};
+            if (${fd} < 0 || ${fd} > INT_MAX) { ${status} = -EBADF; }
+            else {
+                ssize_t count;
+                count = ::write(static_cast<int>(${fd}), ${start}, size);
+                if (count < 0) { ${status} = -errno; }
+                else { ${status} = count; ${transferred} = static_cast<size_t>(count); }
+            }
+        }
+    }
+    return (status,transferred);
+}
+
+pub fn read_at(fd: read i64, buffer: [u8], offset: read u64) (i64,usize) {
+    let length = buffer.len();
+    if length == 0 { return (0,0); }
+    let status: i64 = 0;
+    let transferred: usize = 0;
+    unchecked {
+        let start = addrof(buffer[0]);
+        @c++(includes={"limits.h","stdint.h","errno.h","unistd.h"}) {
+            const size_t size = ${length} > SSIZE_MAX ? SSIZE_MAX : ${length};
+            if (${fd} < 0 || ${fd} > INT_MAX) { ${status} = -EBADF; } else if (${offset} > INT64_MAX) { ${status} = -EOVERFLOW; }
+            else {
+                ssize_t count;
+                do { count = ::pread(static_cast<int>(${fd}), ${start}, size, static_cast<off_t>(${offset})); } while (count < 0 && errno == EINTR);
+                if (count < 0) { ${status} = -errno; }
+                else { ${status} = count; ${transferred} = static_cast<size_t>(count); }
+            }
+        }
+    }
+    return (status,transferred);
+}
+
+pub fn write_at(fd: read i64, buffer: read [u8], offset: read u64) (i64,usize) {
+    let length = buffer.len();
+    if length == 0 { return (0,0); }
+    let status: i64 = 0;
+    let transferred: usize = 0;
+    unchecked {
+        let start = addrof(buffer[0]);
+        @c++(includes={"limits.h","stdint.h","errno.h","unistd.h"}) {
+            const size_t size = ${length} > SSIZE_MAX ? SSIZE_MAX : ${length};
+            if (${fd} < 0 || ${fd} > INT_MAX) { ${status} = -EBADF; } else if (${offset} > INT64_MAX) { ${status} = -EOVERFLOW; }
+            else {
+                ssize_t count;
+                do { count = ::pwrite(static_cast<int>(${fd}), ${start}, size, static_cast<off_t>(${offset})); } while (count < 0 && errno == EINTR);
+                if (count < 0) { ${status} = -errno; }
+                else { ${status} = count; ${transferred} = static_cast<size_t>(count); }
+            }
+        }
+    }
+    return (status,transferred);
+}
+
+pub fn truncate(fd: read i64, length: read u64) i64 {
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"limits.h","stdint.h","errno.h","unistd.h"}) {
+            if (${fd} < 0 || ${fd} > INT_MAX) { ${status} = -EBADF; }
+            else if (${length} > INT64_MAX) { ${status} = -EOVERFLOW; }
+            else {
+                int result;
+                do {
+                    result = ftruncate(static_cast<int>(${fd}), static_cast<off_t>(${length}));
+                } while (result != 0 && errno == EINTR);
+                if (result != 0) { ${status} = -errno; }
+            }
+        }
+    }
+    return status;
+}
+
+pub fn rename(source: read [u8], destination: read [u8]) (bool,i64) {
+    if !valid_file_path(source) || !valid_file_path(destination) { return (false,0); }
+    let status: i64 = 0;
+    unchecked {
+        let from = addrof(source[0]);
+        let to = addrof(destination[0]);
+        @c++(includes={"stdio.h","errno.h"}) {
+            if (::rename(static_cast<const char*>(${from}), static_cast<const char*>(${to})) != 0) {
+                ${status} = -errno;
+            }
+        }
+    }
+    return (true,status);
+}
+
+pub fn delete(path: read [u8]) (bool,i64) {
+    if !valid_file_path(path) { return (false,0); }
+    let status: i64 = 0;
+    unchecked {
+        let start = addrof(path[0]);
+        @c++(includes={"unistd.h","errno.h"}) {
+            if (unlink(static_cast<const char*>(${start})) != 0) { ${status} = -errno; }
+        }
+    }
+    return (true,status);
 }
 #(endif)

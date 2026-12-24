@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! File creation permissions use the effective token and a protected DACL.
+//! Order is significant. Each class decides all data rights before the next.
+#(if: target.os == "windows")
+fn file_access_mask(bits: read u32) u32 {
+    let mask: u32 = 0;
+    if (bits & 4) != 0 { mask = mask | 9; }
+    if (bits & 2) != 0 { mask = mask | 278; }
+    if (bits & 1) != 0 { mask = mask | 32; }
+    return mask;
+}
+
+// The self-relative descriptor is serialized into an initialized byte region.
+// ABI objects live only for the duration of their Windows calls.
+struct Security {
+    data: [u8];
+
+    new() {}
+
+    fn chunk(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+
+    fn page(self) {
+        self.chunk(); self.chunk(); self.chunk(); self.chunk();
+        self.chunk(); self.chunk(); self.chunk(); self.chunk();
+    }
+
+    fn initialize(self) {
+        self.page(); self.page(); self.page(); self.page(); self.page();
+    }
+
+    fn prepare(self, perm: read u32) i64 {
+        if self.data.len() != 640 { return 87; }
+        let owner = file_access_mask(perm >> 6);
+        let group = file_access_mask(perm >> 3);
+        let other = file_access_mask(perm);
+        let status: i64 = 0;
+        unchecked {
+            let buffer = addrof(self.data[0]);
+            @c++(includes={"windows.h","string.h"}) {
+                HANDLE token = nullptr;
+                if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) {
+                    const DWORD error = GetLastError();
+                    if (error != ERROR_NO_TOKEN) { ${status} = error; }
+                    else if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+                        ${status} = GetLastError();
+                    }
+                }
+                if (token) {
+                    alignas(TOKEN_USER) BYTE userInfo[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]{};
+                    alignas(TOKEN_PRIMARY_GROUP) BYTE groupInfo[sizeof(TOKEN_PRIMARY_GROUP)+SECURITY_MAX_SID_SIZE]{};
+                    DWORD needed = 0;
+                    if (!GetTokenInformation(token, TokenUser, userInfo, sizeof(userInfo), &needed) ||
+                        !GetTokenInformation(token, TokenPrimaryGroup, groupInfo, sizeof(groupInfo), &needed)) {
+                        ${status} = GetLastError();
+                    }
+                    CloseHandle(token);
+                    if (${status} == 0) {
+                        PSID user = reinterpret_cast<TOKEN_USER*>(userInfo)->User.Sid;
+                        PSID primary = reinterpret_cast<TOKEN_PRIMARY_GROUP*>(groupInfo)->PrimaryGroup;
+                        alignas(SID) BYTE world[SECURITY_MAX_SID_SIZE]{};
+                        DWORD sidSize = sizeof(world);
+                        alignas(ACL) BYTE entries[448]{};
+                        PACL acl = reinterpret_cast<PACL>(entries);
+                        SECURITY_DESCRIPTOR sd{};
+                        alignas(SECURITY_DESCRIPTOR) BYTE relative[640]{};
+                        DWORD size = sizeof(relative);
+                        if (!CreateWellKnownSid(WinWorldSid, nullptr, world, &sidSize) ||
+                            !InitializeAcl(acl, sizeof(entries), ACL_REVISION) ||
+                            !AddAccessDeniedAce(acl, ACL_REVISION, 0x13f ^ ${owner}, user) ||
+                            !AddAccessAllowedAce(acl, ACL_REVISION, ${owner}, user) ||
+                            !AddAccessDeniedAce(acl, ACL_REVISION, 0x13f ^ ${group}, primary) ||
+                            !AddAccessAllowedAce(acl, ACL_REVISION, ${group}, primary) ||
+                            !AddAccessAllowedAce(acl, ACL_REVISION, 0x120080 | ${other}, world) ||
+                            !InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION) ||
+                            !SetSecurityDescriptorOwner(&sd, user, FALSE) ||
+                            !SetSecurityDescriptorGroup(&sd, primary, FALSE) ||
+                            !SetSecurityDescriptorDacl(&sd, TRUE, acl, FALSE) ||
+                            !SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED) ||
+                            !MakeSelfRelativeSD(&sd, relative, &size)) {
+                            ${status} = GetLastError();
+                        } else { memcpy(${buffer}, relative, size); }
+                    }
+                }
+            }
+        }
+        return status;
+    }
+
+    fn verify(self: read, handle: read u64) i64 {
+        if self.data.len() != 640 { return 87; }
+        let status: i64 = 0;
+        unchecked {
+            let bytes = addrof(self.data[0]);
+            @c++(includes={"windows.h","string.h"}) {
+                alignas(SECURITY_DESCRIPTOR) BYTE expected[640]{}, actual[640]{};
+                memcpy(expected, ${bytes}, sizeof(expected));
+                DWORD used = 0;
+                HANDLE file = reinterpret_cast<HANDLE>(${handle});
+                if (!GetKernelObjectSecurity(file, OWNER_SECURITY_INFORMATION |
+                        GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        actual, sizeof(actual), &used)) {
+                    ${status} = GetLastError();
+                } else {
+                    PSID ownerA = nullptr, ownerB = nullptr, groupA = nullptr, groupB = nullptr;
+                    BOOL presentA = FALSE, presentB = FALSE, ignored = FALSE;
+                    SECURITY_DESCRIPTOR_CONTROL control{};
+                    PACL a = nullptr, b = nullptr;
+                    DWORD revision = 0;
+                    if (!GetSecurityDescriptorControl(actual, &control, &revision) ||
+                        !(control & SE_DACL_PROTECTED) ||
+                        !GetSecurityDescriptorOwner(expected, &ownerA, &ignored) ||
+                        !GetSecurityDescriptorOwner(actual, &ownerB, &ignored) ||
+                        !ownerA || !ownerB || !EqualSid(ownerA, ownerB) ||
+                        !GetSecurityDescriptorGroup(expected, &groupA, &ignored) ||
+                        !GetSecurityDescriptorGroup(actual, &groupB, &ignored) ||
+                        !groupA || !groupB || !EqualSid(groupA, groupB) ||
+                        !GetSecurityDescriptorDacl(expected, &presentA, &a, &ignored) ||
+                        !GetSecurityDescriptorDacl(actual, &presentB, &b, &ignored) ||
+                        !presentA || !presentB || !a || !b ||
+                        b->AclRevision != ACL_REVISION || a->AceCount != b->AceCount) {
+                        ${status} = ERROR_NOT_SUPPORTED;
+                    } else {
+                        for (DWORD i = 0; i < a->AceCount; ++i) {
+                            void* x = nullptr;
+                            void* y = nullptr;
+                            if (!GetAce(a,i,&x) || !GetAce(b,i,&y) ||
+                                static_cast<ACE_HEADER*>(x)->AceSize != static_cast<ACE_HEADER*>(y)->AceSize ||
+                                memcmp(x,y,static_cast<ACE_HEADER*>(x)->AceSize) != 0) {
+                                ${status} = ERROR_NOT_SUPPORTED;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return status;
+    }
+}
+#(endif)

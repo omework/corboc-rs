@@ -1,0 +1,1 @@
+fn size(text:read str)usize{return text.len();}fn main()i64{if size("42")==2{return 42;}return 0;}

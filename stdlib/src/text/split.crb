@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Literal separator matching on initialized UTF-8 bytes.
+
+/// Only the progress of the scan belongs to this cursor. The enclosing
+/// operation supplies the same valid text and separator on each step.
+/// A piece is a half-open interval, including when both bounds are equal.
+struct SplitCursor {
+    position: usize;
+    finished: bool;
+    leading: bool;
+
+    new() {
+        self.position = 0;
+        self.finished = false;
+        self.leading = true;
+    }
+
+    fn step(self, text: read [u8], separator: read [u8]) (bool,usize,usize) {
+        let start = self.position;
+        let length = text.len();
+        if self.finished || start > length { return (false,0,0); }
+        let width = separator.len();
+        if width == 0 {
+            if self.leading {
+                self.leading = false;
+                return (true,0,0);
+            }
+            if start == length {
+                self.finished = true;
+                return (true,length,length);
+            }
+            // In valid UTF-8, continuation bytes cannot start a new scalar.
+            let end = start+1;
+            while end < length {
+                if (text[end] & 192) != 128 { break; }
+                end += 1;
+            }
+            self.position = end;
+            return (true,start,end);
+        }
+
+        let at = start;
+        if width <= length-start {
+            let last = length-width;
+            while at <= last {
+                let offset: usize = 0;
+                while offset < width {
+                    if text[at+offset] != separator[offset] { break; }
+                    offset += 1;
+                }
+                if offset == width {
+                    self.position = at+width;
+                    return (true,start,at);
+                }
+                at += 1;
+            }
+        }
+        self.finished = true;
+        return (true,start,length);
+    }
+}

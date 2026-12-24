@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: (MIT OR Apache-2.0) AND BSD-3-Clause
+//! RFC 8878 sequence decoding. The repeat history is shared by all
+//! blocks in one frame, including blocks using the previous tables.
+// Copyright 2023 The Go Authors. All rights reserved.
+// Additional BSD-3-Clause terms: stdlib/THIRD_PARTY_NOTICES.txt.
+
+// A symbol denotes a base length and the number of bits above that base.
+// The two length alphabets share their first nine nontrivial intervals.
+fn baseline(kind: read usize, code: read usize) (usize,usize) {
+    if kind == 1 {
+        if code < 2 { return (1 << code,code+0); }
+        return ((1 << code)-3,code+0);
+    }
+    let limit: usize = 16;
+    let offset: usize = 0;
+    if kind == 2 { limit = 32; offset = 3; }
+    if code < limit { return (code+offset,0); }
+    let index = code-limit;
+    let base = limit+offset;
+    if index < 4 { return (base+2*index,1); }
+    if index < 6 { return (base+8+4*(index-4),2); }
+    if index < 8 { return (base+16+8*(index-6),3); }
+    if index == 8 { return (base+32,4); }
+    if kind == 2 {
+        if index == 9 { return (83,4); }
+        if index == 10 { return (99,5); }
+        return ((1 << (index-4))+3,index-4);
+    }
+    return (1 << (index-3),index-3);
+}
+
+fn sequence_table(input: read [u8], at: read usize, kind: read usize, mode: read usize,
+                  table: [u64], norm: [u64], previous: read usize) (usize,usize) {
+    let maximum: usize = 35;
+    let limit: usize = 9;
+    if kind == 1 { maximum = 31; limit = 8; }
+    if kind == 2 { maximum = 52; }
+    if mode == 0 {
+        if !predefined(size64(kind),table) { return (99,0); }
+        if kind == 1 { return (5,at+0); }
+        return (6,at+0);
+    }
+    if mode == 1 {
+        if at >= input.len() || table.len() == 0 { return (99,0); }
+        let symbol = wide(input[at]);
+        if symbol > size64(maximum) { return (99,0); }
+        table[0] = symbol;
+        return (0,at+1);
+    }
+    if mode == 2 {
+        let pair = read_fse(input,at,maximum,limit,norm,table);
+        if pair == 0 { return (99,0); }
+        return (as_size(pair >> 32),as_size(pair & 4294967295));
+    }
+    let saved = previous;
+    return (saved,at+0);
+}
+
+fn repeat_distance(state: State, distance: read usize, extra: read usize, literals: read usize) usize {
+    let first = state.rep1;
+    let second = state.rep2;
+    let third = state.rep3;
+    let value = distance;
+    if extra > 1 { state.rep3 = second; }
+    else {
+        if literals == 0 { value += 1; }
+        if value == 1 { return first; }
+        if value == 2 { value = second; }
+        else {
+            if value == 3 { value = third; }
+            else {
+                if value != 4 || first <= 1 { return 0; }
+                value = first-1;
+            }
+            state.rep3 = second;
+        }
+    }
+    state.rep2 = first;
+    state.rep1 = value;
+    return value;
+}
+
+// Separate invalid bitstreams from output exhaustion. No access beyond
+// the initialized prefix is required, even for an overlapping match.
+struct Block {
+    at: usize;
+    last: bool;
+    start: usize;
+    written: usize;
+    used: usize;
+    total: usize;
+    invalid: bool;
+    full: bool;
+    truncated: bool;
+
+    new(at: read usize) {
+        self.at = at;
+        self.last = false;
+        self.start = 0;
+        self.written = 0;
+        self.used = 0;
+        self.total = 0;
+        self.invalid = false;
+        self.full = false;
+        self.truncated = false;
+    }
+
+    fn emit(self, scratch: read [u8], output: [u8], count: read usize) {
+        if count > self.total-self.used { self.invalid = true; return; }
+        if count > 131072-(self.written-self.start) { self.invalid = true; return; }
+        if count > output.len()-self.written { self.full = true; return; }
+        let end = self.used+count;
+        while self.used < end {
+            output[self.written] = scratch[self.used];
+            self.used += 1;
+            self.written += 1;
+        }
+    }
+
+    fn copy_match(self, output: [u8], dictionary: read [u8], state: read State,
+                  distance: read usize, count: read usize) {
+        let available = self.written-state.origin;
+        if distance == 0 { self.invalid = true; return; }
+        if distance > available {
+            if available > state.window || distance-available > dictionary.len() {
+                self.invalid = true; return;
+            }
+        } else if distance > state.window { self.invalid = true; return; }
+        if count > 131072-(self.written-self.start) { self.invalid = true; return; }
+        if count > output.len()-self.written { self.full = true; return; }
+        let end = self.written+count;
+        let size = dictionary.len();
+        while self.written < end {
+            let at = self.written;
+            let produced = at-state.origin;
+            if distance > produced { output[at] = dictionary[size-(distance-produced)]; }
+            else {
+                let prior = output[at-distance];
+                output[at] = prior;
+            }
+            self.written += 1;
+        }
+    }
+}
+
+fn sequence_value(input: read [u8], reader: Reader, kind: read usize, entry: read u64) usize {
+    let (base,bits) = baseline(kind,as_size(entry & 255));
+    return base+as_size(backward(input,reader,bits));
+}
+
+fn next_state(input: read [u8], reader: Reader, entry: read u64) usize {
+    let bits = as_size((entry >> 8) & 255);
+    return as_size((entry >> 16)+backward(input,reader,bits));
+}
+
+// Each table cursor survives until the next sequence. Keep all three
+// in the block activation, including the final sequence with no update.
+struct Cursors {
+    l: usize;
+    o: usize;
+    m: usize;
+    new() { self.l = 0; self.o = 0; self.m = 0; }
+
+    fn step(self, input: read [u8], output: [u8], scratch: read [u8], dictionary: read [u8],
+            ll: read [u64], off: read [u64], ml: read [u64], state: State, block: Block,
+            reader: Reader, more: read bool) {
+        if reader.bad || self.l >= ll.len() { block.invalid = true; return; }
+        if self.o >= off.len() || self.m >= ml.len() { block.invalid = true; return; }
+        let a = ll[self.l];
+        let b = off[self.o];
+        let c = ml[self.m];
+        if (a & 255) > 35 || (b & 255) > 31 { block.invalid = true; return; }
+        if (c & 255) > 52 { block.invalid = true; return; }
+        let raw = sequence_value(input,reader,1,b);
+        let matched = sequence_value(input,reader,2,c);
+        let literal = sequence_value(input,reader,0,a);
+        let distance = repeat_distance(state,raw,as_size(b & 255),literal);
+        if more {
+            self.l = next_state(input,reader,a);
+            self.m = next_state(input,reader,c);
+            self.o = next_state(input,reader,b);
+        }
+        if reader.bad { block.invalid = true; return; }
+        block.emit(scratch,output,literal);
+        if block.invalid || block.full { return; }
+        block.copy_match(output,dictionary,state,distance,matched);
+        if block.invalid || block.full { return; }
+    }
+}
+
+fn sequences(input: read [u8], output: [u8], scratch: read [u8], dictionary: read [u8],
+             ll: read [u64], off: read [u64], ml: read [u64], state: State, block: Block,
+             start: read usize, count: read usize) {
+    let size = input.len();
+    let reader = reverse_reader(input,start,size);
+    let cursors = Cursors::new();
+    cursors.l = as_size(backward(input,reader,state.literal));
+    cursors.o = as_size(backward(input,reader,state.offset));
+    cursors.m = as_size(backward(input,reader,state.matched));
+    let i: usize = 0;
+    while i < count {
+        i += 1;
+        cursors.step(input,output,scratch,dictionary,ll,off,ml,state,block,reader,i < count);
+        if block.invalid || block.full { return; }
+    }
+    if reader.bit != reader.low { block.invalid = true; }
+}
+
+fn decode_sequences(input: read [u8], output: [u8], scratch: read [u8], dictionary: read [u8],
+                    norm: [u64], ll: [u64], off: [u64], ml: [u64], state: State,
+                    block: Block, start: read usize) {
+    let size = input.len();
+    let at = start;
+    if at >= size { block.truncated = true; return; }
+    let count = as_size(wide(input[at]));
+    at += 1;
+    if count == 0 {
+        if at != size { block.invalid = true; }
+        return;
+    }
+    if count == 255 {
+        if size-at < 2 { block.truncated = true; return; }
+        count = as_size(little(input,at,2))+32512;
+        at += 2;
+    } else if count > 127 {
+        if at == size { block.truncated = true; return; }
+        count = ((count-128) << 8)+as_size(wide(input[at]));
+        at += 1;
+    }
+    if at == size { block.truncated = true; return; }
+    let mode = as_size(wide(input[at]));
+    if (mode & 3) != 0 { block.invalid = true; return; }
+    let (a,p) = sequence_table(input,at+1,0,mode >> 6,ll,norm,state.literal);
+    if a == 99 { block.invalid = true; return; }
+    let (b,q) = sequence_table(input,p,1,(mode >> 4) & 3,off,norm,state.offset);
+    if b == 99 { block.invalid = true; return; }
+    let (c,r) = sequence_table(input,q,2,(mode >> 2) & 3,ml,norm,state.matched);
+    if c == 99 { block.invalid = true; return; }
+    state.literal = a;
+    state.offset = b;
+    state.matched = c;
+    sequences(input,output,scratch,dictionary,ll,off,ml,state,block,r,count);
+}
+
+fn compressed(input: read [u8], output: [u8], scratch: [u8], dictionary: read [u8],
+              norm: [u64], huffman: [u64], ll: [u64], off: [u64], ml: [u64],
+              state: State, block: Block) {
+    let (at,total,bits) = literals(input,scratch,norm,huffman,state.huffman);
+    if at == 0 { block.invalid = true; return; }
+    state.huffman = bits;
+    block.start = block.written;
+    block.total = total;
+    block.used = 0;
+    decode_sequences(input,output,scratch,dictionary,norm,ll,off,ml,state,block,at);
+    if block.truncated || block.invalid || block.full { return; }
+    let remaining = total-block.used;
+    block.emit(scratch,output,remaining);
+}

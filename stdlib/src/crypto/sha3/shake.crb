@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! SHAKE absorbs the input and fills exactly the initialized output extent.
+fn shake(input: read [u8], output: [u8], rate: read usize) {
+    if output.len() == 0 { return; }
+    let state = Sponge::new(rate);
+    state.absorb(input);
+    state.squeeze(31,output);
+}
+
+pub fn shake128(input: read [u8], output: [u8]) { shake(input,output,168); }
+pub fn shake256(input: read [u8], output: [u8]) { shake(input,output,136); }

@@ -1,0 +1,28 @@
+use std::Result;
+use std::net::ipv4::{SocketAddr,ParseError};
+
+fn invalid(text: read str) bool {
+    match SocketAddr::parse(text) {
+        Result::Err(ParseError::InvalidAddress)=>{return true;}, _=>{return false;}
+    }
+}
+
+fn main() i64 {
+    match SocketAddr::parse("127.0.0.1:65535") {
+        Result::Ok(addr)=>{
+            if addr.ipv4_bits()!=2130706433 || addr.port()!=65535 {return 1;}
+        }, _=>{return 2;}
+    }
+    match SocketAddr::parse("255.255.255.255:0") {
+        Result::Ok(addr)=>{
+            if addr.ipv4_bits()!=4294967295 || addr.port()!=0 {return 3;}
+        }, _=>{return 4;}
+    }
+    if !invalid("256.0.0.1:80") {return 5;}
+    if !invalid("1..2.3:0") {return 6;}
+    if !invalid("1.2.3.4:65536") {return 7;}
+    if !invalid("1.2.3.4:") {return 8;}
+    if !invalid("1.2.3.4:0x50") {return 9;}
+    if !invalid("") {return 10;}
+    return 42;
+}

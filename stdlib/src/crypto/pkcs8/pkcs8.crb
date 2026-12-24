@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded PBES2 containers with PBKDF2-HMAC-SHA-256 and AES-256-CBC.
+//! Check the work limit before deriving a key. The encrypted container
+//! does not authenticate its contents.
+use std::Result;
+use std::crypto::aes::{cbc_decrypt_padded,cbc_encrypt_padded};
+use std::crypto::pbkdf2::derive_sha256;
+use std::crypto::random::fill;
+use std::encoding::der::{Der,der,der_octet,uint_valid,oid_valid,der_header_size,write_der_header};
+use std::encoding::pem;
+
+pub enum Error {
+    InvalidPrivateKey, InvalidEnvelope, InvalidPasswordOrData, InvalidIterations,
+    IterationLimit, BufferTooSmall, RandomFailed, InvalidPasswordLength
+}
+
+fn extent(input: read [u8]) u64 {
+    let n = input.len();
+    let value: u64 = 0;
+    unchecked { @c++ { ${value} = ${n}; } }
+    return value;
+}
+
+fn offset(value: read u64) usize {
+    let n: usize = 0;
+    unchecked { @c++ { ${n} = ${value}; } }
+    return n;
+}
+
+// Compare the canonical encoded identifiers directly. KDF and cipher
+// parameters are parsed separately within their enclosing SEQUENCE.
+fn identifier(bytes: read [u8], start: read u64, end: read u64, which: read usize) bool {
+    if end < start || end > extent(bytes) { return false; }
+    let i: usize = 0;
+    let n = offset(end-start);
+    if n != 11 { return false; }
+    let base = offset(start);
+    while i < 11 {
+        if bytes[base+i] != oid_byte(which,i) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+fn valid_private_info(input: read [u8]) bool {
+    let size = extent(input);
+    let outer = der(input,0,size,48);
+    if outer.end == 0 || outer.end != size { return false; }
+    let version = der(input,outer.body,size,2);
+    if version.end == 0 || version.end-version.body != 1 { return false; }
+    if input[offset(version.body)] != 0 { return false; }
+    let alg = der(input,version.end,size,48);
+    if alg.end == 0 { return false; }
+    let oid = der(input,alg.body,alg.end,6);
+    if !oid_valid(input,oid.body,oid.end) { return false; }
+    if oid.end < alg.end {
+        let tag = input[offset(oid.end)];
+        let parameters = der(input,oid.end,alg.end,tag);
+        if parameters.end != alg.end { return false; }
+    }
+    let bytes = der(input,alg.end,size,4);
+    return bytes.end == size && bytes.body < bytes.end;
+}
+
+fn positive_count(input: read [u8], field: read Der) u32 {
+    if !uint_valid(input,field.body,field.end) { return 0; }
+    if field.end-field.body > 5 { return 0; }
+    let at = offset(field.body);
+    let end = offset(field.end);
+    let count: u32 = 0;
+    while at < end {
+        if count > 16777215 { return 0; }
+        let b = input[at];
+        let value: u32 = 0;
+        unchecked { @c++ { ${value} = ${b}; } }
+        count = count*256+value;
+        at += 1;
+    }
+    return count;
+}
+
+fn valid_prf(input: read [u8], start: read u64, end: read u64) bool {
+    if start > end { return false; }
+    let size = offset(end-start);
+    if size != 12 && size != 14 { return false; }
+    let at = offset(start);
+    let i: usize = 0;
+    while i < size {
+        if size == 12 && i == 1 {
+            if input[at+1] != 10 { return false; }
+        } else if input[at+i] != prf_byte(i) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+struct Envelope {
+    start: usize;
+    end: usize;
+    iv: usize;
+    salt_start: usize;
+    salt_end: usize;
+    iterations: u32;
+
+    new() {
+        self.start = 0;
+        self.end = 0;
+        self.iv = 0;
+        self.salt_start = 0;
+        self.salt_end = 0;
+        self.iterations = 0;
+    }
+
+    fn parse_kdf(self, input: read [u8], kdf: read Der) bool {
+        let limit = kdf.end;
+        let oid = der(input,kdf.body,limit,6);
+        if !identifier(input,kdf.body,oid.end,1) { return false; }
+        let params = der(input,oid.end,limit,48);
+        if params.end != limit { return false; }
+        let salt = der(input,params.body,limit,4);
+        if salt.end == 0 || salt.end == salt.body { return false; }
+        let count = der(input,salt.end,limit,2);
+        let iterations = positive_count(input,count);
+        if iterations == 0 { return false; }
+        let at = count.end;
+        if at < limit {
+            if input[offset(at)] == 2 {
+                let length = der(input,at,limit,2);
+                if positive_count(input,length) != 32 { return false; }
+                at = length.end;
+            }
+        }
+        if !valid_prf(input,at,limit) { return false; }
+        self.salt_start = offset(salt.body);
+        self.salt_end = offset(salt.end);
+        self.iterations = iterations;
+        return true;
+    }
+
+    fn parse(self, input: read [u8]) bool {
+        let size = extent(input);
+        let outer = der(input,0,size,48);
+        if outer.end == 0 || outer.end != size { return false; }
+        let alg = der(input,outer.body,size,48);
+        if alg.end == 0 { return false; }
+        let oid = der(input,alg.body,alg.end,6);
+        if !identifier(input,alg.body,oid.end,0) { return false; }
+        let params = der(input,oid.end,alg.end,48);
+        if params.end != alg.end { return false; }
+        let kdf = der(input,params.body,params.end,48);
+        if kdf.end == 0 { return false; }
+        if !self.parse_kdf(input,kdf) { return false; }
+        let cipher = der(input,kdf.end,params.end,48);
+        if cipher.end != params.end { return false; }
+        let cipher_oid = der(input,cipher.body,cipher.end,6);
+        if !identifier(input,cipher.body,cipher_oid.end,2) { return false; }
+        let iv = der(input,cipher_oid.end,cipher.end,4);
+        if iv.end != cipher.end || iv.end-iv.body != 16 { return false; }
+        let encrypted = der(input,alg.end,size,4);
+        if encrypted.end != size || encrypted.end == encrypted.body { return false; }
+        if (encrypted.end-encrypted.body)%16 != 0 { return false; }
+        self.start = offset(encrypted.body);
+        self.end = offset(encrypted.end);
+        self.iv = offset(iv.body);
+        return true;
+    }
+}
+
+pub fn decrypt_der(input: read [u8], password: read [u8], max_iterations: read u32,
+                   output: [u8]) Result<usize,Error> {
+    let enc = Envelope::new();
+    if !enc.parse(input) { return Result::Err(Error::InvalidEnvelope); }
+    if enc.iterations > max_iterations { return Result::Err(Error::IterationLimit); }
+    let width = enc.end-enc.start;
+    if width > output.len() { return Result::Err(Error::BufferTooSmall); }
+    let work = Materials::new();
+    match derive_sha256(password,input[enc.salt_start..enc.salt_end],enc.iterations,work.key) {
+        Result::Ok(value) => {},
+        _ => { return Result::Err(Error::InvalidPasswordLength); }
+    }
+    let i: usize = 0;
+    while i < 16 { work.iv[i] = input[enc.iv+i]; i += 1; }
+    let used: usize = 0;
+    match cbc_decrypt_padded(work.key,work.iv,input[enc.start..enc.end],output) {
+        Result::Ok(length) => { used = length; },
+        _ => { return Result::Err(Error::InvalidPasswordOrData); }
+    }
+    if !valid_private_info(output[0..used]) {
+        i = 0;
+        while i < width { output[i] = 0; i += 1; }
+        return Result::Err(Error::InvalidPasswordOrData);
+    }
+    return Result::Ok(used);
+}
+
+fn count_width(value: read u32) usize {
+    if value < 128 { return 1; }
+    if value < 32768 { return 2; }
+    if value < 8388608 { return 3; }
+    if value < 2147483648 { return 4; }
+    return 5;
+}
+
+fn write_oid(output: [u8], at: read usize, kind: read usize) {
+    let i: usize = 0;
+    while i < 11 { output[at+i] = oid_byte(kind,i); i += 1; }
+}
+
+// The enclosing routine has checked 95+width bytes. Every inner length
+// is a single DER octet, including the optional leading zero in the count.
+fn write_algorithm(material: read Materials, count: read u32, width: read usize, output: [u8]) {
+    let n: u8 = 0;
+    let value: u64 = 0;
+    unchecked { @c++(includes={"stdint.h"}) {
+        ${n} = static_cast<uint8_t>(${width});
+        ${value} = ${count};
+    } }
+    output[0] = 48; output[1] = 93+n;
+    write_oid(output,2,0);
+    output[13] = 48; output[14] = 80+n;
+    output[15] = 48; output[16] = 47+n;
+    write_oid(output,17,1);
+    output[28] = 48; output[29] = 34+n;
+    output[30] = 4; output[31] = 16;
+    let i: usize = 0;
+    while i < 16 { output[32+i] = material.salt[i]; i += 1; }
+    output[48] = 2; output[49] = n;
+    i = 0;
+    let shift: u64 = 0;
+    while i < width {
+        output[49+width-i] = der_octet(value,shift);
+        shift += 8;
+        i += 1;
+    }
+    let at = 50+width;
+    i = 0;
+    while i < 14 { output[at+i] = prf_byte(i); i += 1; }
+    output[at+14] = 48; output[at+15] = 29;
+    write_oid(output,at+16,2);
+    output[at+27] = 4; output[at+28] = 16;
+    i = 0;
+    while i < 16 { output[at+29+i] = material.iv[i]; i += 1; }
+}
+
+pub fn encrypt_der(input: read [u8], password: read [u8], iterations: read u32,
+                   output: [u8]) Result<usize,Error> {
+    if iterations == 0 { return Result::Err(Error::InvalidIterations); }
+    let size = extent(input);
+    if size > 4294967040 || !valid_private_info(input) { return Result::Err(Error::InvalidPrivateKey); }
+    let width = count_width(iterations);
+    let encrypted = size+16-size%16;
+    let alg: u64 = 0;
+    unchecked { @c++ { ${alg} = 95+${width}; } }
+    let body = alg+der_header_size(encrypted)+encrypted;
+    let outer = der_header_size(body);
+    let total = outer+body;
+    if total > extent(output) { return Result::Err(Error::BufferTooSmall); }
+    let work = Materials::new();
+    match fill(work.salt) {
+        Result::Ok(value) => {},
+        _ => { return Result::Err(Error::RandomFailed); }
+    }
+    match fill(work.iv) {
+        Result::Ok(value) => {},
+        _ => { return Result::Err(Error::RandomFailed); }
+    }
+    match derive_sha256(password,work.salt,iterations,work.key) {
+        Result::Ok(value) => {},
+        _ => { return Result::Err(Error::InvalidPasswordLength); }
+    }
+    write_der_header(48,body,output);
+    let start = offset(outer);
+    let at = start+95+width;
+    let end = offset(total);
+    write_algorithm(work,iterations,width,output[start..at]);
+    let header = write_der_header(4,encrypted,output[at..end]);
+    let next = at+offset(header);
+    match cbc_encrypt_padded(work.key,work.iv,input,output[next..end]) {
+        Result::Ok(value) => { return Result::Ok(end); },
+        _ => { return Result::Err(Error::BufferTooSmall); }
+    }
+}
+
+pub fn encrypt_pem(input: read [u8], password: read [u8], iterations: read u32,
+                   scratch: [u8], output: [u8]) Result<usize,Error> {
+    let used = encrypt_der(input,password,iterations,scratch)?;
+    let label = Label::new();
+    match pem::encode(scratch[0..used],label.bytes,output) {
+        Result::Ok(length) => { let n = length; return Result::Ok(n); },
+        _ => { return Result::Err(Error::BufferTooSmall); }
+    }
+}
+
+pub fn decrypt_pem(input: read [u8], password: read [u8], max_iterations: read u32,
+                   scratch: [u8], output: [u8]) Result<usize,Error> {
+    let label = Label::new();
+    let used: usize = 0;
+    match pem::decode(input,label.bytes,scratch) {
+        Result::Ok(length) => { used = length; },
+        Result::Err(BufferTooSmall) => { return Result::Err(Error::BufferTooSmall); },
+        _ => { return Result::Err(Error::InvalidEnvelope); }
+    }
+    return decrypt_der(scratch[0..used],password,max_iterations,output);
+}

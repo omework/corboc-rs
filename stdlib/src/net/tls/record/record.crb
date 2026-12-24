@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded TLS 1.3 record framing.
+use std::Result;
+
+pub const HANDSHAKE: u8 = 22;
+pub const APPLICATION_DATA: u8 = 23;
+pub const ALERT: u8 = 21;
+pub const CHANGE_CIPHER_SPEC: u8 = 20;
+const HEADER_SIZE: usize = 5;
+const TAG_SIZE: usize = 16;
+const CONTENT_LIMIT: usize = 16384;
+const INNER_LIMIT: usize = 16385;
+
+pub enum Error {
+    BufferTooSmall, RecordOverflow, InvalidRecord, AuthenticationFailed,
+    WrongDirection, KeyLimit, Closed, Failed, Transport, Truncated
+}
+
+pub struct Record {
+    content_type: u8;
+    length: u64;
+    closing: bool;
+
+    new(kind: read u8, size: read usize, closing: read bool) {
+        self.content_type = kind;
+        let n: u64 = 0;
+        unchecked { @c++ { ${n} = ${size}; } }
+        self.length = n;
+        self.closing = closing;
+    }
+
+    pub fn kind(self: read) u8 { let k = self.content_type; return k; }
+    pub fn len(self: read) u64 { let n = self.length; return n; }
+    pub fn is_close_notify(self: read) bool { let flag = self.closing; return flag; }
+}
+
+fn header(kind: read u8, version: read u8, size: read usize, output: [u8]) {
+    let high: u8 = 0;
+    let low: u8 = 0;
+    unchecked {
+        @c++(includes={"stdint.h"}) {
+            ${high} = static_cast<uint8_t>(${size} >> 8);
+            ${low} = static_cast<uint8_t>(${size});
+        }
+    }
+    output[0] = kind;
+    output[1] = 3;
+    output[2] = version;
+    output[3] = high;
+    output[4] = low;
+}
+
+fn body_len(input: read [u8]) usize {
+    let high = input[3];
+    let low = input[4];
+    let size: usize = 0;
+    unchecked { @c++ { ${size} = 256 * ${high} + ${low}; } }
+    return size;
+}
+
+pub fn max_body(kind: read u8) usize {
+    if kind == APPLICATION_DATA { return INNER_LIMIT+TAG_SIZE; }
+    return CONTENT_LIMIT;
+}
+
+fn valid_plaintext(kind: read u8, input: read [u8]) bool {
+    let n = input.len();
+    if kind == CHANGE_CIPHER_SPEC {
+        if n != 1 { return false; }
+        return input[0] == 1;
+    }
+    if kind == HANDSHAKE { return n != 0; }
+    return kind == ALERT && n == 2;
+}
+
+pub fn encode_plaintext(kind: read u8, initial_client_hello: read bool, content: read [u8],
+                        wire: [u8]) Result<usize,Error> {
+    let n = content.len();
+    if n > CONTENT_LIMIT { return Result::Err(Error::RecordOverflow); }
+    if !valid_plaintext(kind,content) { return Result::Err(Error::InvalidRecord); }
+    let version: u8 = 3;
+    if initial_client_hello {
+        if kind != HANDSHAKE || content[0] != 1 { return Result::Err(Error::InvalidRecord); }
+        version = 1;
+    }
+    let total = HEADER_SIZE+n;
+    if wire.len() < total { return Result::Err(Error::BufferTooSmall); }
+    header(kind,version,n,wire);
+    let i: usize = 0;
+    while i < n { wire[HEADER_SIZE+i] = content[i]; i += 1; }
+    return Result::Ok(total);
+}
+
+pub fn decode_plaintext(wire: read [u8]) Result<Record,Error> {
+    let total = wire.len();
+    if total < HEADER_SIZE { return Result::Err(Error::InvalidRecord); }
+    let size = body_len(wire);
+    if size > CONTENT_LIMIT { return Result::Err(Error::RecordOverflow); }
+    if total != HEADER_SIZE+size { return Result::Err(Error::InvalidRecord); }
+    let kind = wire[0];
+    if !valid_plaintext(kind,wire[HEADER_SIZE..total]) { return Result::Err(Error::InvalidRecord); }
+    let closing = false;
+    if kind == ALERT { closing = wire[6] == 0; }
+    return Result::Ok(Record::new(kind,size,closing));
+}

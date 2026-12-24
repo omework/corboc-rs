@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! PBKDF2-HMAC-SHA-256 over caller-owned initialized output.
+use std::Result;
+use std::crypto::sha256::{hmac,hmac_parts,Digest};
+
+pub enum Error { InvalidIterations, InvalidOutputLength, InputTooLong }
+
+struct Work {
+    counter: [u8];
+    previous: [u8];
+    empty: [u8];
+
+    new() {
+        self.counter.push(0); self.counter.push(0);
+        self.counter.push(0); self.counter.push(1);
+        self.previous.push(0); self.previous.push(0); self.previous.push(0); self.previous.push(0);
+        self.previous.push(0); self.previous.push(0); self.previous.push(0); self.previous.push(0);
+        self.previous.push(0); self.previous.push(0); self.previous.push(0); self.previous.push(0);
+        self.previous.push(0); self.previous.push(0); self.previous.push(0); self.previous.push(0);
+        self.previous.push(0); self.previous.push(0); self.previous.push(0); self.previous.push(0);
+        self.previous.push(0); self.previous.push(0); self.previous.push(0); self.previous.push(0);
+        self.previous.push(0); self.previous.push(0); self.previous.push(0); self.previous.push(0);
+        self.previous.push(0); self.previous.push(0); self.previous.push(0); self.previous.push(0);
+    }
+
+    // RFC 8018 uses a one-based, big-endian block number. The public
+    // output limit guarantees representability even for the last block.
+    fn select_block(self, index: read usize) {
+        let i: usize = 0;
+        while i < 4 {
+            let part = index >> ((3 - i) * 8);
+            let byte: u8 = 0;
+            unchecked { @c++(includes={"stdint.h"}) { ${byte} = static_cast<uint8_t>(${part}); } }
+            self.counter[i] = byte;
+            i += 1;
+        }
+    }
+}
+
+// Save the complete tag for the next round even on the final short block.
+fn accumulate(previous: [u8], tag: read Digest, output: [u8], first: read bool) {
+    let i: usize = 0;
+    while i < 32 {
+        previous[i] = tag.index(i);
+        i += 1;
+    }
+    let n = output.len();
+    i = 0;
+    if first {
+        while i < n {
+            output[i] = previous[i];
+            i += 1;
+        }
+    } else {
+        while i < n {
+            let old = output[i];
+            output[i] = old ^ previous[i];
+            i += 1;
+        }
+    }
+}
+
+// Keep each returned digest local to one PRF application.
+fn initial(password: read [u8], salt: read [u8], work: Work, output: [u8]) bool {
+    match hmac_parts(password,work.empty,salt,work.counter) {
+        Result::Ok(tag) => {
+            accumulate(work.previous,tag,output,true);
+            return true;
+        },
+        _ => { return false; }
+    }
+}
+
+fn next_round(password: read [u8], work: Work, output: [u8]) bool {
+    match hmac(password,work.previous) {
+        Result::Ok(tag) => {
+            accumulate(work.previous,tag,output,false);
+            return true;
+        },
+        _ => { return false; }
+    }
+}
+
+pub fn derive_sha256(password: read [u8], salt: read [u8], iterations: read u32, output: [u8]) Result<(),Error> {
+    if iterations == 0 { return Result::Err(Error::InvalidIterations); }
+    let length = output.len();
+    if length == 0 || length > 137438953440 { return Result::Err(Error::InvalidOutputLength); }
+    if password.len() > 2305843009213693951 { return Result::Err(Error::InputTooLong); }
+    if salt.len() > 2305843009213693883 { return Result::Err(Error::InputTooLong); }
+    let work = Work::new();
+    return fill(password,salt,iterations,output,work);
+}
+
+fn fill(password: read [u8], salt: read [u8], iterations: read u32, output: [u8], work: Work) Result<(),Error> {
+    let length = output.len();
+    let start: usize = 0;
+    while start < length {
+        let end = start + 32;
+        if end > length { end = length; }
+        work.select_block(start / 32 + 1);
+        if !initial(password,salt,work,output[start..end]) {
+            return Result::Err(Error::InputTooLong);
+        }
+        let round: u32 = 1;
+        while round < iterations {
+            if !next_round(password,work,output[start..end]) {
+                return Result::Err(Error::InputTooLong);
+            }
+            round += 1;
+        }
+        start = end;
+    }
+    return Result::Ok(());
+}

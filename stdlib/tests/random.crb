@@ -1,0 +1,21 @@
+use std::Result;
+use std::crypto::random::fill;
+#(if: target.os == "macos" || target.os == "linux")
+use std::sys::unix::random::read_random;
+#(endif)
+#(if: target.os == "windows")
+use std::sys::win::random::read_random;
+#(endif)
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let b=Bytes::new();
+    match fill(b.data) {Result::Ok(v)=>{},_=>{return 1;}}
+    b.data.push(55); b.data.push(0); b.data.push(0); b.data.push(77);
+    let (status,count)=read_random(b.data[1..3]);
+    if status!=0 || count!=2 {return 2;}
+    match fill(b.data[1..3]) {Result::Ok(v)=>{},_=>{return 3;}}
+    if b.data[0]!=55 || b.data[3]!=77 {return 4;}
+    return 42;
+}

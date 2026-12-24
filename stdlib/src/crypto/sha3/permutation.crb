@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! FIPS 202 Keccak-f[1600]. Lane (x,y) has index x + 5*y.
+const MASK: u64 = 18446744073709551615;
+
+fn rotate(word: read u64, count: read usize) u64 {
+    if count == 0 {
+        let copy = word;
+        return copy;
+    }
+    return ((word & (MASK >> count)) << count) | (word >> (64 - count));
+}
+
+fn rotation(i: read usize) usize {
+    let value: usize = 0;
+    match i {
+        0 => { value = 0; },
+        1 => { value = 1; },
+        2 => { value = 62; },
+        3 => { value = 28; },
+        4 => { value = 27; },
+        5 => { value = 36; },
+        6 => { value = 44; },
+        7 => { value = 6; },
+        8 => { value = 55; },
+        9 => { value = 20; },
+        10 => { value = 3; },
+        11 => { value = 10; },
+        12 => { value = 43; },
+        13 => { value = 25; },
+        14 => { value = 39; },
+        15 => { value = 41; },
+        16 => { value = 45; },
+        17 => { value = 15; },
+        18 => { value = 21; },
+        19 => { value = 8; },
+        20 => { value = 18; },
+        21 => { value = 2; },
+        22 => { value = 61; },
+        23 => { value = 56; },
+        _ => { value = 14; }
+    }
+    return value;
+}
+
+fn constant(i: read usize) u64 {
+    let value: u64 = 0;
+    match i {
+        0 => { value = 1; },
+        1 => { value = 32898; },
+        2 => { value = 9223372036854808714; },
+        3 => { value = 9223372039002292224; },
+        4 => { value = 32907; },
+        5 => { value = 2147483649; },
+        6 => { value = 9223372039002292353; },
+        7 => { value = 9223372036854808585; },
+        8 => { value = 138; },
+        9 => { value = 136; },
+        10 => { value = 2147516425; },
+        11 => { value = 2147483658; },
+        12 => { value = 2147516555; },
+        13 => { value = 9223372036854775947; },
+        14 => { value = 9223372036854808713; },
+        15 => { value = 9223372036854808579; },
+        16 => { value = 9223372036854808578; },
+        17 => { value = 9223372036854775936; },
+        18 => { value = 32778; },
+        19 => { value = 9223372039002259466; },
+        20 => { value = 9223372039002292353; },
+        21 => { value = 9223372036854808704; },
+        22 => { value = 2147483649; },
+        _ => { value = 9223372039002292232; }
+    }
+    return value;
+}
+
+// Theta, Rho and Pi read the original lanes until all rotations are ready.
+fn mix(lanes: read [u64], parity: [u64], mixed: [u64]) {
+    let x: usize = 0;
+    while x < 5 {
+        parity[x] = lanes[x] ^ lanes[x+5] ^ lanes[x+10] ^ lanes[x+15] ^ lanes[x+20];
+        x += 1;
+    }
+    x = 0;
+    while x < 5 {
+        let correction = parity[(x+4)%5] ^ rotate(parity[(x+1)%5],1);
+        let y: usize = 0;
+        while y < 5 {
+            let at = x + 5*y;
+            let target = y + 5*((2*x + 3*y)%5);
+            mixed[target] = rotate(lanes[at] ^ correction,rotation(at));
+            y += 1;
+        }
+        x += 1;
+    }
+}
+
+// Chi reads one complete row of the previous phase at a time.
+fn combine(lanes: [u64], mixed: read [u64]) {
+    let row: usize = 0;
+    while row < 25 {
+        let x: usize = 0;
+        while x < 5 {
+            let next = mixed[row + (x+1)%5];
+            let after = mixed[row + (x+2)%5];
+            lanes[row+x] = mixed[row+x] ^ ((next ^ MASK) & after);
+            x += 1;
+        }
+        row += 5;
+    }
+}
+
+fn permute(lanes: [u64], parity: [u64], mixed: [u64]) {
+    let round: usize = 0;
+    while round < 24 {
+        mix(lanes,parity,mixed);
+        combine(lanes,mixed);
+        let first = lanes[0];
+        lanes[0] = first ^ constant(round);
+        round += 1;
+    }
+}

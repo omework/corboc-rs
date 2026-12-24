@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! AES-GCM with a detached 16-byte tag and 12-byte nonce.
+//! Use a distinct nonce for each encryption under a given key.
+use std::Result;
+
+pub enum Error { LengthMismatch, InputTooLong, AuthenticationFailed }
+
+pub struct Tag {
+    pub data: [u8];
+
+    new(mask: read Block, auth: read Ghash) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        let i: usize = 0;
+        while i < 16 {
+            let word = auth.high;
+            if i >= 8 { word = auth.low; }
+            let part = word >> ((7-i%8)*8);
+            let octet: u8 = 0;
+            unchecked { @c++(includes={"stdint.h"}) { ${octet} = static_cast<uint8_t>(${part}); } }
+            self.data[i] = mask.data[i] ^ octet;
+            i += 1;
+        }
+    }
+
+    fn matches(self: read, supplied: read [u8]) bool {
+        let diff: u8 = 0;
+        let i: usize = 0;
+        while i < 16 {
+            diff = diff | (self.data[i] ^ supplied[i]);
+            i += 1;
+        }
+        return diff == 0;
+    }
+}
+
+fn counter_block(schedule: read Schedule, nonce: read [u8], counter: read u32, block: Block) {
+    let i: usize = 0;
+    while i < 12 { block.data[i] = nonce[i]; i += 1; }
+    block.store(12,counter);
+    block.apply(schedule,false);
+}
+
+fn crypt(schedule: read Schedule, nonce: read [u8], input: read [u8], output: [u8]) {
+    let block = Block::new();
+    let at: usize = 0;
+    let size = input.len();
+    let counter: u32 = 1;
+    while at < size {
+        counter += 1;
+        counter_block(schedule,nonce,counter,block);
+        let i: usize = 0;
+        while i < 16 && at < size {
+            output[at] = input[at] ^ block.data[i];
+            i += 1;
+            at += 1;
+        }
+    }
+}
+
+fn compute_tag(schedule: read Schedule, nonce: read [u8], aad: read [u8], ciphertext: read [u8]) Tag {
+    let block = Block::new();
+    block.apply(schedule,false);
+    let auth = Ghash::new(block.data);
+    auth.update(aad);
+    auth.update(ciphertext);
+    auth.lengths(aad.len(),ciphertext.len());
+    counter_block(schedule,nonce,1,block);
+    return Tag::new(block,auth);
+}
+
+fn seal_message(schedule: read Schedule, nonce: read [u8], aad: read [u8],
+                plaintext: read [u8], ciphertext: [u8]) Result<Tag,Error> {
+    let n = plaintext.len();
+    if schedule.rounds == 0 || nonce.len() != 12 || n != ciphertext.len() {
+        return Result::Err(Error::LengthMismatch);
+    }
+    if n > 68719476704 || aad.len() > 2305843009213693951 {
+        return Result::Err(Error::InputTooLong);
+    }
+    crypt(schedule,nonce,plaintext,ciphertext);
+    return Result::Ok(compute_tag(schedule,nonce,aad,ciphertext));
+}
+
+fn open_message(schedule: read Schedule, nonce: read [u8], aad: read [u8],
+                ciphertext: read [u8], tag: read [u8], plaintext: [u8]) Result<(),Error> {
+    let n = ciphertext.len();
+    if schedule.rounds == 0 || nonce.len() != 12 || tag.len() != 16 || n != plaintext.len() {
+        return Result::Err(Error::LengthMismatch);
+    }
+    if n > 68719476704 || aad.len() > 2305843009213693951 {
+        return Result::Err(Error::InputTooLong);
+    }
+    let expected = compute_tag(schedule,nonce,aad,ciphertext);
+    if !expected.matches(tag) { return Result::Err(Error::AuthenticationFailed); }
+    crypt(schedule,nonce,ciphertext,plaintext);
+    return Result::Ok(());
+}
+
+pub struct AES128GCM {
+    schedule: Schedule;
+
+    /// A key of the wrong length leaves the schedule invalid. Operations
+    /// return LengthMismatch before reading or writing message contents.
+    pub new(key: read [u8]) {
+        self.schedule = Schedule::new();
+        if key.len() == 16 { self.schedule.expand(key); }
+    }
+
+    pub fn seal(self: read, nonce: read [u8], aad: read [u8],
+                plaintext: read [u8], ciphertext: [u8]) Result<Tag,Error> {
+        return seal_message(self.schedule,nonce,aad,plaintext,ciphertext);
+    }
+
+    pub fn open(self: read, nonce: read [u8], aad: read [u8],
+                ciphertext: read [u8], tag: read [u8], plaintext: [u8]) Result<(),Error> {
+        return open_message(self.schedule,nonce,aad,ciphertext,tag,plaintext);
+    }
+}
+
+pub struct AES256GCM {
+    schedule: Schedule;
+
+    /// A key of the wrong length leaves the schedule invalid. Operations
+    /// return LengthMismatch before reading or writing message contents.
+    pub new(key: read [u8]) {
+        self.schedule = Schedule::new();
+        if key.len() == 32 { self.schedule.expand(key); }
+    }
+
+    pub fn seal(self: read, nonce: read [u8], aad: read [u8],
+                plaintext: read [u8], ciphertext: [u8]) Result<Tag,Error> {
+        return seal_message(self.schedule,nonce,aad,plaintext,ciphertext);
+    }
+
+    pub fn open(self: read, nonce: read [u8], aad: read [u8],
+                ciphertext: read [u8], tag: read [u8], plaintext: [u8]) Result<(),Error> {
+        return open_message(self.schedule,nonce,aad,ciphertext,tag,plaintext);
+    }
+}

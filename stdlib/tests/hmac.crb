@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::crypto::sha256::{hmac,hmac_parts,Digest};
+use std::Result;
+
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+
+// Compare every byte, grouping each expected digest in big-endian words.
+fn word(hash: read Digest, at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash.index(at+i);
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn same(hash: read Digest,a:u64,b:u64,c:u64,d:u64) bool {
+    if hash.len()!=32 {return false;}
+    if word(hash,0)!=a || word(hash,8)!=b {return false;}
+    if word(hash,16)!=c || word(hash,24)!=d {return false;}
+    return true;
+}
+
+
+fn main() i64 {
+    let key=Bytes::new();
+    let msg=Bytes::new();
+    key.data.push(74); key.data.push(101); key.data.push(102); key.data.push(101);
+    msg.data.push(119); msg.data.push(104); msg.data.push(97); msg.data.push(116);
+    msg.data.push(32); msg.data.push(100); msg.data.push(111); msg.data.push(32);
+    msg.data.push(121); msg.data.push(97); msg.data.push(32); msg.data.push(119);
+    msg.data.push(97); msg.data.push(110); msg.data.push(116); msg.data.push(32);
+    msg.data.push(102); msg.data.push(111); msg.data.push(114); msg.data.push(32);
+    msg.data.push(110); msg.data.push(111); msg.data.push(116); msg.data.push(104);
+    msg.data.push(105); msg.data.push(110); msg.data.push(103); msg.data.push(63);
+    match hmac(key.data,msg.data) {
+        Result::Ok(hash)=>{if !same(hash,6619378061930427726,7639270613698573767,6485252769642396035,11379567911743797315) {return 1;}},
+        _=>{return 2;}
+    }
+    let before=Bytes::new();before.data.push(1);
+    let after=Bytes::new();after.data.push(2);
+    match hmac_parts(key.data,before.data,msg.data,after.data) {
+        Result::Ok(hash)=>{if !same(hash,10308345326412282261,1878885748138286682,11319609208477014810,15407461593933670705) {return 3;}},
+        _=>{return 4;}
+    }
+    return 42;
+}

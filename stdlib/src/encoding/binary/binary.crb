@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Byte and canonical boolean encodings over caller-owned initialized storage.
+//! Only the requested prefix is used. Short-buffer errors leave output unchanged.
+//! Scalar bit conversions use the native ABI. Indexing and length checks stay in Corbo.
+
+use std::Result;
+
+pub enum Error {
+    BufferTooSmall,
+    InvalidBoolean
+}
+
+/// Copies the first initialized byte into an independent result.
+pub fn read_u8(input: read [u8]) Result<u8,Error> {
+    if input.len()<1 { return Result::Err(Error::BufferTooSmall); }
+    let byte=input[0];
+    return Result::Ok(byte);
+}
+
+/// Writes the first initialized byte without growing or changing trailing bytes.
+pub fn write_u8(value: read u8,output: [u8]) Result<usize,Error> {
+    if output.len()<1 { return Result::Err(Error::BufferTooSmall); }
+    output[0]=value;
+    return Result::Ok(1);
+}
+
+/// Accepts exactly zero and one; other byte values are not boolean encodings.
+pub fn read_bool(input: read [u8]) Result<bool,Error> {
+    if input.len()<1 { return Result::Err(Error::BufferTooSmall); }
+    let byte=input[0];
+    if byte==0 { return Result::Ok(false); }
+    if byte==1 { return Result::Ok(true); }
+    return Result::Err(Error::InvalidBoolean);
+}
+
+/// Encodes false as zero and true as one in the first initialized byte.
+pub fn write_bool(value: read bool,output: [u8]) Result<usize,Error> {
+    if output.len()<1 { return Result::Err(Error::BufferTooSmall); }
+    if value { output[0]=1; } else { output[0]=0; }
+    return Result::Ok(1);
+}
+
+// The selected field is at most eight bytes. No native pointer reaches the
+// input or output buffer. Byte order never depends on the build host.
+fn read_word(input: read [u8], width: read usize, little: read bool) Result<u64,Error> {
+    if input.len() < width { return Result::Err(Error::BufferTooSmall); }
+    let bits: u64 = 0;
+    let i: usize = 0;
+    while i < width {
+        let at = i;
+        if little { at = width - i - 1; }
+        let byte = input[at];
+        let wide: u64 = 0;
+        unchecked {
+            @c++ { ${wide} = ${byte}; }
+        }
+        bits = (bits << 8) | wide;
+        i += 1;
+    }
+    return Result::Ok(bits);
+}
+
+fn write_word(bits: read u64, width: read usize, little: read bool, output: [u8]) Result<usize,Error> {
+    if output.len() < width { return Result::Err(Error::BufferTooSmall); }
+    let i: usize = 0;
+    while i < width {
+        let at = i;
+        if !little { at = width - i - 1; }
+        let word = bits >> (i * 8);
+        let byte: u8 = 0;
+        unchecked {
+            @c++(includes={"stdint.h"}) { ${byte} = static_cast<uint8_t>(${word}); }
+        }
+        output[at] = byte;
+        i += 1;
+    }
+    let count = width;
+    return Result::Ok(count);
+}
+
+fn to_u16(bits: read u64) u16 {
+    let value: u16 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            const uint16_t raw = static_cast<uint16_t>(${bits});
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&${value}, &raw, sizeof(raw));
+        }
+    }
+    return value;
+}
+
+fn from_u16(value: read u16) u64 {
+    let bits: u64 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            uint16_t raw;
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&raw, &${value}, sizeof(raw));
+            ${bits} = raw;
+        }
+    }
+    return bits;
+}
+
+pub fn read_u16_le(input: read [u8]) Result<u16,Error> {
+    return Result::Ok(to_u16(read_word(input, 2, true)?));
+}
+
+pub fn write_u16_le(value: read u16, output: [u8]) Result<usize,Error> {
+    return write_word(from_u16(value), 2, true, output);
+}
+
+pub fn read_u16_be(input: read [u8]) Result<u16,Error> {
+    return Result::Ok(to_u16(read_word(input, 2, false)?));
+}
+
+pub fn write_u16_be(value: read u16, output: [u8]) Result<usize,Error> {
+    return write_word(from_u16(value), 2, false, output);
+}
+
+fn to_u32(bits: read u64) u32 {
+    let value: u32 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            const uint32_t raw = static_cast<uint32_t>(${bits});
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&${value}, &raw, sizeof(raw));
+        }
+    }
+    return value;
+}
+
+fn from_u32(value: read u32) u64 {
+    let bits: u64 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            uint32_t raw;
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&raw, &${value}, sizeof(raw));
+            ${bits} = raw;
+        }
+    }
+    return bits;
+}
+
+pub fn read_u32_le(input: read [u8]) Result<u32,Error> {
+    return Result::Ok(to_u32(read_word(input, 4, true)?));
+}
+
+pub fn write_u32_le(value: read u32, output: [u8]) Result<usize,Error> {
+    return write_word(from_u32(value), 4, true, output);
+}
+
+pub fn read_u32_be(input: read [u8]) Result<u32,Error> {
+    return Result::Ok(to_u32(read_word(input, 4, false)?));
+}
+
+pub fn write_u32_be(value: read u32, output: [u8]) Result<usize,Error> {
+    return write_word(from_u32(value), 4, false, output);
+}
+
+pub fn read_u64_le(input: read [u8]) Result<u64,Error> {
+    return read_word(input, 8, true);
+}
+
+pub fn write_u64_le(value: read u64, output: [u8]) Result<usize,Error> {
+    return write_word(value, 8, true, output);
+}
+
+pub fn read_u64_be(input: read [u8]) Result<u64,Error> {
+    return read_word(input, 8, false);
+}
+
+pub fn write_u64_be(value: read u64, output: [u8]) Result<usize,Error> {
+    return write_word(value, 8, false, output);
+}
+
+fn to_i32(bits: read u64) i32 {
+    let value: i32 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            const uint32_t raw = static_cast<uint32_t>(${bits});
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&${value}, &raw, sizeof(raw));
+        }
+    }
+    return value;
+}
+
+fn from_i32(value: read i32) u64 {
+    let bits: u64 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            uint32_t raw;
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&raw, &${value}, sizeof(raw));
+            ${bits} = raw;
+        }
+    }
+    return bits;
+}
+
+pub fn read_i32_le(input: read [u8]) Result<i32,Error> {
+    return Result::Ok(to_i32(read_word(input, 4, true)?));
+}
+
+pub fn write_i32_le(value: read i32, output: [u8]) Result<usize,Error> {
+    return write_word(from_i32(value), 4, true, output);
+}
+
+pub fn read_i32_be(input: read [u8]) Result<i32,Error> {
+    return Result::Ok(to_i32(read_word(input, 4, false)?));
+}
+
+pub fn write_i32_be(value: read i32, output: [u8]) Result<usize,Error> {
+    return write_word(from_i32(value), 4, false, output);
+}
+
+fn to_i64(bits: read u64) i64 {
+    let value: i64 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            const uint64_t raw = static_cast<uint64_t>(${bits});
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&${value}, &raw, sizeof(raw));
+        }
+    }
+    return value;
+}
+
+fn from_i64(value: read i64) u64 {
+    let bits: u64 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            uint64_t raw;
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&raw, &${value}, sizeof(raw));
+            ${bits} = raw;
+        }
+    }
+    return bits;
+}
+
+pub fn read_i64_le(input: read [u8]) Result<i64,Error> {
+    return Result::Ok(to_i64(read_word(input, 8, true)?));
+}
+
+pub fn write_i64_le(value: read i64, output: [u8]) Result<usize,Error> {
+    return write_word(from_i64(value), 8, true, output);
+}
+
+pub fn read_i64_be(input: read [u8]) Result<i64,Error> {
+    return Result::Ok(to_i64(read_word(input, 8, false)?));
+}
+
+pub fn write_i64_be(value: read i64, output: [u8]) Result<usize,Error> {
+    return write_word(from_i64(value), 8, false, output);
+}
+
+fn to_f32(bits: read u64) f32 {
+    let value: f32 = 0.0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            const uint32_t raw = static_cast<uint32_t>(${bits});
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&${value}, &raw, sizeof(raw));
+        }
+    }
+    return value;
+}
+
+fn from_f32(value: read f32) u64 {
+    let bits: u64 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            uint32_t raw;
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&raw, &${value}, sizeof(raw));
+            ${bits} = raw;
+        }
+    }
+    return bits;
+}
+
+pub fn read_f32_le(input: read [u8]) Result<f32,Error> {
+    return Result::Ok(to_f32(read_word(input, 4, true)?));
+}
+
+pub fn write_f32_le(value: read f32, output: [u8]) Result<usize,Error> {
+    return write_word(from_f32(value), 4, true, output);
+}
+
+pub fn read_f32_be(input: read [u8]) Result<f32,Error> {
+    return Result::Ok(to_f32(read_word(input, 4, false)?));
+}
+
+pub fn write_f32_be(value: read f32, output: [u8]) Result<usize,Error> {
+    return write_word(from_f32(value), 4, false, output);
+}
+
+fn to_f64(bits: read u64) f64 {
+    let value: f64 = 0.0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            const uint64_t raw = static_cast<uint64_t>(${bits});
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&${value}, &raw, sizeof(raw));
+        }
+    }
+    return value;
+}
+
+fn from_f64(value: read f64) u64 {
+    let bits: u64 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            uint64_t raw;
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&raw, &${value}, sizeof(raw));
+            ${bits} = raw;
+        }
+    }
+    return bits;
+}
+
+pub fn read_f64_le(input: read [u8]) Result<f64,Error> {
+    return Result::Ok(to_f64(read_word(input, 8, true)?));
+}
+
+pub fn write_f64_le(value: read f64, output: [u8]) Result<usize,Error> {
+    return write_word(from_f64(value), 8, true, output);
+}
+
+pub fn read_f64_be(input: read [u8]) Result<f64,Error> {
+    return Result::Ok(to_f64(read_word(input, 8, false)?));
+}
+
+pub fn write_f64_be(value: read f64, output: [u8]) Result<usize,Error> {
+    return write_word(from_f64(value), 8, false, output);
+}
+
+fn to_usize(bits: read u64) usize {
+    let value: usize = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            const uint64_t raw = static_cast<uint64_t>(${bits});
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&${value}, &raw, sizeof(raw));
+        }
+    }
+    return value;
+}
+
+fn from_usize(value: read usize) u64 {
+    let bits: u64 = 0;
+    unchecked {
+        @c++(includes={"stdint.h","string.h"}) {
+            uint64_t raw;
+            static_assert(sizeof(raw) == sizeof(${value}));
+            memcpy(&raw, &${value}, sizeof(raw));
+            ${bits} = raw;
+        }
+    }
+    return bits;
+}
+
+pub fn read_usize_le(input: read [u8]) Result<usize,Error> {
+    return Result::Ok(to_usize(read_word(input, 8, true)?));
+}
+
+pub fn write_usize_le(value: read usize, output: [u8]) Result<usize,Error> {
+    return write_word(from_usize(value), 8, true, output);
+}
+
+pub fn read_usize_be(input: read [u8]) Result<usize,Error> {
+    return Result::Ok(to_usize(read_word(input, 8, false)?));
+}
+
+pub fn write_usize_be(value: read usize, output: [u8]) Result<usize,Error> {
+    return write_word(from_usize(value), 8, false, output);
+}

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Public file operations over an owned platform descriptor.
+#(if: target.os == "macos" || target.os == "linux")
+use std::Result;
+use std::sys::unix;
+
+pub enum FileError { InvalidPath, InvalidOptions, Os(i64) }
+
+pub struct File {
+    inner: unix::File;
+    mode: i64;
+
+    new(inner: retain unix::File, mode: read i64)
+    #(return: inner) {
+        self.inner = inner;
+        self.mode = mode;
+    }
+
+    pub fn open(path: read str, mode: read i64) Result<File,FileError> {
+        return open_file(path,mode,4294967295);
+    }
+
+    pub fn create(path: read str, mode: read i64, perm: FilePerm) Result<File,FileError> {
+        let bits: u32 = 4294967295;
+        match perm {
+            FilePerm::DefaultMode => {},
+            FilePerm::Perm(value) => {
+                if value > 511 { return Result::Err(FileError::InvalidOptions); }
+                bits = value;
+            }
+        }
+        return open_file(path,mode | 16,bits);
+    }
+
+    pub fn read(self, buffer: [u8]) Result<usize,FileError> {
+        return transfer(self.inner.read(buffer));
+    }
+
+    pub fn write(self, buffer: read [u8]) Result<usize,FileError> {
+        return transfer(self.inner.write(buffer));
+    }
+
+    pub fn read_at(self: read, buffer: [u8], offset: read u64) Result<usize,FileError> {
+        if !fits_offset(offset,buffer.len()) { return Result::Err(FileError::InvalidOptions); }
+        if buffer.len() == 0 { return Result::Ok(0); }
+        if (self.mode & 3) == 1 { return Result::Err(FileError::InvalidOptions); }
+        return transfer(self.inner.read_at(buffer,offset));
+    }
+
+    pub fn write_at(self: read, buffer: read [u8], offset: read u64) Result<usize,FileError> {
+        if !fits_offset(offset,buffer.len()) { return Result::Err(FileError::InvalidOptions); }
+        if buffer.len() == 0 { return Result::Ok(0); }
+        if (self.mode & 3) == 0 || (self.mode & 4) != 0 { return Result::Err(FileError::InvalidOptions); }
+        return transfer(self.inner.write_at(buffer,offset));
+    }
+
+    pub fn seek(self, from: SeekFrom) Result<u64,FileError> {
+        let origin: i64 = 0;
+        let offset: i64 = 0;
+        match from {
+            SeekFrom::Start(n) => {
+                if n < 0 { return Result::Err(FileError::InvalidOptions); }
+                offset = n;
+            },
+            SeekFrom::Current(n) => { origin = 1; offset = n; },
+            SeekFrom::End(n) => { origin = 2; offset = n; }
+        }
+        match self.inner.seek(offset,origin) {
+            Result::Ok(n) => { let value = n; return Result::Ok(value); },
+            Result::Err(error) => { return Result::Err(translate(error)); }
+        }
+    }
+
+    pub fn sync_all(self) Result<(),FileError> { return status(self.inner.sync_all()); }
+
+    pub fn truncate(self, length: read u64) Result<(),FileError> {
+        if length > 9223372036854775807 { return Result::Err(FileError::InvalidOptions); }
+        return status(self.inner.truncate(length));
+    }
+
+    pub fn stats(self: read) Result<FileStats,FileError> {
+        match self.inner.size() {
+            Result::Ok(n) => { let size = n; return Result::Ok(FileStats::new(size)); },
+            Result::Err(error) => { return Result::Err(translate(error)); }
+        }
+    }
+
+    pub fn rename(source: read str, destination: read str) Result<(),FileError> {
+        #(stack_region:max_size=32K) {
+            let from = Path::new();
+            let to = Path::new();
+            let a = from.prepare(source);
+            let b = to.prepare(destination);
+            if a == 0 || b == 0 { return Result::Err(FileError::InvalidPath); }
+            return status(unix::File::rename(from.bytes[0..a],to.bytes[0..b]));
+        }
+    }
+
+    pub fn delete(path: read str) Result<(),FileError> {
+        #(stack_region:max_size=32K) {
+            let name = Path::new();
+            let n = name.prepare(path);
+            if n == 0 { return Result::Err(FileError::InvalidPath); }
+            return status(unix::File::delete(name.bytes[0..n]));
+        }
+    }
+}
+
+fn fits_offset(offset: read u64, size: read usize) bool {
+    if offset > 9223372036854775807 { return false; }
+    let count: u64 = 0;
+    unchecked { @c++ { ${count} = ${size}; } }
+    return count <= 9223372036854775807-offset;
+}
+
+fn translate(error: read unix::FileError) FileError {
+    match error {
+        InvalidPath => { return FileError::InvalidPath; },
+        Os(code) => { let value = code; return FileError::Os(value); }
+    }
+}
+
+fn transfer(result: Result<usize,unix::FileError>) Result<usize,FileError> {
+    match result {
+        Result::Ok(count) => { let n = count; return Result::Ok(n); },
+        Result::Err(error) => { return Result::Err(translate(error)); }
+    }
+}
+
+fn status(result: Result<(),unix::FileError>) Result<(),FileError> {
+    match result {
+        Result::Ok(value) => { return Result::Ok(()); },
+        Result::Err(error) => { return Result::Err(translate(error)); }
+    }
+}
+
+fn open_file(path: read str, mode: read i64, perm: read u32) Result<File,FileError> {
+    if mode < 0 || mode > 127 { return Result::Err(FileError::InvalidOptions); }
+    let access = mode & 3;
+    if access == 0 { return Result::Err(FileError::InvalidOptions); }
+    if (access & 2) == 0 && (mode & 12) != 0 { return Result::Err(FileError::InvalidOptions); }
+    let create = (mode & 16) != 0;
+    if (mode & 32) != 0 && !create { return Result::Err(FileError::InvalidOptions); }
+    let native_mode = (access-1) | (mode & 124);
+    #(stack_region:max_size=32K) {
+        let name = Path::new();
+        let n = name.prepare(path);
+        if n == 0 { return Result::Err(FileError::InvalidPath); }
+        match unix::File::open(name.bytes[0..n],native_mode,create,perm) {
+            Result::Ok(file) => { return Result::Ok(File::new(file,native_mode)); },
+            Result::Err(error) => { return Result::Err(translate(error)); }
+        }
+    }
+}
+#(endif)

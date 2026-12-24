@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=8K)
+struct Bytes { data:[u8]; new(){} }
+
+
+struct Table {
+    data:[u64];
+    new() {}
+    fn grow(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let dict = Bytes::new();
+    let scratch = Table::new();
+    scratch.grow(); scratch.grow();
+    let h = Table::new(); h.grow();
+    let ll = Table::new(); ll.grow();
+    let off = Table::new(); off.grow();
+    let ml = Table::new(); ml.grow();
+    let state = State::new();
+    dict.data.push(55); dict.data.push(164); dict.data.push(48); dict.data.push(236);
+    dict.data.push(17); dict.data.push(0); dict.data.push(0); dict.data.push(0);
+    dict.data.push(128); dict.data.push(16); dict.data.push(16); dict.data.push(63);
+    dict.data.push(16); dict.data.push(63); dict.data.push(16); dict.data.push(63);
+    dict.data.push(1); dict.data.push(0); dict.data.push(0); dict.data.push(0);
+    dict.data.push(2); dict.data.push(0); dict.data.push(0); dict.data.push(0);
+    dict.data.push(3); dict.data.push(0); dict.data.push(0); dict.data.push(0);
+    dict.data.push(1); dict.data.push(2); dict.data.push(3);
+    if dictionary_number(dict.data) != 17 { return 1; }
+    match load_dictionary(dict.data,scratch.data,h.data,ll.data,off.data,ml.data,state) {
+        Result::Ok(at) => { if at != 28 { return 2; } },
+        _ => { return 3; }
+    }
+    if state.huffman != 1 || state.literal != 5 { return 4; }
+    if state.rep2 != 2 || state.rep3 != 3 { return 5; }
+    let extra = Bytes::new();
+    extra.data.push(4);
+    if history_hash(dict.data,extra.data,28) != 995 { return 6; }
+    dict.data[24] = 4;
+    match load_dictionary(dict.data,scratch.data,h.data,ll.data,off.data,ml.data,state) {
+        Result::Err(error) => {},
+        _ => { return 7; }
+    }
+    if state.rep3 != 3 { return 8; }
+    dict.data[0] = 0;
+    match load_dictionary(dict.data,scratch.data,h.data,ll.data,off.data,ml.data,state) {
+        Result::Ok(at) => { if at != 0 { return 9; } },
+        _ => { return 10; }
+    }
+    return 42;
+}

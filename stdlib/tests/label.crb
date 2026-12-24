@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::net::tls::keys::{hkdf_expand_label,KeyError};
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new(){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+struct LabelBytes { data:[u8]; new(){self.data.push(107);self.data.push(101);self.data.push(121);} }
+fn part_word(hash: read [u8], at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash[at+i];
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn main() i64 {
+    let key=Bytes::new();
+    let label=LabelBytes::new();
+    let context=Bytes::new();
+    context.data[0]=42;
+    let output=Bytes::new();
+    output.data.push(0);
+    match hkdf_expand_label(key.data[0..31],label.data,context.data,output.data) {
+        Result::Err(KeyError::InvalidSecret)=>{},
+        _=>{return 1;}
+    }
+    match hkdf_expand_label(key.data,label.data[0..0],context.data,output.data) {
+        Result::Err(KeyError::InvalidLabel)=>{},
+        _=>{return 2;}
+    }
+    match hkdf_expand_label(key.data,label.data,context.data[0..1],output.data) {
+        Result::Ok(done)=>{},
+        _=>{return 3;}
+    }
+    if part_word(output.data,0)!=9851931413402336273 {return 4;}
+    if part_word(output.data,8)!=11960011522370979366 {return 5;}
+    if part_word(output.data,16)!=1473479993135262377 {return 6;}
+    if part_word(output.data,24)!=12177526967076454605 {return 7;}
+    if output.data[32]!=51 {return 8;}
+    return 42;
+}

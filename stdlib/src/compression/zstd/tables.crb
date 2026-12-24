@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: (MIT OR Apache-2.0) AND BSD-3-Clause
+//! Packed predefined FSE state tables specified by RFC 8878, section 3.1.1.3.2.2.
+// Copyright 2023 The Go Authors. All rights reserved.
+// Entropy decoding adapted to Corbo from Go internal/zstd; RFC-defined tables cross-checked there.
+// Additional BSD-3-Clause terms: stdlib/THIRD_PARTY_NOTICES.txt.
+
+fn literal_length_entry(at: read usize) u64 {
+    let value: u64 = 0;
+    match at {
+        0 => { value = 1024; },
+        1 => { value = 1049600; },
+        2 => { value = 2098433; },
+        3 => { value = 1283; },
+        4 => { value = 1284; },
+        5 => { value = 1286; },
+        6 => { value = 1287; },
+        7 => { value = 1289; },
+        8 => { value = 1290; },
+        9 => { value = 1292; },
+        10 => { value = 1550; },
+        11 => { value = 1296; },
+        12 => { value = 1298; },
+        13 => { value = 1299; },
+        14 => { value = 1301; },
+        15 => { value = 1302; },
+        16 => { value = 1304; },
+        17 => { value = 2098457; },
+        18 => { value = 1306; },
+        19 => { value = 1563; },
+        20 => { value = 1565; },
+        21 => { value = 1567; },
+        22 => { value = 2098176; },
+        23 => { value = 1025; },
+        24 => { value = 1282; },
+        25 => { value = 2098436; },
+        26 => { value = 1285; },
+        27 => { value = 2098439; },
+        28 => { value = 1288; },
+        29 => { value = 2098442; },
+        30 => { value = 1291; },
+        31 => { value = 1549; },
+        32 => { value = 2098448; },
+        33 => { value = 1297; },
+        34 => { value = 2098451; },
+        35 => { value = 1300; },
+        36 => { value = 2098454; },
+        37 => { value = 1303; },
+        38 => { value = 1049; },
+        39 => { value = 1049625; },
+        40 => { value = 2098458; },
+        41 => { value = 1564; },
+        42 => { value = 1566; },
+        43 => { value = 3146752; },
+        44 => { value = 1049601; },
+        45 => { value = 2098434; },
+        46 => { value = 2098435; },
+        47 => { value = 2098437; },
+        48 => { value = 2098438; },
+        49 => { value = 2098440; },
+        50 => { value = 2098441; },
+        51 => { value = 2098443; },
+        52 => { value = 2098444; },
+        53 => { value = 1551; },
+        54 => { value = 2098449; },
+        55 => { value = 2098450; },
+        56 => { value = 2098452; },
+        57 => { value = 2098453; },
+        58 => { value = 2098455; },
+        59 => { value = 2098456; },
+        60 => { value = 1571; },
+        61 => { value = 1570; },
+        62 => { value = 1569; },
+        _ => { value = 1568; }
+    }
+    return value;
+}
+
+fn offset_entry(at: read usize) u64 {
+    let value: u64 = 0;
+    match at {
+        0 => { value = 1280; },
+        1 => { value = 1030; },
+        2 => { value = 1289; },
+        3 => { value = 1295; },
+        4 => { value = 1301; },
+        5 => { value = 1283; },
+        6 => { value = 1031; },
+        7 => { value = 1292; },
+        8 => { value = 1298; },
+        9 => { value = 1303; },
+        10 => { value = 1285; },
+        11 => { value = 1032; },
+        12 => { value = 1294; },
+        13 => { value = 1300; },
+        14 => { value = 1282; },
+        15 => { value = 1049607; },
+        16 => { value = 1291; },
+        17 => { value = 1297; },
+        18 => { value = 1302; },
+        19 => { value = 1284; },
+        20 => { value = 1049608; },
+        21 => { value = 1293; },
+        22 => { value = 1299; },
+        23 => { value = 1281; },
+        24 => { value = 1049606; },
+        25 => { value = 1290; },
+        26 => { value = 1296; },
+        27 => { value = 1308; },
+        28 => { value = 1307; },
+        29 => { value = 1306; },
+        30 => { value = 1305; },
+        _ => { value = 1304; }
+    }
+    return value;
+}
+
+fn match_length_entry(at: read usize) u64 {
+    let value: u64 = 0;
+    match at {
+        0 => { value = 1536; },
+        1 => { value = 1025; },
+        2 => { value = 2098434; },
+        3 => { value = 1283; },
+        4 => { value = 1285; },
+        5 => { value = 1286; },
+        6 => { value = 1288; },
+        7 => { value = 1546; },
+        8 => { value = 1549; },
+        9 => { value = 1552; },
+        10 => { value = 1555; },
+        11 => { value = 1558; },
+        12 => { value = 1561; },
+        13 => { value = 1564; },
+        14 => { value = 1567; },
+        15 => { value = 1569; },
+        16 => { value = 1571; },
+        17 => { value = 1573; },
+        18 => { value = 1575; },
+        19 => { value = 1577; },
+        20 => { value = 1579; },
+        21 => { value = 1581; },
+        22 => { value = 1049601; },
+        23 => { value = 1026; },
+        24 => { value = 2098435; },
+        25 => { value = 1284; },
+        26 => { value = 2098438; },
+        27 => { value = 1287; },
+        28 => { value = 1545; },
+        29 => { value = 1548; },
+        30 => { value = 1551; },
+        31 => { value = 1554; },
+        32 => { value = 1557; },
+        33 => { value = 1560; },
+        34 => { value = 1563; },
+        35 => { value = 1566; },
+        36 => { value = 1568; },
+        37 => { value = 1570; },
+        38 => { value = 1572; },
+        39 => { value = 1574; },
+        40 => { value = 1576; },
+        41 => { value = 1578; },
+        42 => { value = 1580; },
+        43 => { value = 2098177; },
+        44 => { value = 3146753; },
+        45 => { value = 1049602; },
+        46 => { value = 2098436; },
+        47 => { value = 2098437; },
+        48 => { value = 2098439; },
+        49 => { value = 2098440; },
+        50 => { value = 1547; },
+        51 => { value = 1550; },
+        52 => { value = 1553; },
+        53 => { value = 1556; },
+        54 => { value = 1559; },
+        55 => { value = 1562; },
+        56 => { value = 1565; },
+        57 => { value = 1588; },
+        58 => { value = 1587; },
+        59 => { value = 1586; },
+        60 => { value = 1585; },
+        61 => { value = 1584; },
+        62 => { value = 1583; },
+        _ => { value = 1582; }
+    }
+    return value;
+}
+
+// Copy only the table's defined extent, leaving adjacent workspace intact.
+fn predefined(kind: read u64, output: [u64]) bool {
+    if kind > 2 { return false; }
+    let count: usize = 64;
+    if kind == 1 { count = 32; }
+    if output.len() < count { return false; }
+    let i: usize = 0;
+    while i < count {
+        if kind == 0 { output[i] = literal_length_entry(i); }
+        else if kind == 1 { output[i] = offset_entry(i); }
+        else { output[i] = match_length_entry(i); }
+        i += 1;
+    }
+    return true;
+}

@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Static byte-order interfaces share the checked prefix functions.
+
+pub struct LittleEndian {
+    pub fn read_u8(input: read [u8]) Result<u8,Error> {
+        return read_u8(input);
+    }
+    pub fn write_u8(value: read u8, output: [u8]) Result<usize,Error> {
+        return write_u8(value, output);
+    }
+    pub fn read_bool(input: read [u8]) Result<bool,Error> {
+        return read_bool(input);
+    }
+    pub fn write_bool(value: read bool, output: [u8]) Result<usize,Error> {
+        return write_bool(value, output);
+    }
+    pub fn read_u16(input: read [u8]) Result<u16,Error> {
+        return read_u16_le(input);
+    }
+    pub fn write_u16(value: read u16, output: [u8]) Result<usize,Error> {
+        return write_u16_le(value, output);
+    }
+    pub fn read_u32(input: read [u8]) Result<u32,Error> {
+        return read_u32_le(input);
+    }
+    pub fn write_u32(value: read u32, output: [u8]) Result<usize,Error> {
+        return write_u32_le(value, output);
+    }
+    pub fn read_u64(input: read [u8]) Result<u64,Error> {
+        return read_u64_le(input);
+    }
+    pub fn write_u64(value: read u64, output: [u8]) Result<usize,Error> {
+        return write_u64_le(value, output);
+    }
+    pub fn read_i32(input: read [u8]) Result<i32,Error> {
+        return read_i32_le(input);
+    }
+    pub fn write_i32(value: read i32, output: [u8]) Result<usize,Error> {
+        return write_i32_le(value, output);
+    }
+    pub fn read_i64(input: read [u8]) Result<i64,Error> {
+        return read_i64_le(input);
+    }
+    pub fn write_i64(value: read i64, output: [u8]) Result<usize,Error> {
+        return write_i64_le(value, output);
+    }
+    pub fn read_f32(input: read [u8]) Result<f32,Error> {
+        return read_f32_le(input);
+    }
+    pub fn write_f32(value: read f32, output: [u8]) Result<usize,Error> {
+        return write_f32_le(value, output);
+    }
+    pub fn read_f64(input: read [u8]) Result<f64,Error> {
+        return read_f64_le(input);
+    }
+    pub fn write_f64(value: read f64, output: [u8]) Result<usize,Error> {
+        return write_f64_le(value, output);
+    }
+    pub fn read_usize(input: read [u8]) Result<usize,Error> {
+        return read_usize_le(input);
+    }
+    pub fn write_usize(value: read usize, output: [u8]) Result<usize,Error> {
+        return write_usize_le(value, output);
+    }
+}
+
+pub struct BigEndian {
+    pub fn read_u8(input: read [u8]) Result<u8,Error> {
+        return read_u8(input);
+    }
+    pub fn write_u8(value: read u8, output: [u8]) Result<usize,Error> {
+        return write_u8(value, output);
+    }
+    pub fn read_bool(input: read [u8]) Result<bool,Error> {
+        return read_bool(input);
+    }
+    pub fn write_bool(value: read bool, output: [u8]) Result<usize,Error> {
+        return write_bool(value, output);
+    }
+    pub fn read_u16(input: read [u8]) Result<u16,Error> {
+        return read_u16_be(input);
+    }
+    pub fn write_u16(value: read u16, output: [u8]) Result<usize,Error> {
+        return write_u16_be(value, output);
+    }
+    pub fn read_u32(input: read [u8]) Result<u32,Error> {
+        return read_u32_be(input);
+    }
+    pub fn write_u32(value: read u32, output: [u8]) Result<usize,Error> {
+        return write_u32_be(value, output);
+    }
+    pub fn read_u64(input: read [u8]) Result<u64,Error> {
+        return read_u64_be(input);
+    }
+    pub fn write_u64(value: read u64, output: [u8]) Result<usize,Error> {
+        return write_u64_be(value, output);
+    }
+    pub fn read_i32(input: read [u8]) Result<i32,Error> {
+        return read_i32_be(input);
+    }
+    pub fn write_i32(value: read i32, output: [u8]) Result<usize,Error> {
+        return write_i32_be(value, output);
+    }
+    pub fn read_i64(input: read [u8]) Result<i64,Error> {
+        return read_i64_be(input);
+    }
+    pub fn write_i64(value: read i64, output: [u8]) Result<usize,Error> {
+        return write_i64_be(value, output);
+    }
+    pub fn read_f32(input: read [u8]) Result<f32,Error> {
+        return read_f32_be(input);
+    }
+    pub fn write_f32(value: read f32, output: [u8]) Result<usize,Error> {
+        return write_f32_be(value, output);
+    }
+    pub fn read_f64(input: read [u8]) Result<f64,Error> {
+        return read_f64_be(input);
+    }
+    pub fn write_f64(value: read f64, output: [u8]) Result<usize,Error> {
+        return write_f64_be(value, output);
+    }
+    pub fn read_usize(input: read [u8]) Result<usize,Error> {
+        return read_usize_be(input);
+    }
+    pub fn write_usize(value: read usize, output: [u8]) Result<usize,Error> {
+        return write_usize_be(value, output);
+    }
+}
+
+// Inspect the target's scalar representation. No Corbo buffer is exposed.
+fn native_little() bool {
+    let little = false;
+    unchecked {
+        @c++(includes={"stdint.h"}) {
+            const uint16_t one = 1;
+            ${little} = *reinterpret_cast<const unsigned char*>(&one) == 1;
+        }
+    }
+    return little;
+}
+
+pub struct NativeEndian {
+    pub fn read_u8(input: read [u8]) Result<u8,Error> {
+        return LittleEndian::read_u8(input);
+    }
+    pub fn write_u8(value: read u8, output: [u8]) Result<usize,Error> {
+        return LittleEndian::write_u8(value, output);
+    }
+    pub fn read_bool(input: read [u8]) Result<bool,Error> {
+        return LittleEndian::read_bool(input);
+    }
+    pub fn write_bool(value: read bool, output: [u8]) Result<usize,Error> {
+        return LittleEndian::write_bool(value, output);
+    }
+    pub fn read_u16(input: read [u8]) Result<u16,Error> {
+        if native_little() { return LittleEndian::read_u16(input); }
+        return BigEndian::read_u16(input);
+    }
+    pub fn write_u16(value: read u16, output: [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::write_u16(value, output); }
+        return BigEndian::write_u16(value, output);
+    }
+    pub fn read_u32(input: read [u8]) Result<u32,Error> {
+        if native_little() { return LittleEndian::read_u32(input); }
+        return BigEndian::read_u32(input);
+    }
+    pub fn write_u32(value: read u32, output: [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::write_u32(value, output); }
+        return BigEndian::write_u32(value, output);
+    }
+    pub fn read_u64(input: read [u8]) Result<u64,Error> {
+        if native_little() { return LittleEndian::read_u64(input); }
+        return BigEndian::read_u64(input);
+    }
+    pub fn write_u64(value: read u64, output: [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::write_u64(value, output); }
+        return BigEndian::write_u64(value, output);
+    }
+    pub fn read_i32(input: read [u8]) Result<i32,Error> {
+        if native_little() { return LittleEndian::read_i32(input); }
+        return BigEndian::read_i32(input);
+    }
+    pub fn write_i32(value: read i32, output: [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::write_i32(value, output); }
+        return BigEndian::write_i32(value, output);
+    }
+    pub fn read_i64(input: read [u8]) Result<i64,Error> {
+        if native_little() { return LittleEndian::read_i64(input); }
+        return BigEndian::read_i64(input);
+    }
+    pub fn write_i64(value: read i64, output: [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::write_i64(value, output); }
+        return BigEndian::write_i64(value, output);
+    }
+    pub fn read_f32(input: read [u8]) Result<f32,Error> {
+        if native_little() { return LittleEndian::read_f32(input); }
+        return BigEndian::read_f32(input);
+    }
+    pub fn write_f32(value: read f32, output: [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::write_f32(value, output); }
+        return BigEndian::write_f32(value, output);
+    }
+    pub fn read_f64(input: read [u8]) Result<f64,Error> {
+        if native_little() { return LittleEndian::read_f64(input); }
+        return BigEndian::read_f64(input);
+    }
+    pub fn write_f64(value: read f64, output: [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::write_f64(value, output); }
+        return BigEndian::write_f64(value, output);
+    }
+    pub fn read_usize(input: read [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::read_usize(input); }
+        return BigEndian::read_usize(input);
+    }
+    pub fn write_usize(value: read usize, output: [u8]) Result<usize,Error> {
+        if native_little() { return LittleEndian::write_usize(value, output); }
+        return BigEndian::write_usize(value, output);
+    }
+}

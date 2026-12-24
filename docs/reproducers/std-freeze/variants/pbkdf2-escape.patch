@@ -1,0 +1,78 @@
+--- crypto/pbkdf2/pbkdf2.crb
++++ crypto/pbkdf2/pbkdf2.crb
+@@ -3,3 +3,3 @@
+ use std::Result;
+-use std::crypto::sha256::{hmac,hmac_parts,Digest};
++use std::crypto::sha256::{hmac,hmac_parts,Digest,HashError};
+
+@@ -62,21 +62,21 @@
+
+-// Keep each returned digest local to one PRF application.
+-fn initial(password: read [u8], salt: read [u8], work: Work, output: [u8]) bool {
+-    match hmac_parts(password,work.empty,salt,work.counter) {
+-        Result::Ok(tag) => {
+-            accumulate(work.previous,tag,output,true);
+-            return true;
+-        },
+-        _ => { return false; }
++fn derive(password: read [u8], salt: read [u8], iterations: read u32, output: [u8]) Result<(),HashError> {
++    let work = Work::new();
++    let n = output.len();
++    let start: usize = 0;
++    while start < n {
++        let end = start + 32;
++        if end > n { end = n; }
++        work.select_block(start / 32 + 1);
++        let first = hmac_parts(password,work.empty,salt,work.counter)?;
++        accumulate(work.previous,first,output[start..end],true);
++        let round: u32 = 1;
++        while round < iterations {
++            let next = hmac(password,work.previous)?;
++            accumulate(work.previous,next,output[start..end],false);
++            round += 1;
++        }
++        start = end;
+     }
+-}
+-
+-fn next_round(password: read [u8], work: Work, output: [u8]) bool {
+-    match hmac(password,work.previous) {
+-        Result::Ok(tag) => {
+-            accumulate(work.previous,tag,output,false);
+-            return true;
+-        },
+-        _ => { return false; }
+-    }
++    return Result::Ok(());
+ }
+@@ -89,26 +89,6 @@
+     if salt.len() > 2305843009213693883 { return Result::Err(Error::InputTooLong); }
+-    let work = Work::new();
+-    return fill(password,salt,iterations,output,work);
++    match derive(password,salt,iterations,output) {
++        Result::Ok(done) => { return Result::Ok(()); },
++        _ => { return Result::Err(Error::InputTooLong); }
++    }
+ }
+-
+-fn fill(password: read [u8], salt: read [u8], iterations: read u32, output: [u8], work: Work) Result<(),Error> {
+-    let length = output.len();
+-    let start: usize = 0;
+-    while start < length {
+-        let end = start + 32;
+-        if end > length { end = length; }
+-        work.select_block(start / 32 + 1);
+-        if !initial(password,salt,work,output[start..end]) {
+-            return Result::Err(Error::InputTooLong);
+-        }
+-        let round: u32 = 1;
+-        while round < iterations {
+-            if !next_round(password,work,output[start..end]) {
+-                return Result::Err(Error::InputTooLong);
+-            }
+-            round += 1;
+-        }
+-        start = end;
+-    }
+-    return Result::Ok(());
+-}

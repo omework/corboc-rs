@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Synchronous Win64 ABI calls. Paths include exactly one final NUL.
+#(if: target.os == "windows")
+use std::sys::valid_file_path;
+
+fn file_access(mode: read i64) u32 {
+    let access: u32 = 0;
+    if (mode & 3) != 1 { access = 2147483648; }
+    if (mode & 3) != 0 {
+        if (mode & 4) != 0 { access = access | 1048708; }
+        else { access = access | 1073741824; }
+    }
+    return access;
+}
+
+pub fn read(handle: read u64, buffer: [u8]) (i64,usize) {
+    let length = buffer.len();
+    if length == 0 { return (0,0); }
+    if length > 4294967295 { length = 4294967295; }
+    let status: i64 = 0;
+    let count: usize = 0;
+    unchecked {
+        let address = addrof(buffer[0]);
+        @c++(includes={"windows.h","stdint.h"}) {
+            HANDLE h = reinterpret_cast<HANDLE>(${handle});
+            DWORD moved = 0;
+            if (ReadFile(h, ${address}, static_cast<DWORD>(${length}), &moved, nullptr)) {
+                ${count} = moved;
+            } else { ${status} = GetLastError(); }
+        }
+    }
+    if status == 38 { return (0,0); }
+    return (status,count);
+}
+
+pub fn write(handle: read u64, buffer: read [u8]) (i64,usize) {
+    let length = buffer.len();
+    if length == 0 { return (0,0); }
+    if length > 4294967295 { length = 4294967295; }
+    let status: i64 = 0;
+    let count: usize = 0;
+    unchecked {
+        let address = addrof(buffer[0]);
+        @c++(includes={"windows.h","stdint.h"}) {
+            HANDLE h = reinterpret_cast<HANDLE>(${handle});
+            DWORD moved = 0;
+            if (WriteFile(h, ${address}, static_cast<DWORD>(${length}), &moved, nullptr)) {
+                ${count} = moved;
+            } else { ${status} = GetLastError(); }
+        }
+    }
+    return (status,count);
+}
+
+pub fn close(handle: read u64) {
+    unchecked { @c++(includes={"windows.h"}) { CloseHandle(reinterpret_cast<HANDLE>(${handle})); } }
+}
+
+pub fn stats(handle: read u64) (i64,u64) {
+    let status: i64 = 0;
+    let size: u64 = 0;
+    unchecked {
+        @c++(includes={"windows.h"}) {
+            LARGE_INTEGER value{};
+            if (GetFileSizeEx(reinterpret_cast<HANDLE>(${handle}), &value)) { ${size} = value.QuadPart; }
+            else { ${status} = GetLastError(); }
+        }
+    }
+    return (status,size);
+}
+
+pub fn seek(handle: read u64, offset: read i64, origin: read i64) (i64,u64) {
+    if origin < 0 || origin > 2 { return (87,0); }
+    let status: i64 = 0;
+    let position: u64 = 0;
+    unchecked {
+        @c++(includes={"windows.h"}) {
+            LARGE_INTEGER distance{}, actual{};
+            distance.QuadPart = ${offset};
+            if (SetFilePointerEx(reinterpret_cast<HANDLE>(${handle}), distance, &actual,
+                                 static_cast<DWORD>(${origin}))) { ${position} = actual.QuadPart; }
+            else { ${status} = GetLastError(); }
+        }
+    }
+    return (status,position);
+}
+
+pub fn sync_all(handle: read u64) i64 {
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"windows.h"}) {
+            if (!FlushFileBuffers(reinterpret_cast<HANDLE>(${handle}))) { ${status} = GetLastError(); }
+        }
+    }
+    return status;
+}
+
+pub fn truncate(handle: read u64, length: read u64) i64 {
+    if length > 9223372036854775807 { return 87; }
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"windows.h"}) {
+            FILE_END_OF_FILE_INFO info{};
+            info.EndOfFile.QuadPart = ${length};
+            if (!SetFileInformationByHandle(reinterpret_cast<HANDLE>(${handle}),
+                                            FileEndOfFileInfo, &info, sizeof(info))) {
+                ${status} = GetLastError();
+            }
+        }
+    }
+    return status;
+}
+
+fn disposition(mode: read i64, create: read bool) u32 {
+    if create {
+        if (mode & 32) != 0 { return 1; }
+        if (mode & 8) != 0 { return 2; }
+        return 4;
+    }
+    if (mode & 8) != 0 { return 5; }
+    return 3;
+}
+
+pub fn open(path: read [u8], mode: read i64, create: read bool, perm: read u32) (bool,i64,u64) {
+    if !valid_file_path(path) || path.len() > 32768 { return (false,0,0); }
+    let length = path.len();
+    let access = file_access(mode);
+    if (mode & 3) != 0 && (mode & 4) == 0 { access = access | 128; }
+    let action = disposition(mode,create);
+    let secure = perm != 4294967295;
+    let status: i64 = 0;
+    let handle: u64 = 0;
+    let valid = true;
+    #(stack_region:max_size=1K) {
+        let security = Security::new();
+        security.initialize();
+        if secure {
+            status = security.prepare(perm);
+            if status != 0 { return (true,status,0); }
+            access = access | 131072;
+        }
+        unchecked {
+            let input = addrof(path[0]);
+            let bytes = addrof(security.data[0]);
+            @c++(includes={"windows.h","stdint.h","string.h"}) {
+                WCHAR name[32768]{};
+                if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, static_cast<const char*>(${input}),
+                                         static_cast<int>(${length}), name, 32768)) {
+                    ${valid} = false;
+                } else {
+                    alignas(SECURITY_DESCRIPTOR) BYTE descriptor[640]{};
+                    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+                    if (${secure}) { memcpy(descriptor, ${bytes}, sizeof(descriptor)); }
+                    DWORD flags = FILE_ATTRIBUTE_NORMAL;
+                    if (${mode} & 64) flags |= FILE_FLAG_WRITE_THROUGH;
+                    HANDLE h = CreateFileW(name, ${access}, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                           ${secure} ? &attributes : nullptr, ${action}, flags, nullptr);
+                    if (h == INVALID_HANDLE_VALUE) { ${status} = GetLastError(); }
+                    else { ${handle} = reinterpret_cast<uintptr_t>(h); }
+                }
+            }
+        }
+        if !valid || status != 0 { return (valid,status,0); }
+        if secure {
+            status = security.verify(handle);
+            if status != 0 { close(handle); return (true,status,0); }
+        }
+    }
+    return (true,0,handle);
+}
+
+pub fn rename(source: read [u8], destination: read [u8]) (bool,i64) {
+    if !valid_file_path(source) || source.len() > 32768 { return (false,0); }
+    if !valid_file_path(destination) || destination.len() > 32768 { return (false,0); }
+    let n = source.len();
+    let m = destination.len();
+    let valid = true;
+    let status: i64 = 0;
+    unchecked {
+        let first = addrof(source[0]);
+        let second = addrof(destination[0]);
+        @c++(includes={"windows.h"}) {
+            WCHAR before[32768]{}, after[32768]{};
+            if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,static_cast<const char*>(${first}),
+                                     static_cast<int>(${n}),before,32768) ||
+                !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,static_cast<const char*>(${second}),
+                                     static_cast<int>(${m}),after,32768)) {
+                ${valid} = false;
+            } else if (!MoveFileExW(before,after,MOVEFILE_REPLACE_EXISTING)) { ${status} = GetLastError(); }
+        }
+    }
+    return (valid,status);
+}
+
+pub fn delete(path: read [u8]) (bool,i64) {
+    if !valid_file_path(path) || path.len() > 32768 { return (false,0); }
+    let n = path.len();
+    let valid = true;
+    let status: i64 = 0;
+    unchecked {
+        let address = addrof(path[0]);
+        @c++(includes={"windows.h"}) {
+            WCHAR name[32768]{};
+            if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,static_cast<const char*>(${address}),
+                                     static_cast<int>(${n}),name,32768)) {
+                ${valid} = false;
+            } else if (!DeleteFileW(name)) { ${status} = GetLastError(); }
+        }
+    }
+    return (valid,status);
+}
+#(endif)

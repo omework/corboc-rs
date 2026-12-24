@@ -1,0 +1,39 @@
+use std::Result;
+use std::encoding::binary::{BigEndian,LittleEndian,NativeEndian,Error};
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+
+fn main() i64 {
+    let b=Bytes::new();
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(77);
+    match BigEndian::write_u32(16909060,b.data) {
+        Result::Ok(4)=>{}, _=>{return 1;}
+    }
+    if b.data[0]!=1 || b.data[3]!=4 || b.data[7]!=77 {return 2;}
+    match LittleEndian::read_u32(b.data) {
+        Result::Ok(67305985)=>{}, _=>{return 3;}
+    }
+    match NativeEndian::write_i64(-2,b.data) {
+        Result::Ok(8)=>{}, _=>{return 4;}
+    }
+    match NativeEndian::read_i64(b.data) {
+        Result::Ok(v)=>{if v != -2 {return 5;}}, _=>{return 6;}
+    }
+    match BigEndian::write_f64(1.5,b.data) {
+        Result::Ok(8)=>{}, _=>{return 7;}
+    }
+    if b.data[0]!=63 || b.data[1]!=248 {return 8;}
+    match BigEndian::read_f64(b.data) {
+        Result::Ok(v)=>{if v!=1.5{return 9;}}, _=>{return 10;}
+    }
+    {
+        let short:=b.data[0..1];
+        match BigEndian::write_u16(0,short) {
+            Result::Err(Error::BufferTooSmall)=>{}, _=>{return 11;}
+        }
+        if short[0]!=63 {return 12;}
+    }
+    return 42;
+}

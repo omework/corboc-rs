@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded X.509 extension parsing. Discard the properties on any failure.
+use std::encoding::der::{uint_valid,oid_valid};
+
+struct Properties {
+    is_ca: bool;
+    path_limit: u64;
+    usage: u64;
+    server_usage: bool;
+    san: u64;
+    san_end: u64;
+    san_critical: bool;
+
+    new() {
+        self.is_ca = false;
+        self.path_limit = 18446744073709551615;
+        self.usage = 256;
+        self.server_usage = true;
+        self.san = 0;
+        self.san_end = 0;
+        self.san_critical = false;
+    }
+}
+
+fn number(byte: read u8) u64 {
+    let n: u64 = 0;
+    unchecked { @c++ { ${n} = ${byte}; } }
+    return n;
+}
+
+fn basic_constraints(input: read [u8], start: read u64, end: read u64, out: Properties) bool {
+    let seq = der(input,start,end,48);
+    if seq.end == 0 || seq.end != end { return false; }
+    if seq.body == end { return true; }
+    let ca = der(input,seq.body,end,1);
+    if ca.end == 0 || ca.end-ca.body != 1 { return false; }
+    if input[offset(ca.body)] != 255 { return false; }
+    out.is_ca = true;
+    if ca.end == end { return true; }
+    let path = der(input,ca.end,end,2);
+    if path.end != end || end-path.body > 8 { return false; }
+    if !uint_valid(input,path.body,end) { return false; }
+    let at = path.body;
+    let limit: u64 = 0;
+    while at < end {
+        limit = (limit << 8) | number(input[offset(at)]);
+        at += 1;
+    }
+    out.path_limit = limit;
+    return true;
+}
+
+fn key_usage(input: read [u8], start: read u64, end: read u64, out: Properties) bool {
+    let bits = der(input,start,end,3);
+    if bits.end == 0 || bits.end != end { return false; }
+    let size = end-bits.body;
+    if size < 2 || size > 3 { return false; }
+    let unused = number(input[offset(bits.body)]);
+    if unused > 7 { return false; }
+    if size == 3 && unused != 7 { return false; }
+    let last = number(input[offset(end)-1]);
+    if last % (2 << unused) != (1 << unused) { return false; }
+    out.usage = number(input[offset(bits.body)+1]);
+    return true;
+}
+
+// The canonical DER body of id-kp-serverAuth is 2b 06 01 05 05 07 03 01.
+fn server_auth(input: read [u8], oid: read Der) bool {
+    if oid.end-oid.body != 8 { return false; }
+    let i = offset(oid.body);
+    if input[i] != 43 || input[i+1] != 6 || input[i+2] != 1 || input[i+3] != 5 { return false; }
+    if input[i+4] != 5 || input[i+5] != 7 || input[i+6] != 3 || input[i+7] != 1 { return false; }
+    return true;
+}
+
+fn read_purpose(input: read [u8], at: read u64, end: read u64, out: Properties) u64 {
+    let oid = der(input,at,end,6);
+    if oid.end == 0 { return 0; }
+    if !oid_valid(input,oid.body,oid.end) { return 0; }
+    if server_auth(input,oid) { out.server_usage = true; }
+    let next = oid.end;
+    return next;
+}
+
+fn ext_key_usage(input: read [u8], start: read u64, end: read u64, out: Properties) bool {
+    let seq = der(input,start,end,48);
+    if seq.end != end || seq.body == end { return false; }
+    let at = seq.body;
+    out.server_usage = false;
+    while at < end {
+        let next = read_purpose(input,at,end,out);
+        if next == 0 { return false; }
+        at = next;
+    }
+    return true;
+}
+
+fn general_name(input: read [u8], at: read u64, end: read u64, kind: read u8) Der {
+    if kind != 160 && kind != 129 && kind != 130 && kind != 163 && kind != 164 {
+        if kind != 165 && kind != 134 && kind != 135 && kind != 136 { return invalid_der(); }
+    }
+    let item = der(input,at,end,kind);
+    if item.body == item.end { return invalid_der(); }
+    if kind == 135 {
+        let size = item.end-item.body;
+        if size != 4 && size != 16 { return invalid_der(); }
+    }
+    return item;
+}
+
+fn name_end(input: read [u8], at: read u64, end: read u64) u64 {
+    let kind = input[offset(at)];
+    let item = general_name(input,at,end,kind);
+    let next = item.end;
+    return next;
+}
+
+fn valid_san(input: read [u8], start: read u64, end: read u64) bool {
+    let seq = der(input,start,end,48);
+    if seq.end != end || seq.body == end { return false; }
+    let at = seq.body;
+    while at < end {
+        let next = name_end(input,at,end);
+        if next == 0 { return false; }
+        at = next;
+    }
+    return true;
+}
+
+fn match_name(input: read [u8], at: read u64, end: read u64, name: read [u8]) bool {
+    if input[offset(at)] != 130 { return false; }
+    let item = der(input,at,end,130);
+    return dns_match(input[offset(item.body)..offset(item.end)],name);
+}
+
+// A match never ends validation early. Later entries must also be well formed.
+fn check_san(input: read [u8], start: read u64, end: read u64, name: read [u8]) u64 {
+    if !valid_san(input,start,end) { return 0; }
+    if name.len() == 0 { return 1; }
+    let seq = der(input,start,end,48);
+    let at = seq.body;
+    while at < end {
+        if match_name(input,at,end,name) { return 2; }
+        at = name_end(input,at,end);
+    }
+    return 1;
+}
+
+// Scan at most 63 already-validated entries. Compare each identifier's
+// bytes by index to avoid materializing two views of the same input.
+fn distinct_entry(input: read [u8], at: read u64, until: read u64, oid: read Der) u64 {
+    let entry = der(input,at,until,48);
+    if entry.end == 0 { return 0; }
+    let prior = der(input,entry.body,entry.end,6);
+    if prior.end == 0 { return 0; }
+    let size = oid.end-oid.body;
+    if prior.end-prior.body == size {
+        let i: u64 = 0;
+        while i < size {
+            if input[offset(prior.body+i)] != input[offset(oid.body+i)] { break; }
+            i += 1;
+        }
+        if i == size { return 0; }
+    }
+    let next = entry.end;
+    return next;
+}
+
+fn distinct_oid(input: read [u8], first: read u64, until: read u64, oid: read Der) bool {
+    let at = first;
+    while at < until {
+        let next = distinct_entry(input,at,until,oid);
+        if next == 0 { return false; }
+        at = next;
+    }
+    return true;
+}
+
+fn extension(input: read [u8], entry: read Der, oid: read Der, out: Properties) bool {
+    let start = oid.end;
+    let critical = false;
+    if start < entry.end {
+        if input[offset(start)] == 1 {
+            let flag = der(input,start,entry.end,1);
+            if flag.end == 0 || flag.end-flag.body != 1 { return false; }
+            if input[offset(flag.body)] != 255 { return false; }
+            start = flag.end;
+            critical = true;
+        }
+    }
+    let value = der(input,start,entry.end,4);
+    if value.end != entry.end { return false; }
+    let id: u8 = 0;
+    if oid.end-oid.body == 3 {
+        let i = offset(oid.body);
+        if input[i] == 85 && input[i+1] == 29 { id = input[i+2]; }
+    }
+    if id == 19 { return basic_constraints(input,value.body,value.end,out); }
+    if id == 15 { return key_usage(input,value.body,value.end,out); }
+    if id == 37 { return ext_key_usage(input,value.body,value.end,out); }
+    if id == 17 {
+        if !valid_san(input,value.body,value.end) { return false; }
+        out.san = value.body;
+        out.san_end = value.end;
+        out.san_critical = critical;
+        return true;
+    }
+    if critical || id == 30 || id == 33 || id == 36 || id == 54 { return false; }
+    return true;
+}
+
+fn read_extension(input: read [u8], first: read u64, at: read u64, end: read u64, out: Properties) u64 {
+    let entry = der(input,at,end,48);
+    if entry.end == 0 { return 0; }
+    let oid = der(input,entry.body,entry.end,6);
+    if oid.end == 0 { return 0; }
+    if !oid_valid(input,oid.body,oid.end) { return 0; }
+    if !distinct_oid(input,first,at,oid) { return 0; }
+    if !extension(input,entry,oid,out) { return 0; }
+    let next = entry.end;
+    return next;
+}
+
+fn certificate_extensions(input: read [u8], start: read u64, end: read u64, out: Properties) bool {
+    let seq = der(input,start,end,48);
+    if seq.end != end || seq.body == end { return false; }
+    let at = seq.body;
+    let count: usize = 0;
+    while at < end {
+        if count == 64 { return false; }
+        let next = read_extension(input,seq.body,at,end,out);
+        if next == 0 { return false; }
+        at = next;
+        count += 1;
+    }
+    return true;
+}

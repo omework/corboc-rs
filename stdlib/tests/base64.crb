@@ -1,0 +1,27 @@
+use std::Result;
+use std::encoding::base64::{encode,decode,decode_wrapped,Error};
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let text=Bytes::new();
+    text.data.push(102); text.data.push(111); text.data.push(111);
+    let code=Bytes::new();
+    code.data.push(0); code.data.push(0); code.data.push(0); code.data.push(0);
+    match encode(text.data,code.data) {Result::Ok(4)=>{},_=>{return 1;}}
+    if code.data[0]!=90 || code.data[1]!=109 || code.data[2]!=57 || code.data[3]!=118 {return 2;}
+    text.data[0]=0;
+    match decode(code.data,text.data) {Result::Ok(3)=>{},_=>{return 3;}}
+    if text.data[0]!=102 || text.data[1]!=111 || text.data[2]!=111 {return 4;}
+    match encode(text.data[0..1],code.data) {Result::Ok(4)=>{},_=>{return 5;}}
+    if code.data[1]!=103 || code.data[2]!=61 || code.data[3]!=61 {return 6;}
+    code.data[1]=104;
+    match decode(code.data,text.data) {Result::Err(Error::InvalidPadding)=>{},_=>{return 7;}}
+    if text.data[0]!=102 || text.data[1]!=111 {return 8;}
+    code.data[1]=103; code.data.push(10);
+    if code.data[0]!=90 || code.data[1]!=103 || code.data[2]!=61 || code.data[3]!=61 || code.data[4]!=10 {return 12;}
+    match decode(code.data,text.data) {Result::Err(Error::InvalidCharacter)=>{},_=>{return 9;}}
+    match decode_wrapped(code.data,text.data) {Result::Ok(1)=>{},Result::Err(Error::InvalidPadding)=>{return 14;},Result::Err(Error::InvalidLength)=>{return 15;},Result::Err(Error::InvalidCharacter)=>{return 16;},_=>{return 10;}}
+    if text.data[0]!=102 || text.data[1]!=111 {return 11;}
+    return 42;
+}

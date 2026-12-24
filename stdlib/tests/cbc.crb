@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::aes::{cbc_encrypt_padded,cbc_decrypt_padded,CbcError};
+#(datastack:region_size=4K)
+struct Bytes { data: [u8]; new() {} }
+
+fn main() i64 {
+    let key = Bytes::new();
+    key.data.push(0); key.data.push(1); key.data.push(2); key.data.push(3);
+    key.data.push(4); key.data.push(5); key.data.push(6); key.data.push(7);
+    key.data.push(8); key.data.push(9); key.data.push(10); key.data.push(11);
+    key.data.push(12); key.data.push(13); key.data.push(14); key.data.push(15);
+    key.data.push(16); key.data.push(17); key.data.push(18); key.data.push(19);
+    key.data.push(20); key.data.push(21); key.data.push(22); key.data.push(23);
+    key.data.push(24); key.data.push(25); key.data.push(26); key.data.push(27);
+    key.data.push(28); key.data.push(29); key.data.push(30); key.data.push(31);
+    let iv = Bytes::new();
+    iv.data.push(0); iv.data.push(1); iv.data.push(2); iv.data.push(3);
+    iv.data.push(4); iv.data.push(5); iv.data.push(6); iv.data.push(7);
+    iv.data.push(8); iv.data.push(9); iv.data.push(10); iv.data.push(11);
+    iv.data.push(12); iv.data.push(13); iv.data.push(14); iv.data.push(15);
+    let input = Bytes::new();
+    input.data.push(99); input.data.push(111); input.data.push(114); input.data.push(98);
+    input.data.push(111);
+    let out = Bytes::new();
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    out.data.push(0); out.data.push(0); out.data.push(0); out.data.push(0);
+    let plain = Bytes::new();
+    plain.data.push(0); plain.data.push(0); plain.data.push(0); plain.data.push(0);
+    plain.data.push(0); plain.data.push(0); plain.data.push(0); plain.data.push(0);
+    plain.data.push(0); plain.data.push(0); plain.data.push(0); plain.data.push(0);
+    plain.data.push(0); plain.data.push(0); plain.data.push(0); plain.data.push(0);
+    match cbc_encrypt_padded(key.data,iv.data,input.data,out.data) {
+        Result::Ok(n) => { if n != 16 { return 1; } },
+        _ => { return 2; }
+    }
+    if out.data[0] != 27 { return 3; }
+    if out.data[1] != 136 { return 4; }
+    if out.data[2] != 179 { return 5; }
+    if out.data[3] != 186 { return 6; }
+    if out.data[4] != 33 { return 7; }
+    if out.data[5] != 111 { return 8; }
+    if out.data[6] != 120 { return 9; }
+    if out.data[7] != 6 { return 10; }
+    if out.data[8] != 126 { return 11; }
+    if out.data[9] != 121 { return 12; }
+    if out.data[10] != 221 { return 13; }
+    if out.data[11] != 92 { return 14; }
+    if out.data[12] != 183 { return 15; }
+    if out.data[13] != 93 { return 16; }
+    if out.data[14] != 6 { return 17; }
+    if out.data[15] != 255 { return 18; }
+    match cbc_decrypt_padded(key.data,iv.data,out.data,plain.data) {
+        Result::Ok(n) => { if n != 5 { return 19; } },
+        _ => { return 20; }
+    }
+    let i: usize = 0;
+    while i < 5 { if plain.data[i] != input.data[i] { return 21; } i += 1; }
+    while i < 16 { if plain.data[i] != 0 { return 22; } i += 1; }
+    iv.data[14] = 0;
+    match cbc_decrypt_padded(key.data,iv.data,out.data,plain.data) {
+        Result::Err(CbcError::InvalidCiphertext) => {},
+        _ => { return 23; }
+    }
+    i = 0;
+    while i < 16 { if plain.data[i] != 0 { return 24; } i += 1; }
+    match cbc_encrypt_padded(key.data[0..16],iv.data,input.data,out.data) {
+        Result::Err(CbcError::LengthMismatch) => {},
+        _ => { return 25; }
+    }
+    match cbc_encrypt_padded(key.data,iv.data,input.data,out.data[0..15]) {
+        Result::Err(CbcError::BufferTooSmall) => {},
+        _ => { return 26; }
+    }
+    return 42;
+}

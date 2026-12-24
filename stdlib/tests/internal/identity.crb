@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let wild=Bytes::new();
+    wild.data.push(42); wild.data.push(46); wild.data.push(101); wild.data.push(120);
+    wild.data.push(97); wild.data.push(109); wild.data.push(112); wild.data.push(108);
+    wild.data.push(101); wild.data.push(46); wild.data.push(111); wild.data.push(114);
+    wild.data.push(103);
+    let good=Bytes::new();
+    good.data.push(65); good.data.push(46); good.data.push(69); good.data.push(88);
+    good.data.push(65); good.data.push(77); good.data.push(80); good.data.push(76);
+    good.data.push(69); good.data.push(46); good.data.push(111); good.data.push(114);
+    good.data.push(103);
+    let deep=Bytes::new();
+    deep.data.push(98); deep.data.push(46); deep.data.push(97); deep.data.push(46);
+    deep.data.push(101); deep.data.push(120); deep.data.push(97); deep.data.push(109);
+    deep.data.push(112); deep.data.push(108); deep.data.push(101); deep.data.push(46);
+    deep.data.push(111); deep.data.push(114); deep.data.push(103);
+    let dates=Bytes::new();
+    dates.data.push(23); dates.data.push(13); dates.data.push(55); dates.data.push(48);
+    dates.data.push(48); dates.data.push(49); dates.data.push(48); dates.data.push(49);
+    dates.data.push(48); dates.data.push(48); dates.data.push(48); dates.data.push(48);
+    dates.data.push(48); dates.data.push(48); dates.data.push(90); dates.data.push(24);
+    dates.data.push(15); dates.data.push(50); dates.data.push(48); dates.data.push(53);
+    dates.data.push(48); dates.data.push(48); dates.data.push(49); dates.data.push(48);
+    dates.data.push(49); dates.data.push(48); dates.data.push(48); dates.data.push(48);
+    dates.data.push(48); dates.data.push(48); dates.data.push(48); dates.data.push(90);
+    if !dns_match(wild.data,good.data) { return 1; }
+    if dns_match(wild.data,deep.data) { return 2; }
+    wild.data[0]=97;
+    if !dns_match(wild.data,good.data) { return 3; }
+    if !certificate_current(dates.data,0,32,0) { return 4; }
+    if !certificate_current(dates.data,0,32,2524608000) { return 5; }
+    if certificate_current(dates.data,0,32,2524608001) { return 6; }
+    if certificate_current(dates.data,0,32,-1) { return 7; }
+    if certificate_current(dates.data,0,33,1) { return 8; }
+    if certificate_current(dates.data,0,31,1) { return 9; }
+    dates.data[5]=50; dates.data[6]=50; dates.data[7]=57;
+    if certificate_current(dates.data,0,32,10000000) { return 10; }
+    if !leap_year(2000) || leap_year(2100) { return 11; }
+    return 42;
+}

@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Uncompressed P-256 public keys. Coordinates are validated before publication.
+use std::Result;
+use std::encoding::pem;
+
+pub enum Error {
+    BufferTooSmall, RandomFailed, InvalidPrivateKey, InvalidPublicKey, InvalidSignature, InputTooLong
+}
+
+pub struct PublicKey {
+    point: Point;
+
+    new(point: retain Point)
+    #(return: point) {
+        self.point = point;
+    }
+
+    pub fn from_sec1_uncompressed(input: read [u8]) Result<PublicKey,Error> {
+        if input.len() != 65 { return Result::Err(Error::InvalidPublicKey); }
+        if input[0] != 4 { return Result::Err(Error::InvalidPublicKey); }
+        let x = read_words(input,1);
+        let y = read_words(input,33);
+        let prime = modulus(false);
+        if less_than(x.data,prime.data) == 0 { return Result::Err(Error::InvalidPublicKey); }
+        if less_than(y.data,prime.data) == 0 { return Result::Err(Error::InvalidPublicKey); }
+        let xm = to_montgomery(x.data,false);
+        let ym = to_montgomery(y.data,false);
+        if !on_curve(xm.data,ym.data) { return Result::Err(Error::InvalidPublicKey); }
+        let z = montgomery_one(false);
+        let point = point_new(xm.data,ym.data,z.data);
+        return Result::Ok(PublicKey::new(point));
+    }
+
+    pub fn from_der(input: read [u8]) Result<PublicKey,Error> {
+        let size = extent(input);
+        let seq = der(input,0,size,48);
+        if seq.end == 0 || seq.end != size { return Result::Err(Error::InvalidPublicKey); }
+        let start = offset(spki_point_offset(input,seq.body,seq.end));
+        if start == 0 { return Result::Err(Error::InvalidPublicKey); }
+        let stop = start+65;
+        return PublicKey::from_sec1_uncompressed(input[start..stop]);
+    }
+
+    pub fn from_pem(input: read [u8], scratch: [u8]) Result<PublicKey,Error> {
+        let label = PublicLabel::new();
+        match pem::decode(input,label.bytes,scratch) {
+            Result::Ok(n) => { return PublicKey::from_der(scratch[0..n]); },
+            Result::Err(BufferTooSmall) => { return Result::Err(Error::BufferTooSmall); },
+            _ => { return Result::Err(Error::InvalidPublicKey); }
+        }
+    }
+
+    pub fn to_sec1_uncompressed(self: read) EncodedPoint {
+        let result = EncodedPoint::new();
+        encode_point(self.point.data,result.data);
+        return result;
+    }
+
+    pub fn to_der(self: read, output: [u8]) Result<usize,Error> {
+        if output.len() < 91 { return Result::Err(Error::BufferTooSmall); }
+        output[0] = 48; output[1] = 89;
+        output[2] = 48; output[3] = 19; output[4] = 6; output[5] = 7;
+        output[6] = 42; output[7] = 134; output[8] = 72; output[9] = 206; output[10] = 61;
+        output[11] = 2; output[12] = 1; output[13] = 6; output[14] = 8;
+        output[15] = 42; output[16] = 134; output[17] = 72; output[18] = 206; output[19] = 61;
+        output[20] = 3; output[21] = 1; output[22] = 7;
+        output[23] = 3; output[24] = 66; output[25] = 0;
+        encode_point(self.point.data,output[26..91]);
+        return Result::Ok(91);
+    }
+
+    pub fn to_pem(self: read, output: [u8]) Result<usize,Error> {
+        let scratch = KeyBytes::new();
+        let size = self.to_der(scratch.data)?;
+        let label = PublicLabel::new();
+        match pem::encode(scratch.data[0..size],label.bytes,output) {
+            Result::Ok(n) => { let length = n; return Result::Ok(length); },
+            _ => { return Result::Err(Error::BufferTooSmall); }
+        }
+    }
+}
+
+fn encode_point(point: read [u64], output: [u8]) {
+    // Imported points already have Z = 1. Keep the general conversion
+    // for projective results that have not been normalized.
+    let z = coordinate(point,16);
+    let one = montgomery_one(false);
+    let diff = field_sub(z.data,one.data);
+    if zero_bit(diff.data) == 0 {
+        serialize_point(point,output);
+        return;
+    }
+    let xm = coordinate(point,0);
+    let ym = coordinate(point,8);
+    let x = from_montgomery(xm.data,false);
+    let y = from_montgomery(ym.data,false);
+    output[0] = 4;
+    write_words(x.data,output,1);
+    write_words(y.data,output,33);
+}
+
+struct PublicLabel {
+    bytes: [u8];
+    new() {
+        self.bytes.push(80); self.bytes.push(85); self.bytes.push(66); self.bytes.push(76);
+        self.bytes.push(73); self.bytes.push(67); self.bytes.push(32); self.bytes.push(75);
+        self.bytes.push(69); self.bytes.push(89);
+    }
+}
+
+pub struct EncodedPoint {
+    data: [u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0);
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+struct KeyBytes {
+    data: [u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}

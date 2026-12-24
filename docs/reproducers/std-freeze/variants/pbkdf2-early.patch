@@ -1,0 +1,10 @@
+--- crypto/pbkdf2/pbkdf2.crb
++++ crypto/pbkdf2/pbkdf2.crb
+@@ -90,7 +90,2 @@
+     let work = Work::new();
+-    return fill(password,salt,iterations,output,work);
+-}
+-
+-fn fill(password: read [u8], salt: read [u8], iterations: read u32, output: [u8], work: Work) Result<(),Error> {
+-    let length = output.len();
+     let start: usize = 0;

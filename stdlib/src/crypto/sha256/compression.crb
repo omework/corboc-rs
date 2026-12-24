@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! SHA-256 over bounded bytes. Keep only the last sixteen schedule words.
+
+const WORD_MASK: u64 = 4294967295;
+
+fn rotate(word: read u64, count: read usize) u64 {
+    return (word >> count) | ((word << (32 - count)) & WORD_MASK);
+}
+
+// FIPS 180-4 section 4.2.2. These constants are independent of each hasher.
+fn round_constant(i: read usize) u64 {
+    let k: u64 = 0;
+    match i {
+        0=>{ k = 1116352408; }, 1=>{ k = 1899447441; },
+        2=>{ k = 3049323471; }, 3=>{ k = 3921009573; },
+        4=>{ k = 961987163; }, 5=>{ k = 1508970993; },
+        6=>{ k = 2453635748; }, 7=>{ k = 2870763221; },
+        8=>{ k = 3624381080; }, 9=>{ k = 310598401; },
+        10=>{ k = 607225278; }, 11=>{ k = 1426881987; },
+        12=>{ k = 1925078388; }, 13=>{ k = 2162078206; },
+        14=>{ k = 2614888103; }, 15=>{ k = 3248222580; },
+        16=>{ k = 3835390401; }, 17=>{ k = 4022224774; },
+        18=>{ k = 264347078; }, 19=>{ k = 604807628; },
+        20=>{ k = 770255983; }, 21=>{ k = 1249150122; },
+        22=>{ k = 1555081692; }, 23=>{ k = 1996064986; },
+        24=>{ k = 2554220882; }, 25=>{ k = 2821834349; },
+        26=>{ k = 2952996808; }, 27=>{ k = 3210313671; },
+        28=>{ k = 3336571891; }, 29=>{ k = 3584528711; },
+        30=>{ k = 113926993; }, 31=>{ k = 338241895; },
+        32=>{ k = 666307205; }, 33=>{ k = 773529912; },
+        34=>{ k = 1294757372; }, 35=>{ k = 1396182291; },
+        36=>{ k = 1695183700; }, 37=>{ k = 1986661051; },
+        38=>{ k = 2177026350; }, 39=>{ k = 2456956037; },
+        40=>{ k = 2730485921; }, 41=>{ k = 2820302411; },
+        42=>{ k = 3259730800; }, 43=>{ k = 3345764771; },
+        44=>{ k = 3516065817; }, 45=>{ k = 3600352804; },
+        46=>{ k = 4094571909; }, 47=>{ k = 275423344; },
+        48=>{ k = 430227734; }, 49=>{ k = 506948616; },
+        50=>{ k = 659060556; }, 51=>{ k = 883997877; },
+        52=>{ k = 958139571; }, 53=>{ k = 1322822218; },
+        54=>{ k = 1537002063; }, 55=>{ k = 1747873779; },
+        56=>{ k = 1955562222; }, 57=>{ k = 2024104815; },
+        58=>{ k = 2227730452; }, 59=>{ k = 2361852424; },
+        60=>{ k = 2428436474; }, 61=>{ k = 2756734187; },
+        62=>{ k = 3204031479; },
+        _=>{ k = 3329325298; }
+    }
+    return k;
+}
+
+// The input block already occupies the first sixteen big-endian words.
+// The oldest word is consumed before its cell is replaced.
+fn compress(state: [u64], words: [u64]) {
+    let a = state[0]; let b = state[1];
+    let c = state[2]; let d = state[3];
+    let e = state[4]; let f = state[5];
+    let g = state[6]; let h = state[7];
+    let i: usize = 0;
+    while i < 64 {
+        let slot = i % 16;
+        if i >= 16 {
+            let x = words[(i-15) % 16];
+            let y = words[(i-2) % 16];
+            let s0 = rotate(x,7) ^ rotate(x,18) ^ (x >> 3);
+            let s1 = rotate(y,17) ^ rotate(y,19) ^ (y >> 10);
+            let next = words[slot] + s0 + words[(i-7) % 16] + s1;
+            words[slot] = next & WORD_MASK;
+        }
+        let sum1 = rotate(e,6) ^ rotate(e,11) ^ rotate(e,25);
+        let choose = (e & f) ^ ((e ^ WORD_MASK) & g);
+        let t1 = h + sum1 + choose + words[slot] + round_constant(i);
+        let sum0 = rotate(a,2) ^ rotate(a,13) ^ rotate(a,22);
+        let majority = (a & b) ^ (a & c) ^ (b & c);
+        h = g;
+        g = f;
+        f = e;
+        e = (d + t1) & WORD_MASK;
+        d = c;
+        c = b;
+        b = a;
+        a = (t1 + sum0 + majority) & WORD_MASK;
+        i += 1;
+    }
+    state[0] = (state[0] + a) & WORD_MASK;
+    state[1] = (state[1] + b) & WORD_MASK;
+    state[2] = (state[2] + c) & WORD_MASK;
+    state[3] = (state[3] + d) & WORD_MASK;
+    state[4] = (state[4] + e) & WORD_MASK;
+    state[5] = (state[5] + f) & WORD_MASK;
+    state[6] = (state[6] + g) & WORD_MASK;
+    state[7] = (state[7] + h) & WORD_MASK;
+}

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::net::tls::record;
+use std::net::tls::record::Error;
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let content=Bytes::new();
+    content.data.push(1); content.data.push(0);
+    let wire=Bytes::new();
+    wire.data.push(0); wire.data.push(0); wire.data.push(0); wire.data.push(0);
+    wire.data.push(0); wire.data.push(0); wire.data.push(0);
+    match record::encode_plaintext(22,true,content.data,wire.data) {
+        Result::Ok(n)=>{if n!=7 {return 1;}},
+        _=>{return 2;}
+    }
+    if wire.data[0]!=22 || wire.data[1]!=3 || wire.data[2]!=1 {return 3;}
+    if wire.data[3]!=0 || wire.data[4]!=2 || wire.data[5]!=1 {return 4;}
+    match record::decode_plaintext(wire.data) {
+        Result::Ok(meta)=>{if meta.kind()!=22 || meta.len()!=2 || meta.is_close_notify() {return 5;}},
+        _=>{return 6;}
+    }
+    match record::encode_plaintext(21,true,content.data,wire.data) {
+        Result::Err(Error::InvalidRecord)=>{},
+        _=>{return 7;}
+    }
+    match record::encode_plaintext(21,false,content.data,wire.data) {
+        Result::Ok(n)=>{},
+        _=>{return 8;}
+    }
+    if wire.data[2]!=3 {return 9;}
+    match record::decode_plaintext(wire.data) {
+        Result::Ok(meta)=>{if !meta.is_close_notify() {return 10;}},
+        _=>{return 11;}
+    }
+    match record::decode_plaintext(wire.data[0..6]) {
+        Result::Err(Error::InvalidRecord)=>{},
+        _=>{return 12;}
+    }
+    wire.data[3]=65;
+    match record::decode_plaintext(wire.data) {
+        Result::Err(Error::RecordOverflow)=>{},
+        _=>{return 13;}
+    }
+    return 42;
+}

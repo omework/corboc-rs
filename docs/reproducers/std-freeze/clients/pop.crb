@@ -1,0 +1,1 @@
+#(datastack:region_size=1K) struct Bytes{data:[u8];new(){}}fn main()i64{let b=Bytes::new();b.data.push(5);let x=b.data.pop();return 42;}

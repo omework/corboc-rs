@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Blocking IPv4 TCP sockets with ordinary ownership and cleanup.
+#(if: target.os == "macos" || target.os == "linux")
+use std::Result;
+use std::Option;
+use std::net::SocketError;
+use std::net::ipv4::{SocketAddr,from_parts};
+use std::sys::net::{PlatformSocket,open_connection,open_listener};
+
+pub struct Connection {
+    inner: PlatformSocket;
+    local: SocketAddr;
+    remote: SocketAddr;
+
+    new(inner: retain PlatformSocket, local: retain SocketAddr, remote: retain SocketAddr)
+    #(return: (inner,local,remote)) {
+        self.inner = inner;
+        self.local = local;
+        self.remote = remote;
+    }
+
+    pub fn addr(self: read) SocketAddr {
+        let ip = self.local.ipv4_bits();
+        let port = self.local.port();
+        return from_parts(ip,port);
+    }
+
+    pub fn peer(self: read) SocketAddr {
+        let ip = self.remote.ipv4_bits();
+        let port = self.remote.port();
+        return from_parts(ip,port);
+    }
+
+    pub fn write(self, buffer: read [u8]) Result<usize,SocketError> {
+        if buffer.len() == 0 { return Result::Ok(0); }
+        return self.inner.send(buffer);
+    }
+
+    pub fn read(self, buffer: [u8]) Result<usize,SocketError> {
+        return self.inner.receive(buffer);
+    }
+}
+
+pub struct Listener {
+    inner: PlatformSocket;
+    local: SocketAddr;
+
+    new(inner: retain PlatformSocket, local: retain SocketAddr)
+    #(return: (inner,local)) {
+        self.inner = inner;
+        self.local = local;
+    }
+
+    pub fn addr(self: read) SocketAddr {
+        let ip = self.local.ipv4_bits();
+        let port = self.local.port();
+        return from_parts(ip,port);
+    }
+
+    pub fn bind(address: read SocketAddr, backlog: Option<i32>) Result<Listener,SocketError> {
+        let limit: i32 = 2147483647;
+        match backlog {
+            Option::Some(value)=>{ limit = value; },
+            Option::None=>{}
+        }
+        let ip = address.ipv4_bits();
+        let port = address.port();
+        let inner = open_listener(1,ip,port,limit)?;
+        let local = inner.endpoint(0)?;
+        return Result::Ok(Listener::new(inner,local));
+    }
+
+    pub fn accept(self) Result<Connection,SocketError> {
+        let inner = self.inner.accept()?;
+        return connection(inner);
+    }
+}
+
+fn connection(inner: retain PlatformSocket) Result<Connection,SocketError>
+#(return: inner) {
+    let local = inner.endpoint(0)?;
+    let remote = inner.endpoint(1)?;
+    return Result::Ok(Connection::new(inner,local,remote));
+}
+
+pub fn connect(address: read SocketAddr) Result<Connection,SocketError> {
+    let ip = address.ipv4_bits();
+    let port = address.port();
+    let inner = open_connection(1,ip,port)?;
+    return connection(inner);
+}
+#(endif)

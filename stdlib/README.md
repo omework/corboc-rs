@@ -19,9 +19,32 @@ The implemented APIs are:
 | `std::sys::time` | `clock()`, `pause(nanos)` | POSIX monotonic nanoseconds and bounded blocking waits |
 | `std::time` | `Instant` | now/after/elapsed/remaining using ordinary typed results |
 | `std::time` | `Timer`, `sleep` | after/at, reusable read wait and blocking monotonic sleep |
-| `std::net::ipv4` | `Addr`, `SocketAddr`, `from_parts` | Network-order octet packing, endpoint construction and numeric metadata; text parsing pending |
+| `std::net::ipv4` | `Addr`, `SocketAddr`, `from_parts` | Network-order octet packing, numeric endpoints and decimal SocketAddr::parse |
 | `std::net` | `SocketError`, `Datagram`, `datagram` | OS error codes, receive byte counts and decoded sender metadata |
-| `std::sys::unix::native` | `stats`, `seek`, `close`, `sync_all`, `unsupported_permissions` | Darwin descriptor metadata, checked offsets/handles, close and sync contracts |
+| `std::sys::unix::native` | `stats`, `seek`, `close`, `sync_all`, `unsupported_permissions` | POSIX descriptor metadata, checked offsets/handles, close and sync contracts |
+| `std::Vector<T>` | new, len, capacity, is_empty, push, index | Finite insertions and explicit element selection |
+| `std::encoding` | hex, binary, base64, der, pem | Caller-owned initialized output and explicit errors |
+| `std::compression::zstd` | compress, decompress, compress_with_dictionary, decompress_with_dictionary, Params | Caller-owned initialized workspace of 36,864 u64 words for compression and 131,072 bytes for decoding |
+| `std::compression::gzip` | decompress, compress, Params | Native decoding with CRC and size checks. Public encoding with a 36,864-word workspace and short workspace rejection |
+| `std::crypto::aes` | cbc_encrypt_padded, cbc_decrypt_padded | AES-256-CBC, checked key and IV lengths, PKCS#7 padding |
+| `std::crypto::pkcs8` | encrypt_der, decrypt_der, encrypt_pem, decrypt_pem | PBES2 with caller-bounded iteration count on input |
+| `std::crypto::aes` | AES128GCM, AES256GCM, Tag | Portable detached authentication with initialized output |
+| `std::net::tls` | Certificate::from_message, context_range, der_range, extensions_range | Checked message framing and offsets only |
+| `std::net::tls::keys` | Transcript, HKDF, traffic_secret, verify_finished | TLS 1.3 SHA-256 schedule through record keys and Finished |
+| `std::net::tls::record` | encode_plaintext, decode_plaintext, RecordCipher | Bounded framing and protected records without transport |
+| `std::crypto::sha256` | Sha256, digest, Digest, hmac, hmac_parts, hkdf_extract, hkdf_expand | Portable streaming, snapshots and bounded output |
+| `std::crypto::sha512` | Sha384, Sha512, digest384, digest512 | Separate owned digests and shared compression |
+| `std::crypto::sha384` | hmac, hkdf_extract, hkdf_expand | HMAC and HKDF with SHA-384 |
+| `std::crypto::pbkdf2` | derive_sha256 | HMAC-SHA-256 output into initialized bytes |
+| `std::crypto::sha3` | digest224/256/384/512, shake128/256 | SHA-3 streams and extendable output |
+| `std::crypto::md5` | Md5, digest | Legacy checksum interoperability only |
+| `std::crypto::random` | fill | OS entropy on Unix |
+| `std::crypto::argon2id` | Params, derive | Caller supplies initialized blocks of 128 u64 words each. The small test is very slow. |
+| `std::crypto::rsa` | public/private DER and PEM import and export | Parse and wrap canonical PKCS#1 syntax. Key arithmetic is outside this API |
+| `std::crypto::p256` | spki_point_offset, PublicKey | Public DER and PEM import and export with curve checks, uncompressed SEC1 output. No signature verification |
+| `std::crypto::x509` | valid_dns_name | DNS syntax only |
+| `std::sys::unix` | File | Open, read, write, positioned operations, metadata, sync, truncate, rename and delete |
+| `std::sys::net` | PlatformSocket | Unix TCP and UDP with automatic cleanup, Windows checked only |
 
 Use the source directory explicitly while working from this checkout:
 
@@ -44,15 +67,32 @@ fn main() i64 {
 Ordinary argument acquisitions and restitution apply. Scalar assignments copy;
 there is no user Copy trait, reference type or mut qualifier. Duration conversion
 overflow is a fatal checked-arithmetic failure. Clock native execution is tested
-on the development macOS target; its source selects Linux/macOS, without claiming
-Windows execution. Timer/sleep use the shared finite repeated-result placement
+on the development macOS target; Linux has C++ emission coverage. Windows file, socket, clock and entropy sources pass check for both supported target spellings. Windows native emission remains unavailable. Timer/sleep use the shared finite repeated-result placement
 proof, with native success and injected clock-failure coverage.
 Primitive `[T]` queries `len(self: read) usize` and `capacity(self: read) usize`
 are available. Derived ranges report only their narrowed capacity; finite push
 and scalar indexing/writes execute natively. General repeated insertion and
 incoming-prefix finalization are still unfinished.
-Executor source bindings,
-String and collection APIs remain pending.
+String, the remaining collection APIs and executor bindings are pending.
+
+## Running the migration tests
+
+```sh
+cargo build
+cargo test --test packages
+python3 stdlib/tests/run.py
+python3 stdlib/tests/run.py hex base64 bits pem
+python3 stdlib/tests/targets.py
+```
+
+The targets script checks the shared platform clients for Windows and
+emits C++ for Linux on x86_64 and aarch64. The main runner executes native
+clients on macOS and accepts individual client names. Allow extra time for
+Argon2id. Its eight-block test took over ten minutes on the development host. The split case checks UTF-8 piece boundaries on initialized bytes. It covers
+the private cursor only. The reactor case checks the private readiness queue. The hello case checks handshake framing. Each runs in a fresh temporary
+directory. The sockets client needs local loopback access. The zstd case
+checks private framing, checksum and table helpers. The fse, huffman and literals cases check Zstandard entropy and literal decoding. The identity and extensions cases exercise private X.509 helpers. See [Stage 107](../docs/stages/107-stdlib-migration.md)
+for test limits and [the ledger](MIGRATION.md) for missing APIs.
 
 Errors are ordinary declared types. `?` propagates compatible failures; changes
 of error type are written explicitly. Cumulative std::Error absorption and implicit
@@ -61,4 +101,4 @@ retains the discussed representation and placement ideas.
 
 The constant policy remains **provisional, to be challenged**. Rewritten files
 retain their SPDX notices; [third-party notices](THIRD_PARTY_NOTICES.txt) are
-preserved for the subsequent compression migration.
+preserved for the Zstandard adaptations.

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! RFC 2104. Feed both pads directly into their hash states.
+//! The key, prefix, message and suffix remain independent read acquisitions.
+use std::Result;
+
+fn pad(key: read [u8], inner: Sha256, outer: Sha256) {
+    let n = key.len();
+    let i: usize = 0;
+    while i < 64 {
+        let byte: u8 = 0;
+        if i < n { byte = key[i]; }
+        inner.append(byte ^ 54);
+        outer.append(byte ^ 92);
+        i += 1;
+    }
+}
+
+fn prepare(key: read [u8], inner: Sha256, outer: Sha256) Result<(),HashError> {
+    if key.len() > 64 {
+        let hashed = digest(key)?;
+        pad(hashed.data,inner,outer);
+    } else {
+        pad(key,inner,outer);
+    }
+    return Result::Ok(());
+}
+
+/// Authenticate three fragments in order, without concatenation.
+pub fn hmac_parts(key: read [u8], prefix: read [u8], message: read [u8], suffix: read [u8]) Result<Digest,HashError> {
+    let inner = Sha256::new();
+    let outer = Sha256::new();
+    prepare(key,inner,outer)?;
+    inner.update(prefix)?;
+    inner.update(message)?;
+    inner.update(suffix)?;
+    let tag = inner.finish();
+    outer.update(tag.data)?;
+    return Result::Ok(outer.finish());
+}
+
+pub fn hmac(key: read [u8], message: read [u8]) Result<Digest,HashError> {
+    let inner = Sha256::new();
+    let outer = Sha256::new();
+    prepare(key,inner,outer)?;
+    inner.update(message)?;
+    let tag = inner.finish();
+    outer.update(tag.data)?;
+    return Result::Ok(outer.finish());
+}

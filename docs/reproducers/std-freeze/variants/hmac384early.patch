@@ -1,0 +1,128 @@
+--- crypto/sha384/hmac.crb
++++ crypto/sha384/hmac.crb
+@@ -1,3 +1,3 @@
+ // SPDX-License-Identifier: MIT OR Apache-2.0
+-//! HMAC-SHA-384. Reuse one initialized block for both pads and the inner digest.
++//! HMAC-SHA-384. Stream pad bytes into the two states without a concatenation buffer.
+ use std::Result;
+@@ -10,44 +10,23 @@
+
+-struct Pad {
+-    data: [u8];
++fn feed(inner: Sha384, outer: Sha384, scratch: Byte, byte: read u8) Result<(),HashError> {
++    scratch.data[0] = byte ^ 54;
++    inner.update(scratch.data)?;
++    scratch.data[0] = byte ^ 92;
++    outer.update(scratch.data)?;
++    return Result::Ok(());
++}
+
+-    new() {
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+-    }
+-
+-    fn set_digest(self, hash: read Digest384) {
+-        let i: usize = 0;
++fn pad(inner: Sha384, outer: Sha384, key: read [u8]) Result<(),HashError> {
++    let count = key.len();
++    let scratch = Byte::new();
++    let i: usize = 0;
++    if count > 128 {
++        let hashed = digest384(key)?;
+         while i < 48 {
+-            self.data[i] = hash.index(i);
++            feed(inner,outer,scratch,hashed.index(i))?;
++            i += 1;
++        }
++    } else {
++        while i < count {
++            feed(inner,outer,scratch,key[i])?;
+             i += 1;
+@@ -55,26 +34,7 @@
+     }
+-
+-    fn set_key(self, key: read [u8]) Result<(),HashError> {
+-        let n = key.len();
+-        if n > 128 {
+-            let hash = digest384(key)?;
+-            self.set_digest(hash);
+-        } else {
+-            let i: usize = 0;
+-            while i < n {
+-                self.data[i] = key[i];
+-                i += 1;
+-            }
+-        }
+-        return Result::Ok(());
++    while i < 128 {
++        feed(inner,outer,scratch,0)?;
++        i += 1;
+     }
+-
+-    fn apply(self, mask: read u8) {
+-        let i: usize = 0;
+-        while i < 128 {
+-            let original = self.data[i];
+-            self.data[i] = original ^ mask;
+-            i += 1;
+-        }
+-    }
++    return Result::Ok(());
+ }
+@@ -82,7 +42,5 @@
+ fn hmac_parts(key: read [u8], prefix: read [u8], message: read [u8], suffix: read [u8]) Result<Digest384,HashError> {
+-    let pad = Pad::new();
+-    pad.set_key(key)?;
+-    pad.apply(54);
+     let inner = Sha384::new();
+-    inner.update(pad.data)?;
++    let outer = Sha384::new();
++    pad(inner,outer,key)?;
+     inner.update(prefix)?;
+@@ -91,8 +49,9 @@
+     let tag = inner.finish();
+-    // 0x36 XOR 0x6a changes the inner pad to the outer pad.
+-    pad.apply(106);
+-    let outer = Sha384::new();
+-    outer.update(pad.data)?;
+-    pad.set_digest(tag);
+-    outer.update(pad.data[0..48])?;
++    let scratch = Byte::new();
++    let i: usize = 0;
++    while i < 48 {
++        scratch.data[0] = tag.index(i);
++        outer.update(scratch.data)?;
++        i += 1;
++    }
+     return Result::Ok(outer.finish());

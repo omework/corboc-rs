@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new(){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn little(input:read [u8], at:read usize) u64 {
+    let i:usize=0;
+    let value:u64=0;
+    while i<8 {
+        let b=input[at+i];
+        let v:u64=0;
+        unchecked { @c++ { ${v}=${b}; } }
+        value=value | (v << (8*i));
+        i+=1;
+    }
+    return value;
+}
+fn main() i64 {
+    let out=Bytes::new();
+    let hash=Blake2b::new(32);
+    hash.le32(67305985);
+    if !hash.finish(out.data) {return 1;}
+    if little(out.data,0)!=8759620981552468264 {return 2;}
+    if little(out.data,8)!=12068646459656379020 {return 3;}
+    if little(out.data,16)!=4787896537770441844 {return 4;}
+    if little(out.data,24)!=8241563222210367388 {return 5;}
+    let input=Bytes::new();
+    let stream=Blake2b::new(16);
+    let i:usize=0;
+    while i<4 {stream.update(input.data); i+=1;}
+    stream.feed(255);
+    if !stream.finish(out.data[0..16]) {return 7;}
+    if little(out.data,0)!=6985491347356957718 {return 8;}
+    if little(out.data,8)!=9843175165143349736 {return 9;}
+    return 42;
+}

@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded Zstandard frame encoder. The history consists of 4096 hash
+//! heads followed by a ring of 32768 links. Zero means no predecessor.
+fn put_little(output: [u8], at: read usize, value: read u64, count: read usize) {
+    let i: usize = 0;
+    while i < count {
+        output[at+i] = symbol_byte(value >> (i*8));
+        i += 1;
+    }
+}
+
+fn put_bits(output: [u8], start: read usize, value: read usize, count: read usize) usize {
+    let i: usize = 0;
+    while i < count {
+        let bit = start+i;
+        let at = bit/8;
+        let current: usize = 0;
+        if bit%8 != 0 { current = as_size(wide(output[at])); }
+        output[at] = symbol_byte(size64(current | (((value >> i) & 1) << (bit%8))));
+        i += 1;
+    }
+    return start+count;
+}
+
+fn length_code(kind: read usize, value: read usize) usize {
+    let maximum: usize = 35;
+    if kind == 2 { maximum = 52; }
+    let code: usize = 0;
+    while code < maximum {
+        let (base,bits) = baseline(kind,code);
+        if value >= base {
+            if value-base < (1 << bits) { break; }
+        }
+        code += 1;
+    }
+    return code;
+}
+
+struct Search {
+    position: usize;
+    length: usize;
+    distance: usize;
+    written: usize;
+    steps: usize;
+    full: bool;
+    new(level: read u32) {
+        self.position = 0;
+        self.length = 0;
+        self.distance = 0;
+        self.written = 0;
+        self.full = false;
+        let effort: usize = 0;
+        unchecked { @c++ { ${effort} = ${level}; } }
+        if effort == 0 { effort = 3; }
+        self.steps = effort*8;
+    }
+
+    fn header(self, output: [u8], n: read usize, check: read bool,
+              history: read usize, id: read u64) {
+        let flags: usize = 0;
+        if check { flags = 4; }
+        let count = n;
+        let width: usize = 1;
+        let at: usize = 5;
+        if history == 0 {
+            flags += 32;
+            if n >= 256 {
+                if n < 65792 { width = 2; flags += 64; count -= 256; }
+                else if n <= 4294967295 { width = 4; flags += 128; }
+                else { width = 8; flags += 192; }
+            }
+        } else {
+            if n <= 4294967295 { width = 4; flags += 128; }
+            else { width = 8; flags += 192; }
+            output[5] = 56;
+            at = 6;
+            if id != 0 { flags += 3; put_little(output,6,id,4); at += 4; }
+        }
+        if output.len()-at < width { self.full = true; return; }
+        put_little(output,0,4247762216,4);
+        output[4] = symbol_byte(size64(flags));
+        put_little(output,at,size64(count),width);
+        self.written = at+width;
+    }
+
+    fn scan(self, dictionary: read [u8], input: read [u8], work: [u64],
+            start: read usize, end: read usize) {
+        self.length = 0;
+        self.distance = 0;
+        self.position = start;
+        let base = dictionary.len();
+        while end-self.position >= 4 {
+            let at = base+self.position;
+            let prior = remember(dictionary,input,work,at);
+            let steps = self.steps;
+            while prior != 0 && prior <= at {
+                let candidate = prior-1;
+                if at-candidate > 32768 || steps == 0 { break; }
+                let length: usize = 0;
+                while length < end-self.position {
+                    if history_byte(dictionary,input,candidate+length) != input[self.position+length] { break; }
+                    length += 1;
+                }
+                if length > self.length { self.length = length; self.distance = at-candidate; }
+                if length == end-self.position { break; }
+                let next = as_size(work[4096+candidate%32768]);
+                if next >= prior { break; }
+                prior = next;
+                steps -= 1;
+            }
+            if self.length >= 4 { return; }
+            self.position += 1;
+        }
+    }
+
+    fn raw(self, input: read [u8], output: [u8], start: read usize, end: read usize) {
+        let count = end-start;
+        if output.len()-self.written < count+3 { self.full = true; return; }
+        let header = count << 3;
+        if end == input.len() { header += 1; }
+        put_little(output,self.written,size64(header),3);
+        self.written += 3;
+        let i = start;
+        while i < end {
+            output[self.written] = input[i];
+            i += 1;
+            self.written += 1;
+        }
+    }
+
+    // One sequence, encoded with three single-symbol tables. Use a raw
+    // block instead whenever this encoding would increase the payload.
+    fn sequence(self, input: read [u8], output: [u8], start: read usize) bool {
+        if self.length < 4 { return false; }
+        let n = self.position-start;
+        let ll = length_code(0,n);
+        let ml = length_code(2,self.length);
+        let off = log2(size64(self.distance+3));
+        let (lb,ln) = baseline(0,ll);
+        let (mb,mn) = baseline(2,ml);
+        let header: usize = 1;
+        let literal = n << 3;
+        if n >= 4096 { header = 3; literal = (n << 4) | 12; }
+        else if n >= 32 { header = 2; literal = (n << 4) | 4; }
+        let payload = header+n+5+(ln+mn+off+8)/8;
+        if payload >= n+self.length || payload > 131072 { return false; }
+        if output.len()-self.written < 3+payload { self.full = true; return false; }
+        let at = self.written;
+        let field = (payload << 3) | 4;
+        if self.position+self.length == input.len() { field += 1; }
+        put_little(output,at,size64(field),3);
+        at += 3;
+        put_little(output,at,size64(literal),header);
+        at += header;
+        let i = start;
+        while i < self.position { output[at] = input[i]; at += 1; i += 1; }
+        output[at] = 1;
+        output[at+1] = 84;
+        output[at+2] = symbol_byte(size64(ll));
+        output[at+3] = symbol_byte(size64(off));
+        output[at+4] = symbol_byte(size64(ml));
+        let bit = put_bits(output,(at+5)*8,n-lb,ln);
+        bit = put_bits(output,bit,self.length-mb,mn);
+        bit = put_bits(output,bit,self.distance+3-(1 << off),off);
+        put_bits(output,bit,1,1);
+        self.written += 3+payload;
+        return true;
+    }
+}
+
+fn remember(dictionary: read [u8], input: read [u8], work: [u64], at: read usize) usize {
+    let hash = as_size(history_hash(dictionary,input,at));
+    let previous = work[hash];
+    work[4096+at%32768] = previous;
+    work[hash] = size64(at+1);
+    return as_size(previous);
+}
+
+fn seed_history(dictionary: read [u8], input: read [u8], work: [u64]) {
+    let i: usize = 0;
+    while i < 4096 { work[i] = 0; i += 1; }
+    let size = dictionary.len();
+    i = 0;
+    if size > 32768 { i = size-32768; }
+    while size-i >= 4 { remember(dictionary,input,work,i); i += 1; }
+}
+
+fn encode_blocks(input: read [u8], output: [u8], dictionary: read [u8],
+                 work: [u64], search: Search) {
+    let tree = Alphabet::new();
+    tree.initialize();
+    write_blocks(input,output,dictionary,work,search,tree);
+}
+
+fn write_blocks(input: read [u8], output: [u8], dictionary: read [u8],
+                work: [u64], search: Search, tree: Alphabet) {
+    let n = input.len();
+    let history = dictionary.len();
+    let at: usize = 0;
+    loop {
+        let count = n-at;
+        if count > 131072 { count = 131072; }
+        let end = at+count;
+        search.scan(dictionary,input,work,at,end);
+        if search.steps >= 16 && search.length < 32 {
+            if count >= 64 {
+                let next = entropy_block(input[at..end],output,search.written,end == n,tree);
+                if next != 0 {
+                    search.written = next;
+                    at = end;
+                    if at == n { break; }
+                    continue;
+                }
+            }
+        }
+        if search.sequence(input,output,at) {
+            let stop = search.position+search.length;
+            let i = search.position+1;
+            while i < stop {
+                if n-i < 4 { break; }
+                remember(dictionary,input,work,history+i);
+                i += 1;
+            }
+            at = stop;
+        } else {
+            if search.full { return; }
+            search.raw(input,output,at,end);
+            if search.full { return; }
+            at = end;
+        }
+        if at == n { break; }
+    }
+}
+
+fn compress_content(input: read [u8], output: [u8], params: read Params, work: [u64],
+                    dictionary: read [u8], id: read u64) Result<usize,Error> {
+    if params.level > 22 { return Result::Err(Error::InvalidParams); }
+    if work.len() < 36864 { return Result::Err(Error::WorkspaceTooSmall); }
+    let room = output.len();
+    if room < 16 { return Result::Err(Error::BufferTooSmall); }
+    if room > 2305843009213693951 { return Result::Err(Error::FrameTooLarge); }
+    if input.len() > 18446744073709551615-dictionary.len() { return Result::Err(Error::FrameTooLarge); }
+    let search = Search::new(params.level);
+    search.header(output,input.len(),params.checksum,dictionary.len(),id);
+    if search.full { return Result::Err(Error::BufferTooSmall); }
+    seed_history(dictionary,input,work);
+    #(stack_region:max_size=8K) { encode_blocks(input,output,dictionary,work,search); }
+    if search.full { return Result::Err(Error::BufferTooSmall); }
+    let written = search.written;
+    if params.checksum {
+        if room-written < 4 { return Result::Err(Error::BufferTooSmall); }
+        put_little(output,written,checksum(input) & 4294967295,4);
+        written += 4;
+    }
+    return Result::Ok(written);
+}
+
+pub fn compress(input: read [u8], output: [u8], params: read Params,
+                workspace: [u64]) Result<usize,Error> {
+    let empty = Empty::new();
+    return compress_content(input,output,params,workspace,empty.bytes,0);
+}
+
+pub fn compress_with_dictionary(input: read [u8], output: [u8], params: read Params,
+                                workspace: [u64], dictionary: read [u8]) Result<usize,Error> {
+    let size = dictionary.len();
+    let start: usize = 0;
+    let id = dictionary_number(dictionary);
+    if size != 0 {
+        if size < 8 || size > 4294967295 { return Result::Err(Error::InvalidDictionary); }
+        if little(dictionary,0,4) == 3962610743 {
+            #(stack_region:max_size=64K) {
+                let tables = Tables::new();
+                tables.initialize();
+                let state = State::new();
+                match load_dictionary(dictionary,tables.norm,tables.huffman,tables.ll,
+                                      tables.off,tables.ml,state) {
+                    Result::Ok(offset) => { start = offset; },
+                    _ => { return Result::Err(Error::InvalidDictionary); }
+                }
+            }
+        }
+    }
+    return compress_content(input,output,params,workspace,dictionary[start..size],id);
+}

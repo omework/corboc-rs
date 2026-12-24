@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Eight little-endian 32-bit limbs in initialized u64 cells.
+//! The high half of each arithmetic word accommodates products and carries.
+
+const LIMB_MASK: u64 = 4294967295;
+const LIMB_BASE: u64 = 4294967296;
+
+struct Limbs {
+    data: [u64];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+/// Selects the P-256 group order or the coordinate field prime.
+fn modulus(order: read bool) Limbs {
+    let words = Limbs::new();
+    if order {
+        words.data[0] = 4234356049; words.data[1] = 4089039554;
+        words.data[2] = 2803342980; words.data[3] = 3169254061;
+        words.data[4] = 4294967295; words.data[5] = 4294967295;
+        words.data[6] = 0; words.data[7] = 4294967295;
+    } else {
+        words.data[0] = 4294967295; words.data[1] = 4294967295;
+        words.data[2] = 4294967295; words.data[3] = 0;
+        words.data[4] = 0; words.data[5] = 0;
+        words.data[6] = 1; words.data[7] = 4294967295;
+    }
+    return words;
+}
+
+/// Returns R squared modulo the selected modulus for conversion into Montgomery form.
+fn montgomery_square(order: read bool) Limbs {
+    let words = Limbs::new();
+    if order {
+        words.data[0] = 3195661986; words.data[1] = 2200194197;
+        words.data[2] = 1237151654; words.data[3] = 1184463260;
+        words.data[4] = 728493145; words.data[5] = 675656249;
+        words.data[6] = 4091106848; words.data[7] = 1726033300;
+    } else {
+        words.data[0] = 3; words.data[1] = 0;
+        words.data[2] = 4294967295; words.data[3] = 4294967291;
+        words.data[4] = 4294967294; words.data[5] = 4294967295;
+        words.data[6] = 4294967293; words.data[7] = 4;
+    }
+    return words;
+}
+
+/// Returns the representation of one in the selected Montgomery domain.
+fn montgomery_one(order: read bool) Limbs {
+    let words = Limbs::new();
+    if order {
+        words.data[0] = 60611247; words.data[1] = 205927741;
+        words.data[2] = 1491624315; words.data[3] = 1125713234;
+        words.data[4] = 0; words.data[5] = 0;
+        words.data[6] = 4294967295; words.data[7] = 0;
+    } else {
+        words.data[0] = 1; words.data[1] = 0;
+        words.data[2] = 0; words.data[3] = 4294967295;
+        words.data[4] = 4294967295; words.data[5] = 4294967295;
+        words.data[6] = 4294967294; words.data[7] = 0;
+    }
+    return words;
+}
+
+/// Returns the selected modulus minus two for inversion by exponentiation.
+fn inverse_exponent(order: read bool) Limbs {
+    let words = Limbs::new();
+    if order {
+        words.data[0] = 4234356047; words.data[1] = 4089039554;
+        words.data[2] = 2803342980; words.data[3] = 3169254061;
+        words.data[4] = 4294967295; words.data[5] = 4294967295;
+        words.data[6] = 0; words.data[7] = 4294967295;
+    } else {
+        words.data[0] = 4294967293; words.data[1] = 4294967295;
+        words.data[2] = 4294967295; words.data[3] = 0;
+        words.data[4] = 0; words.data[5] = 0;
+        words.data[6] = 1; words.data[7] = 4294967295;
+    }
+    return words;
+}
+
+/// Returns the constant b of the P-256 curve equation.
+fn curve_b() Limbs {
+    let words = Limbs::new();
+    words.data[0] = 700759519; words.data[1] = 3634159458;
+    words.data[2] = 2021929104; words.data[3] = 2901411277;
+    words.data[4] = 4146147030; words.data[5] = 3852607659;
+    words.data[6] = 75974708; words.data[7] = 3694134813;
+    return words;
+}
+
+/// Returns the standard P-256 generator's x coordinate.
+fn generator_x() Limbs {
+    let words = Limbs::new();
+    words.data[0] = 413733948; words.data[1] = 2045194452;
+    words.data[2] = 1609414145; words.data[3] = 1975162364;
+    words.data[4] = 2002920720; words.data[5] = 2046522155;
+    words.data[6] = 2771867078; words.data[7] = 412114806;
+    return words;
+}
+
+/// Returns the standard P-256 generator's y coordinate.
+fn generator_y() Limbs {
+    let words = Limbs::new();
+    words.data[0] = 3465893386; words.data[1] = 3723645783;
+    words.data[2] = 3122259036; words.data[3] = 2336930020;
+    words.data[4] = 3709989669; words.data[5] = 3538454152;
+    words.data[6] = 629693829; words.data[7] = 2238840600;
+    return words;
+}
+
+const ORDER_FACTOR: u64 = 3993025615;
+
+/// Returns one when all limbs are zero and zero otherwise.
+fn zero_bit(value: read [u64]) u64 {
+    let combined: u64 = 0;
+    let i: usize = 0;
+    while i < 8 {
+        combined = combined | value[i];
+        i += 1;
+    }
+    return 1 - ((combined + LIMB_MASK) >> 32);
+}
+
+/// Returns the scalar bit at the given least-significant-bit index.
+fn scalar_bit(value: read [u64], index: read usize) u64 {
+    return (value[index / 32] >> (index % 32)) & 1;
+}
+
+/// Copies eight limbs into the destination array.
+fn word_copy(target: [u64], source: read [u64]) {
+    let i: usize = 0;
+    while i < 8 {
+        target[i] = source[i];
+        i += 1;
+    }
+}
+
+// Select b when bit is one and a when it is zero.
+/// Selects one of two eight-limb values using a mask derived from a bit.
+fn word_select(a: read [u64], b: read [u64], bit: read u64) Limbs {
+    let mask = LIMB_MASK * bit;
+    let result = Limbs::new();
+    let i: usize = 0;
+    while i < 8 {
+        result.data[i] = a[i] ^ ((a[i] ^ b[i]) & mask);
+        i += 1;
+    }
+    return result;
+}
+
+/// Returns a bit indicating whether the first unsigned limb array is smaller.
+fn less_than(a: read [u64], b: read [u64]) u64 {
+    let borrow: u64 = 0;
+    let i: usize = 0;
+    while i < 8 {
+        let difference = LIMB_BASE + a[i] - b[i] - borrow;
+        borrow = 1 - (difference >> 32);
+        i += 1;
+    }
+    return borrow;
+}
+
+// The input is a 257-bit value less than twice the modulus.
+/// Conditionally subtracts one modulus, accounting for a carry above the highest limb.
+fn reduce_once(value: read [u64], top: read u64, modulo: read [u64]) Limbs {
+    let result = Limbs::new();
+    let borrow: u64 = 0;
+    let i: usize = 0;
+    while i < 8 {
+        let difference = LIMB_BASE + value[i] - modulo[i] - borrow;
+        result.data[i] = difference & LIMB_MASK;
+        borrow = 1 - (difference >> 32);
+        i += 1;
+    }
+    return word_select(result.data,value,borrow & (1-top));
+}
+
+/// Adds two reduced limb arrays modulo the selected modulus.
+fn modular_add(a: read [u64], b: read [u64], order: read bool) Limbs {
+    let modulo = modulus(order);
+    let result = Limbs::new();
+    let carry: u64 = 0;
+    let i: usize = 0;
+    while i < 8 {
+        let sum = a[i] + b[i] + carry;
+        result.data[i] = sum & LIMB_MASK;
+        carry = sum >> 32;
+        i += 1;
+    }
+    return reduce_once(result.data,carry,modulo.data);
+}
+
+/// Subtracts two reduced limb arrays modulo the selected modulus.
+fn modular_sub(a: read [u64], b: read [u64], order: read bool) Limbs {
+    let modulo = modulus(order);
+    let result = Limbs::new();
+    let borrow: u64 = 0;
+    let i: usize = 0;
+    while i < 8 {
+        let difference = LIMB_BASE + a[i] - b[i] - borrow;
+        result.data[i] = difference & LIMB_MASK;
+        borrow = 1 - (difference >> 32);
+        i += 1;
+    }
+    let mask = LIMB_MASK * borrow;
+    let carry: u64 = 0;
+    i = 0;
+    while i < 8 {
+        let sum = result.data[i] + (modulo.data[i] & mask) + carry;
+        result.data[i] = sum & LIMB_MASK;
+        carry = sum >> 32;
+        i += 1;
+    }
+    return result;
+}
+
+/// Multiplies two limb arrays and applies Montgomery reduction.
+fn montgomery_mul(a: read [u64], b: read [u64], order: read bool) Limbs {
+    let modulo = modulus(order);
+    let factor: u64 = 1;
+    if order { factor = ORDER_FACTOR; }
+    let product = Limbs::new();
+    product.data.push(0); product.data.push(0); product.data.push(0);
+    product.data.push(0); product.data.push(0); product.data.push(0);
+    product.data.push(0); product.data.push(0); product.data.push(0);
+
+    let i: usize = 0;
+    while i < 8 {
+        let carry: u64 = 0;
+        let j: usize = 0;
+        while j < 8 {
+            // One product and two 32-bit addends fit exactly in u64.
+            let sum = a[i] * b[j] + product.data[i + j] + carry;
+            product.data[i + j] = sum & LIMB_MASK;
+            carry = sum >> 32;
+            j += 1;
+        }
+        product.data[i + 8] = carry;
+        i += 1;
+    }
+    i = 0;
+    while i < 8 {
+        let scale = (product.data[i] * factor) & LIMB_MASK;
+        let carry: u64 = 0;
+        let j: usize = 0;
+        while j < 8 {
+            let sum = scale * modulo.data[j] + product.data[i + j] + carry;
+            product.data[i + j] = sum & LIMB_MASK;
+            carry = sum >> 32;
+            j += 1;
+        }
+        let k = i + 8;
+        while k < 17 {
+            let sum = product.data[k] + carry;
+            product.data[k] = sum & LIMB_MASK;
+            carry = sum >> 32;
+            k += 1;
+        }
+        i += 1;
+    }
+    let reduced = Limbs::new();
+    i = 0;
+    while i < 8 {
+        reduced.data[i] = product.data[i + 8];
+        i += 1;
+    }
+    let top = product.data[16];
+    return reduce_once(reduced.data,top,modulo.data);
+}
+
+/// Converts a reduced integer into Montgomery representation.
+fn to_montgomery(value: read [u64], order: read bool) Limbs {
+    let square = montgomery_square(order);
+    return montgomery_mul(value,square.data,order);
+}
+
+/// Converts a Montgomery value back to its standard residue.
+fn from_montgomery(value: read [u64], order: read bool) Limbs {
+    let one = Limbs::new();
+    one.data[0] = 1;
+    return montgomery_mul(value,one.data,order);
+}
+
+// A second scalar sequence keeps the two input acquisitions disjoint.
+fn square(value: read [u64], order: read bool) Limbs {
+    let second = Limbs::new();
+    word_copy(second.data,value);
+    return montgomery_mul(value,second.data,order);
+}
+
+fn modular_inverse(value: read [u64], order: read bool) Limbs {
+    let exponent = inverse_exponent(order);
+    let result = montgomery_one(order);
+    let bit: usize = 256;
+    while bit > 0 {
+        bit -= 1;
+        inverse_step(result.data,value,order,scalar_bit(exponent.data,bit));
+    }
+    return result;
+}
+
+fn inverse_step(result: [u64], value: read [u64], order: read bool, multiply: read u64) {
+    let squared = square(result,order);
+    // The exponent depends only on the public modulus.
+    if multiply == 1 {
+        let next = montgomery_mul(squared.data,value,order);
+        word_copy(result,next.data);
+    } else {
+        word_copy(result,squared.data);
+    }
+}
+
+fn read_words(input: read [u8], start: read usize) Limbs {
+    let result = Limbs::new();
+    let i: usize = 0;
+    while i < 32 {
+        let limb = (31-i)/4;
+        let old = result.data[limb];
+        let byte = input[start+i];
+        let value: u64 = 0;
+        unchecked { @c++ { ${value} = ${byte}; } }
+        result.data[limb] = (old << 8) | value;
+        i += 1;
+    }
+    return result;
+}
+
+fn write_words(value: read [u64], output: [u8], start: read usize) {
+    let i: usize = 0;
+    while i < 32 {
+        output[start+i] = magnitude_byte(value,i);
+        i += 1;
+    }
+}

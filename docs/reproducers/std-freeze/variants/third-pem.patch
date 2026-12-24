@@ -1,0 +1,40 @@
+--- encoding/pem/pem.crb
++++ encoding/pem/pem.crb
+@@ -67,21 +67,11 @@
+
+-// A closing marker is the first dash after the header. Check whitespace
+-// after it independently so a second block is never silently accepted.
+-fn find_dash(input: read [u8], start: read usize) usize {
+-    let cursor = start;
++fn end_line(input: read [u8], label: read [u8], start: read usize) usize {
++    let end = start;
+     let size = input.len();
+-    while cursor < size {
+-        let byte = input[cursor];
+-        if byte == 45 { break; }
+-        cursor += 1;
+-    }
+-    return cursor;
+-}
+-
+-fn footer(input: read [u8], label: read [u8], end: read usize) bool {
+-    let preceding = input[end-1];
+-    if preceding != 10 && preceding != 13 { return false; }
+-    let next = boundary(input,end,label,false);
+-    if next == 0 { return false; }
+-    return skip_space(input,next) == input.len();
++    while end < size && input[end] != 45 { end += 1; }
++    if end == start || end == size { return 0; }
++    if input[end-1] != 10 && input[end-1] != 13 { return 0; }
++    let cursor = boundary(input,end,label,false);
++    if cursor == 0 || skip_space(input,cursor) != size { return 0; }
++    return end;
+ }
+@@ -93,5 +83,4 @@
+     if start == 0 { return Result::Err(Error::InvalidEnvelope); }
+-    let end = find_dash(input,start);
+-    if end == start || end == input.len() { return Result::Err(Error::InvalidEnvelope); }
+-    if !footer(input,label,end) { return Result::Err(Error::InvalidEnvelope); }
++    let end = end_line(input,label,start);
++    if end == 0 { return Result::Err(Error::InvalidEnvelope); }
+     match base64::decode_wrapped(input[start..end],output) {

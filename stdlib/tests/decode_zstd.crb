@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::compression::zstd::{decompress,decompress_with_dictionary,Error};
+#(datastack:region_size=256K)
+struct Bytes { data: [u8]; new() {} }
+struct Scratch {
+    data: [u8];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn small(self) {
+        self.page(); self.page(); self.page(); self.page();
+        self.page(); self.page(); self.page(); self.page();
+    }
+    fn medium(self) {
+        self.small(); self.small(); self.small(); self.small();
+        self.small(); self.small(); self.small(); self.small();
+    }
+    fn large(self) {
+        self.medium(); self.medium(); self.medium(); self.medium();
+        self.medium(); self.medium(); self.medium(); self.medium();
+    }
+}
+
+fn main() i64 {
+    let input = Bytes::new();
+    let out = Scratch::new();
+    out.page();
+    let scratch = Scratch::new();
+    // A skippable frame, one raw block, a run and an overlapping match.
+    input.data.push(80); input.data.push(42); input.data.push(77); input.data.push(24);
+    input.data.push(1); input.data.push(0); input.data.push(0); input.data.push(0);
+    input.data.push(42); input.data.push(40); input.data.push(181); input.data.push(47);
+    input.data.push(253); input.data.push(32); input.data.push(3); input.data.push(25);
+    input.data.push(0); input.data.push(0); input.data.push(97); input.data.push(98);
+    input.data.push(99); input.data.push(40); input.data.push(181); input.data.push(47);
+    input.data.push(253); input.data.push(32); input.data.push(3); input.data.push(27);
+    input.data.push(0); input.data.push(0); input.data.push(100); input.data.push(40);
+    input.data.push(181); input.data.push(47); input.data.push(253); input.data.push(32);
+    input.data.push(8); input.data.push(69); input.data.push(0); input.data.push(0);
+    input.data.push(8); input.data.push(65); input.data.push(1); input.data.push(84);
+    input.data.push(1); input.data.push(0); input.data.push(4); input.data.push(1);
+    match decompress(input.data,out.data,scratch.data) {
+        Result::Err(Error::WorkspaceTooSmall) => {},
+        _ => { return 1; }
+    }
+    scratch.large(); scratch.large(); scratch.large(); scratch.large();
+    scratch.large(); scratch.large(); scratch.large(); scratch.large();
+    match decompress(input.data,out.data,scratch.data) {
+        Result::Ok(size) => { if size != 14 { return 2; } },
+        _ => { return 3; }
+    }
+    if out.data[0] != 97 || out.data[1] != 98 { return 4; }
+    if out.data[2] != 99 || out.data[3] != 100 { return 5; }
+    if out.data[4] != 100 || out.data[5] != 100 { return 6; }
+    let i: usize = 6;
+    while i < 14 {
+        if out.data[i] != 65 { return 7; }
+        i += 1;
+    }
+    // Raw dictionary "abcabcabc". The first six bytes come from the
+    // dictionary, and the next nine overlap the newly decoded prefix.
+    let dictionary = Bytes::new();
+    dictionary.data.push(97); dictionary.data.push(98); dictionary.data.push(99); dictionary.data.push(97);
+    dictionary.data.push(98); dictionary.data.push(99); dictionary.data.push(97); dictionary.data.push(98);
+    dictionary.data.push(99);
+    let frame = Bytes::new();
+    frame.data.push(40); frame.data.push(181); frame.data.push(47); frame.data.push(253);
+    frame.data.push(132); frame.data.push(56); frame.data.push(15); frame.data.push(0);
+    frame.data.push(0); frame.data.push(0); frame.data.push(61); frame.data.push(0);
+    frame.data.push(0); frame.data.push(0); frame.data.push(1); frame.data.push(84);
+    frame.data.push(0); frame.data.push(3); frame.data.push(12); frame.data.push(9);
+    frame.data.push(215); frame.data.push(172); frame.data.push(101); frame.data.push(181);
+    match decompress_with_dictionary(frame.data,out.data,scratch.data,dictionary.data) {
+        Result::Ok(size) => { if size != 15 { return 8; } },
+        _ => { return 9; }
+    }
+    i = 0;
+    while i < 15 {
+        if out.data[i] != dictionary.data[i%9] { return 10; }
+        i += 1;
+    }
+    return 42;
+}

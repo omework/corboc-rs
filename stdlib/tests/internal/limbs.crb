@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+fn check_words(order: read bool) i64 {
+    let a = Limbs::new();
+    let b = Limbs::new();
+    a.data[0] = 7;
+    b.data[0] = 9;
+    let difference = modular_sub(a.data,b.data,order);
+    let sum = modular_add(difference.data,b.data,order);
+    if sum.data[0] != 7 { return 1; }
+    let x = to_montgomery(a.data,order);
+    let y = to_montgomery(b.data,order);
+    let product = montgomery_mul(x.data,y.data,order);
+    let result = from_montgomery(product.data,order);
+    if result.data[0] != 63 { return 2; }
+    let i: usize = 1;
+    while i < 8 {
+        if result.data[i] != 0 || sum.data[i] != 0 { return 3; }
+        i += 1;
+    }
+    return 0;
+}
+
+fn main() i64 {
+    if check_words(false) != 0 { return 1; }
+    if check_words(true) != 0 { return 2; }
+    return 42;
+}

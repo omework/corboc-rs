@@ -1,0 +1,50 @@
+#(datastack:region_size=8K)
+struct Bytes { data:[u8]; new(){} }
+struct Counts {
+    data:[u64];
+    new() { self.data.push(0); self.data.push(0); }
+}
+
+struct Table {
+    data:[u64];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn fingerprint(words: read [u64], n: read usize) u64 {
+    let i:usize=0;
+    let sum:u64=0;
+    while i<n {
+        sum += words[i] * size64(i+1);
+        i+=1;
+    }
+    return sum;
+}
+
+fn main() i64 {
+    let header=Bytes::new();
+    let counts=Counts::new();
+    let table=Table::new();
+    header.data.push(16);
+    if read_fse(header.data,0,1,5,counts.data,table.data)!=0 {return 1;}
+    // Accuracy log 5. Two symbols with 16 occurrences each.
+    header.data.push(63);
+    if read_fse(header.data,0,1,5,counts.data,table.data)!=21474836482 {return 2;}
+    if fingerprint(table.data,32)!=695865624 {return 3;}
+    if read_fse(header.data,0,1,4,counts.data,table.data)!=0 {return 4;}
+    if read_fse(header.data,0,2,5,counts.data,table.data)!=0 {return 5;}
+    counts.data[0]=31; counts.data[1]=65535;
+    if !build_fse(counts.data,2,table.data,5) {return 6;}
+    if table.data[31]!=1281 {return 7;}
+    counts.data[0]=2; counts.data[1]=2;
+    if build_fse(counts.data,2,table.data,5) {return 8;}
+    return 42;
+}

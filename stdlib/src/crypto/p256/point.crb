@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! P-256 Jacobian point operations and affine conversion.
+
+// Jacobian coordinates, in Montgomery form. A zero Z denotes infinity.
+struct Point {
+    data: [u64];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn infinity() Point { return Point::new(); }
+
+fn field_square(a: read [u64]) Limbs {
+    return square(a,false);
+}
+
+fn field_double(a: read [u64]) Limbs {
+    let second = Limbs::new();
+    word_copy(second.data,a);
+    return modular_add(a,second.data,false);
+}
+
+/// Copies a point's three coordinates into caller-owned storage.
+fn point_set(point: [u64], source: read [u64]) {
+    let i: usize = 0;
+    while i < 24 {
+        point[i] = source[i];
+        i += 1;
+    }
+}
+
+/// Reads one eight-limb coordinate from an internal point.
+fn coordinate(point: read [u64], offset: read usize) Limbs {
+    let out = Limbs::new();
+    let i: usize = 0;
+    while i < 8 {
+        out.data[i] = point[offset + i];
+        i += 1;
+    }
+    return out;
+}
+
+/// Packs x, y and z into one Jacobian point.
+fn point_new(x: read [u64], y: read [u64], z: read [u64]) Point {
+    let point = infinity();
+    let i: usize = 0;
+    while i < 8 {
+        point.data[i] = x[i];
+        point.data[i + 8] = y[i];
+        point.data[i + 16] = z[i];
+        i += 1;
+    }
+    return point;
+}
+
+/// Returns the standard P-256 base point.
+fn generator() Point {
+    let x = generator_x();
+    let y = generator_y();
+    let z = montgomery_one(false);
+    let result = point_new(x.data, y.data, z.data);
+    return result;
+}
+
+/// Adds two coordinate values modulo the P-256 field prime.
+fn field_add(a: read [u64], b: read [u64]) Limbs {
+    let result = modular_add(a, b, false);
+    return result;
+}
+/// Subtracts two coordinate values modulo the P-256 field prime.
+fn field_sub(a: read [u64], b: read [u64]) Limbs {
+    let result = modular_sub(a, b, false);
+    return result;
+}
+/// Multiplies two Montgomery coordinate values.
+fn field_mul(a: read [u64], b: read [u64]) Limbs {
+    let result = montgomery_mul(a, b, false);
+    return result;
+}
+
+/// Selects each limb from one of two points using a bit mask.
+fn point_select(a: read [u64], b: read [u64], bit: read u64) Point {
+    let ax = coordinate(a, 0);
+    let ay = coordinate(a, 8);
+    let az = coordinate(a, 16);
+    let bx = coordinate(b, 0);
+    let by = coordinate(b, 8);
+    let bz = coordinate(b, 16);
+    let x = word_select(ax.data, bx.data, bit);
+    let y = word_select(ay.data, by.data, bit);
+    let z = word_select(az.data, bz.data, bit);
+    let result = point_new(x.data, y.data, z.data);
+    return result;
+}
+
+/// Doubles a Jacobian point using the P-256 curve equation.
+fn point_double(a: read [u64]) Point {
+    let ax = coordinate(a, 0);
+    let ay = coordinate(a, 8);
+    let az = coordinate(a, 16);
+    let delta = field_square(az.data);
+    let gamma = field_square(ay.data);
+    let beta = field_mul(ax.data, gamma.data);
+    let lower = field_sub(ax.data, delta.data);
+    let upper = field_add(ax.data, delta.data);
+    let product = field_mul(lower.data, upper.data);
+    let twice = field_double(product.data);
+    let alpha = field_add(twice.data, product.data);
+    let beta2 = field_double(beta.data);
+    let beta4 = field_double(beta2.data);
+    let beta8 = field_double(beta4.data);
+    let alpha2 = field_square(alpha.data);
+    let x = field_sub(alpha2.data, beta8.data);
+
+    let sum = field_add(ay.data, az.data);
+    let sum2 = field_square(sum.data);
+    let z0 = field_sub(sum2.data, gamma.data);
+    let z = field_sub(z0.data, delta.data);
+
+    let difference = field_sub(beta4.data, x.data);
+    let y0 = field_mul(alpha.data, difference.data);
+    let gamma2 = field_square(gamma.data);
+    let twice_gamma2 = field_double(gamma2.data);
+    let four_gamma2 = field_double(twice_gamma2.data);
+    let eight_gamma2 = field_double(four_gamma2.data);
+    let y = field_sub(y0.data, eight_gamma2.data);
+    let result = point_new(x.data, y.data, z.data);
+    return result;
+}
+
+/// Adds two Jacobian points, including identity and doubling cases.
+fn point_add(a: read [u64], b: read [u64]) Point {
+    let ax = coordinate(a, 0);
+    let ay = coordinate(a, 8);
+    let az = coordinate(a, 16);
+    let bx = coordinate(b, 0);
+    let by = coordinate(b, 8);
+    let bz = coordinate(b, 16);
+    let z1_squared = field_square(az.data);
+    let z2_squared = field_square(bz.data);
+    let u1 = field_mul(ax.data, z2_squared.data);
+    let u2 = field_mul(bx.data, z1_squared.data);
+    let z1_cubed = field_mul(z1_squared.data, az.data);
+    let z2_cubed = field_mul(z2_squared.data, bz.data);
+    let s1 = field_mul(ay.data, z2_cubed.data);
+    let s2 = field_mul(by.data, z1_cubed.data);
+    let h = field_sub(u2.data, u1.data);
+    let r = field_sub(s2.data, s1.data);
+
+    let hh = field_square(h.data);
+    let hhh = field_mul(h.data, hh.data);
+    let v = field_mul(u1.data, hh.data);
+    let r_squared = field_square(r.data);
+    let x0 = field_sub(r_squared.data, hhh.data);
+    let x1 = field_sub(x0.data, v.data);
+    let x = field_sub(x1.data, v.data);
+    let difference = field_sub(v.data, x.data);
+    let y0 = field_mul(r.data, difference.data);
+    let y1 = field_mul(s1.data, hhh.data);
+    let y = field_sub(y0.data, y1.data);
+    let z0 = field_mul(az.data, bz.data);
+    let z = field_mul(z0.data, h.data);
+
+    // Complete the addition with masked selections for equal points
+    // and identity operands. Opposite points already yield Z = 0.
+    let sum = point_new(x.data, y.data, z.data);
+    let doubled = point_double(a);
+    let same = zero_bit(h.data) & zero_bit(r.data);
+    let selected = point_select(sum.data, doubled.data, same);
+    let left_infinity = point_select(selected.data, b, zero_bit(az.data));
+    let result = point_select(left_infinity.data, a, zero_bit(bz.data));
+    return result;
+}
+
+/// Multiplies a point by a 256-bit scalar.
+fn scalar_multiply(point: read [u64], scalar: read [u64]) Point {
+    let result = infinity();
+    let bit: usize = 256;
+    while bit > 0 {
+        bit = bit - 1;
+        multiply_step(result.data,point,scalar_bit(scalar,bit));
+    }
+    return result;
+}
+
+fn multiply_step(result: [u64], point: read [u64], select: read u64) {
+    let doubled = point_double(result);
+    let added = point_add(doubled.data, point);
+    let next = point_select(doubled.data, added.data, select);
+    point_set(result, next.data);
+}
+
+/// Converts the Jacobian x coordinate to affine form.
+fn affine_x(point: read [u64]) Limbs {
+    let pointx = coordinate(point, 0);
+    let pointz = coordinate(point, 16);
+    let inverse = modular_inverse(pointz.data, false);
+    let squared = field_square(inverse.data);
+    let x = field_mul(pointx.data, squared.data);
+    let result = from_montgomery(x.data, false);
+    return result;
+}
+
+/// Writes the point as an uncompressed SEC1 encoding.
+fn serialize_point(point: read [u64], output: [u8]) {
+    let pointx = coordinate(point, 0);
+    let pointy = coordinate(point, 8);
+    let pointz = coordinate(point, 16);
+    let inverse = modular_inverse(pointz.data, false);
+    let squared = field_square(inverse.data);
+    let cubed = field_mul(inverse.data, squared.data);
+    let x = field_mul(pointx.data, squared.data);
+    let y = field_mul(pointy.data, cubed.data);
+    let raw_x = from_montgomery(x.data, false);
+    let raw_y = from_montgomery(y.data, false);
+    output[0] = 4;
+    write_words(raw_x.data, output, 1);
+    write_words(raw_y.data, output, 33);
+}
+
+/// Checks the affine coordinates against the P-256 curve equation.
+fn on_curve(x: read [u64], y: read [u64]) bool {
+    let xx = field_square(x);
+    let xxx = field_mul(xx.data, x);
+    let twice = field_double(x);
+    let thrice = field_add(twice.data, x);
+    let low = field_sub(xxx.data, thrice.data);
+    let b = curve_b();
+    let right = field_add(low.data, b.data);
+    let left = field_square(y);
+    let difference = field_sub(left.data, right.data);
+    return zero_bit(difference.data) == 1;
+}

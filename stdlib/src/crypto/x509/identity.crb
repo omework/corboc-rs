@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! ASCII DNS reference names for endpoint identity validation.
+//! DNS and date checks alone cannot authenticate a certificate.
+use std::encoding::der::{Der,der,invalid_der};
+
+/// Accept labels of 1..63 letters, digits and interior hyphens. The complete
+/// name must have a non-digit character other than a dot, as in the original API.
+pub fn valid_dns_name(name: read [u8]) bool {
+    let end = name.len();
+    if end == 0 || end > 253 { return false; }
+    let size: usize = 0;
+    let i: usize = 0;
+    let digit_only = true;
+    while i < end {
+        let byte = name[i];
+        if byte == 46 {
+            if size == 0 || name[i - 1] == 45 { return false; }
+            size = 0;
+        } else {
+            let number = byte >= 48 && byte <= 57;
+            let upper = byte >= 65 && byte <= 90;
+            let lower = byte >= 97 && byte <= 122;
+            if !number && !upper && !lower && byte != 45 { return false; }
+            if byte == 45 && size == 0 { return false; }
+            if !number { digit_only = false; }
+            size += 1;
+            if size > 63 { return false; }
+        }
+        i += 1;
+    }
+    return size != 0 && name[end - 1] != 45 && !digit_only;
+}
+
+fn ascii_lower(byte: read u8) u8 {
+    if byte >= 65 && byte <= 90 { return byte + 32; }
+    let copy = byte;
+    return copy;
+}
+
+fn dns_equal(a: read [u8], b: read [u8]) bool {
+    let n = a.len();
+    if n != b.len() { return false; }
+    let i: usize = 0;
+    while i < n {
+        if ascii_lower(a[i]) != ascii_lower(b[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+fn first_dot(name: read [u8]) usize {
+    let i: usize = 0;
+    let end = name.len();
+    while i < end {
+        if name[i] == 46 { break; }
+        i += 1;
+    }
+    return i;
+}
+
+// Only an entire leftmost label may be replaced by a wildcard.
+fn dns_match(presented: read [u8], expected: read [u8]) bool {
+    if !valid_dns_name(expected) { return false; }
+    let end = presented.len();
+    if end > 253 { return false; }
+    if end > 2 {
+        if presented[0] == 42 && presented[1] == 46 {
+            if !valid_dns_name(presented[2..end]) { return false; }
+            let dot = first_dot(expected);
+            let size = expected.len();
+            if dot == size { return false; }
+            return dns_equal(presented[2..end],expected[dot+1..size]);
+        }
+    }
+    return dns_equal(presented,expected);
+}
+
+// A value outside the four-digit calendar year domain.
+const INVALID_DATE: i64 = -9223372036854775807;
+
+fn offset(value: read u64) usize {
+    let n: usize = 0;
+    unchecked { @c++ { ${n} = ${value}; } }
+    return n;
+}
+
+fn digits2(input: read [u8], at: read usize) i64 {
+    let a = input[at];
+    let b = input[at+1];
+    if a < 48 || a > 57 || b < 48 || b > 57 { return -1; }
+    let digits: i64 = 0;
+    unchecked { @c++ { ${digits} = (${a} - 48) * 10 + (${b} - 48); } }
+    return digits;
+}
+
+fn leap_year(year: read i64) bool {
+    if year % 4 != 0 { return false; }
+    return year % 100 != 0 || year % 400 == 0;
+}
+
+fn month_days(year: read i64, month: read i64) i64 {
+    if month == 2 {
+        if leap_year(year) { return 29; }
+        return 28;
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 { return 30; }
+    return 31;
+}
+
+fn epoch_days(year: read i64, month: read i64, day: read i64) i64 {
+    let prev = year - 1;
+    let days = prev * 365 + prev / 4 - prev / 100 + prev / 400 - 719162 + day - 1;
+    let current: i64 = 1;
+    while current < month {
+        days += month_days(year,current);
+        current += 1;
+    }
+    return days;
+}
+
+// UTCTime encodes 1950 through 2049. Later dates use GeneralizedTime.
+fn timestamp(input: read [u8], start: read usize, end: read usize, tag: read u8) i64 {
+    if start >= end || end > input.len() { return INVALID_DATE; }
+    let size = end - start;
+    if tag == 23 {
+        if size != 13 { return INVALID_DATE; }
+    } else {
+        if tag != 24 || size != 15 { return INVALID_DATE; }
+    }
+    if input[end-1] != 90 { return INVALID_DATE; }
+    let first = digits2(input,start);
+    if first < 0 { return INVALID_DATE; }
+    let year = first;
+    let at = start + 2;
+    if tag == 23 {
+        if first < 50 { year += 2000; } else { year += 1900; }
+    } else {
+        let last = digits2(input,at);
+        if last < 0 { return INVALID_DATE; }
+        year = first * 100 + last;
+        if year < 2050 { return INVALID_DATE; }
+        at += 2;
+    }
+    let month = digits2(input,at);
+    let day = digits2(input,at+2);
+    let hour = digits2(input,at+4);
+    let minute = digits2(input,at+6);
+    let second = digits2(input,at+8);
+    if month < 1 || month > 12 { return INVALID_DATE; }
+    if day < 1 || day > month_days(year,month) { return INVALID_DATE; }
+    if hour < 0 || hour > 23 { return INVALID_DATE; }
+    if minute < 0 || minute > 59 { return INVALID_DATE; }
+    if second < 0 || second > 59 { return INVALID_DATE; }
+    return epoch_days(year,month,day)*86400 + hour*3600 + minute*60 + second;
+}
+
+fn time_at(input: read [u8], at: read u64, limit: read u64) Der {
+    if at >= limit || offset(limit) > input.len() { return invalid_der(); }
+    let tag = input[offset(at)];
+    if tag != 23 && tag != 24 { return invalid_der(); }
+    return der(input,at,limit,tag);
+}
+
+fn certificate_current(input: read [u8], start: read u64, end: read u64, now: read i64) bool {
+    let first = time_at(input,start,end);
+    if first.end == 0 { return false; }
+    let last = time_at(input,first.end,end);
+    if last.end != end { return false; }
+    let first_tag = input[offset(start)];
+    let last_tag = input[offset(first.end)];
+    let before = timestamp(input,offset(first.body),offset(first.end),first_tag);
+    let after = timestamp(input,offset(last.body),offset(last.end),last_tag);
+    if before == INVALID_DATE || after == INVALID_DATE { return false; }
+    return now >= before && now <= after;
+}

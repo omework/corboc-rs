@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Windows system entropy. Requires the Windows BCrypt import library.
+#(if: target.os == "windows")
+pub fn read_random(output: [u8]) (i64,usize) {
+    let count = output.len();
+    if count == 0 { return (0,0); }
+    if count > 256 { count = 256; }
+    let status: i64 = 0;
+    unchecked {
+        let start = addrof(output[0]);
+        @c++(includes={"windows.h","bcrypt.h","stdint.h"}) {
+            const NTSTATUS result = BCryptGenRandom(nullptr, static_cast<PUCHAR>(${start}),
+                static_cast<ULONG>(${count}), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+            ${status} = static_cast<int64_t>(result);
+        }
+    }
+    if status != 0 { return (status,0); }
+    return (0,count);
+}
+#(endif)

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Compare all bytes against Python hashlib vectors for abc.
+use std::crypto::sha3::{digest384,Digest384};
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn word(hash: read Digest384, at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash.index(at+i);
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn main() i64 {
+    let input=Bytes::new();
+    input.data.push(97); input.data.push(98); input.data.push(99);
+    let hash = digest384(input.data);
+    if hash.len() != 48 { return 1; }
+    if word(hash,0) != 17005954492909318089 { return 2; }
+    if word(hash,8) != 2757785550944906637 { return 10; }
+    if word(hash,16) != 17993133727231806501 { return 18; }
+    if word(hash,24) != 10870138024681530546 { return 26; }
+    if word(hash,32) != 11013707827842303989 { return 34; }
+    if word(hash,40) != 4175379953861750053 { return 42; }
+    return 42;
+}

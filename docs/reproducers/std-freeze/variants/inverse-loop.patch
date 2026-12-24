@@ -1,0 +1,31 @@
+--- src/crypto/p256/words.crb
++++ src/crypto/p256/words.crb
+@@ -297,20 +297,16 @@
+     let bit: usize = 256;
+     while bit > 0 {
+         bit -= 1;
+-        inverse_step(result.data,value,order,scalar_bit(exponent.data,bit));
++        let squared = square(result.data,order);
++        // The exponent depends only on the public modulus.
++        if scalar_bit(exponent.data,bit) == 1 {
++            let next = montgomery_mul(squared.data,value,order);
++            word_copy(result.data,next.data);
++        } else {
++            word_copy(result.data,squared.data);
++        }
+     }
+     return result;
+-}
+-
+-fn inverse_step(result: [u64], value: read [u64], order: read bool, multiply: read u64) {
+-    let squared = square(result,order);
+-    // The exponent depends only on the public modulus.
+-    if multiply == 1 {
+-        let next = montgomery_mul(squared.data,value,order);
+-        word_copy(result,next.data);
+-    } else {
+-        word_copy(result,squared.data);
+-    }
+ }
+ 
+ fn read_words(input: read [u8], start: read usize) Limbs {

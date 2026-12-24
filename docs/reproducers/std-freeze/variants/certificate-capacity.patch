@@ -1,0 +1,11 @@
+--- src/crypto/x509/certificate.crb
++++ src/crypto/x509/certificate.crb
+@@ -2,7 +2,7 @@
+ //! Structural X.509 v3 parsing. These offsets describe one input DER message.
+ //! No authentication decision follows from successful parsing alone.
+ use std::Result;
+-use std::crypto::p256::spki::spki_point_offset;
++use std::crypto::p256::spki_point_offset;
+ 
+ pub enum CertificateError {
+     BufferTooSmall, InvalidCertificate, InvalidTime, WrongUsage, UntrustedChain, NameMismatch

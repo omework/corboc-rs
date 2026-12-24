@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=32K)
+fn main() i64 {
+    let path = Path::new();
+    if path.prepare("") != 0 { return 1; }
+    if path.prepare("a/b") != 4 { return 2; }
+    if path.bytes[0] != 97 || path.bytes[1] != 47 { return 3; }
+    if path.bytes[2] != 98 || path.bytes[3] != 0 { return 4; }
+    if path.prepare("a") != 2 { return 5; }
+    if path.bytes[1] != 0 { return 6; }
+    return 42;
+}

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes { data: [u8]; new() {} }
+
+fn main() i64 {
+    let request = Bytes::new();
+    request.data.push(71); request.data.push(69); request.data.push(84); request.data.push(32);
+    request.data.push(47); request.data.push(32); request.data.push(72); request.data.push(84);
+    request.data.push(84); request.data.push(80); request.data.push(47); request.data.push(49);
+    request.data.push(46); request.data.push(49);
+    let response = Bytes::new();
+    response.data.push(72); response.data.push(84); response.data.push(84); response.data.push(80);
+    response.data.push(47); response.data.push(49); response.data.push(46); response.data.push(48);
+    response.data.push(32); response.data.push(52); response.data.push(48); response.data.push(52);
+    response.data.push(32); response.data.push(78); response.data.push(111); response.data.push(112);
+    response.data.push(101);
+    let length = Bytes::new();
+    length.data.push(67); length.data.push(111); length.data.push(110); length.data.push(116);
+    length.data.push(101); length.data.push(110); length.data.push(116); length.data.push(45);
+    length.data.push(76); length.data.push(101); length.data.push(110); length.data.push(103);
+    length.data.push(116); length.data.push(104); length.data.push(58); length.data.push(32);
+    length.data.push(32); length.data.push(52); length.data.push(50); length.data.push(9);
+    let transfer = Bytes::new();
+    transfer.data.push(84); transfer.data.push(114); transfer.data.push(97); transfer.data.push(110);
+    transfer.data.push(115); transfer.data.push(102); transfer.data.push(101); transfer.data.push(114);
+    transfer.data.push(45); transfer.data.push(69); transfer.data.push(110); transfer.data.push(99);
+    transfer.data.push(111); transfer.data.push(100); transfer.data.push(105); transfer.data.push(110);
+    transfer.data.push(103); transfer.data.push(58); transfer.data.push(32); transfer.data.push(67);
+    transfer.data.push(72); transfer.data.push(85); transfer.data.push(78); transfer.data.push(75);
+    transfer.data.push(69); transfer.data.push(68);
+    let chunk = Bytes::new();
+    chunk.data.push(50); chunk.data.push(97); chunk.data.push(59); chunk.data.push(120);
+    let overflow = Bytes::new();
+    overflow.data.push(49); overflow.data.push(56); overflow.data.push(52); overflow.data.push(52);
+    overflow.data.push(54); overflow.data.push(55); overflow.data.push(52); overflow.data.push(52);
+    overflow.data.push(48); overflow.data.push(55); overflow.data.push(51); overflow.data.push(55);
+    overflow.data.push(48); overflow.data.push(57); overflow.data.push(53); overflow.data.push(53);
+    overflow.data.push(49); overflow.data.push(54); overflow.data.push(49); overflow.data.push(54);
+    let (a,b) = request_line(request.data);
+    if a != 3 || b != 5 { return 1; }
+    request.data[13] = 50;
+    let (c,d) = request_line(request.data);
+    if c != 0 || d != 0 { return 2; }
+    if response_status(response.data) != 404 { return 3; }
+    response.data[13] = 10;
+    if response_status(response.data) != 0 { return 4; }
+    let first = Framing::new();
+    if !first.accept(length.data) { return 5; }
+    if first.length != 42 || !first.length_seen { return 6; }
+    if first.accept(transfer.data) { return 7; }
+    if first.accept(length.data) { return 8; }
+    let second = Framing::new();
+    if !second.accept(transfer.data) { return 9; }
+    if !second.chunked || second.accept(length.data) { return 10; }
+    let (ok,size) = payload_length(chunk.data,true);
+    if !ok || size != 42 { return 11; }
+    let (valid,n) = payload_length(overflow.data,false);
+    if valid || n != 0 { return 12; }
+    return 42;
+}

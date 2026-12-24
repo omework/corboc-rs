@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! RFC 1321 legacy checksum for interoperability only.
+const MASK: u64 = 4294967295;
+
+fn constant(i: read usize) u64 {
+    let value: u64 = 0;
+    match i {
+        0 => { value = 3614090360; },
+        1 => { value = 3905402710; },
+        2 => { value = 606105819; },
+        3 => { value = 3250441966; },
+        4 => { value = 4118548399; },
+        5 => { value = 1200080426; },
+        6 => { value = 2821735955; },
+        7 => { value = 4249261313; },
+        8 => { value = 1770035416; },
+        9 => { value = 2336552879; },
+        10 => { value = 4294925233; },
+        11 => { value = 2304563134; },
+        12 => { value = 1804603682; },
+        13 => { value = 4254626195; },
+        14 => { value = 2792965006; },
+        15 => { value = 1236535329; },
+        16 => { value = 4129170786; },
+        17 => { value = 3225465664; },
+        18 => { value = 643717713; },
+        19 => { value = 3921069994; },
+        20 => { value = 3593408605; },
+        21 => { value = 38016083; },
+        22 => { value = 3634488961; },
+        23 => { value = 3889429448; },
+        24 => { value = 568446438; },
+        25 => { value = 3275163606; },
+        26 => { value = 4107603335; },
+        27 => { value = 1163531501; },
+        28 => { value = 2850285829; },
+        29 => { value = 4243563512; },
+        30 => { value = 1735328473; },
+        31 => { value = 2368359562; },
+        32 => { value = 4294588738; },
+        33 => { value = 2272392833; },
+        34 => { value = 1839030562; },
+        35 => { value = 4259657740; },
+        36 => { value = 2763975236; },
+        37 => { value = 1272893353; },
+        38 => { value = 4139469664; },
+        39 => { value = 3200236656; },
+        40 => { value = 681279174; },
+        41 => { value = 3936430074; },
+        42 => { value = 3572445317; },
+        43 => { value = 76029189; },
+        44 => { value = 3654602809; },
+        45 => { value = 3873151461; },
+        46 => { value = 530742520; },
+        47 => { value = 3299628645; },
+        48 => { value = 4096336452; },
+        49 => { value = 1126891415; },
+        50 => { value = 2878612391; },
+        51 => { value = 4237533241; },
+        52 => { value = 1700485571; },
+        53 => { value = 2399980690; },
+        54 => { value = 4293915773; },
+        55 => { value = 2240044497; },
+        56 => { value = 1873313359; },
+        57 => { value = 4264355552; },
+        58 => { value = 2734768916; },
+        59 => { value = 1309151649; },
+        60 => { value = 4149444226; },
+        61 => { value = 3174756917; },
+        62 => { value = 718787259; },
+        _ => { value = 3951481745; }
+    }
+    return value;
+}
+
+fn rotation(i: read usize) usize {
+    let value: usize = 0;
+    match i {
+        0 => { value = 7; },
+        1 => { value = 12; },
+        2 => { value = 17; },
+        3 => { value = 22; },
+        4 => { value = 5; },
+        5 => { value = 9; },
+        6 => { value = 14; },
+        7 => { value = 20; },
+        8 => { value = 4; },
+        9 => { value = 11; },
+        10 => { value = 16; },
+        11 => { value = 23; },
+        12 => { value = 6; },
+        13 => { value = 10; },
+        14 => { value = 15; },
+        _ => { value = 21; }
+    }
+    return value;
+}
+
+fn mix(round: read usize, b: read u64, c: read u64, d: read u64) u64 {
+    if round == 0 { return (b & c) | ((b ^ MASK) & d); }
+    if round == 1 { return (d & b) | ((d ^ MASK) & c); }
+    if round == 2 { return b ^ c ^ d; }
+    return c ^ (b | (d ^ MASK));
+}
+
+fn position(i: read usize) usize {
+    if i < 16 { return i % 16; }
+    if i < 32 { return (5*i + 1) % 16; }
+    if i < 48 { return (3*i + 5) % 16; }
+    return (7*i) % 16;
+}
+
+fn compress(state: [u64], words: read [u64]) {
+    let a = state[0];
+    let b = state[1];
+    let c = state[2];
+    let d = state[3];
+    let i: usize = 0;
+    while i < 64 {
+        let round = i / 16;
+        let mixed = mix(round,b,c,d);
+        let at = position(i);
+        let sum = (a + mixed + constant(i) + words[at]) & MASK;
+        let shift = rotation(round * 4 + i % 4);
+        let rotated = ((sum << shift) & MASK) | (sum >> (32 - shift));
+        a = d;
+        d = c;
+        c = b;
+        b = (b + rotated) & MASK;
+        i += 1;
+    }
+    state[0] = (state[0] + a) & MASK;
+    state[1] = (state[1] + b) & MASK;
+    state[2] = (state[2] + c) & MASK;
+    state[3] = (state[3] + d) & MASK;
+}
+
+/// A digest is an owned value. No view into the consumed hasher escapes.
+pub struct Digest {
+    data: [u8];
+
+    new(state: read [u64]) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        let i: usize = 0;
+        while i < 16 {
+            self.data[i] = byte_at(state[i / 4], (i % 4) * 8);
+            i += 1;
+        }
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+fn byte_at(word: read u64, shift: read usize) u8 {
+    let value = word >> shift;
+    let byte: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${byte} = static_cast<uint8_t>(${value}); } }
+    return byte;
+}
+
+pub struct Md5 {
+    state: [u64];
+    block: [u64];
+    bytes: usize;
+
+    pub new() {
+        self.bytes = 0;
+        self.state.push(1732584193); self.state.push(4023233417);
+        self.state.push(2562383102); self.state.push(271733878);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+    }
+
+    fn append(self, byte: read u8) {
+        let offset = self.bytes % 64;
+        let slot = offset / 4;
+        let word: u64 = 0;
+        if offset % 4 != 0 { word = self.block[slot]; }
+        let wide: u64 = 0;
+        unchecked { @c++ { ${wide} = ${byte}; } }
+        self.block[slot] = word | (wide << ((offset % 4) * 8));
+        self.bytes = (self.bytes + 1) & 2305843009213693951;
+        if offset == 63 { compress(self.state,self.block); }
+    }
+
+    pub fn update(self, input: read [u8]) {
+        let n = input.len();
+        let i: usize = 0;
+        while i < n {
+            self.append(input[i]);
+            i += 1;
+        }
+    }
+
+    pub fn finish(self: retain) Digest {
+        let length = self.bytes * 8;
+        let bits: u64 = 0;
+        unchecked { @c++ { ${bits} = ${length}; } }
+        self.append(128);
+        while self.bytes % 64 != 56 { self.append(0); }
+        let i: usize = 0;
+        while i < 8 {
+            self.append(byte_at(bits,i * 8));
+            i += 1;
+        }
+        return Digest::new(self.state);
+    }
+}
+
+pub fn digest(input: read [u8]) Digest {
+    let state = Md5::new();
+    state.update(input);
+    return state.finish();
+}

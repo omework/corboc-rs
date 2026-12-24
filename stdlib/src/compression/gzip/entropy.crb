@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Canonical Huffman length construction in the encoder's initialized workspace.
+//! For n symbols use [0,2n) for weights, [2n,4n) for parent indexes and
+//! [4n,5n) for code lengths. Input frequencies occupy the first n words.
+
+fn word(index: read usize) u64 {
+    let n: u64 = 0;
+    unchecked { @c++ { ${n} = ${index}; } }
+    return n;
+}
+
+fn index_of(value: read u64) usize {
+    let i: usize = 0;
+    unchecked { @c++ { ${i} = ${value}; } }
+    return i;
+}
+
+// A lone symbol needs a second leaf so that it has a one-bit encoding.
+fn seed(work: [u64], n: read usize) usize {
+    let used: usize = 0;
+    let vacant = n;
+    let i: usize = 0;
+    while i < n {
+        work[2*n+i] = 0;
+        if work[i] != 0 { used += 1; }
+        else if vacant == n { vacant = i; }
+        i += 1;
+    }
+    if used == 1 {
+        if vacant == n { return 0; }
+        work[vacant] = 1;
+        return 2;
+    }
+    return used;
+}
+
+// In frequency ties the earlier node wins, preserving the original order.
+fn lightest(work: read [u64], parents: read usize, end: read usize, skip: read usize) usize {
+    let chosen = end;
+    let i: usize = 0;
+    while i < end {
+        if i != skip {
+            if work[i] != 0 && work[parents+i] == 0 {
+                if chosen == end { chosen = i; }
+                else if work[i] < work[chosen] { chosen = i; }
+            }
+        }
+        i += 1;
+    }
+    return chosen;
+}
+
+fn merge_nodes(work: [u64], parents: read usize, next: read usize) bool {
+    let sentinel = next;
+    let first = lightest(work,parents,next,sentinel);
+    if first == next { return false; }
+    let second = lightest(work,parents,next,first);
+    if second == next { return false; }
+    let a = work[first];
+    let b = work[second];
+    if a > 18446744073709551615 - b { return false; }
+    work[next] = a + b;
+    work[parents+next] = 0;
+    let parent = word(next);
+    work[parents+first] = parent;
+    work[parents+second] = parent;
+    return true;
+}
+
+fn depth(work: read [u64], parents: read usize, symbol: read usize) u64 {
+    let node = symbol;
+    let size: u64 = 0;
+    loop {
+        let parent = work[parents+node];
+        if parent == 0 { break; }
+        node = index_of(parent);
+        size += 1;
+    }
+    return size;
+}
+
+fn entropy_lengths(work: [u64], n: read usize, maximum: read u64) bool {
+    if n < 2 || n > 288 { return false; }
+    if work.len() < n * 5 { return false; }
+    let used = seed(work,n);
+    if used == 0 { return false; }
+    let parents = 2*n;
+    let next = n;
+    let limit = n + used - 1;
+    while next < limit {
+        if !merge_nodes(work,parents,next) { return false; }
+        next += 1;
+    }
+    let i: usize = 0;
+    while i < n {
+        let width = depth(work,parents,i);
+        if width > maximum { return false; }
+        work[4*n+i] = width;
+        i += 1;
+    }
+    return true;
+}
+
+// The parent tree is dead once depths have been computed. Visit symbols
+// of each width in increasing order and keep the next code in a scalar. Store
+// the reversed codes over the frequencies after computing the bit cost.
+fn assign_codes(work: [u64], n: read usize) {
+    let width: usize = 1;
+    let code: usize = 0;
+    while width <= 15 {
+        let symbol: usize = 0;
+        while symbol < n {
+            if index_of(work[4*n+symbol]) == width {
+                work[symbol] = word(reverse(code,width));
+                code += 1;
+            }
+            symbol += 1;
+        }
+        code = code << 1;
+        width += 1;
+    }
+}
+
+fn literal_cost(work: read [u64]) usize {
+    // Final block, alphabet sizes, 19 code widths and 258 four-bit codes.
+    let cost: usize = 1106;
+    let i: usize = 0;
+    while i < 257 {
+        cost += index_of(work[i]) * index_of(work[1028+i]);
+        i += 1;
+    }
+    return cost;
+}
+
+fn write_alphabet(work: read [u64], output: [u8], writer: Writer) {
+    // BFINAL, BTYPE=10, HLIT=0, HDIST=0, HCLEN=15.
+    writer.put(output,5,3);
+    writer.put(output,0,10);
+    writer.put(output,15,4);
+    let at: usize = 0;
+    while at < 19 {
+        let size: usize = 0;
+        if order(at) < 16 { size = 4; }
+        writer.put(output,size,3);
+        at += 1;
+    }
+    at = 0;
+    while at < 257 {
+        let width = index_of(work[1028+at]);
+        writer.put(output,reverse(width,4),4);
+        at += 1;
+    }
+    // One unused distance symbol with a one-bit code.
+    writer.put(output,8,4);
+}
+
+// After the match search its workspace can be reused. Replace the first
+// candidate only if the entire literal block and trailer fit.
+fn try_literals(input: read [u8], output: [u8], work: [u64], writer: Writer) {
+    let n = input.len();
+    if n < 256 || n > 1152921504606846975 { return; }
+    if work.len() < 1285 { return; }
+    let at: usize = 0;
+    while at < 256 { work[at] = 0; at += 1; }
+    work[256] = 1;
+    at = 0;
+    while at < n {
+        let symbol = wide(input[at]);
+        let old = work[symbol];
+        work[symbol] = old+1;
+        at += 1;
+    }
+    if !entropy_lengths(work,257,15) { return; }
+    let cost = literal_cost(work);
+    if !writer.full {
+        if cost >= writer.bit-80 { return; }
+    }
+    if cost > (output.len()-18)*8 { return; }
+    assign_codes(work,257);
+    writer.bit = 80;
+    writer.full = false;
+    write_alphabet(work,output,writer);
+    at = 0;
+    while at < n {
+        let symbol = wide(input[at]);
+        let width = index_of(work[1028+symbol]);
+        writer.put(output,index_of(work[symbol]),width);
+        at += 1;
+    }
+    let width = index_of(work[1284]);
+    writer.put(output,index_of(work[256]),width);
+}

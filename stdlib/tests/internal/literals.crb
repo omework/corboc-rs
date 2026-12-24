@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=8K)
+struct Bytes { data:[u8]; new(){} }
+struct Counts {
+    data:[u64];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+struct Table {
+    data:[u64];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let src=Bytes::new();
+    let w=Counts::new();
+    let t=Table::new();
+    let dst=Bytes::new();
+    dst.data.push(5); dst.data.push(5); dst.data.push(5); dst.data.push(5);
+    // Four symbols and three compressed bytes. One-bit alphabet.
+    src.data.push(66); src.data.push(192); src.data.push(0);
+    src.data.push(128); src.data.push(16); src.data.push(22);
+    let (a,b,c)=literals(src.data,dst.data,w.data,t.data,0);
+    if a!=6 || b!=4 || c!=1 {return 1;}
+    if little(dst.data,0,4)!=65792 {return 2;}
+    src.data[0]=67; src.data[1]=64; src.data[3]=25;
+    let (d,e,f)=literals(src.data,dst.data,w.data,t.data,c);
+    if d!=4 || e!=4 || f!=1 {return 3;}
+    if little(dst.data,0,4)!=16777217 {return 4;}
+    src.data[0]=33; src.data[1]=42;
+    let (g,h,i)=literals(src.data,dst.data,w.data,t.data,c);
+    if g!=2 || h!=4 || i!=1 || little(dst.data,0,4)!=707406378 {return 5;}
+    src.data[0]=32;
+    let (j,k,l)=literals(src.data,dst.data,w.data,t.data,c);
+    if j!=5 || k!=4 || l!=1 || dst.data[2]!=25 {return 6;}
+    // Two FSE states equal to 16. Both decode weight 1. The implicit weight is 2.
+    src.data[0]=4; src.data[1]=16; src.data[2]=63; src.data[3]=16; src.data[4]=6;
+    let (log,at)=read_huffman(src.data,0,w.data,t.data);
+    if log!=2 || at!=5 {return 7;}
+    if t.data[0]!=2 || t.data[1]!=258 || t.data[2]!=513 || t.data[3]!=513 {return 8;}
+    return 42;
+}

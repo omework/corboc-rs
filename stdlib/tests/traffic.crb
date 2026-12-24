@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::net::tls::keys;
+use std::net::tls::keys::Traffic;
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new(){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn part_word(hash: read [u8], at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash[at+i];
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn main() i64 {
+    let key=Bytes::new();
+    let ctx=Bytes::new();
+    match keys::aes128_key(key.data) {
+        Result::Ok(value)=>{
+            if part_word(value.data,0)!=14694811765671265180 {return 1;}
+            if part_word(value.data,8)!=11756544471634791749 {return 1;}
+        },
+        _=>{return 2;}
+    }
+    match keys::traffic_iv(key.data) {
+        Result::Ok(value)=>{
+            if part_word(value.data,0)!=4549475333171319526 {return 3;}
+            if value.data[8]!=146 {return 3;}
+            if value.data[9]!=152 {return 3;}
+            if value.data[10]!=109 {return 3;}
+            if value.data[11]!=100 {return 3;}
+        },
+        _=>{return 4;}
+    }
+    match keys::traffic_secret(key.data,ctx.data,Traffic::ServerApplication) {
+        Result::Ok(value)=>{
+            if part_word(value.data,0)!=15254795077336313458 {return 5;}
+            if part_word(value.data,8)!=17431439444136232138 {return 5;}
+            if part_word(value.data,16)!=16817338956904949393 {return 5;}
+            if part_word(value.data,24)!=16305892255549959001 {return 5;}
+        },
+        _=>{return 6;}
+    }
+    return 42;
+}

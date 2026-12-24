@@ -1,0 +1,27 @@
+use std::{Result,Option};
+use std::net::tcp::{Listener,connect};
+use std::net::ipv4::from_parts;
+use std::net::SocketError;
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn exchange() Result<i64,SocketError> {
+    let server=Listener::bind(from_parts(2130706433,0),Option::Some(1))?;
+    let target=server.addr();
+    if target.port()==0 {return Result::Ok(2);}
+    let client=connect(target)?;
+    let stream=server.accept()?;
+    let remote=stream.peer();
+    let local=client.addr();
+    if remote.port()!=local.port() {return Result::Ok(3);}
+    let bytes=Bytes::new(); bytes.data.push(77);
+    let sent=client.write(bytes.data)?;
+    if sent!=1 {return Result::Ok(4);}
+    bytes.data[0]=0;
+    let count=stream.read(bytes.data)?;
+    if count!=1 || bytes.data[0]!=77 {return Result::Ok(5);}
+    return Result::Ok(42);
+}
+fn main() i64 {
+    match exchange() {Result::Ok(code)=>{return code;},_=>{return 1;}}
+}

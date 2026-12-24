@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// GHASH intermediate in the single zero-block AES-128-GCM vector.
+#(datastack:region_size=4K)
+fn main() i64 {
+    let key=Block::new();
+    let data=Block::new();
+    key.store(0,1726565332);
+    key.store(4,4018809915);
+    key.store(8,2286746201);
+    key.store(12,3392416558);
+    data.store(0,59300558);
+    data.store(4,1622582162);
+    data.store(8,4079534777);
+    data.store(12,1907555960);
+    let auth=Ghash::new(key.data);
+    auth.update(data.data);
+    auth.lengths(0,16);
+    if auth.high!=17549607571899425756 || auth.low!=14070787737820133509 {return 1;}
+    return 42;
+}

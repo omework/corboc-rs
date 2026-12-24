@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded DEFLATE output. Every new byte starts at zero, even on reuse.
+use std::Result;
+
+struct Writer {
+    bit: usize;
+    full: bool;
+
+    new() { self.bit = 80; self.full = false; }
+
+    fn put(self, output: [u8], value: read usize, width: read usize) {
+        if self.full { return; }
+        if width > output.len()*8-self.bit { self.full = true; return; }
+        let i: usize = 0;
+        while i < width {
+            let at = self.bit / 8;
+            let shift = self.bit % 8;
+            let byte: u8 = 0;
+            if shift != 0 { byte = output[at]; }
+            output[at] = byte | octet(((value >> i) & 1) << shift);
+            self.bit += 1;
+            i += 1;
+        }
+    }
+
+    fn fixed(self, output: [u8], symbol: read usize) {
+        let width: usize = 8;
+        let code: usize = 0;
+        if symbol < 144 { code = symbol+48; }
+        else if symbol < 256 { width = 9; code = symbol+256; }
+        else if symbol < 280 { width = 7; code = symbol-256; }
+        else { code = symbol-88; }
+        let encoded = reverse(code,width);
+        self.put(output,encoded,width);
+    }
+
+    fn pair(self, output: [u8], length: read usize, distance: read usize) {
+        let code: usize = 0;
+        let extra: usize = 0;
+        let base: usize = 3;
+        if length == 258 { code = 28; base = 258; }
+        else {
+            while length-base >= (1 << extra) {
+                base += 1 << extra;
+                code += 1;
+                if code >= 8 { extra = code/4-1; }
+            }
+        }
+        self.fixed(output,257+code);
+        self.put(output,length-base,extra);
+        code = 0;
+        extra = 0;
+        base = 1;
+        while distance-base >= (1 << extra) {
+            base += 1 << extra;
+            code += 1;
+            if code >= 4 { extra = code/2-1; }
+        }
+        self.put(output,reverse(code,5),5);
+        self.put(output,distance-base,extra);
+    }
+}
+
+fn write_stored(input: read [u8], output: [u8], writer: Writer) {
+    let n = input.len();
+    let at: usize = 0;
+    loop {
+        let size = n-at;
+        let last: usize = 1;
+        if size > 65535 { size = 65535; last = 0; }
+        writer.put(output,last,8);
+        writer.put(output,size,16);
+        writer.put(output,65535-size,16);
+        if writer.full { return; }
+        let offset = writer.bit / 8;
+        if size > output.len()-offset { writer.full = true; return; }
+        let i: usize = 0;
+        while i < size {
+            output[offset+i] = input[at+i];
+            i += 1;
+        }
+        writer.bit += size*8;
+        at += size;
+        if at == n { break; }
+    }
+}
+
+// Hash heads and previous positions use a one-based index. Zero ends a chain.
+// Only heads need clearing. Every reachable link is set before publication.
+fn remember(input: read [u8], at: read usize, work: [u64],
+            heads: read usize, window: read usize) usize {
+    let prefix = wide(input[at])*251 + wide(input[at+1]);
+    let key = (prefix*251 + wide(input[at+2])) % heads;
+    let previous = work[key];
+    work[heads+at%window] = previous;
+    work[key] = word(at+1);
+    return index_of(previous);
+}
+
+struct Search {
+    length: usize;
+    distance: usize;
+    new() { self.length = 0; self.distance = 0; }
+
+    fn find(self, input: read [u8], at: read usize, work: [u64],
+            heads: read usize, window: read usize, steps: read usize) {
+        self.length = 0;
+        let left = input.len()-at;
+        if left < 3 { return; }
+        let prev = remember(input,at,work,heads,window);
+        let step: usize = 0;
+        while prev != 0 {
+            let candidate = prev-1;
+            if at-candidate > window || step == steps { break; }
+            let count: usize = 0;
+            while count < left && count < 258 {
+                if input[candidate+count] != input[at+count] { break; }
+                count += 1;
+            }
+            if count > self.length {
+                self.length = count;
+                self.distance = at-candidate;
+            }
+            if count == 258 || at-candidate == window { break; }
+            prev = index_of(work[heads+candidate%window]);
+            step += 1;
+        }
+    }
+}
+
+fn write_fixed(input: read [u8], output: [u8], writer: Writer, work: [u64],
+               heads: read usize, window: read usize, steps: read usize) {
+    let n = input.len();
+    let i: usize = 0;
+    while i < heads { work[i] = 0; i += 1; }
+    writer.put(output,3,3);
+    let at: usize = 0;
+    let best = Search::new();
+    while at < n {
+        if writer.full { return; }
+        best.find(input,at,work,heads,window,steps);
+        if best.length < 3 {
+            writer.fixed(output,wide(input[at]));
+            at += 1;
+        } else {
+            writer.pair(output,best.length,best.distance);
+            let stop = at+best.length;
+            at += 1;
+            while at < stop {
+                if n-at >= 3 { remember(input,at,work,heads,window); }
+                at += 1;
+            }
+        }
+    }
+    writer.fixed(output,256);
+}
+
+fn write_member(input: read [u8], output: [u8], level: read u32, work: [u64],
+                heads: read usize, window: read usize) Result<usize,Error> {
+    if level > 9 { return Result::Err(Error::InvalidParams); }
+    if level != 0 {
+        if heads == 0 || window == 0 || window > 32768 { return Result::Err(Error::InvalidParams); }
+        if heads > work.len() { return Result::Err(Error::WorkspaceTooSmall); }
+        if window > work.len()-heads { return Result::Err(Error::WorkspaceTooSmall); }
+    }
+    if output.len() < 18 { return Result::Err(Error::BufferTooSmall); }
+    if output.len() > 2305843009213693951 { return Result::Err(Error::FrameTooLarge); }
+    output[0] = 31; output[1] = 139; output[2] = 8;
+    let i: usize = 3;
+    while i < 9 { output[i] = 0; i += 1; }
+    output[9] = 255;
+    let writer = Writer::new();
+    if level == 0 { write_stored(input,output,writer); }
+    else {
+        let steps: usize = 0;
+        unchecked { @c++ { ${steps} = ${level} * 8; } }
+        write_fixed(input,output,writer,work,heads,window,steps);
+        if level >= 4 { try_literals(input,output,work,writer); }
+    }
+    if writer.full { return Result::Err(Error::BufferTooSmall); }
+    let padding = (8-writer.bit%8)%8;
+    writer.put(output,0,padding);
+    writer.put(output,crc32(input),32);
+    writer.put(output,input.len(),32);
+    if writer.full { return Result::Err(Error::BufferTooSmall); }
+    return Result::Ok(writer.bit/8);
+}
+
+/// Levels 1 through 9 need 4096 hash heads and 32768 history links.
+pub fn compress(input: read [u8], output: [u8], params: read Params,
+                workspace: [u64]) Result<usize,Error> {
+    return write_member(input,output,params.level,workspace,4096,32768);
+}

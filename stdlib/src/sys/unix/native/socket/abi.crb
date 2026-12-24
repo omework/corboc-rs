@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! IPv4 POSIX sockets. Native addresses never escape an unchecked operation.
+#(if: target.os == "macos" || target.os == "linux")
+
+pub fn startup() i64 { return 0; }
+pub fn cleanup() {}
+
+pub fn open(kind: read i64) (i64,u64) {
+    let status:i64=0;
+    let handle:u64=0;
+    unchecked {
+        @c++(includes={"errno.h","sys/socket.h"}) {
+            const int type = ${kind} == 1 ? SOCK_STREAM : SOCK_DGRAM;
+            const int fd = ::socket(AF_INET,type,0);
+            if (fd < 0) { ${status} = -errno; }
+            else { ${handle} = fd; }
+        }
+    }
+    return (status,handle);
+}
+
+pub fn close(socket: read u64) {
+    unchecked {
+        @c++(includes={"unistd.h","limits.h"}) {
+            if (${socket} <= INT_MAX) { ::close(static_cast<int>(${socket})); }
+        }
+    }
+}
+
+pub fn configure(socket: read u64) i64 {
+    let status:i64=0;
+    unchecked {
+        @c++(includes={"sys/socket.h","fcntl.h","limits.h","errno.h"}) {
+            if (${socket} > INT_MAX) { ${status} = -EBADF; }
+            else {
+                const int fd = static_cast<int>(${socket});
+                if (fcntl(fd,F_SETFD,FD_CLOEXEC) < 0) { ${status} = -errno; }
+#ifdef SO_NOSIGPIPE
+                const int enabled = 1;
+                if (::setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&enabled,sizeof(enabled)) < 0) {
+                    ${status} = -errno;
+                }
+#endif
+            }
+        }
+    }
+    return status;
+}
+
+pub fn nonblocking(socket: read u64) i64 {
+    let status:i64=0;
+    unchecked {
+        @c++(includes={"fcntl.h","limits.h","errno.h"}) {
+            if (${socket} > INT_MAX) { ${status} = -EBADF; }
+            else {
+                const int fd = static_cast<int>(${socket});
+                const int flags = fcntl(fd,F_GETFL);
+                if (flags < 0 || fcntl(fd,F_SETFL,flags|O_NONBLOCK) < 0) { ${status} = -errno; }
+            }
+        }
+    }
+    return status;
+}
+
+pub fn connect_status(socket: read u64) i64 {
+    let status:i64=0;
+    unchecked {
+        @c++(includes={"sys/socket.h","errno.h","limits.h"}) {
+            int error = 0;
+            socklen_t size = sizeof(error);
+            if (${socket} > INT_MAX) { ${status} = -EBADF; }
+            else if (::getsockopt(static_cast<int>(${socket}),SOL_SOCKET,SO_ERROR,&error,&size)<0) {
+                ${status} = -errno;
+            } else { ${status} = -error; }
+        }
+    }
+    return status;
+}
+
+fn address_op(socket: read u64, ipv4: read u32, port: read u16, passive: read bool) i64 {
+    let status:i64=0;
+    unchecked {
+        @c++(includes={"sys/socket.h","netinet/in.h","arpa/inet.h","errno.h","limits.h"}) {
+            sockaddr_in address{};
+            address.sin_family=AF_INET;
+            address.sin_addr.s_addr=htonl(${ipv4});
+            address.sin_port=htons(${port});
+            if (${socket} > INT_MAX) { ${status} = -EBADF; }
+            else {
+                const auto* p = reinterpret_cast<const sockaddr*>(&address);
+                const int fd = static_cast<int>(${socket});
+                const int rc = ${passive} ? ::bind(fd,p,sizeof(address)) : ::connect(fd,p,sizeof(address));
+                if (rc < 0) { ${status} = -errno; }
+            }
+        }
+    }
+    return status;
+}
+
+pub fn bind(socket: read u64, ipv4: read u32, port: read u16) i64 {
+    return address_op(socket,ipv4,port,true);
+}
+
+pub fn connect(socket: read u64, ipv4: read u32, port: read u16) i64 {
+    return address_op(socket,ipv4,port,false);
+}
+
+pub fn listen(socket: read u64, backlog: read i32) i64 {
+    let status:i64=0;
+    unchecked {
+        @c++(includes={"sys/socket.h","errno.h","limits.h"}) {
+            if (${socket}>INT_MAX) { ${status}=-EBADF; }
+            else if (::listen(static_cast<int>(${socket}),${backlog})<0) { ${status}=-errno; }
+        }
+    }
+    return status;
+}
+
+pub fn accept(socket: read u64) (i64,u64) {
+    let status:i64=0;
+    let handle:u64=0;
+    unchecked {
+        @c++(includes={"sys/socket.h","errno.h","limits.h"}) {
+            if (${socket}>INT_MAX) { ${status}=-EBADF; }
+            else {
+                const int fd = ::accept(static_cast<int>(${socket}), nullptr, nullptr);
+                if (fd < 0) { ${status}=-errno; }
+                else { ${handle}=fd; }
+            }
+        }
+    }
+    return (status,handle);
+}
+
+pub fn endpoint(socket: read u64, remote: read u64) (i64,u64) {
+    let status:i64=0;
+    let packed:u64=0;
+    unchecked {
+        @c++(includes={"sys/socket.h","arpa/inet.h","netinet/in.h","errno.h","limits.h","stdint.h"}) {
+            sockaddr_in address{};
+            socklen_t size=sizeof(address);
+            if (${socket}>INT_MAX) { ${status}=-EBADF; }
+            else {
+                const int fd=static_cast<int>(${socket});
+                auto* p=reinterpret_cast<sockaddr*>(&address);
+                int rc = ${remote} ? ::getpeername(fd,p,&size) : ::getsockname(fd,p,&size);
+                if (rc < 0) { ${status}=-errno; }
+                else {
+                    ${packed}=(static_cast<uint64_t>(ntohl(address.sin_addr.s_addr))<<16)|ntohs(address.sin_port);
+                }
+            }
+        }
+    }
+    return (status,packed);
+}
+
+pub fn decode_peer(peer: read u64) (u32,u16) {
+    let ip:u32=0;
+    let port:u16=0;
+    unchecked {
+        @c++(includes={"stdint.h"}) {
+            ${ip}=static_cast<uint32_t>(${peer}>>16);
+            ${port}=static_cast<uint16_t>(${peer});
+        }
+    }
+    return (ip,port);
+}
+
+// Use one local byte solely to provide a valid address for a zero-byte syscall.
+fn transmit(socket: read u64, buffer: read [u8], length: read usize, direct: read bool, ipv4: read u32, port: read u16) (i64,usize) {
+    if length > buffer.len() { return (-22,0); }
+    let status:i64=0;
+    let count:usize=0;
+    let dummy:u8=0;
+    unchecked {
+        let start=addrof(dummy);
+        if length != 0 { start=addrof(buffer[0]); }
+        @c++(includes={"sys/socket.h","arpa/inet.h","netinet/in.h","errno.h","limits.h"}) {
+            sockaddr_in address{};
+            address.sin_family=AF_INET;
+            address.sin_addr.s_addr=htonl(${ipv4});
+            address.sin_port=htons(${port});
+            int flags=0;
+#ifdef MSG_NOSIGNAL
+            flags=MSG_NOSIGNAL;
+#endif
+            if (${socket}>INT_MAX) { ${status}=-EBADF; }
+            else {
+                const int fd=static_cast<int>(${socket});
+                const ssize_t sent = ${direct}
+                    ? ::send(fd,${start},${length},flags)
+                    : ::sendto(fd,${start},${length},flags,reinterpret_cast<sockaddr*>(&address),sizeof(address));
+                if (sent<0) { ${status}=-errno; } else { ${count}=sent; }
+            }
+        }
+    }
+    return (status,count);
+}
+
+pub fn send(socket: read u64, buffer: read [u8], length: read usize) (i64,usize) {
+    return transmit(socket,buffer,length,true,0,0);
+}
+
+pub fn send_to(socket: read u64, buffer: read [u8], length: read usize, ipv4: read u32, port: read u16) (i64,usize) {
+    return transmit(socket,buffer,length,false,ipv4,port);
+}
+
+pub fn receive(socket: read u64, buffer: [u8]) (i64,usize) {
+    let length=buffer.len();
+    if length == 0 { return (0,0); }
+    let status:i64=0;
+    let count:usize=0;
+    unchecked {
+        let start=addrof(buffer[0]);
+        @c++(includes={"sys/socket.h","errno.h","limits.h"}) {
+            if (${socket}>INT_MAX) { ${status}=-EBADF; }
+            else {
+                const ssize_t got=::recv(static_cast<int>(${socket}),${start},${length},0);
+                if (got<0) { ${status}=-errno; } else { ${count}=got; }
+            }
+        }
+    }
+    return (status,count);
+}
+
+/// A zero-byte iovec can hide truncation. Receive one byte into the local
+/// dummy in that case, then compare the count with the actual capacity.
+pub fn receive_from(socket: read u64, buffer: [u8]) (i64,usize,u64) {
+    let length=buffer.len();
+    let status:i64=0;
+    let count:usize=0;
+    let peer:u64=0;
+    let dummy:u8=0;
+    unchecked {
+        let start=addrof(dummy);
+        if length != 0 { start=addrof(buffer[0]); }
+        @c++(includes={"sys/socket.h","sys/uio.h","arpa/inet.h","netinet/in.h","errno.h","limits.h","stdint.h"}) {
+            sockaddr_in address{};
+            const size_t capacity = ${length};
+            iovec bytes{${start},capacity == 0 ? 1 : capacity};
+            msghdr message{};
+            message.msg_name=&address;
+            message.msg_namelen=sizeof(address);
+            message.msg_iov=&bytes;
+            message.msg_iovlen=1;
+            if (${socket}>INT_MAX) { ${status}=-EBADF; }
+            else {
+                const ssize_t got=::recvmsg(static_cast<int>(${socket}),&message,0);
+                if (got<0) { ${status}=-errno; }
+                else if ((message.msg_flags & MSG_TRUNC) || static_cast<size_t>(got) > capacity) { ${status}=-65536; }
+                else {
+                    ${count}=got;
+                    ${peer}=(static_cast<uint64_t>(ntohl(address.sin_addr.s_addr))<<16)|ntohs(address.sin_port);
+                }
+            }
+        }
+    }
+    return (status,count,peer);
+}
+#(endif)

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// AES-128-GCM, one zero block, empty associated data and zero nonce.
+use std::crypto::aes;
+use std::crypto::aes::Error;
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn check(data:read [u8], at:read usize, expected:read u32) bool {
+    let value:u32=0;
+    let i:usize=0;
+    while i<4 {
+        let b=data[at+i];
+        let word:u32=0;
+        unchecked { @c++ { ${word}=${b}; } }
+        value=(value << 8) | word;
+        i+=1;
+    }
+    return value==expected;
+}
+fn main() i64 {
+    let key=Bytes::new();
+    let nonce=Bytes::new();
+    let aad=Bytes::new();
+    let plain=Bytes::new();
+    let cipher=Bytes::new();
+    let cipher_key=aes::AES128GCM::new(key.data);
+    match cipher_key.seal(nonce.data[0..12],aad.data[0..0],plain.data,cipher.data) {
+        Result::Ok(tag)=>{
+            if !check(cipher.data,0,59300558) {return 1;}
+            if !check(cipher.data,4,1622582162) {return 2;}
+            if !check(cipher.data,8,4079534777) {return 3;}
+            if !check(cipher.data,12,1907555960) {return 4;}
+            if !check(tag.data,0,2876131284) {return 5;}
+            if !check(tag.data,4,753669053) {return 6;}
+            if !check(tag.data,8,4114245554) {return 7;}
+            if !check(tag.data,12,307740127) {return 8;}
+            plain.data[0]=42;
+            match cipher_key.open(nonce.data[0..12],aad.data[0..1],cipher.data,tag.data,plain.data) {
+                Result::Err(Error::AuthenticationFailed)=>{},
+                _=>{return 11;}
+            }
+            if plain.data[0]!=42 {return 12;}
+            match cipher_key.open(nonce.data[0..12],aad.data[0..0],cipher.data,tag.data,plain.data) {
+                Result::Ok(done)=>{},
+                _=>{return 13;}
+            }
+            let i:usize=0;
+            while i<16 {if plain.data[i]!=0 {return 14;} i+=1;}
+        },
+        _=>{return 15;}
+    }
+    return 42;
+}

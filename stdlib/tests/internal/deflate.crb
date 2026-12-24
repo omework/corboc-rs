@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+struct Words { data:[u64]; new(){} }
+fn main() i64 {
+    let src=Bytes::new();
+    let out=Bytes::new();
+    let w=Words::new();
+    src.data.push(97); src.data.push(98); src.data.push(99); src.data.push(97);
+    src.data.push(98); src.data.push(99); src.data.push(97); src.data.push(98);
+    src.data.push(99); src.data.push(97); src.data.push(98); src.data.push(99);
+    src.data.push(97); src.data.push(98); src.data.push(99);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255); out.data.push(255); out.data.push(255);
+    out.data.push(255); out.data.push(255);
+    w.data.push(255); w.data.push(255); w.data.push(255); w.data.push(255);
+    w.data.push(255); w.data.push(255); w.data.push(255); w.data.push(255);
+    w.data.push(255); w.data.push(255); w.data.push(255); w.data.push(255);
+    w.data.push(255); w.data.push(255); w.data.push(255); w.data.push(255);
+    let p=Params::new();
+    match compress(src.data,out.data,p,w.data) {
+        Result::Err(Error::WorkspaceTooSmall)=>{},
+        _=>{return 1;}
+    }
+    match write_member(src.data,out.data,0,w.data,0,0) {
+        Result::Ok(n)=>{if n!=38 {return 2;}},
+        _=>{return 3;}
+    }
+    if le32(out.data,0)!=559903 {return 10;}
+    if le32(out.data,4)!=0 {return 14;}
+    if le32(out.data,8)!=251789056 {return 18;}
+    if le32(out.data,12)!=1644163072 {return 22;}
+    if le32(out.data,16)!=1650549602 {return 26;}
+    if le32(out.data,20)!=1667391843 {return 30;}
+    if le32(out.data,24)!=1633903201 {return 34;}
+    if le32(out.data,28)!=2359518050 {return 38;}
+    if le32(out.data,32)!=1037095 {return 97;}
+    if le16(out.data,36)!=0 {return 46;}
+
+    match write_member(src.data,out.data,1,w.data,8,8) {
+        Result::Ok(n)=>{if n!=24 {return 5;}},
+        _=>{return 6;}
+    }
+    if le32(out.data,0)!=559903 {return 10;}
+    if le32(out.data,4)!=0 {return 14;}
+    if le32(out.data,8)!=1280048896 {return 18;}
+    if le32(out.data,12)!=4605514 {return 22;}
+    if le32(out.data,16)!=3542584483 {return 26;}
+    if le32(out.data,20)!=15 {return 30;}
+
+    match write_member(src.data,out.data[0..23],1,w.data,8,8) {
+        Result::Err(Error::BufferTooSmall)=>{},
+        _=>{return 7;}
+    }
+    return 42;
+}

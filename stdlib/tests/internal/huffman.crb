@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+struct Words {
+    data:[u64];
+    new() {
+        self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0);
+    }
+}
+fn main() i64 {
+    let source=Bytes::new();
+    let weights=Words::new();
+    let table=Words::new();
+    let out=Bytes::new();
+    // Two literal symbols with equal weights. One explicit nibble.
+    source.data.push(128); source.data.push(16);
+    source.data.push(22);
+    out.data.push(3); out.data.push(3); out.data.push(3); out.data.push(3);
+    out.data.push(3); out.data.push(3); out.data.push(3); out.data.push(3);
+    let (bits,at)=read_huffman(source.data,0,weights.data,table.data);
+    if bits!=1 || at!=2 {return 1;}
+    if !huffman_stream(source.data,2,3,out.data[0..4],table.data,1) {return 2;}
+    if little(out.data,0,4)!=65792 {return 3;}
+    if huffman_stream(source.data,2,3,out.data[0..3],table.data,1) {return 4;}
+    if huffman_stream(source.data,2,3,out.data[0..5],table.data,1) {return 5;}
+    source.data.push(1); source.data.push(0); source.data.push(1);
+    source.data.push(0); source.data.push(1); source.data.push(0);
+    source.data.push(4); source.data.push(5); source.data.push(6); source.data.push(7);
+    if !four_streams(source.data,3,13,out.data,table.data,1) {return 6;}
+    if little(out.data,0,4)!=16777216 {return 7;}
+    if little(out.data,4,4)!=16842753 {return 8;}
+    source.data[12]=0;
+    if four_streams(source.data,3,13,out.data,table.data,1) {return 9;}
+    source.data[0]=130;
+    source.data[1]=17;
+    source.data[2]=16;
+    let (log,end)=read_huffman(source.data,0,weights.data,table.data);
+    if log!=2 || end!=3 {return 10;}
+    if table.data[0]!=2 || table.data[3]!=770 {return 11;}
+    source.data[1]=255;
+    let (bad,unused)=read_huffman(source.data,0,weights.data,table.data);
+    if bad!=0 {return 12;}
+    return 42;
+}

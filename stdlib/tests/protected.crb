@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::net::tls::record::{RecordCipher,Error};
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new(){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn main() i64 {
+    let key=Bytes::new();
+    let iv=Bytes::new();
+    let out=Bytes::new();
+    let wire=Bytes::new();
+    let writer=RecordCipher::writer(key.data[0..16],iv.data[0..12]);
+    let reader=RecordCipher::reader(key.data[0..16],iv.data[0..12]);
+    match reader.seal_close_notify(out.data,wire.data) {
+        Result::Err(Error::WrongDirection)=>{},
+        _=>{return 1;}
+    }
+    match writer.seal_close_notify(out.data,wire.data[0..23]) {
+        Result::Err(Error::BufferTooSmall)=>{},
+        _=>{return 2;}
+    }
+    match writer.seal_close_notify(out.data,wire.data) {
+        Result::Ok(n)=>{if n!=24 {return 3;}},
+        _=>{return 4;}
+    }
+    match writer.seal_close_notify(out.data,wire.data) {
+        Result::Err(Error::Closed)=>{},
+        _=>{return 5;}
+    }
+    out.data[0]=255;
+    match reader.open(wire.data,out.data) {
+        Result::Ok(meta)=>{if !meta.is_close_notify() || meta.kind()!=21 || meta.len()!=2 {return 6;}},
+        _=>{return 7;}
+    }
+    if out.data[0]!=1 || out.data[1]!=0 {return 8;}
+    match reader.open(wire.data,out.data) {
+        Result::Err(Error::Closed)=>{},
+        _=>{return 9;}
+    }
+    return 42;
+}

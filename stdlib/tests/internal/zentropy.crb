@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=8K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn stripe(self) {
+        self.data.push(0); self.data.push(1); self.data.push(0); self.data.push(1);
+        self.data.push(0); self.data.push(1); self.data.push(0); self.data.push(1);
+    }
+    fn stripe64(self) {
+        self.stripe(); self.stripe(); self.stripe(); self.stripe();
+        self.stripe(); self.stripe(); self.stripe(); self.stripe();
+    }
+    fn stripe256(self) {
+        self.stripe64(); self.stripe64(); self.stripe64(); self.stripe64();
+    }
+}
+fn main() i64 {
+    let source = Bytes::new();
+    source.stripe(); source.stripe(); source.stripe(); source.stripe();
+    source.stripe(); source.stripe(); source.stripe(); source.stripe();
+    let out = Bytes::new();
+    out.stripe(); out.stripe(); out.stripe();
+    let tree = Alphabet::new();
+    tree.initialize();
+    if entropy_block(source.data,out.data[0..17],0,true,tree) != 0 { return 1; }
+    if out.data[0] != 0 { return 2; }
+    if entropy_block(source.data,out.data,0,true,tree) != 18 { return 3; }
+    if little(out.data,0,3) != 125 { return 4; }
+    if little(out.data,3,3) != 181250 { return 5; }
+    if out.data[6] != 128 || out.data[7] != 16 { return 6; }
+    if little(out.data,8,8) != 6148914691236517205 { return 7; }
+    if out.data[16] != 1 || out.data[17] != 0 { return 8; }
+    source.data[0] = 129;
+    if entropy_block(source.data,out.data,0,true,tree) != 0 { return 9; }
+
+    // 1,024 literals require a jump table and four 256-symbol streams.
+    let large = Bytes::new();
+    large.stripe256(); large.stripe256(); large.stripe256(); large.stripe256();
+    let block = Bytes::new();
+    block.stripe256();
+    if entropy_block(large.data,block.data[0..147],0,true,tree) != 0 { return 10; }
+    if block.data[0] != 0 { return 11; }
+    if entropy_block(large.data,block.data,0,true,tree) != 148 { return 12; }
+    if little(block.data,0,3) != 1165 { return 13; }
+    if little(block.data,3,4) != 36716554 { return 14; }
+    if block.data[7] != 128 || block.data[8] != 16 { return 15; }
+    if little(block.data,9,2) != 33 { return 16; }
+    if little(block.data,11,2) != 33 { return 17; }
+    if little(block.data,13,2) != 33 { return 18; }
+    let start: usize = 15;
+    while start < 147 {
+        let at = start;
+        while at < start+32 {
+            if block.data[at] != 85 { return 19; }
+            at += 1;
+        }
+        if block.data[at] != 1 { return 20; }
+        start += 33;
+    }
+    if block.data[147] != 0 { return 21; }
+    return 42;
+}

@@ -1,0 +1,63 @@
+--- src/crypto/x509/certificate.crb
++++ src/crypto/x509/certificate.crb
+@@ -20,17 +20,19 @@
+     signature_end: u64;
+     rules: Properties;
+ 
+-    new() {
+-        self.tbs_start = 0;
+-        self.tbs_end = 0;
+-        self.issuer = 0;
+-        self.issuer_end = 0;
+-        self.subject = 0;
+-        self.subject_end = 0;
+-        self.point = 0;
+-        self.signature = 0;
+-        self.signature_end = 0;
+-        self.rules = Properties::new();
++    new(start: read u64, stop: read u64, before_issuer: read u64, issuer: read Der, before_subject: read u64,
++        subject: read Der, point: read u64, signature: read Der, rules: retain Properties)
++    #(return: rules) {
++        self.tbs_start = start;
++        self.tbs_end = stop;
++        self.issuer = before_issuer;
++        self.issuer_end = issuer.end;
++        self.subject = before_subject;
++        self.subject_end = subject.end;
++        self.point = point;
++        self.signature = signature.body+1;
++        self.signature_end = signature.end;
++        self.rules = rules;
+     }
+ }
+ 
+@@ -128,25 +130,16 @@
+     if key.end == 0 { return Result::Err(CertificateError::InvalidCertificate); }
+     let point = spki_point_offset(input,key.body,key.end);
+     if point == 0 { return Result::Err(CertificateError::InvalidCertificate); }
+-    let parsed = ParsedCertificate::new();
++    let rules = Properties::new();
+     if key.end < tbs.end {
+         let extensions = der(input,key.end,tbs.end,163);
+         if extensions.end != tbs.end { return Result::Err(CertificateError::InvalidCertificate); }
+-        if !certificate_extensions(input,extensions.body,extensions.end,parsed.rules) {
++        if !certificate_extensions(input,extensions.body,extensions.end,rules) {
+             return Result::Err(CertificateError::InvalidCertificate);
+         }
+     }
+     if subject.body == subject.end {
+-        if parsed.rules.is_ca || !parsed.rules.san_critical { return Result::Err(CertificateError::InvalidCertificate); }
++        if rules.is_ca || !rules.san_critical { return Result::Err(CertificateError::InvalidCertificate); }
+     }
+-    parsed.tbs_start = outer.body;
+-    parsed.tbs_end = tbs.end;
+-    parsed.issuer = algorithm.end;
+-    parsed.issuer_end = issuer.end;
+-    parsed.subject = validity.end;
+-    parsed.subject_end = subject.end;
+-    parsed.point = point;
+-    parsed.signature = signature.body+1;
+-    parsed.signature_end = end;
+-    return Result::Ok(parsed);
++    return Result::Ok(ParsedCertificate::new(outer.body,tbs.end,algorithm.end,issuer,validity.end,subject,point,signature,rules));
+ }

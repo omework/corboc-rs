@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: (MIT OR Apache-2.0) AND BSD-3-Clause
+//! RFC 8878 framing and checksums. Block coding requires additional scratch storage.
+// Copyright 2023 The Go Authors. All rights reserved.
+// Entropy decoding adapted to Corbo from Go internal/zstd; RFC-defined tables cross-checked there.
+// Additional BSD-3-Clause terms: stdlib/THIRD_PARTY_NOTICES.txt.
+
+use std::Result;
+
+/// Reports invalid options, bounded storage exhaustion, malformed frames, checksum failure or dictionary requirements.
+pub enum Error {
+    /// A parameter is outside this algorithm's supported bounds.
+    InvalidParams,
+    /// The caller-provided scratch buffer cannot hold the required working state.
+    WorkspaceTooSmall,
+    /// The caller-provided output buffer cannot hold the result.
+    BufferTooSmall,
+    /// The encoded input violates the format or a supported codec constraint.
+    InvalidData,
+    /// The encoded input ends before a required field or frame is complete.
+    TruncatedInput,
+    /// The computed checksum differs from the encoded checksum.
+    ChecksumMismatch,
+    /// The frame requires a dictionary that was not supplied.
+    DictionaryRequired,
+    /// The supplied dictionary encoding is invalid or unsupported.
+    InvalidDictionary,
+    /// The supplied dictionary identity does not match the frame.
+    DictionaryMismatch,
+    /// The operation is incompatible with the current streaming state.
+    InvalidState,
+    /// The frame exceeds the caller's explicit storage budget.
+    FrameTooLarge,
+}
+
+/// Controls native match-search effort and whether a content checksum is emitted.
+pub struct Params {
+    /// Requested compression effort level; constructors validate the supported range.
+    level: u32;
+    /// Whether the encoded frame includes its content checksum.
+    checksum: bool;
+
+    /// Uses search level three and includes a content checksum.
+    pub new() { self.level = 3; self.checksum = true; }
+}
+
+
+
+fn wide(byte: read u8) u64 {
+    let value: u64 = 0;
+    unchecked { @c++ { ${value} = ${byte}; } }
+    return value;
+}
+
+fn size64(size: read usize) u64 {
+    let value: u64 = 0;
+    unchecked { @c++ { ${value} = ${size}; } }
+    return value;
+}
+
+fn as_size(value: read u64) usize {
+    let size: usize = 0;
+    unchecked {
+        @c++(includes={"stdint.h"}) {
+            static_assert(sizeof(uintptr_t) == sizeof(uint64_t));
+            ${size} = ${value};
+        }
+    }
+    return size;
+}
+
+/// Read a little-endian word after the caller has checked its encoded width.
+fn little(input: read [u8], at: read usize, count: read usize) u64 {
+    let value: u64 = 0;
+    let i: usize = 0;
+    while i < count {
+        value = value | (wide(input[at+i]) << (i * 8));
+        i += 1;
+    }
+    return value;
+}

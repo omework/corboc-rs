@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SHA-384 and SHA-512 full digest comparisons for abc.
+use std::crypto::sha512::{digest384,digest512,Digest384,Digest512};
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn word384(hash: read Digest384, at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash.index(at+i);
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn word512(hash: read Digest512, at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash.index(at+i);
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn main() i64 {
+    let input=Bytes::new();
+    input.data.push(97); input.data.push(98); input.data.push(99);
+    match digest384(input.data) {
+        Result::Ok(hash) => {
+            if hash.len() != 48 { return 1; }
+            if word384(hash,0) != 14627820504311094923 { return 2; }
+            if word384(hash,8) != 13087528040916209671 { return 10; }
+            if word384(hash,16) != 2822686776724738403 { return 18; }
+            if word384(hash,24) != 1912728407553039341 { return 26; }
+            if word384(hash,32) != 9261097567715314723 { return 34; }
+            if word384(hash,40) != 6393682798125262247 { return 42; }
+        },
+        _ => { return 64; }
+    }
+    match digest512(input.data) {
+        Result::Ok(hash) => {
+            if hash.len() != 64 { return 1; }
+            if word512(hash,0) != 15974045371385084602 { return 2; }
+            if word512(hash,8) != 14718171817514647857 { return 10; }
+            if word512(hash,16) != 1362051152550133410 { return 18; }
+            if word512(hash,24) != 765311659573367706 { return 26; }
+            if word512(hash,32) != 2419164356178592168 { return 34; }
+            if word512(hash,40) != 3943530547489205181 { return 42; }
+            if word512(hash,48) != 4993722480620005390 { return 50; }
+            if word512(hash,56) != 3069987439919277215 { return 58; }
+        },
+        _ => { return 64; }
+    }
+    return 42;
+}

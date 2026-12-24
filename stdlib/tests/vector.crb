@@ -1,0 +1,13 @@
+use std::Vector;
+
+#(datastack:region_size=1K)
+fn main() i64 {
+    let v=Vector<u8>::new();
+    if !v.is_empty() || v.capacity()!=1024 {return 1;}
+    v.push(42);
+    v.push(3);
+    if v.is_empty() || v.len()!=2 {return 2;}
+    let first=v.index(0);
+    if first!=42 || v.index(1)!=3 {return 3;}
+    return 42;
+}

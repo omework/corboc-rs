@@ -1,0 +1,33 @@
+use std::Result;
+use std::net::udp::{Listener,connect};
+use std::net::ipv4::from_parts;
+use std::net::SocketError;
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn exchange() Result<i64,SocketError> {
+    let server=Listener::bind(from_parts(2130706433,0))?;
+    let target=server.addr();
+    let client=connect(target)?;
+    let bytes=Bytes::new(); bytes.data.push(77);
+    let sent=client.send(bytes.data)?;
+    if sent!=1 {return Result::Ok(2);}
+    bytes.data[0]=0;
+    let packet=server.recv(bytes.data)?;
+    if packet.count()!=1 || bytes.data[0]!=77 {return Result::Ok(3);}
+    let sender=packet.sender();
+    let local=client.addr();
+    if sender.port()!=local.port() {return Result::Ok(4);}
+    let reply=server.send(bytes.data[0..0],sender)?;
+    if reply!=0 {return Result::Ok(5);}
+    let count=client.recv(bytes.data)?;
+    if count!=0 {return Result::Ok(6);}
+    let last=client.send(bytes.data)?;
+    match server.recv(bytes.data[0..0]) {
+        Result::Err(SocketError::DatagramTooLarge)=>{return Result::Ok(42);},
+        _=>{return Result::Ok(7);}
+    }
+}
+fn main() i64 {
+    match exchange() {Result::Ok(code)=>{return code;},_=>{return 1;}}
+}

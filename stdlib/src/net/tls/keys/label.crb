@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Stream the RFC 8446 HkdfLabel fields separately, including both length
+//! bytes. There is no 514-byte temporary or concatenated input allocation.
+use std::crypto::sha256::HashError;
+
+fn octet(n: read usize) u8 {
+    let v: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${v} = static_cast<uint8_t>(${n}); } }
+    return v;
+}
+
+struct Label {
+    header: [u8];
+    context_size: [u8];
+    counter: [u8];
+
+    new(length: read usize, label: read usize, context: read usize) {
+        self.header.push(octet(length >> 8));
+        self.header.push(octet(length));
+        self.header.push(octet(6+label));
+        self.header.push(116); self.header.push(108); self.header.push(115);
+        self.header.push(49); self.header.push(51); self.header.push(32);
+        self.context_size.push(octet(context));
+        self.counter.push(1);
+    }
+}
+
+// TLS traffic secrets are exactly 32 bytes. Stream each 64-byte HMAC
+// pad as two 32-byte halves. The second half covers the zero key suffix.
+fn begin_hash(secret: read [u8], hash: Sha256, pad: read u8) Result<(),HashError> {
+    let half = Secret::new();
+    let i: usize = 0;
+    while i < 32 {
+        half.data[i] = secret[i] ^ pad;
+        i += 1;
+    }
+    hash.update(half.data)?;
+    i = 0;
+    while i < 32 { half.data[i] = pad; i += 1; }
+    return hash.update(half.data);
+}
+
+fn label_block(secret: read [u8], fields: read Label, label: read [u8],
+               context: read [u8], previous: read [u8]) Result<Digest,HashError> {
+    let inner = Sha256::new();
+    begin_hash(secret,inner,54)?;
+    inner.update(previous)?;
+    inner.update(fields.header)?;
+    inner.update(label)?;
+    inner.update(fields.context_size)?;
+    inner.update(context)?;
+    inner.update(fields.counter)?;
+    let digest = inner.finish();
+    let buffer = Secret::new();
+    let i: usize = 0;
+    while i < 32 {
+        buffer.data[i] = digest.index(i);
+        i += 1;
+    }
+    let outer = Sha256::new();
+    begin_hash(secret,outer,92)?;
+    outer.update(buffer.data)?;
+    return Result::Ok(outer.finish());
+}
+
+fn expand(secret: read [u8], label: read [u8], context: read [u8],
+          output: [u8]) bool {
+    let n = output.len();
+    let fields = Label::new(n,label.len(),context.len());
+    let start: usize = 0;
+    let at: usize = 0;
+    while at < n {
+        let previous = start;
+        start = at;
+        match label_block(secret,fields,label,context,output[previous..start]) {
+            Result::Ok(block)=>{
+                let i: usize = 0;
+                while i < 32 && at < n {
+                    output[at] = block.index(i);
+                    i += 1;
+                    at += 1;
+                }
+            },
+            _=>{ return false; }
+        }
+        if at < n {
+            let count = fields.counter[0];
+            fields.counter[0] = count+1;
+        }
+    }
+    return true;
+}
+
+pub fn hkdf_expand_label(secret: read [u8], label: read [u8], context: read [u8],
+                         output: [u8]) Result<(),KeyError> {
+    if secret.len() != 32 { return Result::Err(KeyError::InvalidSecret); }
+    if label.len() == 0 || label.len() > 249 { return Result::Err(KeyError::InvalidLabel); }
+    if context.len() > 255 { return Result::Err(KeyError::InvalidContext); }
+    if output.len() > 8160 { return Result::Err(KeyError::OutputTooLong); }
+    if !expand(secret,label,context,output) { return Result::Err(KeyError::HashFailed); }
+    return Result::Ok(());
+}

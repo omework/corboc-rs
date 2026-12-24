@@ -1,0 +1,174 @@
+--- crypto/x509/extensions.crb
++++ crypto/x509/extensions.crb
+@@ -75,11 +75,2 @@
+
+-fn read_purpose(input: read [u8], at: read u64, end: read u64, out: Properties) u64 {
+-    let oid = der(input,at,end,6);
+-    if oid.end == 0 { return 0; }
+-    if !oid_valid(input,oid.body,oid.end) { return 0; }
+-    if server_auth(input,oid) { out.server_usage = true; }
+-    let next = oid.end;
+-    return next;
+-}
+-
+ fn ext_key_usage(input: read [u8], start: read u64, end: read u64, out: Properties) bool {
+@@ -88,8 +79,11 @@
+     let at = seq.body;
+-    out.server_usage = false;
+-    while at < end {
+-        let next = read_purpose(input,at,end,out);
+-        if next == 0 { return false; }
+-        at = next;
+-    }
++    let found = false;
++    while at < end {
++        let oid = der(input,at,end,6);
++        if oid.end == 0 { return false; }
++        if !oid_valid(input,oid.body,oid.end) { return false; }
++        if server_auth(input,oid) { found = true; }
++        at = oid.end;
++    }
++    out.server_usage = found;
+     return true;
+@@ -110,38 +104,18 @@
+
+-fn name_end(input: read [u8], at: read u64, end: read u64) u64 {
+-    let kind = input[offset(at)];
+-    let item = general_name(input,at,end,kind);
+-    let next = item.end;
+-    return next;
+-}
+-
+-fn valid_san(input: read [u8], start: read u64, end: read u64) bool {
+-    let seq = der(input,start,end,48);
+-    if seq.end != end || seq.body == end { return false; }
+-    let at = seq.body;
+-    while at < end {
+-        let next = name_end(input,at,end);
+-        if next == 0 { return false; }
+-        at = next;
+-    }
+-    return true;
+-}
+-
+-fn match_name(input: read [u8], at: read u64, end: read u64, name: read [u8]) bool {
+-    if input[offset(at)] != 130 { return false; }
+-    let item = der(input,at,end,130);
+-    return dns_match(input[offset(item.body)..offset(item.end)],name);
+-}
+-
+ // A match never ends validation early. Later entries must also be well formed.
+ fn check_san(input: read [u8], start: read u64, end: read u64, name: read [u8]) u64 {
+-    if !valid_san(input,start,end) { return 0; }
+-    if name.len() == 0 { return 1; }
+-    let seq = der(input,start,end,48);
++    let seq = der(input,start,end,48);
++    if seq.end != end || seq.body == end { return 0; }
+     let at = seq.body;
+-    while at < end {
+-        if match_name(input,at,end,name) { return 2; }
+-        at = name_end(input,at,end);
+-    }
+-    return 1;
++    let result: u64 = 1;
++    while at < end {
++        let kind = input[offset(at)];
++        let item = general_name(input,at,end,kind);
++        if item.end == 0 { return 0; }
++        if kind == 130 && name.len() != 0 {
++            if dns_match(input[offset(item.body)..offset(item.end)],name) { result = 2; }
++        }
++        at = item.end;
++    }
++    return result;
+ }
+@@ -150,29 +124,24 @@
+ // bytes by index to avoid materializing two views of the same input.
+-fn distinct_entry(input: read [u8], at: read u64, until: read u64, oid: read Der) u64 {
+-    let entry = der(input,at,until,48);
+-    if entry.end == 0 { return 0; }
+-    let prior = der(input,entry.body,entry.end,6);
+-    if prior.end == 0 { return 0; }
+-    let size = oid.end-oid.body;
+-    if prior.end-prior.body == size {
+-        let i: u64 = 0;
+-        while i < size {
+-            if input[offset(prior.body+i)] != input[offset(oid.body+i)] { break; }
+-            i += 1;
+-        }
+-        if i == size { return 0; }
+-    }
+-    let next = entry.end;
+-    return next;
+-}
+-
+ fn distinct_oid(input: read [u8], first: read u64, until: read u64, oid: read Der) bool {
+     let at = first;
++    let size = oid.end-oid.body;
+     while at < until {
+-        let next = distinct_entry(input,at,until,oid);
+-        if next == 0 { return false; }
+-        at = next;
+-    }
+-    return true;
+-}
++        let entry = der(input,at,until,48);
++        if entry.end == 0 { return false; }
++        let prior = der(input,entry.body,entry.end,6);
++        if prior.end == 0 { return false; }
++        if prior.end-prior.body == size {
++            let i: u64 = 0;
++            while i < size {
++                if input[offset(prior.body+i)] != input[offset(oid.body+i)] { break; }
++                i += 1;
++            }
++            if i == size { return false; }
++        }
++        at = entry.end;
++    }
++    return true;
++}
++
++struct Empty { data: [u8]; new() {} }
+
+@@ -201,3 +170,4 @@
+     if id == 17 {
+-        if !valid_san(input,value.body,value.end) { return false; }
++        let empty = Empty::new();
++        if check_san(input,value.body,value.end,empty.data) == 0 { return false; }
+         out.san = value.body;
+@@ -211,14 +181,2 @@
+
+-fn read_extension(input: read [u8], first: read u64, at: read u64, end: read u64, out: Properties) u64 {
+-    let entry = der(input,at,end,48);
+-    if entry.end == 0 { return 0; }
+-    let oid = der(input,entry.body,entry.end,6);
+-    if oid.end == 0 { return 0; }
+-    if !oid_valid(input,oid.body,oid.end) { return 0; }
+-    if !distinct_oid(input,first,at,oid) { return 0; }
+-    if !extension(input,entry,oid,out) { return 0; }
+-    let next = entry.end;
+-    return next;
+-}
+-
+ fn certificate_extensions(input: read [u8], start: read u64, end: read u64, out: Properties) bool {
+@@ -230,8 +188,13 @@
+         if count == 64 { return false; }
+-        let next = read_extension(input,seq.body,at,end,out);
+-        if next == 0 { return false; }
+-        at = next;
++        let entry = der(input,at,end,48);
++        if entry.end == 0 { return false; }
++        let oid = der(input,entry.body,entry.end,6);
++        if oid.end == 0 { return false; }
++        if !oid_valid(input,oid.body,oid.end) { return false; }
++        if !distinct_oid(input,seq.body,at,oid) { return false; }
++        if !extension(input,entry,oid,out) { return false; }
+         count += 1;
+-    }
+-    return true;
+-}
++        at = entry.end;
++    }
++    return true;
++}

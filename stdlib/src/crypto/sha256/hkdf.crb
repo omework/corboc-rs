@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! HKDF for SHA-256. Expand writes only into already initialized bytes.
+use std::Result;
+
+pub enum KdfError { OutputTooLong, InvalidPrkLength, InputTooLong }
+
+pub fn hkdf_extract(salt: read [u8], input_key_material: read [u8]) Result<Digest,HashError> {
+    return hmac(salt,input_key_material);
+}
+
+/// The previous block lives in the output itself. Each HMAC reads a
+/// completed prefix and finishes before the next write to the output.
+fn expand(prk: read [u8], info: read [u8], output: [u8]) Result<(),HashError> {
+    let length = output.len();
+    let written: usize = 0;
+    let counter: u8 = 1;
+    let start: usize = 0;
+    while written < length {
+        let inner = Sha256::new();
+        let outer = Sha256::new();
+        prepare(prk,inner,outer)?;
+        inner.update(output[start..written])?;
+        inner.update(info)?;
+        inner.append(counter);
+        let tag = inner.finish();
+        outer.update(tag.data)?;
+        let block = outer.finish();
+        start = written;
+        let i: usize = 0;
+        while i < 32 && written < length {
+            output[written] = block.index(i);
+            i += 1;
+            written += 1;
+        }
+        if written < length { counter += 1; }
+    }
+    return Result::Ok(());
+}
+
+pub fn hkdf_expand(prk: read [u8], info: read [u8], output: [u8]) Result<(),KdfError> {
+    let length = output.len();
+    if length > 8160 { return Result::Err(KdfError::OutputTooLong); }
+    if prk.len() < 32 { return Result::Err(KdfError::InvalidPrkLength); }
+    if prk.len() > 2305843009213693951 { return Result::Err(KdfError::InputTooLong); }
+    if length == 0 { return Result::Ok(()); }
+    let overhead: usize = 65;
+    if length > 32 { overhead += 32; }
+    if info.len() > 2305843009213693951 - overhead {
+        return Result::Err(KdfError::InputTooLong);
+    }
+
+    match expand(prk,info,output) {
+        Result::Ok(done) => { return Result::Ok(()); },
+        _ => { return Result::Err(KdfError::InputTooLong); }
+    }
+}

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! POSIX one-shot readiness. The low two bits of a wake token encode
+//! read and write readiness. The scheduler owns the other bits.
+#(if: target.os == "macos" || target.os == "linux")
+
+fn queue_create() i64 {
+    let descriptor: i64 = 0;
+    unchecked {
+#(if: target.os == "macos")
+        @c++(includes={"errno.h","fcntl.h","unistd.h","sys/event.h"}) {
+            const int fd = ::kqueue();
+            if (fd >= 0 && ::fcntl(fd,F_SETFD,FD_CLOEXEC) < 0) {
+                const int error = errno;
+                ::close(fd);
+                ${descriptor} = -error;
+            } else {
+                ${descriptor} = fd < 0 ? -errno : fd;
+            }
+        }
+#(endif)
+#(if: target.os == "linux")
+        @c++(includes={"errno.h","fcntl.h","unistd.h","sys/epoll.h"}) {
+            const int fd = ::epoll_create1(EPOLL_CLOEXEC);
+            ${descriptor} = fd < 0 ? -errno : fd;
+        }
+#(endif)
+    }
+    return descriptor;
+}
+
+#(if: target.os == "macos")
+fn queue_watch_one(queue: read i64, socket: read u64, write: read bool, token: read usize) i64 {
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"sys/event.h","errno.h","stdint.h"}) {
+            struct kevent change{};
+            EV_SET(&change,${socket},${write} ? EVFILT_WRITE : EVFILT_READ,
+                   EV_ADD | EV_ONESHOT,0,0,reinterpret_cast<void*>(${token}));
+            const int result = ::kevent(static_cast<int>(${queue}),&change,1,nullptr,0,nullptr);
+            if (result < 0) ${status} = -errno;
+        }
+    }
+    return status;
+}
+#(endif)
+
+fn queue_watch(queue: read i64, socket: read u64, interests: read u64, token: read usize) i64 {
+    if queue < 0 || queue > 2147483647 || socket > 2147483647 { return -9; }
+    if (token & 3) != 0 { return -22; }
+#(if: target.os == "macos")
+    // A zero token drops the scheduler association. Registrations are
+    // one-shot and tied to the descriptor's lifetime.
+    if token == 0 { return 0; }
+    if (interests & 1) != 0 {
+        let status = queue_watch_one(queue,socket,false,token);
+        if status != 0 { return status; }
+    }
+    if (interests & 2) != 0 { return queue_watch_one(queue,socket,true,token); }
+    return 0;
+#(endif)
+#(if: target.os == "linux")
+    let status: i64 = 0;
+    unchecked {
+        @c++(includes={"sys/epoll.h","errno.h"}) {
+            struct epoll_event change{};
+            change.events = EPOLLONESHOT;
+            if (${interests} & 1) change.events |= EPOLLIN;
+            if (${interests} & 2) change.events |= EPOLLOUT;
+            change.data.u64 = ${token};
+            const int fd = static_cast<int>(${queue});
+            const int target = static_cast<int>(${socket});
+            const int op = ${token} ? EPOLL_CTL_ADD : EPOLL_CTL_DEL;
+            int result = ::epoll_ctl(fd,op,target,&change);
+            if (op == EPOLL_CTL_ADD && result < 0 && errno == EEXIST)
+                result = ::epoll_ctl(fd,EPOLL_CTL_MOD,target,&change);
+            if (result < 0) ${status} = -errno;
+        }
+    }
+    return status;
+#(endif)
+}
+
+fn queue_wait(queue: read i64) usize {
+    if queue < 0 || queue > 2147483647 { return 0; }
+    let token: usize = 0;
+    unchecked {
+#(if: target.os == "macos")
+        @c++(includes={"errno.h","stdint.h","sys/event.h"}) {
+            const int fd = static_cast<int>(${queue});
+            int count;
+            struct kevent event{};
+            do { count = ::kevent(fd,nullptr,0,&event,1,nullptr); }
+            while (count < 0 && errno == EINTR);
+            if (count == 1) {
+                ${token} = reinterpret_cast<uintptr_t>(event.udata) |
+                    (event.filter == EVFILT_READ ? 1u : 2u);
+            }
+        }
+#(endif)
+#(if: target.os == "linux")
+        @c++(includes={"errno.h","stdint.h","sys/epoll.h"}) {
+            const int fd = static_cast<int>(${queue});
+            int count;
+            struct epoll_event event{};
+            do { count = ::epoll_wait(fd,&event,1,-1); }
+            while (count < 0 && errno == EINTR);
+            if (count == 1) {
+                const unsigned mask = (event.events & (EPOLLERR | EPOLLHUP)) ? 3u :
+                    ((event.events & EPOLLIN) ? 1u : 0u) |
+                    ((event.events & EPOLLOUT) ? 2u : 0u);
+                ${token} = event.data.u64 | mask;
+            }
+        }
+#(endif)
+    }
+    return token;
+}
+#(endif)

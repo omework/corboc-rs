@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::argon2id::{Params,derive,Error};
+#(datastack:region_size=32K)
+struct Bytes { data: [u8]; new() {} }
+struct Workspace {
+    data: [u64];
+    new() {}
+    fn page(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn block(self) {
+        self.page(); self.page(); self.page(); self.page();
+    }
+    fn kilo(self) {
+        self.block(); self.block(); self.block(); self.block();
+        self.block(); self.block(); self.block(); self.block();
+    }
+}
+
+// OpenSSL ARGON2ID with memcost=8, iter=1, lanes=1, keylen=16.
+// These tiny costs are only for interoperability tests.
+fn main() i64 {
+    let password = Bytes::new();
+    let salt = Bytes::new();
+    let output = Bytes::new();
+    let work = Workspace::new();
+    password.data.push(112);
+    password.data.push(97);
+    password.data.push(115);
+    password.data.push(115);
+    password.data.push(119);
+    password.data.push(111);
+    password.data.push(114);
+    password.data.push(100);
+    salt.data.push(49);
+    salt.data.push(50);
+    salt.data.push(51);
+    salt.data.push(52);
+    salt.data.push(53);
+    salt.data.push(54);
+    salt.data.push(55);
+    salt.data.push(56);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+    output.data.push(0);
+
+    let params = Params::new(1,1);
+    match derive(password.data,salt.data,params,work.data,output.data) {
+        Result::Err(Error::InvalidMemory) => {},
+        _ => { return 1; }
+    }
+    work.kilo();
+    match derive(password.data,salt.data,params,work.data,output.data) {
+        Result::Ok(value) => {},
+        _ => { return 2; }
+    }
+    if output.data[0] != 144 { return 3; }
+    if output.data[1] != 240 { return 4; }
+    if output.data[2] != 68 { return 5; }
+    if output.data[3] != 54 { return 6; }
+    if output.data[4] != 10 { return 7; }
+    if output.data[5] != 87 { return 8; }
+    if output.data[6] != 36 { return 9; }
+    if output.data[7] != 172 { return 10; }
+    if output.data[8] != 199 { return 11; }
+    if output.data[9] != 160 { return 12; }
+    if output.data[10] != 149 { return 13; }
+    if output.data[11] != 165 { return 14; }
+    if output.data[12] != 72 { return 15; }
+    if output.data[13] != 132 { return 16; }
+    if output.data[14] != 247 { return 17; }
+    if output.data[15] != 37 { return 18; }
+    let i: usize = 0;
+    while i < 1024 {
+        if work.data[i] != 0 { return 19; }
+        i += 1;
+    }
+    return 42;
+}

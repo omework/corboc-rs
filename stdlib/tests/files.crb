@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(if: target.os == "macos" || target.os == "linux")
+use std::sys::unix::{File,FileError};
+#(endif)
+#(if: target.os == "windows")
+use std::sys::win::{File,FileError};
+#(endif)
+use std::Result;
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+
+fn exercise(path: read [u8], data:[u8]) Result<(),FileError> {
+    let file=File::open(path,34,true,384)?;
+    let count=file.write(data)?;
+    if count!=3 {return Result::Err(FileError::Os(-1001));}
+    let length=file.size()?;
+    if length!=3 {return Result::Err(FileError::Os(-1002));}
+    let written=file.write_at(data[1..3],0)?;
+    if written!=2 {return Result::Err(FileError::Os(-1003));}
+    let loaded=file.read_at(data[0..2],0)?;
+    if loaded!=2 || data[0]!=66 || data[1]!=67 {return Result::Err(FileError::Os(-1004));}
+    let at=file.seek(0,1)?;
+    if at!=3 {return Result::Err(FileError::Os(-1005));}
+    file.truncate(1)?;
+    let begin=file.seek(0,0)?;
+    let used=file.read(data)?;
+    if begin!=0 || used!=1 {return Result::Err(FileError::Os(-1006));}
+    return Result::Ok(());
+}
+
+fn main() i64 {
+    let a=Bytes::new(); a.data.push(97); a.data.push(0);
+    let b=Bytes::new(); b.data.push(98); b.data.push(0);
+    let data=Bytes::new(); data.data.push(65); data.data.push(66); data.data.push(67);
+    match File::open(data.data,0,false,384) {
+        Result::Err(FileError::InvalidPath)=>{}, _=>{return 1;}
+    }
+    match exercise(a.data,data.data) {
+        Result::Ok(v)=>{}, _=>{return 2;}
+    }
+    match File::rename(a.data,b.data) {Result::Ok(v)=>{}, _=>{return 3;}}
+    match File::delete(b.data) {Result::Ok(v)=>{}, _=>{return 4;}}
+    match File::delete(b.data) {Result::Err(FileError::Os(code))=>{if code>=0{return 5;}}, _=>{return 6;}}
+    return 42;
+}

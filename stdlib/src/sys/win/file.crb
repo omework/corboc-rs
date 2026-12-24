@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! File owns both the synchronous handle and its independent OVERLAPPED companion.
+#(if: target.os == "windows")
+use std::Result;
+use std::sys::win::native;
+
+pub enum FileError { InvalidPath, Os(i64) }
+
+pub struct File {
+    handle: u64;
+    positioned: u64;
+
+    new(handle: read u64, positioned: read u64) {
+        self.handle = handle;
+        self.positioned = positioned;
+    }
+
+    pub fn open(path: read [u8], mode: read i64, create: read bool, perm: read u32) Result<File,FileError> {
+        let (valid,status,handle) = native::open(path,mode,create,perm);
+        if !valid { return Result::Err(FileError::InvalidPath); }
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        let (error,positioned) = native::reopen_positioned(handle,mode);
+        if error != 0 {
+            native::close(handle);
+            return Result::Err(FileError::Os(-error));
+        }
+        return Result::Ok(File::new(handle,positioned));
+    }
+
+    pub fn read(self, buffer: [u8]) Result<usize,FileError> {
+        let (status,count) = native::read(self.handle,buffer);
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(count);
+    }
+
+    pub fn write(self, buffer: read [u8]) Result<usize,FileError> {
+        let (status,count) = native::write(self.handle,buffer);
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(count);
+    }
+
+    pub fn read_at(self: read, buffer: [u8], offset: read u64) Result<usize,FileError> {
+        let (status,count) = native::read_at(self.positioned,buffer,offset);
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(count);
+    }
+
+    pub fn write_at(self: read, buffer: read [u8], offset: read u64) Result<usize,FileError> {
+        let (status,count) = native::write_at(self.positioned,buffer,offset);
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(count);
+    }
+
+    pub fn seek(self, offset: read i64, origin: read i64) Result<u64,FileError> {
+        let (status,at) = native::seek(self.handle,offset,origin);
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(at);
+    }
+
+    pub fn size(self: read) Result<u64,FileError> {
+        let (status,size) = native::stats(self.handle);
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(size);
+    }
+
+    pub fn sync_all(self) Result<(),FileError> {
+        let status = native::sync_all(self.handle);
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(());
+    }
+
+    pub fn truncate(self, length: read u64) Result<(),FileError> {
+        let status = native::truncate(self.handle,length);
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(());
+    }
+
+    pub fn rename(source: read [u8], destination: read [u8]) Result<(),FileError> {
+        let (valid,status) = native::rename(source,destination);
+        if !valid { return Result::Err(FileError::InvalidPath); }
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(());
+    }
+
+    pub fn delete(path: read [u8]) Result<(),FileError> {
+        let (valid,status) = native::delete(path);
+        if !valid { return Result::Err(FileError::InvalidPath); }
+        if status != 0 { return Result::Err(FileError::Os(-status)); }
+        return Result::Ok(());
+    }
+
+    fn clean(self) { native::close(self.positioned); native::close(self.handle); }
+}
+#(endif)

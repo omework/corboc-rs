@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Incremental SHA-256. The state and block are owned by the hasher.
+use std::Result;
+
+pub enum HashError { InputTooLong }
+
+/// A digest is an owned value. No view into the consumed hasher escapes.
+pub struct Digest {
+    data: [u8];
+
+    new(state: read [u64]) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        let i: usize = 0;
+        while i < 32 {
+            self.data[i] = byte_at(state[i / 4], (3 - i % 4) * 8);
+            i += 1;
+        }
+    }
+
+    pub fn len(self: read) usize { return self.data.len(); }
+
+    pub fn index(self: read, i: usize) u8 {
+        let byte = self.data[i];
+        return byte;
+    }
+}
+
+fn byte_at(word: read u64, shift: read usize) u8 {
+    let value = word >> shift;
+    let byte: u8 = 0;
+    unchecked { @c++(includes={"stdint.h"}) { ${byte} = static_cast<uint8_t>(${value}); } }
+    return byte;
+}
+
+pub struct Sha256 {
+    state: [u64];
+    block: [u64];
+    bytes: usize;
+
+    pub new() {
+        self.bytes = 0;
+        self.state.push(1779033703); self.state.push(3144134277);
+        self.state.push(1013904242); self.state.push(2773480762);
+        self.state.push(1359893119); self.state.push(2600822924);
+        self.state.push(528734635); self.state.push(1541459225);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+        self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
+    }
+
+    pub fn portable() Sha256 { return Sha256::new(); }
+
+    /// The current implementation uses portable compression throughout.
+    pub fn hardware_accelerated(self: read) bool { return false; }
+
+    /// Start every word from zero, including after a schedule has used the block.
+    fn append(self, byte: read u8) {
+        let offset = self.bytes % 64;
+        let slot = offset / 4;
+        let word: u64 = 0;
+        if offset % 4 != 0 { word = self.block[slot] << 8; }
+        let wide: u64 = 0;
+        unchecked { @c++ { ${wide} = ${byte}; } }
+        self.block[slot] = word | wide;
+        self.bytes += 1;
+        if offset == 63 { compress(self.state,self.block); }
+    }
+
+    pub fn update(self, input: read [u8]) Result<(),HashError> {
+        let size = input.len();
+        if size > 2305843009213693951 - self.bytes { return Result::Err(HashError::InputTooLong); }
+        let i: usize = 0;
+        while i < size {
+            self.append(input[i]);
+            i += 1;
+        }
+        return Result::Ok(());
+    }
+
+    pub fn snapshot(self: read) Digest {
+        let copy = Sha256::new();
+        copy.bytes = self.bytes;
+        let i: usize = 0;
+        while i < 8 {
+            copy.state[i] = self.state[i];
+            i += 1;
+        }
+        i = 0;
+        while i < 16 {
+            copy.block[i] = self.block[i];
+            i += 1;
+        }
+        return copy.finish();
+    }
+
+    pub fn finish(self: retain) Digest {
+        let length = self.bytes * 8;
+        let bits: u64 = 0;
+        unchecked { @c++ { ${bits} = ${length}; } }
+        self.append(128);
+        while self.bytes % 64 != 56 { self.append(0); }
+        let i: usize = 8;
+        while i > 0 {
+            i -= 1;
+            self.append(byte_at(bits,i * 8));
+        }
+        return Digest::new(self.state);
+    }
+}
+
+pub fn digest(input: read [u8]) Result<Digest,HashError> {
+    let hash = Sha256::new();
+    hash.update(input)?;
+    return Result::Ok(hash.finish());
+}

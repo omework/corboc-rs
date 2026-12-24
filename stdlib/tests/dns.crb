@@ -1,0 +1,21 @@
+use std::crypto::x509::valid_dns_name;
+
+#(datastack:region_size=1K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let b=Bytes::new();
+    if valid_dns_name(b.data) {return 1;}
+    b.data.push(65); b.data.push(45); b.data.push(49); b.data.push(46); b.data.push(97);
+    if !valid_dns_name(b.data) {return 2;}
+    b.data[0]=45;
+    if valid_dns_name(b.data) {return 3;}
+    b.data[0]=49; b.data[1]=50; b.data[4]=51;
+    if valid_dns_name(b.data) {return 4;}
+    b.data[4]=46;
+    if valid_dns_name(b.data) {return 5;}
+    b.data[4]=95;
+    if valid_dns_name(b.data) {return 6;}
+    b.data[4]=122;
+    if !valid_dns_name(b.data) {return 7;}
+    return 42;
+}

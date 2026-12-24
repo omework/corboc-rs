@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded NUL-terminated paths. The returned length includes the terminator.
+struct Path {
+    bytes: [u8];
+    new() {}
+    fn page(self) {
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+    }
+    fn small(self) {
+        self.page(); self.page(); self.page(); self.page();
+        self.page(); self.page(); self.page(); self.page();
+    }
+    fn medium(self) {
+        self.small(); self.small(); self.small(); self.small();
+        self.small(); self.small(); self.small(); self.small();
+    }
+    fn large(self) {
+        self.medium(); self.medium(); self.medium(); self.medium();
+        self.medium(); self.medium(); self.medium(); self.medium();
+    }
+
+    fn prepare(self, path: read str) usize {
+        let n = byte_count(path);
+        if n == 0 || n >= 32768 { return 0; }
+        if self.bytes.len() == 0 { self.large(); self.large(); }
+        let i: usize = 0;
+        while i < n {
+            let value = octet_at(path,i);
+            if value == 0 { return 0; }
+            self.bytes[i] = value;
+            i += 1;
+        }
+        self.bytes[n] = 0;
+        return n+1;
+    }
+}
+
+// The existing str ABI stores the immutable byte address and byte count in
+// consecutive 64-bit words. Copy only scalar metadata, never a descriptor or
+// payload. The pointer and its derived addresses stay inside unchecked.
+fn byte_count(text: read str) usize {
+    let count: usize = 0;
+    unchecked {
+        let descriptor = addrof(text);
+        @c++(includes={"stdint.h","string.h"}) {
+            memcpy(&${count},static_cast<const unsigned char*>(${descriptor})+8,8);
+        }
+    }
+    return count;
+}
+
+fn octet_at(text: read str, at: read usize) u8 {
+    let byte: u8 = 0;
+    unchecked {
+        let descriptor = addrof(text);
+        @c++(includes={"stdint.h","string.h","stdlib.h"}) {
+            const auto* words = static_cast<const unsigned char*>(${descriptor});
+            uint64_t address, size;
+            memcpy(&address,words,8);
+            memcpy(&size,words+8,8);
+            if (${at} >= size || !address) { abort(); }
+            ${byte} = reinterpret_cast<const unsigned char*>(address)[${at}];
+        }
+    }
+    return byte;
+}

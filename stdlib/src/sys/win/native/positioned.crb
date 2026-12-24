@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Windows positioned I/O. Acquire the companion before publishing File.
+#(if: target.os == "windows")
+pub fn reopen_positioned(handle: read u64, mode: read i64) (i64,u64) {
+    let desired = file_access(mode);
+    let status: i64 = 0;
+    let result: u64 = 0;
+    unchecked {
+        @c++(includes={"windows.h","stdint.h"}) {
+            DWORD flags = FILE_FLAG_OVERLAPPED;
+            if (${mode} & 64) flags |= FILE_FLAG_WRITE_THROUGH;
+            HANDLE h = ReOpenFile(reinterpret_cast<HANDLE>(${handle}), ${desired},
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, flags);
+            if (h == INVALID_HANDLE_VALUE) { ${status} = GetLastError(); }
+            else { ${result} = reinterpret_cast<uintptr_t>(h); }
+        }
+    }
+    return (status,result);
+}
+
+pub fn read_at(handle: read u64, buffer: [u8], offset: read u64) (i64,usize) {
+    let length = buffer.len();
+    if length == 0 { return (0,0); }
+    if length > 4294967295 { length = 4294967295; }
+    let status: i64 = 0;
+    let count: usize = 0;
+    unchecked {
+        let address = addrof(buffer[0]);
+        @c++(includes={"windows.h","stdint.h"}) {
+            HANDLE h = reinterpret_cast<HANDLE>(${handle});
+            DWORD moved = 0;
+            OVERLAPPED request{};
+            request.Offset = static_cast<DWORD>(${offset});
+            request.OffsetHigh = static_cast<DWORD>(${offset} >> 32);
+            request.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            if (!request.hEvent) {
+                ${status} = GetLastError();
+            } else {
+                if (!ReadFile(h, ${address}, static_cast<DWORD>(${length}), &moved, &request)) {
+                    const DWORD error = GetLastError();
+                    if (error != ERROR_IO_PENDING) { ${status} = error; }
+                }
+                if (${status} == 0) {
+                    if (GetOverlappedResult(h, &request, &moved, TRUE)) { ${count} = moved; }
+                    else { ${status} = GetLastError(); }
+                }
+                CloseHandle(request.hEvent);
+            }
+        }
+    }
+    if status == 38 { return (0,0); }
+    return (status,count);
+}
+
+pub fn write_at(handle: read u64, buffer: read [u8], offset: read u64) (i64,usize) {
+    let length = buffer.len();
+    if length == 0 { return (0,0); }
+    if length > 4294967295 { length = 4294967295; }
+    let status: i64 = 0;
+    let count: usize = 0;
+    unchecked {
+        let address = addrof(buffer[0]);
+        @c++(includes={"windows.h","stdint.h"}) {
+            HANDLE h = reinterpret_cast<HANDLE>(${handle});
+            DWORD moved = 0;
+            OVERLAPPED request{};
+            request.Offset = static_cast<DWORD>(${offset});
+            request.OffsetHigh = static_cast<DWORD>(${offset} >> 32);
+            request.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            if (!request.hEvent) {
+                ${status} = GetLastError();
+            } else {
+                if (!WriteFile(h, ${address}, static_cast<DWORD>(${length}), &moved, &request)) {
+                    const DWORD error = GetLastError();
+                    if (error != ERROR_IO_PENDING) { ${status} = error; }
+                }
+                if (${status} == 0) {
+                    if (GetOverlappedResult(h, &request, &moved, TRUE)) { ${count} = moved; }
+                    else { ${status} = GetLastError(); }
+                }
+                CloseHandle(request.hEvent);
+            }
+        }
+    }
+    return (status,count);
+}
+#(endif)

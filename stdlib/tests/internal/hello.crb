@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new(){}
+    fn chunk(self){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+fn main() i64 {
+    let random=Bytes::new(); random.chunk();
+    let point=Bytes::new(); point.chunk(); point.chunk(); point.data.push(0);
+    point.data[0]=4;
+    let name=Bytes::new();
+    let out=Bytes::new();
+    out.chunk(); out.chunk(); out.chunk(); out.chunk(); out.chunk();
+    if encode_client_hello(random.data,point.data,name.data,out.data)!=145 {return 1;}
+    if get24(out.data,1)!=141 || client_share(out.data[0..145])!=80 {return 2;}
+    if out.data[80]!=4 {return 3;}
+    out.data[55]=43;
+    if client_share(out.data[0..145])!=0 {return 4;}
+    if encode_server_hello(random.data,point.data,name.data,out.data)!=123 {return 5;}
+    if server_share(out.data[0..123])!=58 {return 6;}
+    if out.data[58]!=4 {return 7;}
+    out.data[57]=64;
+    if server_share(out.data[0..123])!=0 {return 8;}
+    name.data.push(97); name.data.push(46); name.data.push(105); name.data.push(111);
+    if encode_client_hello(random.data,point.data,name.data,out.data)!=158 {return 9;}
+    if client_share(out.data[0..158])!=80 || get16(out.data,152)!=4 {return 10;}
+    if encode_certificate(name.data,out.data)!=17 {return 11;}
+    if get24(out.data,5)!=9 || get24(out.data,8)!=4 {return 12;}
+    return 42;
+}

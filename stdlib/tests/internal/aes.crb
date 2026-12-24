@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// AES known-answer examples from FIPS 197. Both schedules share the same block.
+#(datastack:region_size=4K)
+struct Key { data:[u8]; new() {
+    self.data.push(0); self.data.push(1); self.data.push(2); self.data.push(3);
+    self.data.push(4); self.data.push(5); self.data.push(6); self.data.push(7);
+    self.data.push(8); self.data.push(9); self.data.push(10); self.data.push(11);
+    self.data.push(12); self.data.push(13); self.data.push(14); self.data.push(15);
+    self.data.push(16); self.data.push(17); self.data.push(18); self.data.push(19);
+    self.data.push(20); self.data.push(21); self.data.push(22); self.data.push(23);
+    self.data.push(24); self.data.push(25); self.data.push(26); self.data.push(27);
+    self.data.push(28); self.data.push(29); self.data.push(30); self.data.push(31);
+
+} }
+fn main() i64 {
+    let key=Key::new();
+    let schedule=Schedule::new();
+    let block=Block::new();
+    if schedule.expand(key.data[0..15]) {return 1;}
+    if block.apply(schedule,false) {return 2;}
+    block.store(0,1122867);
+    block.store(4,1146447479);
+    block.store(8,2291772091);
+    block.store(12,3437096703);
+    if !schedule.expand(key.data[0..16]) {return 3;}
+    if !block.apply(schedule,false) {return 4;}
+    if load(block.data,0)!=1774510296 {return 16;}
+    if load(block.data,4)!=1786446896 {return 17;}
+    if load(block.data,8)!=3637360512 {return 18;}
+    if load(block.data,12)!=1890895194 {return 19;}
+    if !block.apply(schedule,true) {return 5;}
+    if load(block.data,0)!=1122867 {return 20;}
+    if load(block.data,4)!=1146447479 {return 21;}
+    if load(block.data,8)!=2291772091 {return 22;}
+    if load(block.data,12)!=3437096703 {return 23;}
+    if !schedule.expand(key.data[0..32]) {return 3;}
+    if !block.apply(schedule,false) {return 4;}
+    if load(block.data,0)!=2393028554 {return 32;}
+    if load(block.data,4)!=1365722559 {return 33;}
+    if load(block.data,8)!=3942402448 {return 34;}
+    if load(block.data,12)!=1263100041 {return 35;}
+    if !block.apply(schedule,true) {return 5;}
+    if load(block.data,0)!=1122867 {return 36;}
+    if load(block.data,4)!=1146447479 {return 37;}
+    if load(block.data,8)!=2291772091 {return 38;}
+    if load(block.data,12)!=3437096703 {return 39;}
+    return 42;
+}

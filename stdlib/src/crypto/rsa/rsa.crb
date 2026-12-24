@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Canonical RSA container conversion. Syntax checks do not establish key validity.
+use std::Result;
+use std::encoding::der::{der,Der,invalid_der,uint_valid,der_header_size,write_der_header,copy_der,bytes_equal};
+use std::encoding::pem;
+
+pub enum Error { InvalidKey, BufferTooSmall }
+
+fn extent(input: read [u8]) u64 {
+    let n = input.len();
+    let size: u64 = 0;
+    unchecked { @c++ { ${size} = ${n}; } }
+    return size;
+}
+
+fn offset(value: read u64) usize {
+    let n: usize = 0;
+    unchecked { @c++ { ${n} = ${value}; } }
+    return n;
+}
+
+// rsaEncryption with explicit NULL parameters.
+struct Identifier {
+    bytes: [u8];
+    new() {
+        self.bytes.push(48); self.bytes.push(13); self.bytes.push(6); self.bytes.push(9);
+        self.bytes.push(42); self.bytes.push(134); self.bytes.push(72); self.bytes.push(134);
+        self.bytes.push(247); self.bytes.push(13); self.bytes.push(1); self.bytes.push(1);
+        self.bytes.push(1); self.bytes.push(5); self.bytes.push(0);
+    }
+}
+
+fn after_version(input: read [u8], start: read u64, size: read u64) u64 {
+    let version = der(input,start,size,2);
+    if version.end == 0 || version.end-version.body != 1 { return 0; }
+    if input[offset(version.body)] != 0 { return 0; }
+    let next = version.end;
+    return next;
+}
+
+fn integer_end(input: read [u8], at: read u64, size: read u64, item: read usize) u64 {
+    let field = der(input,at,size,2);
+    if !uint_valid(input,field.body,field.end) { return 0; }
+    if field.end-field.body == 1 {
+        let value = input[offset(field.body)];
+        if value == 0 { return 0; }
+        if item < 2 && value == 1 { return 0; }
+    }
+    if item < 2 && (input[offset(field.end-1)] & 1) == 0 { return 0; }
+    let next = field.end;
+    return next;
+}
+
+fn valid_pkcs1(input: read [u8], private: read bool) bool {
+    let size = extent(input);
+    let seq = der(input,0,size,48);
+    if seq.end == 0 || seq.end != size { return false; }
+    let at = seq.body;
+    let count: usize = 2;
+    if private {
+        count = 8;
+        let next = after_version(input,at,size);
+        if next == 0 { return false; }
+        at = next;
+    }
+    let i: usize = 0;
+    while i < count {
+        let next = integer_end(input,at,size,i);
+        if next == 0 { return false; }
+        at = next;
+        i += 1;
+    }
+    return at == size;
+}
+
+fn wrapped_key(input: read [u8], private: read bool) Der {
+    let size = extent(input);
+    let seq = der(input,0,size,48);
+    if seq.end == 0 || seq.end != size { return invalid_der(); }
+    let at = seq.body;
+    let tag: u8 = 3;
+    if private {
+        tag = 4;
+        let next = after_version(input,at,size);
+        if next == 0 { return invalid_der(); }
+        at = next;
+    }
+    let algorithm = der(input,at,size,48);
+    if algorithm.end == 0 { return invalid_der(); }
+    let expected = Identifier::new();
+    if !bytes_equal(input[offset(at)..offset(algorithm.end)],expected.bytes) { return invalid_der(); }
+    let inner = der(input,algorithm.end,size,tag);
+    if inner.end != size || inner.body == inner.end { return invalid_der(); }
+    if !private {
+        if input[offset(inner.body)] != 0 { return invalid_der(); }
+        inner.body += 1;
+    }
+    return inner;
+}
+
+fn extract(key: read [u8], output: [u8]) Result<usize,Error> {
+    if key.len() > output.len() { return Result::Err(Error::BufferTooSmall); }
+    return Result::Ok(copy_der(key,output));
+}
+
+fn read_key(input: read [u8], private: read bool, raw: read bool, wrapped: read bool,
+            output: [u8]) Result<usize,Error> {
+    if raw && valid_pkcs1(input,private) { return extract(input,output); }
+    if !wrapped { return Result::Err(Error::InvalidKey); }
+    let inner = wrapped_key(input,private);
+    if inner.end == 0 { return Result::Err(Error::InvalidKey); }
+    let start = offset(inner.body);
+    let end = offset(inner.end);
+    if !valid_pkcs1(input[start..end],private) { return Result::Err(Error::InvalidKey); }
+    return extract(input[start..end],output);
+}
+
+fn write_key(input: read [u8], private: read bool, output: [u8]) Result<usize,Error> {
+    let size = extent(input);
+    if size > 4294967264 || !valid_pkcs1(input,private) { return Result::Err(Error::InvalidKey); }
+    let prefix: u64 = 15;
+    let extra: u64 = 1;
+    let tag: u8 = 3;
+    if private { prefix = 18; extra = 0; tag = 4; }
+    let payload = size+extra;
+    let body = prefix+der_header_size(payload)+payload;
+    let total = offset(der_header_size(body)+body);
+    if total > output.len() { return Result::Err(Error::BufferTooSmall); }
+    let cursor = offset(write_der_header(48,body,output));
+    if private {
+        output[cursor] = 2;
+        output[cursor+1] = 1;
+        output[cursor+2] = 0;
+        cursor += 3;
+    }
+    let algorithm = Identifier::new();
+    let stop = cursor+15;
+    copy_der(algorithm.bytes,output[cursor..stop]);
+    let width = write_der_header(tag,payload,output[stop..total]);
+    cursor = stop+offset(width);
+    if !private { output[cursor] = 0; cursor += 1; }
+    copy_der(input,output[cursor..total]);
+    return Result::Ok(total);
+}
+
+fn read_pem(input: read [u8], standard: read [u8], traditional: read [u8], private: read bool,
+            scratch: [u8], output: [u8]) Result<usize,Error> {
+    match pem::decode(input,standard,scratch) {
+        Result::Ok(used) => { return read_key(scratch[0..used],private,false,true,output); },
+        Result::Err(BufferTooSmall) => { return Result::Err(Error::BufferTooSmall); },
+        Result::Err(InvalidEnvelope) => {},
+        _ => { return Result::Err(Error::InvalidKey); }
+    }
+    match pem::decode(input,traditional,scratch) {
+        Result::Ok(used) => { return read_key(scratch[0..used],private,true,false,output); },
+        Result::Err(BufferTooSmall) => { return Result::Err(Error::BufferTooSmall); },
+        _ => { return Result::Err(Error::InvalidKey); }
+    }
+}
+
+fn wrap_pem(input: read [u8], label: read [u8], output: [u8]) Result<usize,Error> {
+    match pem::encode(input,label,output) {
+        Result::Ok(used) => { let size = used; return Result::Ok(size); },
+        _ => { return Result::Err(Error::BufferTooSmall); }
+    }
+}
+
+struct Labels {
+    wrapped: [u8];
+    raw: [u8];
+    new() {}
+    fn public_key(self) {
+        self.wrapped.push(80); self.wrapped.push(85); self.wrapped.push(66); self.wrapped.push(76);
+        self.wrapped.push(73); self.wrapped.push(67); self.wrapped.push(32); self.wrapped.push(75);
+        self.wrapped.push(69); self.wrapped.push(89);
+        self.raw.push(82); self.raw.push(83); self.raw.push(65); self.raw.push(32);
+        self.raw.push(80); self.raw.push(85); self.raw.push(66); self.raw.push(76);
+        self.raw.push(73); self.raw.push(67); self.raw.push(32); self.raw.push(75);
+        self.raw.push(69); self.raw.push(89);
+    }
+    fn private_key(self) {
+        self.wrapped.push(80); self.wrapped.push(82); self.wrapped.push(73); self.wrapped.push(86);
+        self.wrapped.push(65); self.wrapped.push(84); self.wrapped.push(69); self.wrapped.push(32);
+        self.wrapped.push(75); self.wrapped.push(69); self.wrapped.push(89);
+        self.raw.push(82); self.raw.push(83); self.raw.push(65); self.raw.push(32);
+        self.raw.push(80); self.raw.push(82); self.raw.push(73); self.raw.push(86);
+        self.raw.push(65); self.raw.push(84); self.raw.push(69); self.raw.push(32);
+        self.raw.push(75); self.raw.push(69); self.raw.push(89);
+    }
+}
+
+pub fn public_from_der(input: read [u8], output: [u8]) Result<usize,Error> {
+    return read_key(input,false,true,true,output);
+}
+
+pub fn public_to_der(pkcs1: read [u8], output: [u8]) Result<usize,Error> {
+    return write_key(pkcs1,false,output);
+}
+
+pub fn public_from_pem(input: read [u8], scratch: [u8], output: [u8]) Result<usize,Error> {
+    let labels = Labels::new();
+    labels.public_key();
+    return read_pem(input,labels.wrapped,labels.raw,false,scratch,output);
+}
+
+pub fn public_to_pem(pkcs1: read [u8], scratch: [u8], output: [u8]) Result<usize,Error> {
+    let used = public_to_der(pkcs1,scratch)?;
+    let labels = Labels::new();
+    labels.public_key();
+    return wrap_pem(scratch[0..used],labels.wrapped,output);
+}
+
+pub fn public_to_pkcs1_pem(pkcs1: read [u8], output: [u8]) Result<usize,Error> {
+    if !valid_pkcs1(pkcs1,false) { return Result::Err(Error::InvalidKey); }
+    let labels = Labels::new();
+    labels.public_key();
+    return wrap_pem(pkcs1,labels.raw,output);
+}
+
+pub fn private_from_der(input: read [u8], output: [u8]) Result<usize,Error> {
+    return read_key(input,true,true,true,output);
+}
+
+pub fn private_to_der(pkcs1: read [u8], output: [u8]) Result<usize,Error> {
+    return write_key(pkcs1,true,output);
+}
+
+pub fn private_from_pem(input: read [u8], scratch: [u8], output: [u8]) Result<usize,Error> {
+    let labels = Labels::new();
+    labels.private_key();
+    return read_pem(input,labels.wrapped,labels.raw,true,scratch,output);
+}
+
+pub fn private_to_pem(pkcs1: read [u8], scratch: [u8], output: [u8]) Result<usize,Error> {
+    let used = private_to_der(pkcs1,scratch)?;
+    let labels = Labels::new();
+    labels.private_key();
+    return wrap_pem(scratch[0..used],labels.wrapped,output);
+}
+
+pub fn private_to_pkcs1_pem(pkcs1: read [u8], output: [u8]) Result<usize,Error> {
+    if !valid_pkcs1(pkcs1,true) { return Result::Err(Error::InvalidKey); }
+    let labels = Labels::new();
+    labels.private_key();
+    return wrap_pem(pkcs1,labels.raw,output);
+}

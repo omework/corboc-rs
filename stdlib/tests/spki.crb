@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::crypto::p256::spki_point_offset;
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn main() i64 {
+    let key=Bytes::new();
+    key.data.push(48); key.data.push(89); key.data.push(48); key.data.push(19);
+    key.data.push(6); key.data.push(7); key.data.push(42); key.data.push(134);
+    key.data.push(72); key.data.push(206); key.data.push(61); key.data.push(2);
+    key.data.push(1); key.data.push(6); key.data.push(8); key.data.push(42);
+    key.data.push(134); key.data.push(72); key.data.push(206); key.data.push(61);
+    key.data.push(3); key.data.push(1); key.data.push(7); key.data.push(3);
+    key.data.push(66); key.data.push(0); key.data.push(4); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0); key.data.push(0);
+    key.data.push(0); key.data.push(0); key.data.push(0);
+    if spki_point_offset(key.data,2,91)!=26 {return 1;}
+    if spki_point_offset(key.data,2,92)!=0 {return 2;}
+    key.data[25]=1;
+    if spki_point_offset(key.data,2,91)!=0 {return 3;}
+    key.data[25]=0;
+    key.data[22]=8;
+    if spki_point_offset(key.data,2,91)!=0 {return 4;}
+    return 42;
+}

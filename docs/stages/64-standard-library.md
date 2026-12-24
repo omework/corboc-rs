@@ -1,5 +1,9 @@
 # Standard library migration and pipeline integration
 
+For current implementation and test status see [Stage 107](107-stdlib-migration.md)
+and [the file ledger](../../stdlib/MIGRATION.md). The batches below record
+the original integration milestones, including their historical limitations.
+
 ## Contract
 
 Std is ordinary Corbo source in `stdlib/src`; this is integration work, not a

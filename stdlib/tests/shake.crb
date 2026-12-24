@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Compare all bytes against Python hashlib vectors for abc.
+use std::crypto::sha3::{shake128,shake256};
+#(datastack:region_size=4K)
+struct Bytes { data:[u8]; new(){} }
+fn word(hash: read [u8], at: read usize) u64 {
+    let v:u64=0;
+    let i:usize=0;
+    while i<8 {
+        let byte=hash[at+i];
+        let x:u64=0;
+        unchecked { @c++ { ${x}=${byte}; } }
+        v=(v<<8)|x;
+        i+=1;
+    }
+    return v;
+}
+
+fn main() i64 {
+    let input=Bytes::new();
+    input.data.push(97); input.data.push(98); input.data.push(99);
+    let b=Bytes::new();
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    b.data.push(0); b.data.push(0); b.data.push(0); b.data.push(0);
+    shake128(input.data,b.data);
+    if word(b.data,0) != 6377388639837011804 { return 2; }
+    if word(b.data,8) != 17916407523141471143 { return 10; }
+    if word(b.data,16) != 4654423782644437855 { return 18; }
+    if word(b.data,24) != 10932544520911269064 { return 26; }
+    shake256(input.data,b.data);
+    if word(b.data,0) != 5202614557371050103 { return 2; }
+    if word(b.data,8) != 2046994916864954701 { return 10; }
+    if word(b.data,16) != 10210862331793105390 { return 18; }
+    if word(b.data,24) != 5734465751378253625 { return 26; }
+    return 42;
+}

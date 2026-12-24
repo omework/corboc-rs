@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Structural X.509 v3 parsing. These offsets describe one input DER message.
+//! No authentication decision follows from successful parsing alone.
+use std::Result;
+use std::crypto::p256::spki::spki_point_offset;
+
+pub enum CertificateError {
+    BufferTooSmall, InvalidCertificate, InvalidTime, WrongUsage, UntrustedChain, NameMismatch
+}
+
+struct ParsedCertificate {
+    tbs_start: u64;
+    tbs_end: u64;
+    issuer: u64;
+    issuer_end: u64;
+    subject: u64;
+    subject_end: u64;
+    point: u64;
+    signature: u64;
+    signature_end: u64;
+    rules: Properties;
+
+    new() {
+        self.tbs_start = 0;
+        self.tbs_end = 0;
+        self.issuer = 0;
+        self.issuer_end = 0;
+        self.subject = 0;
+        self.subject_end = 0;
+        self.point = 0;
+        self.signature = 0;
+        self.signature_end = 0;
+        self.rules = Properties::new();
+    }
+}
+
+// Both AlgorithmIdentifiers must encode ecdsa-with-SHA256 with absent parameters.
+fn signature_algorithm(input: read [u8], alg: read Der) bool {
+    if alg.end == 0 || alg.end-alg.body != 10 { return false; }
+    let i = offset(alg.body);
+    if input[i] != 6 || input[i+1] != 8 || input[i+2] != 42 { return false; }
+    if input[i+3] != 134 || input[i+4] != 72 || input[i+5] != 206 { return false; }
+    if input[i+6] != 61 || input[i+7] != 4 { return false; }
+    return input[i+8] == 3 && input[i+9] == 2;
+}
+
+fn member_end(input: read [u8], start: read u64, limit: read u64) u64 {
+    let seq = der(input,start,limit,48);
+    if seq.end == 0 { return 0; }
+    let oid = der(input,seq.body,seq.end,6);
+    if oid.end == 0 || oid.end == seq.end { return 0; }
+    if !oid_valid(input,oid.body,oid.end) { return 0; }
+    let tag = input[offset(oid.end)];
+    if tag != 12 && tag != 18 && tag != 19 && tag != 20 {
+        if tag != 22 && tag != 26 && tag != 28 && tag != 30 { return 0; }
+    }
+    let value = der(input,oid.end,seq.end,tag);
+    if value.end != seq.end || value.body == value.end { return 0; }
+    let stop = seq.end;
+    return stop;
+}
+
+fn set_end(input: read [u8], start: read u64, limit: read u64) u64 {
+    let set = der(input,start,limit,49);
+    if set.body == set.end { return 0; }
+    let pos = set.body;
+    while pos < set.end {
+        let next = member_end(input,pos,set.end);
+        pos = next;
+        if pos == 0 { return 0; }
+    }
+    let stop = set.end;
+    return stop;
+}
+
+fn name_valid(input: read [u8], name: read Der) bool {
+    if name.end == 0 { return false; }
+    let at = name.body;
+    while at < name.end {
+        let next = set_end(input,at,name.end);
+        at = next;
+        if at == 0 { return false; }
+    }
+    return true;
+}
+
+fn valid_serial(input: read [u8], serial: read Der) bool {
+    if serial.end == 0 || serial.end-serial.body > 20 { return false; }
+    if !uint_valid(input,serial.body,serial.end) { return false; }
+    if serial.end-serial.body == 1 && input[offset(serial.body)] == 0 { return false; }
+    return true;
+}
+
+fn parse_certificate(input: read [u8], now: read i64) Result<ParsedCertificate,CertificateError> {
+    let size = input.len();
+    let end: u64 = 0;
+    unchecked { @c++ { ${end} = ${size}; } }
+    if end < 2 { return Result::Err(CertificateError::InvalidCertificate); }
+    let outer = der(input,0,end,48);
+    if outer.end != end { return Result::Err(CertificateError::InvalidCertificate); }
+    let tbs = der(input,outer.body,end,48);
+    if tbs.end == 0 { return Result::Err(CertificateError::InvalidCertificate); }
+    let alg = der(input,tbs.end,end,48);
+    if !signature_algorithm(input,alg) { return Result::Err(CertificateError::InvalidCertificate); }
+    let signature = der(input,alg.end,end,3);
+    if signature.end != end || end-signature.body < 9 { return Result::Err(CertificateError::InvalidCertificate); }
+    if input[offset(signature.body)] != 0 { return Result::Err(CertificateError::InvalidCertificate); }
+    let version = der(input,tbs.body,tbs.end,160);
+    if version.end-version.body != 3 { return Result::Err(CertificateError::InvalidCertificate); }
+    let v = offset(version.body);
+    if input[v] != 2 || input[v+1] != 1 || input[v+2] != 2 {
+        return Result::Err(CertificateError::InvalidCertificate);
+    }
+    let serial = der(input,version.end,tbs.end,2);
+    if !valid_serial(input,serial) { return Result::Err(CertificateError::InvalidCertificate); }
+    let algorithm = der(input,serial.end,tbs.end,48);
+    if !signature_algorithm(input,algorithm) { return Result::Err(CertificateError::InvalidCertificate); }
+    let issuer = der(input,algorithm.end,tbs.end,48);
+    if issuer.end == issuer.body || !name_valid(input,issuer) {
+        return Result::Err(CertificateError::InvalidCertificate);
+    }
+    let validity = der(input,issuer.end,tbs.end,48);
+    if validity.end == 0 { return Result::Err(CertificateError::InvalidTime); }
+    if !certificate_current(input,validity.body,validity.end,now) { return Result::Err(CertificateError::InvalidTime); }
+    let subject = der(input,validity.end,tbs.end,48);
+    if !name_valid(input,subject) { return Result::Err(CertificateError::InvalidCertificate); }
+    let key = der(input,subject.end,tbs.end,48);
+    if key.end == 0 { return Result::Err(CertificateError::InvalidCertificate); }
+    let point = spki_point_offset(input,key.body,key.end);
+    if point == 0 { return Result::Err(CertificateError::InvalidCertificate); }
+    let parsed = ParsedCertificate::new();
+    if key.end < tbs.end {
+        let extensions = der(input,key.end,tbs.end,163);
+        if extensions.end != tbs.end { return Result::Err(CertificateError::InvalidCertificate); }
+        if !certificate_extensions(input,extensions.body,extensions.end,parsed.rules) {
+            return Result::Err(CertificateError::InvalidCertificate);
+        }
+    }
+    if subject.body == subject.end {
+        if parsed.rules.is_ca || !parsed.rules.san_critical { return Result::Err(CertificateError::InvalidCertificate); }
+    }
+    parsed.tbs_start = outer.body;
+    parsed.tbs_end = tbs.end;
+    parsed.issuer = algorithm.end;
+    parsed.issuer_end = issuer.end;
+    parsed.subject = validity.end;
+    parsed.subject_end = subject.end;
+    parsed.point = point;
+    parsed.signature = signature.body+1;
+    parsed.signature_end = end;
+    return Result::Ok(parsed);
+}
