@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Result};
+use std::io::buffered::BufReader;
+
+#(datastack:region_size=1K)
+enum Fault { Broken }
+
+struct Source {
+    calls: usize;
+    new() { self.calls = 0; }
+
+    pub fn read(self, buffer: [u8]) Result<usize,Fault> {
+        self.calls += 1;
+        return Result::Ok(0);
+    }
+}
+
+fn main() i64 {
+    let source = Source::new();
+    let reader = BufReader<Fault,Source>::new(Handle::new(source));
+    source.calls += 1;
+    return 42;
+}

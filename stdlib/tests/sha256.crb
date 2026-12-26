@@ -29,6 +29,24 @@ fn same(hash: read Digest,a:u64,b:u64,c:u64,d:u64) bool {
 fn main() i64 {
     let input=Bytes::new();
     input.data.push(97); input.data.push(98); input.data.push(99);
+    let portable = Sha256::portable();
+    if portable.hardware_accelerated() { return 4; }
+    match portable.update(input.data) {
+        Result::Ok(_) => {},
+        _ => { return 5; }
+    }
+    let expected = portable.finish();
+    if !same(expected,13436514500253700074,4702110809750118947,12683088330831133340,12975151322591401389) {return 6;}
+    let selected = Sha256::new();
+    let enabled = false;
+    unchecked {
+        @c++ {
+#if (defined(__aarch64__) && defined(__ARM_FEATURE_SHA2)) || (defined(__x86_64__) && defined(__SHA__))
+            ${enabled} = true;
+#endif
+        }
+    }
+    if selected.hardware_accelerated() != enabled { return 7; }
     match digest(input.data) {
         Result::Ok(hash)=>{if !same(hash,13436514500253700074,4702110809750118947,12683088330831133340,12975151322591401389) {return 2;}},
         _=>{return 3;}

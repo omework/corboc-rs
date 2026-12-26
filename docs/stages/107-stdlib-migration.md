@@ -1,5 +1,9 @@
 # 107 — Standard library migration with the compiler frozen
 
+This snapshot predates [installed buffered streams](109-buffered-streams.md)
+and [iterator chains, streaming compression and certificate keys](110-stdlib-streams-and-keys.md).
+Use the migration ledger for current counts and module status.
+
 The baseline is b719982. All installed Corbo files use the ordinary package
 driver, typed contracts, validation, physical memory plan and native backend.
 The source snapshot and individual migration status live in
@@ -354,13 +358,32 @@ pipelined suffix. Zero-size output consumes nothing. Discard the cursor
 after an error. This covers explicit length and chunked framing. Public
 streaming, connection-close and request-specific response behavior remain
 outside the cursor. The former reader stored temporary acquisitions in
-fields, contrary to CORE-07.
+fields, contrary to CORE-07. [Stage 112](112-http-streams.md) covers the
+scoped stream reader, public request and response factories and the
+compiler fixes for nested scoped results (STD-054 and STD-056).
 
 Path reads bytes through the current str descriptor inside unchecked.
 It validates the byte count before initializing the sequence, rejects
 embedded NULs and writes a terminator. Only the returned prefix may be
 passed to a platform operation. The Unix descriptor API and this path
-helper have separate native clients. STD-031 tracks their public wrapper.
+helper have separate native clients.
+
+[File](../../stdlib/src/io/file.crb) owns one platform File, which closes
+its descriptor or Windows handle pair through ordinary cleanup. The wrapper
+checks permissions, access flags and signed offset limits. Positioned I/O
+leaves the sequential cursor intact. The helper open_descriptor inspects
+a platform failure by temporarily matching the result, writes the negative
+OS code if present, then returns the whole result. On failure a zero status
+means InvalidPath. On success the fresh call's payload can be retained in
+the wrapper. This preserves CORE-07 without error absorption (STD-031).
+The public_file client verifies creation, reads and writes, seek, size,
+truncate, sync, rename, reopening and deletion in an isolated directory.
+It rejects a negative absolute seek, an overflowing positioned read,
+oversized truncation and a positioned write on a read-only file. The
+public_file_errors client checks invalid options, permissions, empty paths
+and the OS error on a missing file. See STD-057 for the enum forwarding
+limitation. Windows checks and Linux C++ emission are separate from native
+execution on macOS.
 
 ## Argon2id and BLAKE2b
 

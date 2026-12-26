@@ -274,3 +274,7 @@ defines the validation architecture; state storage alone is not a proof.
 - [106 — Direct physical storage mutations](106-storage-mutations.md)
 - [107 — Standard library migration with the compiler frozen](107-stdlib-migration.md)
 - [108 — Scoped addresses, dereference and std::Handle](108-scoped-handles.md)
+- [109 — Buffered streams with scoped handles](109-buffered-streams.md)
+- [110 — Iterator chains, streaming compression and certificate keys](110-stdlib-streams-and-keys.md)
+- [111 — Stream records, certificate verification and target instructions](111-stdlib-records-and-verification.md)
+- [112 — HTTP/1 streams and bounded byte acquisitions](112-http-streams.md)

@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Blocking byte streams with owned buffers and scoped stream access.
+use std::{Handle,Result};
+use std::io::window::Window;
+
+// Only failed stream results leave the wrapper through Stream.
+// Keeping the whole result preserves an arbitrary E without cloning.
+#(type:E)
+pub enum BufferedError {
+    Stream(Result<usize,E>),
+    // A nonempty write reported zero bytes. The suffix stays pending.
+    WriteZero
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+pub struct BufReader {
+    stream: Handle<T>;
+    window: Window;
+
+    // Create the handle in the caller. Moving it here preserves its
+    // scope limit and keeps the original stream masked until drop.
+    pub new(stream: retain Handle<T>)
+    #(return: stream) {
+        self.stream = stream;
+        self.window = Window::new();
+    }
+
+    // Compatibility spelling. The same stream contract applies.
+    pub fn from_tcp(stream: retain Handle<T>) BufReader<E,T>
+    #(return: stream) {
+        return BufReader<E,T>::new(stream);
+    }
+
+    // Return cached bytes first, even for a large request. With no
+    // cached data, perform at most one read. Drop discards read-ahead.
+    pub fn read(self, output: [u8]) Result<usize,BufferedError<E>> {
+        let requested = output.len();
+        if requested == 0 { return Result::Ok(0); }
+        if self.window.start != self.window.end {
+            return Result::Ok(self.window.drain(output));
+        }
+        if requested >= self.window.bytes.len() {
+            let direct = BufferedError::Stream(self.stream.read(output));
+            match direct {
+                BufferedError::Stream(Result::Ok(n)) => { return Result::Ok(n); },
+                _ => {}
+            }
+            return Result::Err(direct);
+        }
+        let refill = BufferedError::Stream(self.stream.read(self.window.bytes));
+        match refill {
+            BufferedError::Stream(Result::Ok(n)) => {
+                self.window.start = 0;
+                self.window.end = n;
+                return Result::Ok(self.window.drain(output));
+            },
+            _ => {}
+        }
+        return Result::Err(refill);
+    }
+}
+
+#(type:E)
+#(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+pub struct BufWriter {
+    stream: Handle<T>;
+    window: Window;
+
+    // Create the handle in the caller. Moving it here preserves its
+    // scope limit and keeps the original stream masked until drop.
+    pub new(stream: retain Handle<T>)
+    #(return: stream) {
+        self.stream = stream;
+        self.window = Window::new();
+    }
+
+    // Compatibility spelling. The same stream contract applies.
+    pub fn from_tcp(stream: retain Handle<T>) BufWriter<E,T>
+    #(return: stream) {
+        return BufWriter<E,T>::new(stream);
+    }
+
+    // Accept a prefix. A full window flushes on the next nonempty
+    // write. Call flush explicitly before releasing the stream.
+    pub fn write(self, input: read [u8]) Result<usize,BufferedError<E>> {
+        if input.len() == 0 { return Result::Ok(0); }
+        if self.window.end == self.window.bytes.len() { self.flush()?; }
+        return Result::Ok(self.window.append(input));
+    }
+
+    // Only confirmed bytes advance start. A retry resumes at that
+    // offset, including after a short write followed by a failure.
+    pub fn flush(self) Result<(),BufferedError<E>> {
+        while self.window.start < self.window.end {
+            let bytes = self.window.bytes[self.window.start..self.window.end];
+            let sent = BufferedError::Stream(self.stream.write(bytes));
+            match sent {
+                BufferedError::Stream(Result::Ok(n)) => {
+                    if n == 0 { return Result::Err(BufferedError::WriteZero); }
+                    self.window.start += n;
+                    continue;
+                },
+                _ => {}
+            }
+            return Result::Err(sent);
+        }
+        self.window.start = 0;
+        self.window.end = 0;
+        return Result::Ok(());
+    }
+}

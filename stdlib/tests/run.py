@@ -3,6 +3,7 @@
 from argparse import ArgumentParser
 from pathlib import Path
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ CLIENTS = {p.stem: p for p in (STD / "tests").glob("*.crb")}
 INTERNAL = {
     "split": "text",
     "zstd": "compression/zstd",
+    "zstd_frame": "compression/zstd",
     "dictionary": "compression/zstd",
     "zentropy": "compression/zstd",
     "sequences": "compression/zstd",
@@ -34,9 +36,11 @@ INTERNAL = {
     "aes": "crypto/aes",
     "ghash": "crypto/aes",
     "http_errors": "net/http",
+    "http_input": "net/http",
     "http_body": "net/http",
     "http": "net/http",
     "finished": "net/tls",
+    "flight": "net/tls",
     "hello": "net/tls",
     "identity": "crypto/x509",
     "path_rules": "crypto/x509",
@@ -60,6 +64,15 @@ SINGLE_SOURCE = {"net/tls", "crypto/p256", "crypto/x509"}
 
 
 def test_source(work, key):
+    if key in {"cert_policy", "cert_trust"}:
+        fixtures = STD / "tests/fixtures/x509"
+        for path, name in [("leaf.pem", "a"), ("root.pem", "b")]:
+            der = ssl.PEM_cert_to_DER_cert((fixtures / path).read_text())
+            (work / name).write_bytes(der)
+            (work / name).chmod(0o600)
+        source = work / "checks.crb"
+        source.write_bytes((fixtures / "input.crb").read_bytes() + b"\n" + CLIENTS[key].read_bytes())
+        return source
     if key not in INTERNAL:
         return CLIENTS[key]
     module = INTERNAL[key]
@@ -80,20 +93,46 @@ def test_source(work, key):
 
 # Each scalar multiplication runs all 256 bit transitions. Keep
 # these additional vectors selectable without changing the existing suite.
-EXTENDED = {"agreement", "scalar", "sign", "ecdsa"}
+EXTENDED = {"agreement", "scalar", "sign", "ecdsa", "cert_trust"}
 
 
-def run(compiler, key, run_timeout=None):
+NEGATIVE = {
+    "buffered_reader": [
+        ("buffered_masked", "Inactive("),
+        ("buffered_send", "parameter requires send"),
+        ("buffered_escape", "ScopedEscape"),
+    ],
+    "http_limits": [
+        ("http_readonly", "ReadOnly("),
+        ("http_header_write", "ReadOnly("),
+        ("http_escape", "returns or contains input storage from [req.line]"),
+    ],
+}
+
+
+def run(compiler, key, run_timeout=None, cpu=None):
     with tempfile.TemporaryDirectory(prefix="corbo-std-") as directory:
         work = Path(directory)
         binary = work / "test-client"
         source = test_source(work, key)
+        library = STD / "src"
+        for case, diagnostic in NEGATIVE.get(key, ()):
+            invalid = STD / "tests/negative" / f"{case}.crb"
+            result = subprocess.run(
+                [compiler, "check", invalid, "--stdlib-dir", library],
+                cwd=work, capture_output=True, text=True, timeout=60,
+            )
+            if result.returncode == 0 or diagnostic not in result.stderr:
+                raise RuntimeError(f"{invalid.name}: expected {diagnostic}, got {result.stderr}")
         large_build = key in EXTENDED or key in {
             "private_pem", "private_der", "cert_pem", "p256_pem", "key_errors",
+            "cert_key", "cert_point", "cert_issuer", "cert_chain", "tls_path",
+            "gzip_stream", "zstd_stream", "flight", "cert_policy", "protected_io",
         }
         build_limit = 480 if large_build else 240
         subprocess.run(
-            [compiler, "build", source, "--stdlib-dir", STD / "src", "-o", binary],
+            [compiler, "build", source, "--stdlib-dir", library, "-o", binary,
+             *(["--cpu", cpu] if cpu else [])],
             cwd=work, check=True, timeout=build_limit,
         )
         # Building the compiler in debug mode and running generated native
@@ -102,22 +141,27 @@ def run(compiler, key, run_timeout=None):
             "rsa_public_pem", "rsa_private_pem", "p256_pem", "decode_zstd",
             "encode_zstd", "cert_pem", "nonce", "finished", "zentropy",
             "dynamic_encode", "pkcs8", "pkcs8_pem", "multiply_step",
+            "flight", "protected_io", "cert_issuer", "cert_policy", "http_fixed", "http_chunk", "http_outcomes",
+            "public_file", "public_file_errors",
         }
         timeout = 300 if key in large else 90
-        if key == "argon2id":
+        if key in {"argon2id", "zstd_stream"}:
+            # Zstandard round-trips with both complete workspaces. Initializing
+            # 131072 bytes and 36864 words dominates the native run.
             timeout = 1200
         if key in EXTENDED:
             timeout = 14400
         result = subprocess.run([binary], cwd=work, timeout=run_timeout or timeout)
         if result.returncode != 42:
             raise RuntimeError(f"expected exit 42, got {result.returncode}")
-        if key == "files" and ((work / "a").exists() or (work / "b").exists()):
+        if key in {"files", "buffered_file", "public_file", "public_file_errors"} and ((work / "a").exists() or (work / "b").exists()):
             raise RuntimeError("file cleanup failed")
 
 
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, default=REPO / "target/debug/corboc-rs")
+    parser.add_argument("--cpu", help="pass a target CPU to each native build")
     parser.add_argument("--extended", action="store_true",
                         help="include full P-256 point, signing and verification vectors")
     parser.add_argument("--run-timeout", type=int, help="override each native execution limit in seconds")
@@ -137,7 +181,7 @@ def main():
     failed = []
     for key in cases:
         try:
-            run(args.compiler.resolve(), key, args.run_timeout)
+            run(args.compiler.resolve(), key, args.run_timeout, args.cpu)
             print(f"PASS {key}", flush=True)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             print(f"FAIL {key} {error}", file=sys.stderr, flush=True)

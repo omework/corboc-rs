@@ -3536,9 +3536,16 @@ The [file candidate](reproducers/std-freeze/README.md) must translate the
 platform error while installing the successful descriptor owner. A match
 binding still owes its payload to the result. Ownership correctly rejects
 retaining that binding as a field. Error absorption is deferred, and the
-two error types differ. This needs a definitive result extraction or a
-shared error contract before the wrapper can be installed. Keep the existing
-Unix owner responsible for closing the descriptor.
+two error types differ.
+
+Resolved in [std::io::File](../stdlib/src/io/file.crb). The platform helper
+inspects only the failure code and returns its entire owned result.
+`?.return` on that fresh call transfers the successful descriptor to the
+constructor or constructs the public error. Applying it to a named result
+still left a temporary obligation. Returning an extra aggregate error from
+the helper also hit UnresolvedEscape. A scalar status suffices because the
+platform APIs reserve negative codes for OS errors. The inner owner alone
+closes the resource. See public_file and public_file_errors.
 
 The separate file_path test covers rejection of empty text, copying a
 relative path, and reusing the same storage for a shorter path. Only the
@@ -3670,9 +3677,12 @@ The [cert_key client](reproducers/std-freeze/README.md#installing-a-public-key-f
 exercises the former X.509 PublicKey wrapper. Ownership reports ExistingObligation
 at PublicKey::new(key) in the Ok arm of the import. Matching a payload creates
 a temporary acquisition. The constructor requires a definitive key, as does
-CORE-07. The wrapper stays outside the installed tree. The direct P-256
-reader and the X.509 parser remain independently testable. Selecting how
-the wrapper should own the key requires a design decision.
+CORE-07. The old candidate remains a negative control. The installed wrapper
+applies `?.return(...)` directly to a fresh SEC1 or DER import. Naming the
+result first reintroduced ExistingObligation. PEM decoding checks caller
+scratch and passes the decoded DER to that same importer. Both `cert_key`
+and `cert_point` passed through native execution. See
+[Stage 110](stages/110-stdlib-streams-and-keys.md).
 
 ## STD-043 — Time to execute portable P-256 vectors
 
@@ -3731,3 +3741,225 @@ Four related failures appeared during integration.
 
 See [Stage 108](stages/108-scoped-handles.md) for native and cross-target
 coverage and the [stream client](../stdlib/tests/handle.crb) for cleanup.
+
+## STD-046 — Buffered streams
+
+- The old adapters held a temporary stream and temporary scratch buffer in
+  fields. The new versions retain a caller-created handle and initialize
+  their own byte window. The file test confirms that read-ahead advances
+  the original cursor and dropping the adapter restores access.
+- Returning a matched error as `Stream(error)` failed ownership validation
+  with `EscapingLocalTarget`. Moving the matched result inside the arm
+  conflicts with that acquisition. A deferred nested construction after
+  the match also hit a backend saved-resource-root failure. The tested
+  implementation wraps the whole result before matching. Both installed
+  modules use the approved `Stream(Result::Err(error))` payload.
+- An inline range passed into an awaited write failed memory planning with
+  `IncompatiblePlacement`. Naming the pending range before the call
+  preserves its storage through suspension. The native test checks the
+  suffix after a short write, zero progress and retry.
+- A [separate reproducer](reproducers/std-freeze/clients/buffered_local.crb) creating the stream and reader inside an async
+  body reached `InconsistentEvidence("missing linked requirement ...")`
+  during backend lowering. The tested local driver creates them in its
+  calling scope. That form also exercises restitution on return from the
+  future. The backend issue remains open under the compiler freeze.
+
+See [Stage 109](stages/109-buffered-streams.md) for contracts and tests.
+
+## STD-047 — Iteration over a scoped source
+
+The old iterator kept a source reference. The installed iterator retains
+a caller-created handle and restores its source at the final cursor.
+Adapters own their callable and predecessor. Extracting items directly
+from `next()` through `?` or `?.break` avoids a temporary match binding.
+A scalar closure chain and a named-function chain over owned structs pass
+native tests, including early exit, exhaustion and a retaining sink.
+
+Two combinations still fail under the frozen compiler. The
+[capture client](reproducers/std-freeze/clients/iter_capture.crb) closes
+over a scalar offset. Installing its closure in the mapper field reports
+CORE-07. The [struct closure client](reproducers/std-freeze/clients/iter_closure.crb)
+reports a missing callable state interface at the map invocation. The
+[owning client](../stdlib/tests/iter_owned.crb) uses declared functions
+and passes. No capture is copied manually or exempted from validation.
+
+## STD-048 — Member probing, backpressure and workspace cost
+
+Matching the Gzip member and returning errors from inside a nested loop
+scope failed memory planning with inconsistent reservation order. Returning
+a local matched frame through a helper also hit UnresolvedEscape. The
+installed probe keeps the frame local, passes the produced byte count
+through an existing frame and returns the consumed length. Zero consumption
+means more input is needed. The caller distinguishes a truncated final
+member from a full input budget. The checksum regression verifies that
+the failed member supplies no caller output and a reset permits reuse.
+
+The [Zstandard stream test](../stdlib/tests/zstd_stream.crb) returned 42
+on macOS arm64. The three-byte round trip took roughly ten minutes after
+linking. Two one-second `sample` captures in the same process, about 157
+and 482 seconds after launch, found `corbo_stack_release` at the top of
+820/823 and 842/844 sampled stacks respectively. The first call chain
+was initializing the 128 KiB decoder workspace. The second was in the
+encoder's history initialization. These are sample counts, not a phase
+timing breakdown.
+
+[Release](../stdlib/native/runtime/src/memory.cpp#L365) traverses the
+entire stack's view table to remove one slot's views. Releasing small
+temporaries repeatedly while keeping many unrelated element views live
+can dominate runtime. The frozen implementation remains unchanged. A
+possible follow-up is to index view IDs by reservation and invalidate
+only those IDs on release. Keep all existing stale-address, whole-slot,
+pin, bounds and cursor checks. Rerun the same client with both complete
+workspaces to measure any change. See [Stage 110](stages/110-stdlib-streams-and-keys.md).
+
+## STD-049 — Dynamic disjoint ranges for issuer verification
+
+The [reduced client](reproducers/std-freeze/clients/issuer_ranges.crb)
+checks that the first interval ends before or at the second start. Passing
+both dynamic intervals to one read-only operation still reports
+`Unavailable` at the second argument. X.509 has exactly this shape when
+the signed bytes and signature lie in the same certificate. A separate
+end offset must also be evaluated before selecting a range if its expression
+would reacquire the start while in use.
+
+[Stage 111](stages/111-stdlib-records-and-verification.md) keeps both
+operations in separate read scopes. The P-256 helper validates and decodes
+the signature, ends its input acquisition and hashes the signed range.
+The path walker compares names within the same chain using scalar byte
+reads. The compiler limitation remains reproducible. The installed
+cert_issuer, cert_chain, tls_path and key_errors clients verify negative
+paths. Successful signature and trust-path execution remains open.
+
+## STD-050 — Decoded signature results and storage placement
+
+A first version of the range verifier tried to return both decoded
+eight-limb scalars as Result<(Limbs,Limbs),Error>. A tuple binding with
+direct question propagation stopped in parsing. Splitting those operations
+as below reached a backend panic at lower/places.rs, saved resource root.
+
+```corbo
+let pair = signature_scalars(signature)?;
+let (r,s) = pair;
+```
+
+The [installed verifier](../stdlib/src/crypto/p256/signature.crb)
+uses the existing output convention for a decoder. Both scalar destinations
+are initialized by the caller. The decoder writes them with word_copy only
+after the complete DER pair passes validation. Failed decoding precedes
+hashing. No input bytes are duplicated to evade an acquisition conflict.
+The backend issue is deferred under the freeze.
+
+## STD-051 — Hardware block layout and checked arithmetic
+
+The AES-128 vector failed on arm64 with --cpu native. The first implementation
+treated a Corbo sequence of u32 as packed native words. On this build
+successive key columns began 16 bytes apart. Reading four adjacent bytes
+per scalar at the observed stride restores both FIPS block vectors.
+The input block itself is a contiguous byte sequence. The SHA-256 boundary
+takes separate word addresses. Never assume a native array stride for
+multi-byte Corbo values.
+
+The first hardware GHASH test stopped with integer overflow. Left shifts
+can discard bits in the field reduction, while Corbo checks for lost bits.
+Mask the low coefficients before shifting and fold their carries separately.
+The ghash, gcm and gcm256 vectors pass with the selected arm64 instructions
+and the portable path. See [Stage 111](stages/111-stdlib-records-and-verification.md).
+
+## STD-052 — Generic record streams and handshake boundaries
+
+Stream read and write methods must be public to meet the requirements
+of a different module. The first record_io test correctly failed with
+PrivateMember. Calling writer.send_record<E,T> from a generic caller
+failed with Unresolved in generic bodies even with typed kind and padding.
+The shared record::send_record free function binds the stream as an
+ordinary argument. close_notify uses the same send_sealed operation after
+sealing an alert. The record_io and protected_io clients exercise split
+progress, invalid counts, close notification, premature EOF and sticky
+direction failure.
+
+The test buffer cannot call a method on self while its constructor is in
+progress. The client initializes the sequence after construction. In
+receive_hello, propagating cursor.take with a bare question mark inside the
+loop hit UnresolvedEscape. The stream boundary now maps the two possible
+errors explicitly after each complete record. Reading compatibility records in a loop hit inconsistent
+reservation order. The protocol already permits only one such record per
+flight, so the reader consumes at most one before requiring protected data.
+
+Repeated reservation order also failed when the sending loop held the
+selected message range and when the hello loop held the parsed record.
+send_fragment and take_hello_record now delimit one record per invocation.
+The outer cursor sees only progress or a typed failure. The flight client
+passes through native execution with split headers, a short destination,
+type mismatch, repeated compatibility rejection and two coalesced messages.
+
+## STD-053 — Public certificate fixture inputs
+
+In [the shared fixture reader](../stdlib/tests/fixtures/x509/input.crb)
+pushing the read parameter name directly into a byte sequence triggered
+ExistingObligation. Sequence insertion retains its argument. A scalar
+assignment creates the owned byte used by the path. Only the two public
+certificates are stored. No signing keys are required for reproduction.
+
+## STD-054 — Scoped stream inside two result variants
+
+The original HTTP reader returns an optional message in a Result. On
+1431ae0, instantiating the Ok arm with Option of a message containing a
+Handle fails ownership validation with DanglingTarget. Even returning
+Ok(None) failed in a request probe. The [minimal source](reproducers/std-freeze/clients/nested_handle.crb)
+uses no stream, parsing or native code. Returning a message through a
+single Result worked in a separate native probe. That alone would lose
+the clean EOF distinction.
+
+Resolved. Callable input registration demanded unconditional storage for
+the target of a Handle present only under Some. The shared guarded-value
+query now requires exactly one witness on the active path. An inactive
+variant contributes no target. The package regression covers all three
+outcomes, access while masked and escape rejection. Native HTTP factories
+also required the independent placement fix in STD-056.
+
+## STD-055 — HTTP acquisition and stream loop boundaries
+
+The compiler rejected `partial self.line` for a returned byte range with
+“partial source has no compatible active component”. Naming the actual
+sequence field as `self.line` works. The storage contract covers that
+field and the range limits the actual bytes. The negative clients
+reject mutation and an undeclared escaping acquisition.
+
+An unbounded delimiter search using the indexed byte as its loop condition
+kept ownership analysis running for over a minute. The shared delimiter
+walk now checks the length before each indexed read and terminates on
+the selected byte. Two propagating transport reads in one line loop
+hit ambiguous linked requirements during backend lowering. One receive
+site plus a pending-CR flag covers both reads. Separate input and byte
+storage also let the reader receive into a disjoint destination.
+
+Mixing stream acquisition, propagation and field validation inside the
+same loop produced UnresolvedEscape or inconsistent reservation order.
+The reader collects a bounded section, then uses the shared in-memory
+section validator. A fresh framing state checks trailers independently
+of the original body. See [Stage 112](stages/112-http-streams.md).
+
+## STD-056 — Nested result placement retained a retired parent slot
+
+A message constructed before a fallible read may still be alive when the
+call chooses None or Err. A tentative inline destination first used a
+local parent. After the planner placed that parent inside the caller's
+result, the child failed the new lifetime check but kept its old placement.
+Backend destination lookup then failed at `saved resource root`.
+
+The planner records the parent and its proven storage place for each
+tentative inline placement. A changed destination invalidates that placement
+before the next check. The original slot is again available for linked
+placement. The memory regression
+`nested_payload_rechecks_placement_when_its_parent_moves_into_result_storage`
+checks the nested holder without relying on HTTP. The public HTTP tests
+exercise the generated code. See [Stage 112](stages/112-http-streams.md).
+
+## STD-057 — Forwarding enum arguments in the file wrapper
+
+Passing FilePerm and SeekFrom through an extra helper reached backend
+InconsistentEvidence for a path-dependent payload disposition without a
+runtime witness. The installed methods match each enum where it enters
+the API and pass scalar options onward. This resolves the std migration
+issue. The more general compiler limitation remains deferred. The public
+file tests exercise valid and invalid options and positioned I/O.

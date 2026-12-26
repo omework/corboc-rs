@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Option;
+use std::net::http::Headers;
+
+fn overwrite(headers: Headers) {
+    match headers.value(0) {
+        Option::Some(bytes) => { bytes[0] = 90; },
+        _ => {}
+    }
+}
+
+fn main() {}

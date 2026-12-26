@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded assembly of TLS handshake messages. A cleartext hello must end
+//! at the record boundary. Encrypted records can contain several messages.
+use std::net::tls::record;
+
+fn has_workspace(wire: read usize, fragment: read usize, message: read usize) bool {
+    if wire < 16406 || fragment < 16385 { return false; }
+    return message >= 256;
+}
+
+fn append_message(transcript: keys::Transcript, message: read [u8]) Result<(),HandshakeError> {
+    match transcript.append(message) {
+        Result::Ok(_) => { return Result::Ok(()); },
+        _ => { return Result::Err(HandshakeError::Crypto); }
+    }
+}
+
+// One cursor per direction. The caller keeps the same fragment until
+// empty() reports that the next authenticated record may overwrite it.
+struct Flight {
+    at: usize;
+    end: usize;
+    ccs: bool;
+
+    new() {
+        self.at = 0;
+        self.end = 0;
+        self.ccs = false;
+    }
+
+    fn empty(self: read) bool { return self.at == self.end; }
+
+    fn compatibility(self, wire: read [u8]) bool {
+        if self.ccs || wire.len() != 6 { return false; }
+        if wire[0] != 20 || wire[5] != 1 { return false; }
+        self.ccs = true;
+        return true;
+    }
+}
+
+struct MessageCursor {
+    written: usize;
+    needed: usize;
+
+    new() {
+        self.written = 0;
+        self.needed = 4;
+    }
+
+    fn take(self, flight: Flight, bytes: read [u8], expected: read u8,
+            message: [u8]) Result<(),HandshakeError> {
+        if message.len() < self.needed { return Result::Err(HandshakeError::BufferTooSmall); }
+        if flight.end > bytes.len() { return Result::Err(HandshakeError::Protocol); }
+        while flight.at < flight.end {
+            if self.written == self.needed { break; }
+            message[self.written] = bytes[flight.at];
+            self.written += 1;
+            flight.at += 1;
+            if self.written == 4 {
+                if message[0] != expected { return Result::Err(HandshakeError::Protocol); }
+                self.needed = 4+get24(message,1);
+                if self.needed > message.len() { return Result::Err(HandshakeError::BufferTooSmall); }
+            }
+        }
+        return Result::Ok(());
+    }
+}
+
+#(type:E)
+#(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+fn send_hello(stream: T, initial: read bool, message: read [u8], wire: [u8]) Result<(),HandshakeError> {
+    let n = record::encode_plaintext(22,initial,message,wire)?.return(Result::Err(HandshakeError::Protocol));
+    record::write_record<E,T>(stream,wire[0..n])?.return(Result::Err(HandshakeError::Transport));
+    return Result::Ok(());
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+fn take_hello_record(stream: T, expected: read u8, wire: [u8], message: [u8],
+                     cursor: MessageCursor) Result<(),HandshakeError> {
+    let n = record::read_record<E,T>(stream,wire)?.return(Result::Err(HandshakeError::Transport));
+    let meta = record::decode_plaintext(wire[0..n])?.return(Result::Err(HandshakeError::Protocol));
+    if meta.kind() != 22 { return Result::Err(HandshakeError::Protocol); }
+    let flight = Flight::new();
+    flight.at = 5;
+    flight.end = n;
+    cursor.take(flight,wire,expected,message)?;
+    if !flight.empty() { return Result::Err(HandshakeError::Protocol); }
+    return Result::Ok(());
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+fn receive_hello(stream: T, expected: read u8, wire: [u8], message: [u8]) Result<usize,HandshakeError> {
+    let cursor = MessageCursor::new();
+    while cursor.written < cursor.needed {
+        match take_hello_record<E,T>(stream,expected,wire,message,cursor) {
+            Result::Ok(_) => {},
+            Result::Err(BufferTooSmall) => { return Result::Err(HandshakeError::BufferTooSmall); },
+            Result::Err(Transport) => { return Result::Err(HandshakeError::Transport); },
+            _ => { return Result::Err(HandshakeError::Protocol); }
+        }
+    }
+    let size = cursor.written;
+    return Result::Ok(size);
+}
+
+// A nonempty fragment advances by at least one byte on success.
+// Keep the acquired message interval local to this one record.
+#(type:E)
+#(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+fn send_fragment(stream: T, writer: record::RecordCipher, message: read [u8],
+                 at: read usize, fragment: [u8], wire: [u8]) usize {
+    let end = message.len();
+    let next = end;
+    if end-at > 16384 { next = at+16384; }
+    let kind: u8 = 22;
+    let padding: usize = 0;
+    match record::send_record<E,T>(writer,stream,kind,message[at..next],padding,fragment,wire) {
+        Result::Ok(_) => { return next-at; },
+        _ => { return 0; }
+    }
+}
+
+#(type:E)
+#(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+fn send_handshake_message(stream: T, writer: record::RecordCipher, message: read [u8],
+                          fragment: [u8], wire: [u8]) Result<(),HandshakeError> {
+    let end = message.len();
+    let at: usize = 0;
+    while at < end {
+        let n = send_fragment<E,T>(stream,writer,message,at,fragment,wire);
+        if n == 0 { return Result::Err(HandshakeError::Transport); }
+        at += n;
+    }
+    return Result::Ok(());
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+fn pull_handshake_record(stream: T, reader: record::RecordCipher, flight: Flight,
+                         wire: [u8], fragment: [u8]) Result<(),HandshakeError> {
+    // At most one compatibility record is legal. The next frame must
+    // be a protected record, even when both headers are already available.
+    let n = record::read_record<E,T>(stream,wire)?.return(Result::Err(HandshakeError::Transport));
+    if wire[0] == 20 {
+        if !flight.compatibility(wire[0..n]) { return Result::Err(HandshakeError::Protocol); }
+        n = record::read_record<E,T>(stream,wire)?.return(Result::Err(HandshakeError::Transport));
+        if wire[0] == 20 { return Result::Err(HandshakeError::Protocol); }
+    }
+    let meta = reader.open(wire[0..n],fragment)?.return(Result::Err(HandshakeError::Authentication));
+    if meta.kind() != 22 { return Result::Err(HandshakeError::Protocol); }
+    let size = meta.len();
+    let count: usize = 0;
+    unchecked { @c++ { ${count} = ${size}; } }
+    flight.at = 0;
+    flight.end = count;
+    return Result::Ok(());
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+fn receive_handshake_message(stream: T, reader: record::RecordCipher, flight: Flight,
+                             expected: read u8, wire: [u8], fragment: [u8],
+                             message: [u8]) Result<usize,HandshakeError> {
+    let cursor = MessageCursor::new();
+    while cursor.written < cursor.needed {
+        if flight.empty() {
+            match pull_handshake_record<E,T>(stream,reader,flight,wire,fragment) {
+                Result::Ok(_) => {},
+                Result::Err(Authentication) => { return Result::Err(HandshakeError::Authentication); },
+                Result::Err(Transport) => { return Result::Err(HandshakeError::Transport); },
+                _ => { return Result::Err(HandshakeError::Protocol); }
+            }
+        }
+        match cursor.take(flight,fragment,expected,message) {
+            Result::Ok(_) => {},
+            Result::Err(BufferTooSmall) => { return Result::Err(HandshakeError::BufferTooSmall); },
+            _ => { return Result::Err(HandshakeError::Protocol); }
+        }
+    }
+    let size = cursor.written;
+    return Result::Ok(size);
+}

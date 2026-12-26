@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Blocking TLS framing over the same read/write contracts as buffered I/O.
+//! Stop at the record boundary even when another header is already readable.
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+pub fn read_exact(stream: T, wire: [u8], start: read usize, end: read usize) Result<(),Error> {
+    if start > end || end > wire.len() { return Result::Err(Error::BufferTooSmall); }
+    let at = start;
+    while at < end {
+        match stream.read(wire[at..end]) {
+            Result::Ok(count) => {
+                if count == 0 { return Result::Err(Error::Truncated); }
+                if count > end-at { return Result::Err(Error::Transport); }
+                at += count;
+            },
+            _ => { return Result::Err(Error::Transport); }
+        }
+    }
+    return Result::Ok(());
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+pub fn read_record(stream: T, wire: [u8]) Result<usize,Error> {
+    read_exact<E,T>(stream,wire,0,HEADER_SIZE)?;
+    let size = body_len(wire);
+    if size > max_body(wire[0]) { return Result::Err(Error::RecordOverflow); }
+    let end = HEADER_SIZE+size;
+    read_exact<E,T>(stream,wire,HEADER_SIZE,end)?;
+    return Result::Ok(end);
+}
+
+#(type:E)
+#(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+pub fn write_record(stream: T, wire: read [u8]) Result<(),Error> {
+    let end = wire.len();
+    if end < HEADER_SIZE { return Result::Err(Error::InvalidRecord); }
+    let size = body_len(wire);
+    if size > max_body(wire[0]) { return Result::Err(Error::RecordOverflow); }
+    if end != HEADER_SIZE+size { return Result::Err(Error::InvalidRecord); }
+    let at: usize = 0;
+    while at < end {
+        match stream.write(wire[at..end]) {
+            Result::Ok(count) => {
+                if count == 0 || count > end-at { return Result::Err(Error::Transport); }
+                at += count;
+            },
+            _ => { return Result::Err(Error::Transport); }
+        }
+    }
+    return Result::Ok(());
+}

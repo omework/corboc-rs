@@ -183,6 +183,9 @@ struct Block {
     fn apply(self, schedule: read Schedule, decrypt: read bool) bool {
         let rounds = schedule.rounds;
         if rounds != 10 && rounds != 14 { return false; }
+        if !decrypt {
+            if accelerated_encrypt(schedule.words,rounds,self.data) { return true; }
+        }
         let k: usize = 0;
         if decrypt { k = rounds*4; }
         let i: usize = 0;

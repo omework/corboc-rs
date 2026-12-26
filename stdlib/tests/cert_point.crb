@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Synthetic framing only. The placeholder point and signature convey no trust.
+use std::Result;
+use std::crypto::x509::{Certificate,CertificateError};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn clear32(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn part0(self) {
+        self.data.push(48); self.data.push(129); self.data.push(197); self.data.push(48);
+        self.data.push(129); self.data.push(171); self.data.push(160); self.data.push(3);
+        self.data.push(2); self.data.push(1); self.data.push(2); self.data.push(2);
+        self.data.push(1); self.data.push(1); self.data.push(48); self.data.push(10);
+        self.data.push(6); self.data.push(8); self.data.push(42); self.data.push(134);
+        self.data.push(72); self.data.push(206); self.data.push(61); self.data.push(4);
+        self.data.push(3); self.data.push(2); self.data.push(48); self.data.push(12);
+        self.data.push(49); self.data.push(10); self.data.push(48); self.data.push(8);
+    }
+    fn part32(self) {
+        self.data.push(6); self.data.push(3); self.data.push(85); self.data.push(4);
+        self.data.push(3); self.data.push(12); self.data.push(1); self.data.push(97);
+        self.data.push(48); self.data.push(30); self.data.push(23); self.data.push(13);
+        self.data.push(50); self.data.push(52); self.data.push(48); self.data.push(49);
+        self.data.push(48); self.data.push(49); self.data.push(48); self.data.push(48);
+        self.data.push(48); self.data.push(48); self.data.push(48); self.data.push(48);
+        self.data.push(90); self.data.push(23); self.data.push(13); self.data.push(51);
+        self.data.push(48); self.data.push(48); self.data.push(49); self.data.push(48);
+    }
+    fn part64(self) {
+        self.data.push(49); self.data.push(48); self.data.push(48); self.data.push(48);
+        self.data.push(48); self.data.push(48); self.data.push(48); self.data.push(90);
+        self.data.push(48); self.data.push(12); self.data.push(49); self.data.push(10);
+        self.data.push(48); self.data.push(8); self.data.push(6); self.data.push(3);
+        self.data.push(85); self.data.push(4); self.data.push(3); self.data.push(12);
+        self.data.push(1); self.data.push(97); self.data.push(48); self.data.push(89);
+        self.data.push(48); self.data.push(19); self.data.push(6); self.data.push(7);
+        self.data.push(42); self.data.push(134); self.data.push(72); self.data.push(206);
+    }
+    fn part96(self) {
+        self.data.push(61); self.data.push(2); self.data.push(1); self.data.push(6);
+        self.data.push(8); self.data.push(42); self.data.push(134); self.data.push(72);
+        self.data.push(206); self.data.push(61); self.data.push(3); self.data.push(1);
+        self.data.push(7); self.data.push(3); self.data.push(66); self.data.push(0);
+        self.data.push(4); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn part128(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn part160(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(48); self.data.push(10); self.data.push(6);
+        self.data.push(8); self.data.push(42); self.data.push(134); self.data.push(72);
+        self.data.push(206); self.data.push(61); self.data.push(4); self.data.push(3);
+        self.data.push(2); self.data.push(3); self.data.push(9); self.data.push(0);
+    }
+    fn part192(self) {
+        self.data.push(48); self.data.push(6); self.data.push(2); self.data.push(1);
+        self.data.push(1); self.data.push(2); self.data.push(1); self.data.push(1);
+    }
+}
+fn main() i64 {
+    let encoded = Bytes::new();
+    encoded.part0();
+    encoded.part32();
+    encoded.part64();
+    encoded.part96();
+    encoded.part128();
+    encoded.part160();
+    encoded.part192();
+
+    // The parser accepts SEC1 framing. Extracting the key checks the point.
+    match Certificate::from_der(encoded.data,1735689600) {
+        Result::Ok(cert) => {
+            match cert.public_key() {
+                Result::Err(CertificateError::InvalidCertificate) => {}, _ => { return 1; }
+            }
+        },
+        _ => { return 2; }
+    }
+    // Use the same public point as the SPKI round-trip client.
+    encoded.data[112] = 4; encoded.data[113] = 107; encoded.data[114] = 23; encoded.data[115] = 209;
+    encoded.data[116] = 242; encoded.data[117] = 225; encoded.data[118] = 44; encoded.data[119] = 66;
+    encoded.data[120] = 71; encoded.data[121] = 248; encoded.data[122] = 188; encoded.data[123] = 230;
+    encoded.data[124] = 229; encoded.data[125] = 99; encoded.data[126] = 164; encoded.data[127] = 64;
+    encoded.data[128] = 242; encoded.data[129] = 119; encoded.data[130] = 3; encoded.data[131] = 125;
+    encoded.data[132] = 129; encoded.data[133] = 45; encoded.data[134] = 235; encoded.data[135] = 51;
+    encoded.data[136] = 160; encoded.data[137] = 244; encoded.data[138] = 161; encoded.data[139] = 57;
+    encoded.data[140] = 69; encoded.data[141] = 216; encoded.data[142] = 152; encoded.data[143] = 194;
+    encoded.data[144] = 150; encoded.data[145] = 79; encoded.data[146] = 227; encoded.data[147] = 66;
+    encoded.data[148] = 226; encoded.data[149] = 254; encoded.data[150] = 26; encoded.data[151] = 127;
+    encoded.data[152] = 155; encoded.data[153] = 142; encoded.data[154] = 231; encoded.data[155] = 235;
+    encoded.data[156] = 74; encoded.data[157] = 124; encoded.data[158] = 15; encoded.data[159] = 158;
+    encoded.data[160] = 22; encoded.data[161] = 43; encoded.data[162] = 206; encoded.data[163] = 51;
+    encoded.data[164] = 87; encoded.data[165] = 107; encoded.data[166] = 49; encoded.data[167] = 94;
+    encoded.data[168] = 206; encoded.data[169] = 203; encoded.data[170] = 182; encoded.data[171] = 64;
+    encoded.data[172] = 104; encoded.data[173] = 55; encoded.data[174] = 191; encoded.data[175] = 81;
+    encoded.data[176] = 245;
+    match Certificate::from_der(encoded.data,1735689600) {
+        Result::Ok(cert) => {
+            encoded.data[112] = 0;
+            match cert.public_key() {
+                Result::Ok(_) => {}, _ => { return 3; }
+            }
+        },
+        _ => { return 4; }
+    }
+    return 42;
+}

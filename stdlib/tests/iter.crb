@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Option};
+use std::iter::{Iter,iter};
+
+struct Counter {
+    n: i64;
+    new() { self.n = 0; }
+
+    pub fn next(self) Option<i64> {
+        if self.n >= 4 { return Option::None; }
+        self.n += 1;
+        let item = self.n;
+        return Option::Some(item);
+    }
+}
+
+struct Sum {
+    total: i64;
+    new() { self.total = 0; }
+    pub fn push(self, item: retain i64) { self.total += item; }
+}
+
+fn main() i64 {
+    let source = Counter::new();
+    let dest = Sum::new();
+    {
+        let it = iter<i64,Counter>(Handle::new(source));
+        match it.next() {
+            Option::Some(n) => { if n != 1 { return 1; } }, _ => { return 2; }
+        }
+        let even = it.filter(|item: read i64| { item % 2 == 0 });
+        let scaled = even.map(|item: i64| { item * 10 });
+        let reduced = scaled.reduce(|acc: i64, item: i64| { acc + item });
+        reduced.collect(dest);
+    }
+    if source.n != 4 || dest.total != 60 { return 3; }
+    // Empty reductions never manufacture an initial value.
+    {
+        let it = Iter<i64,Counter>::new(Handle::new(source));
+        let empty = it.reduce(|a: i64, b: i64| { a + b });
+        match empty.next() { Option::None => {}, _ => { return 4; } }
+        match empty.next() { Option::None => {}, _ => { return 5; } }
+    }
+    source.n = 0;
+    // Ending the pipeline early returns the original source at the
+    // last position actually requested.
+    {
+        let it = iter<i64,Counter>(Handle::new(source));
+        let mapped = it.map(|item: i64| { item + 10 });
+        match mapped.next() {
+            Option::Some(n) => { if n != 11 { return 6; } }, _ => { return 7; }
+        }
+    }
+    if source.n != 1 { return 8; }
+    return 42;
+}

@@ -3,6 +3,7 @@
 //! supplies the original signed bytes for each operation using offsets.
 use std::crypto::sha256;
 use std::encoding::pem;
+use std::bytes::content_eq;
 
 struct CertificateLabel {
     data: [u8];
@@ -140,6 +141,12 @@ pub struct Certificate {
         }
     }
 
+    // The certificate owns its SEC1 point. Import checks the point
+    // even if the original DER input has since been reused.
+    pub fn public_key(self: read) Result<PublicKey,CertificateError> {
+        return PublicKey::from_p256_sec1(self.point);
+    }
+
     pub fn matches_dns_name(self: read, input: read [u8], name: read [u8]) Result<bool,CertificateError> {
         if !self.matches_der(input) { return Result::Err(CertificateError::InvalidCertificate); }
         if !valid_dns_name(name) { return Result::Ok(false); }
@@ -149,4 +156,36 @@ pub struct Certificate {
         let matched = check_san(input,start,end,name) == 2;
         return Result::Ok(matched);
     }
+
+    // Both fingerprints bind the offsets to the original input.
+    pub fn verify_issued_by(self: read, input: read [u8], issuer: read Certificate,
+                            issuer_der: read [u8]) Result<bool,CertificateError> {
+        if !self.matches_der(input) { return Result::Err(CertificateError::InvalidCertificate); }
+        if !issuer.matches_der(issuer_der) { return Result::Err(CertificateError::InvalidCertificate); }
+        let valid = verify_issuer(input,self.parsed,issuer_der,issuer.parsed);
+        return Result::Ok(valid);
+    }
+}
+
+fn verify_issuer(child: read [u8], subject: read ParsedCertificate,
+                 issuer: read [u8], authority: read ParsedCertificate) bool {
+    let a = offset(subject.issuer);
+    let b = offset(subject.issuer_end);
+    let c = offset(authority.subject);
+    let d = offset(authority.subject_end);
+    if !content_eq(child[a..b],issuer[c..d]) { return false; }
+    let at = offset(authority.point);
+    let after = at + 65;
+    let key = PublicKey::from_p256_sec1(issuer[at..after])?.return(false);
+    return verify_signed_bytes(key,child,0,subject);
+}
+
+fn verify_signed_bytes(key: read PublicKey, child: read [u8],
+                       base: read usize, subject: read ParsedCertificate) bool {
+    let start = base + offset(subject.tbs_start);
+    let end = base + offset(subject.tbs_end);
+    let signature = base + offset(subject.signature);
+    let stop = base + offset(subject.signature_end);
+    let valid = p256::verify_sha256_ranges(key.key,child,start,end,signature,stop)?.return(false);
+    return valid;
 }

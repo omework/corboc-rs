@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Shared byte storage for blocking and asynchronous buffered streams.
+
+fn block(bytes: [u8]) {
+    bytes.push(0); bytes.push(0); bytes.push(0); bytes.push(0);
+    bytes.push(0); bytes.push(0); bytes.push(0); bytes.push(0);
+}
+
+fn row(bytes: [u8]) {
+    block(bytes); block(bytes); block(bytes); block(bytes);
+    block(bytes); block(bytes); block(bytes); block(bytes);
+}
+
+// Both adapters own their window. The valid interval is [start, end).
+// A reader drains that interval. A writer appends at end and advances
+// start only after the stream confirms a write.
+pub struct Window {
+    pub bytes: [u8];
+    pub start: usize;
+    pub end: usize;
+
+    pub new() {
+        self.start = 0;
+        self.end = 0;
+        // An allocated region starts empty. Initialize the first KiB before
+        // passing it to a stream or writing by index. The current sequence
+        // proof requires a finite number of append sites.
+        row(self.bytes); row(self.bytes); row(self.bytes); row(self.bytes);
+        row(self.bytes); row(self.bytes); row(self.bytes); row(self.bytes);
+        row(self.bytes); row(self.bytes); row(self.bytes); row(self.bytes);
+        row(self.bytes); row(self.bytes); row(self.bytes); row(self.bytes);
+    }
+
+    pub fn drain(self, output: [u8]) usize {
+        let count = self.end - self.start;
+        if count > output.len() { count = output.len(); }
+        let i: usize = 0;
+        while i < count {
+            output[i] = self.bytes[self.start + i];
+            i += 1;
+        }
+        self.start += count;
+        return count;
+    }
+
+    pub fn append(self, input: read [u8]) usize {
+        let count = self.bytes.len() - self.end;
+        if count > input.len() { count = input.len(); }
+        let i: usize = 0;
+        while i < count {
+            self.bytes[self.end + i] = input[i];
+            i += 1;
+        }
+        self.end += count;
+        return count;
+    }
+}

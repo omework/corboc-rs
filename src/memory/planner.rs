@@ -1378,11 +1378,24 @@ impl<'a> Pass<'a> {
             }
             // Choose a unique compatible structural destination. Alias fields remain
             // links when early inline placement cannot be established.
+            let mut inline_parents = HashMap::new();
             for iteration in 0..=included.len() {
                 let mut changed = false;
                 for &a in &included {
                     if returned.contains(&a) || aliases.contains_key(&a) {
                         continue;
+                    }
+                    // A child can be placed before its parent is itself inlined.
+                    // Its proof only covers the parent's previous destination.
+                    // Withdraw it before testing the new one: even a rejected
+                    // candidate must leave a real reservation for fallback.
+                    if let Some((parent, place)) = inline_parents.get(&a)
+                        && addresses.get(parent) != Some(place)
+                    {
+                        inline_parents.remove(&a);
+                        addresses.insert(a, baseline[&a].clone());
+                        placements.retain(|p| p.address != a);
+                        changed = true;
                     }
                     let Some(parents) = self.parents.get(&a) else {
                         continue;
@@ -1527,6 +1540,7 @@ impl<'a> Pass<'a> {
                     }
                     if addresses.get(&a) != Some(&after) {
                         let original = baseline[&a].clone();
+                        inline_parents.insert(a, (parent, addresses[&parent].clone()));
                         addresses.insert(a, after.clone());
                         placements.retain(|p| p.address != a);
                         placements.push(Placement {

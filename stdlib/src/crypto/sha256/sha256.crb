@@ -43,9 +43,11 @@ pub struct Sha256 {
     state: [u64];
     block: [u64];
     bytes: usize;
+    accelerated: bool;
 
     pub new() {
         self.bytes = 0;
+        self.accelerated = hardware_available();
         self.state.push(1779033703); self.state.push(3144134277);
         self.state.push(1013904242); self.state.push(2773480762);
         self.state.push(1359893119); self.state.push(2600822924);
@@ -56,10 +58,16 @@ pub struct Sha256 {
         self.block.push(0); self.block.push(0); self.block.push(0); self.block.push(0);
     }
 
-    pub fn portable() Sha256 { return Sha256::new(); }
+    pub fn portable() Sha256 {
+        let hash = Sha256::new();
+        hash.accelerated = false;
+        return hash;
+    }
 
-    /// The current implementation uses portable compression throughout.
-    pub fn hardware_accelerated(self: read) bool { return false; }
+    pub fn hardware_accelerated(self: read) bool {
+        let enabled = self.accelerated;
+        return enabled;
+    }
 
     /// Start every word from zero, including after a schedule has used the block.
     fn append(self, byte: read u8) {
@@ -71,7 +79,7 @@ pub struct Sha256 {
         unchecked { @c++ { ${wide} = ${byte}; } }
         self.block[slot] = word | wide;
         self.bytes += 1;
-        if offset == 63 { compress(self.state,self.block); }
+        if offset == 63 { compress(self.state,self.block,self.accelerated); }
     }
 
     pub fn update(self, input: read [u8]) Result<(),HashError> {
@@ -88,6 +96,7 @@ pub struct Sha256 {
     pub fn snapshot(self: read) Digest {
         let copy = Sha256::new();
         copy.bytes = self.bytes;
+        copy.accelerated = self.accelerated;
         let i: usize = 0;
         while i < 8 {
             copy.state[i] = self.state[i];

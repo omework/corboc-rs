@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Use only ISA features guaranteed by the selected C++ target.
+//! The caller supplies four consecutive schedule words plus round constants.
+
+fn hardware_available() bool {
+    let enabled = false;
+    unchecked {
+        @c++ {
+#if (defined(__aarch64__) && defined(__ARM_FEATURE_SHA2)) || (defined(__x86_64__) && defined(__SHA__))
+            ${enabled} = true;
+#endif
+        }
+    }
+    return enabled;
+}
+
+#(if: target.arch == "aarch64")
+fn four_rounds(state: [u64], a: read u64, b: read u64, c: read u64, d: read u64) {
+    unchecked {
+        let v0 = addrof(state[0]);
+        let v1 = addrof(state[1]);
+        let v2 = addrof(state[2]);
+        let v3 = addrof(state[3]);
+        let v4 = addrof(state[4]);
+        let v5 = addrof(state[5]);
+        let v6 = addrof(state[6]);
+        let v7 = addrof(state[7]);
+        @c++(includes={"arm_neon.h","stdint.h","stdlib.h"}) {
+#if defined(__ARM_FEATURE_SHA2)
+            uint64_t s[8];
+            s[0] = *static_cast<const uint64_t*>(${v0});
+            s[1] = *static_cast<const uint64_t*>(${v1});
+            s[2] = *static_cast<const uint64_t*>(${v2});
+            s[3] = *static_cast<const uint64_t*>(${v3});
+            s[4] = *static_cast<const uint64_t*>(${v4});
+            s[5] = *static_cast<const uint64_t*>(${v5});
+            s[6] = *static_cast<const uint64_t*>(${v6});
+            s[7] = *static_cast<const uint64_t*>(${v7});
+            const uint32x4_t words = {uint32_t(${a}),uint32_t(${b}),uint32_t(${c}),uint32_t(${d})};
+            const auto first = vcombine_u32(vmovn_u64(vld1q_u64(s)),vmovn_u64(vld1q_u64(s+2)));
+            const auto last = vcombine_u32(vmovn_u64(vld1q_u64(s+4)),vmovn_u64(vld1q_u64(s+6)));
+            const auto x = vsha256hq_u32(first,last,words);
+            const auto y = vsha256h2q_u32(last,first,words);
+            vst1q_u64(s,vmovl_u32(vget_low_u32(x)));
+            vst1q_u64(s+2,vmovl_u32(vget_high_u32(x)));
+            vst1q_u64(s+4,vmovl_u32(vget_low_u32(y)));
+            vst1q_u64(s+6,vmovl_u32(vget_high_u32(y)));
+            *static_cast<uint64_t*>(${v0}) = s[0];
+            *static_cast<uint64_t*>(${v1}) = s[1];
+            *static_cast<uint64_t*>(${v2}) = s[2];
+            *static_cast<uint64_t*>(${v3}) = s[3];
+            *static_cast<uint64_t*>(${v4}) = s[4];
+            *static_cast<uint64_t*>(${v5}) = s[5];
+            *static_cast<uint64_t*>(${v6}) = s[6];
+            *static_cast<uint64_t*>(${v7}) = s[7];
+#else
+            abort();
+#endif
+        }
+    }
+}
+#(endif)
+
+#(if: target.arch == "x86_64")
+fn four_rounds(state: [u64], a: read u64, b: read u64, c: read u64, d: read u64) {
+    unchecked {
+        let v0 = addrof(state[0]);
+        let v1 = addrof(state[1]);
+        let v2 = addrof(state[2]);
+        let v3 = addrof(state[3]);
+        let v4 = addrof(state[4]);
+        let v5 = addrof(state[5]);
+        let v6 = addrof(state[6]);
+        let v7 = addrof(state[7]);
+        @c++(includes={"immintrin.h","stdint.h","stdlib.h","string.h"}) {
+#if defined(__SHA__)
+            uint64_t s[8];
+            s[0] = *static_cast<const uint64_t*>(${v0});
+            s[1] = *static_cast<const uint64_t*>(${v1});
+            s[2] = *static_cast<const uint64_t*>(${v2});
+            s[3] = *static_cast<const uint64_t*>(${v3});
+            s[4] = *static_cast<const uint64_t*>(${v4});
+            s[5] = *static_cast<const uint64_t*>(${v5});
+            s[6] = *static_cast<const uint64_t*>(${v6});
+            s[7] = *static_cast<const uint64_t*>(${v7});
+            const auto words = _mm_setr_epi32(int(${a}),int(${b}),int(${c}),int(${d}));
+            auto abef = _mm_set_epi32(int(s[0]),int(s[1]),int(s[4]),int(s[5]));
+            auto cdgh = _mm_set_epi32(int(s[2]),int(s[3]),int(s[6]),int(s[7]));
+            cdgh = _mm_sha256rnds2_epu32(cdgh,abef,words);
+            abef = _mm_sha256rnds2_epu32(abef,cdgh,_mm_srli_si128(words,8));
+            uint32_t x[4], y[4];
+            memcpy(x,&abef,16);
+            memcpy(y,&cdgh,16);
+            s[0]=x[3]; s[1]=x[2]; s[2]=y[3]; s[3]=y[2];
+            s[4]=x[1]; s[5]=x[0]; s[6]=y[1]; s[7]=y[0];
+            *static_cast<uint64_t*>(${v0}) = s[0];
+            *static_cast<uint64_t*>(${v1}) = s[1];
+            *static_cast<uint64_t*>(${v2}) = s[2];
+            *static_cast<uint64_t*>(${v3}) = s[3];
+            *static_cast<uint64_t*>(${v4}) = s[4];
+            *static_cast<uint64_t*>(${v5}) = s[5];
+            *static_cast<uint64_t*>(${v6}) = s[6];
+            *static_cast<uint64_t*>(${v7}) = s[7];
+#else
+            abort();
+#endif
+        }
+    }
+}
+#(endif)

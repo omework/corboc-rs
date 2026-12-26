@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(if: target.os == "macos" || target.os == "linux")
+use std::sys::unix::{File,FileError};
+#(endif)
+#(if: target.os == "windows")
+use std::sys::win::{File,FileError};
+#(endif)
+use std::{Handle,Result};
+use std::io::buffered::{BufReader,BufWriter};
+
+#(datastack:region_size=1K)
+struct Bytes { data: [u8]; new() {} }
+
+fn roundtrip(file: File, data: [u8]) i64 {
+    {
+        let writer = BufWriter<FileError,File>::new(Handle::new(file));
+        match writer.write(data) {
+            Result::Ok(n) => { if n != 3 { return 1; } }, _ => { return 2; }
+        }
+        match writer.flush() { Result::Ok(_) => {}, _ => { return 3; } }
+    }
+    match file.seek(0,0) { Result::Ok(_) => {}, _ => { return 4; } }
+    data[0] = 0;
+    {
+        let reader = BufReader<FileError,File>::new(Handle::new(file));
+        match reader.read(data[0..1]) {
+            Result::Ok(n) => { if n != 1 { return 5; } }, _ => { return 6; }
+        }
+        if data[0] != 65 { return 7; }
+    }
+    // The reader has already consumed all three bytes from the file.
+    match file.seek(0,1) {
+        Result::Ok(n) => { if n != 3 { return 8; } }, _ => { return 9; }
+    }
+    match file.read(data) {
+        Result::Ok(n) => { if n != 0 { return 10; } }, _ => { return 11; }
+    }
+    return 42;
+}
+
+fn main() i64 {
+    let path = Bytes::new();
+    path.data.push(98);
+    path.data.push(0);
+    let data = Bytes::new();
+    data.data.push(65);
+    data.data.push(66);
+    data.data.push(67);
+    let status: i64 = 0;
+    match File::open(path.data,34,true,384) {
+        Result::Ok(file) => { status = roundtrip(file,data.data); },
+        _ => { return 12; }
+    }
+    match File::delete(path.data) { Result::Ok(_) => {}, _ => { return 13; } }
+    return status;
+}

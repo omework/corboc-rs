@@ -30,5 +30,18 @@ fn main() i64 {
         Result::Err(Error::InvalidSignature) => {},
         _ => { return 5; }
     }
+    // A selected message and its signature must both fit the same input.
+    match verify_sha256_ranges(peer,invalid.data,0,9,8,16) {
+        Result::Err(Error::InvalidSignature) => {}, _ => { return 6; }
+    }
+    match verify_sha256_ranges(peer,invalid.data,0,2,3,33) {
+        Result::Err(Error::InvalidSignature) => {}, _ => { return 7; }
+    }
+    match verify_sha256_ranges(peer,invalid.data,2,1,2,10) {
+        Result::Err(Error::InvalidSignature) => {}, _ => { return 8; }
+    }
+    match verify_sha256_ranges(peer,invalid.data,0,1,2,2) {
+        Result::Err(Error::InvalidSignature) => {}, _ => { return 9; }
+    }
     return 42;
 }

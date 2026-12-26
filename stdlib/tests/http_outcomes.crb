@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! A source is reusable after every outcome, including a failed head.
+use std::{Handle,Option,Result};
+use std::net::http;
+use std::net::http::ParseError;
+
+#(datastack:region_size=64K)
+enum Fault { Broken(u8) }
+
+struct Source {
+    calls: usize;
+    mode: u8;
+
+    new() {
+        self.calls = 0;
+        self.mode = 0;
+    }
+
+    pub fn read(self, buffer: [u8]) Result<usize,Fault> {
+        self.calls += 1;
+        if self.mode == 1 && self.calls == 1 {
+            buffer[0] = 71;
+            return Result::Ok(1);
+        }
+        if self.mode == 2 { return Result::Err(Fault::Broken(19)); }
+        return Result::Ok(0);
+    }
+}
+
+fn main() i64 {
+    let source = Source::new();
+    match http::request<Fault,Source>(Handle::new(source)) {
+        Result::Ok(Option::None) => {},
+        _ => { return 1; }
+    }
+    if source.calls != 1 { return 2; }
+
+    source.calls = 0;
+    source.mode = 1;
+    match http::request<Fault,Source>(Handle::new(source)) {
+        Result::Err(ParseError::UnexpectedEof) => {},
+        _ => { return 3; }
+    }
+    if source.calls != 2 { return 4; }
+
+    source.calls = 0;
+    source.mode = 2;
+    match http::request<Fault,Source>(Handle::new(source)) {
+        Result::Err(ParseError::Read(Result::Err(Fault::Broken(19)))) => {},
+        _ => { return 5; }
+    }
+    if source.calls != 1 { return 6; }
+    return 42;
+}

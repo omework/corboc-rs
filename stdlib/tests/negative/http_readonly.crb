@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::net::http::Request;
+
+struct Source {
+    pub fn read(self, buffer: [u8]) Result<usize,()> {
+        return Result::Ok(0);
+    }
+}
+
+fn overwrite(req: Request<(),Source>) {
+    let bytes := req.method();
+    bytes[0] = 90;
+}
+
+fn main() {}

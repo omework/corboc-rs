@@ -12,8 +12,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="corbo-targets-") as directory:
         for arch in ("aarch64", "x86_64"):
             for os, stage, names in [
-                ("windows", "check", ("files", "random", "clock", "sockets")),
-                ("linux", "emit-cpp", ("files", "random", "clock", "sockets")),
+                ("windows", "check", ("files", "public_file", "public_file_errors", "random", "clock", "sockets", "gcm", "sha256")),
+                ("linux", "emit-cpp", ("files", "public_file", "public_file_errors", "random", "clock", "sockets", "gcm", "sha256")),
             ]:
                 for name in names:
                     target = f"{os}-{arch}"

@@ -845,6 +845,75 @@ fn active_resource_policies_are_never_silently_ignored() {
 }
 
 #[test]
+fn nested_payload_rechecks_placement_when_its_parent_moves_into_result_storage() {
+    // Data exists before ready can fail or select None. The outer result
+    // can host Some, but the earlier Data construction needs its own slot.
+    let p = planned(
+        r#"
+        #(datastack:region_size=4K)
+        #(type:T)
+        enum Maybe { Some(T), None }
+        #(type:T)
+        enum Outcome { Ok(T), #(?) Err(i64) }
+        struct Data {
+            value: i64;
+            new() { self.value=42; }
+            fn ready(self) Outcome<bool> { return Outcome::Ok(true); }
+        }
+        fn test() Outcome<Maybe<Data>> {
+            let msg = Data::new();
+            let ok = msg.ready()?;
+            if !ok { return Outcome::Ok(Maybe::None); }
+            return Outcome::Ok(Maybe::Some(msg));
+        }
+        fn main() i64 {
+            match test() {
+                Outcome::Ok(Maybe::Some(x)) => { let n = x.value; return n; },
+                _ => { return 1; }
+            }
+        }
+        "#,
+    );
+    let body = p
+        .memory()
+        .unwrap()
+        .bodies()
+        .find(|b| {
+            p.node(b.key.declaration)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ast::FunctionDefinition>()
+                .is_some_and(|f| f.header.name.text == "test")
+        })
+        .unwrap();
+    let mut linked = false;
+    for place in body
+        .calls
+        .iter()
+        .filter_map(|call| call.destination.as_ref())
+    {
+        match place.base {
+            StorageBase::Reservation(id) => {
+                assert_eq!(
+                    body.reservations[id.0].place.base,
+                    StorageBase::Reservation(id)
+                );
+            }
+            StorageBase::Attached(id) => {
+                let r = &body.reservations[id.0];
+                assert_eq!(r.place.base, StorageBase::Attached(id));
+                linked |= r
+                    .holder
+                    .as_ref()
+                    .is_some_and(|h| h.base == StorageBase::Result && h.offset > 0);
+            }
+            _ => {}
+        }
+    }
+    assert!(linked, "expected a linked component in the nested result");
+}
+
+#[test]
 fn composite_replacement_uses_distinct_linked_storage_without_live_inline_overlap() {
     let mut p = typed(
         "struct Leaf{new(){}}struct Holder{leaf:Leaf;new(){self.leaf=Leaf::new();self.leaf=Leaf::new();}}fn run(){let item=Holder::new();}",

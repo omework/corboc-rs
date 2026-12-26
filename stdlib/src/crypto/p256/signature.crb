@@ -131,20 +131,46 @@ fn check_signature(point: read [u64], z: read [u64], r: read [u64], s: read [u64
     return zero_bit(difference.data) == 1;
 }
 
-pub fn verify_sha256(key: read PublicKey, message: read [u8], signature: read [u8]) Result<bool,Error> {
+// Keep the signed bytes and canonical signature in independent read scopes.
+// This also serves encoded containers where both belong to the same input.
+fn signature_scalars(signature: read [u8], left: Limbs, right: Limbs) bool {
     let size = extent(signature);
-    if size < 8 || size > 72 { return Result::Err(Error::InvalidSignature); }
+    if size < 8 || size > 72 { return false; }
     let envelope = der(signature,0,size,48);
-    if envelope.body != 2 || envelope.end != size { return Result::Err(Error::InvalidSignature); }
+    if envelope.body != 2 || envelope.end != size { return false; }
     let rb = ScalarBytes::new();
     let sb = ScalarBytes::new();
     let next = decode_integer(signature,2,rb.data);
-    if next == 0 { return Result::Err(Error::InvalidSignature); }
-    if decode_integer(signature,next,sb.data) != size { return Result::Err(Error::InvalidSignature); }
+    if next == 0 { return false; }
+    if decode_integer(signature,next,sb.data) != size { return false; }
     let r = read_words(rb.data,0);
     let s = read_words(sb.data,0);
-    if !valid_scalar(r.data) || !valid_scalar(s.data) { return Result::Err(Error::InvalidSignature); }
+    if !valid_scalar(r.data) || !valid_scalar(s.data) { return false; }
+    word_copy(left.data,r.data);
+    word_copy(right.data,s.data);
+    return true;
+}
+
+pub fn verify_sha256(key: read PublicKey, message: read [u8], signature: read [u8]) Result<bool,Error> {
+    let r = Limbs::new();
+    let s = Limbs::new();
+    if !signature_scalars(signature,r,s) { return Result::Err(Error::InvalidSignature); }
     let z = hash_scalar(message)?;
+    let valid = check_signature(key.point.data,z.data,r.data,s.data);
+    return Result::Ok(valid);
+}
+
+// Internal std integration for signed containers. All offsets are exclusive
+// at the upper end. The gap between message and signature is not hashed.
+pub fn verify_sha256_ranges(key: read PublicKey, input: read [u8],
+                            start: read usize, end: read usize,
+                            signature: read usize, stop: read usize) Result<bool,Error> {
+    if start > end || end > signature { return Result::Err(Error::InvalidSignature); }
+    if signature >= stop || stop > input.len() { return Result::Err(Error::InvalidSignature); }
+    let r = Limbs::new();
+    let s = Limbs::new();
+    if !signature_scalars(input[signature..stop],r,s) { return Result::Err(Error::InvalidSignature); }
+    let z = hash_scalar(input[start..end])?;
     let valid = check_signature(key.point.data,z.data,r.data,s.data);
     return Result::Ok(valid);
 }

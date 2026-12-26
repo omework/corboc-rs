@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Option,Result};
+use std::net::http;
+use std::net::http::Version;
+
+#(datastack:region_size=64K)
+struct Source {
+    bytes: [u8];
+    at: usize;
+
+    new() {
+        self.at = 0;
+        // GET / HTTP/1.1, repeated X fields, Content-Length 1.
+        self.bytes.push(71); self.bytes.push(69); self.bytes.push(84); self.bytes.push(32); self.bytes.push(47); self.bytes.push(32);
+        self.bytes.push(72); self.bytes.push(84); self.bytes.push(84); self.bytes.push(80); self.bytes.push(47); self.bytes.push(49);
+        self.bytes.push(46); self.bytes.push(49); self.bytes.push(13); self.bytes.push(10); self.bytes.push(88); self.bytes.push(58);
+        self.bytes.push(9); self.bytes.push(255); self.bytes.push(32); self.bytes.push(13); self.bytes.push(10);
+        self.bytes.push(88); self.bytes.push(58); self.bytes.push(9); self.bytes.push(13); self.bytes.push(10);
+        self.bytes.push(67);
+        self.bytes.push(111); self.bytes.push(110); self.bytes.push(116); self.bytes.push(101); self.bytes.push(110); self.bytes.push(116);
+        self.bytes.push(45); self.bytes.push(76); self.bytes.push(101); self.bytes.push(110); self.bytes.push(103); self.bytes.push(116);
+        self.bytes.push(104); self.bytes.push(58); self.bytes.push(32); self.bytes.push(49); self.bytes.push(13); self.bytes.push(10);
+        self.bytes.push(13); self.bytes.push(10); self.bytes.push(65); self.bytes.push(33);
+    }
+
+    pub fn read(self, buffer: [u8]) Result<usize,()> {
+        if self.at == self.bytes.len() { return Result::Ok(0); }
+        buffer[0] = self.bytes[self.at];
+        self.at += 1;
+        return Result::Ok(1);
+    }
+}
+
+fn main() i64 {
+    let src = Source::new();
+    let dst = Source::new();
+    match http::request<(),Source>(Handle::new(src)) {
+        Result::Ok(Option::Some(req)) => {
+            match req.version() { Version::Http11 => {}, _ => { return 16; } }
+            { let bytes := req.method(); if bytes.len() != 3 || bytes[0] != 71 { return 1; } }
+            { let bytes := req.target(); if bytes.len() != 1 || bytes[0] != 47 { return 2; } }
+            {
+                let headers := req.headers();
+                if headers.len() != 3 { return 3; }
+                match headers.name(0) {
+                    Option::Some(n) => { if n.len() != 1 || n[0] != 88 { return 5; } },
+                    _ => { return 6; }
+                }
+                match headers.name(3) { Option::None => {}, _ => { return 14; } }
+                match headers.value(0) {
+                    Option::Some(v) => { if v.len() != 1 || v[0] != 255 { return 7; } },
+                    _ => { return 8; }
+                }
+                match headers.name(1) {
+                    Option::Some(n) => { if n.len() != 1 || n[0] != 88 { return 17; } },
+                    _ => { return 18; }
+                }
+                match headers.value(1) {
+                    Option::Some(v) => { if v.len() != 0 { return 21; } },
+                    _ => { return 22; }
+                }
+            }
+            match req.body() {
+                Option::Some(body) => {
+                    match body.read(dst.bytes[0..0]) {
+                        Result::Ok(0) => {}, _ => { return 20; }
+                    }
+                    match body.read(dst.bytes) {
+                        Result::Ok(n) => { if n != 1 || dst.bytes[0] != 65 { return 9; } },
+                        _ => { return 10; }
+                    }
+                    match body.read(dst.bytes) {
+                        Result::Ok(n) => { if n != 0 { return 11; } },
+                        _ => { return 12; }
+                    }
+                },
+                _ => { return 13; }
+            }
+        },
+        _ => { return 4; }
+    }
+    // The stream is restituted here. The next message starts with a sentinel.
+    if src.at != 50 { return 39; }
+    if src.bytes[src.at] != 33 { return 40; }
+    return 42;
+}

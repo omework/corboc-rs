@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// STD-046. The adapter and backing sequence both start in the async body.
+use std::{Handle,Result};
+use std::io::asyn::buffered::BufReader;
+
+#(datastack:region_size=1K)
+enum Fault { Broken }
+
+struct Data {
+    bytes: [u8];
+    new() { self.bytes.push(0); }
+}
+
+struct Source {
+    n: u8;
+    new() { self.n = 41; }
+
+    pub async fn read(self, buffer: [u8]) Result<usize,Fault> {
+        self.n += 1;
+        buffer[0] = self.n;
+        return Result::Ok(1);
+    }
+}
+
+async fn run() i64 {
+    let source = Source::new();
+    let data = Data::new();
+    {
+        let reader = BufReader<Fault,Source>::new(Handle::new(source));
+        match reader.read(data.bytes).await {
+            Result::Ok(n) => { if n != 1 { return 1; } },
+            _ => { return 2; }
+        }
+    }
+    if data.bytes[0] != 42 || source.n != 42 { return 3; }
+    return 42;
+}
+
+fn main() i64 {
+    let task = run();
+    return 42;
+}

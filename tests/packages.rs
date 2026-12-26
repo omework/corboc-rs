@@ -1771,6 +1771,65 @@ mod scoped_handles {
     }
 
     #[test]
+    fn nested_scoped_target_exists_only_on_the_selected_payload() {
+        let declarations = r#"
+            use std::{Handle,Result,Option};
+
+            #(datastack:region_size=4K)
+            struct Counter {
+                n: i64;
+                new() { self.n = 40; }
+                pub fn increment(self) { self.n += 1; }
+            }
+
+            struct Holder {
+                counter: Handle<Counter>;
+                new(counter: retain Handle<Counter>)
+                #(return: counter) { self.counter = counter; }
+                pub fn use_counter(self) { self.counter.increment(); }
+            }
+
+            fn choose(mode: read i64, counter: retain Handle<Counter>) Result<Option<Holder>,i64>
+            #(return: counter) {
+                if mode == 0 { return Result::Ok(Option::None); }
+                if mode == 1 { return Result::Err(1); }
+                return Result::Ok(Option::Some(Holder::new(counter)));
+            }
+        "#;
+        let main = r#"
+            fn main() i64 {
+                let c = Counter::new();
+                match choose(0,Handle::new(c)) {
+                    Result::Ok(Option::None) => {},
+                    _ => { return 1; }
+                }
+                match choose(1,Handle::new(c)) {
+                    Result::Err(1) => {},
+                    _ => { return 2; }
+                }
+                match choose(2,Handle::new(c)) {
+                    Result::Ok(Option::Some(held)) => { held.use_counter(); },
+                    _ => { return 3; }
+                }
+                c.increment();
+                let n = c.n;
+                return n;
+            }
+        "#;
+        execute(&format!("{declarations}{main}"), &[]);
+        let conflict = main.replace("held.use_counter();", "c.increment();");
+        reject(&format!("{declarations}{conflict}"), "Inactive");
+        let escape = r#"
+            fn leak() Result<Option<Holder>,i64> {
+                let c = Counter::new();
+                return choose(2,Handle::new(c));
+            }
+            fn main() { let x = leak(); }
+        "#;
+        reject(&format!("{declarations}{escape}"), "ScopedEscape");
+    }
+
+    #[test]
     fn buffered_stream_restitutes_after_nested_retention_and_cleans_once() {
         execute(include_str!("../stdlib/tests/handle.crb"), &[42]);
     }

@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Option};
+use std::iter::iter;
+
+struct Item {
+    value: i64;
+    new(value: read i64) { self.value = value; }
+}
+
+struct Source {
+    cursor: i64;
+    new() { self.cursor = 0; }
+
+    pub fn next(self) Option<Item> {
+        if self.cursor >= 4 { return Option::None; }
+        self.cursor += 1;
+        return Option::Some(Item::new(self.cursor));
+    }
+}
+
+struct Sink {
+    sum: i64;
+    new() { self.sum = 0; }
+    pub fn push(self, value: retain Item) { self.sum += value.value; }
+}
+
+fn even(item: read Item) bool { return item.value % 2 == 0; }
+
+fn scale(item: Item) Item { return Item::new(item.value * 7); }
+
+fn main() i64 {
+    let source = Source::new();
+    let sink = Sink::new();
+    {
+        let it = iter<Item,Source>(Handle::new(source));
+        it.filter(even)
+          .map(scale)
+          .collect(sink);
+    }
+    if source.cursor != 4 { return 1; }
+    let total = sink.sum;
+    return total;
+}

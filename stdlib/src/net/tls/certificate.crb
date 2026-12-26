@@ -2,6 +2,24 @@
 //! A TLS Certificate records offsets into the wire message. It does
 //! not retain the message or authenticate the enclosed certificates.
 use std::Result;
+use std::crypto::x509;
+
+// The path validator takes pairs of DER offsets without TLS extension spans.
+struct ServerPath {
+    pairs: [u64];
+    new() {
+        self.pairs.push(0); self.pairs.push(0); self.pairs.push(0); self.pairs.push(0);
+        self.pairs.push(0); self.pairs.push(0); self.pairs.push(0); self.pairs.push(0);
+        self.pairs.push(0); self.pairs.push(0); self.pairs.push(0); self.pairs.push(0);
+        self.pairs.push(0); self.pairs.push(0); self.pairs.push(0); self.pairs.push(0);
+    }
+}
+
+fn path_offset(n: read usize) u64 {
+    let v: u64 = 0;
+    unchecked { @c++ { ${v} = ${n}; } }
+    return v;
+}
 
 pub enum HandshakeError {
     BufferTooSmall,
@@ -69,6 +87,28 @@ pub struct Certificate {
         let start = self.offsets[4*index+2];
         let end = self.offsets[4*index+3];
         return (start,end);
+    }
+
+    // Validate the actual received message. Never apply saved offsets to a
+    // different framing, even if its total size happens to be the same.
+    pub fn server_key(self: read, input: read [u8], anchor: read [u8],
+                      hostname: read [u8], now: read i64) Result<x509::PublicKey,HandshakeError> {
+        if !self.supports_server_certificate() { return Result::Err(HandshakeError::Authentication); }
+        let current = Certificate::from_message(input)?.return(Result::Err(HandshakeError::Authentication));
+        if !current.supports_server_certificate() { return Result::Err(HandshakeError::Authentication); }
+        if current.entries != self.entries { return Result::Err(HandshakeError::Authentication); }
+        let ranges = ServerPath::new();
+        let i: usize = 0;
+        while i < self.entries {
+            let at = i*4;
+            if self.offsets[at] != current.offsets[at] { return Result::Err(HandshakeError::Authentication); }
+            if self.offsets[at+1] != current.offsets[at+1] { return Result::Err(HandshakeError::Authentication); }
+            ranges.pairs[i*2] = path_offset(self.offsets[at]);
+            ranges.pairs[i*2+1] = path_offset(self.offsets[at+1]);
+            i += 1;
+        }
+        let key = x509::validate_server_path(input,ranges.pairs,self.entries,anchor,hostname,now)?.return(Result::Err(HandshakeError::Authentication));
+        return Result::Ok(key);
     }
 
     pub fn supports_server_certificate(self: read) bool {

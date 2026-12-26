@@ -132,6 +132,39 @@ pub struct RecordCipher {
         return Result::Ok(total);
     }
 
+    // A successful seal consumes a sequence number. If the subsequent
+    // write fails there is no way to retry that record on this direction.
+    #(type:E)
+    #(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+    pub fn send_record(self, stream: T, kind: read u8, content: read [u8], padding: read usize,
+                       scratch: [u8], wire: [u8]) Result<(),Error> {
+        return send_record<E,T>(self,stream,kind,content,padding,scratch,wire);
+    }
+
+    #(type:E)
+    #(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+    pub fn close_notify(self, stream: T, scratch: [u8], wire: [u8]) Result<(),Error> {
+        let total = self.seal_close_notify(scratch,wire)?;
+        return send_sealed<E,T>(self,stream,wire[0..total]);
+    }
+
+    #(type:E)
+    #(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+    pub fn receive_record(self, stream: T, wire: [u8], plaintext: [u8]) Result<Record,Error> {
+        self.may_use(false)?;
+        if wire.len() < HEADER_SIZE { return Result::Err(Error::BufferTooSmall); }
+        // Once the stream advances, any error loses record synchronization.
+        self.status = FAILED;
+        let total = read_record<E,T>(stream,wire)?;
+        self.status = ACTIVE;
+        let result = self.open(wire[0..total],plaintext);
+        match result {
+            Result::Err(_) => { self.status = FAILED; },
+            _ => {}
+        }
+        return result;
+    }
+
     pub fn seal_close_notify(self, scratch: [u8], wire: [u8]) Result<usize,Error> {
         let alert = AlertBytes::new();
         return self.seal(ALERT,alert.data,0,scratch,wire);
@@ -172,4 +205,24 @@ pub struct RecordCipher {
         let closing = self.accept(kind,plaintext);
         return Result::Ok(Record::new(kind,n,closing));
     }
+}
+
+#(type:E)
+#(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+fn send_sealed(cipher: RecordCipher, stream: T, wire: read [u8]) Result<(),Error> {
+    let result = write_record<E,T>(stream,wire);
+    match result {
+        Result::Err(_) => { cipher.status = FAILED; },
+        _ => {}
+    }
+    return result;
+}
+
+// Shared by directly instantiated cipher methods and generic handshake streams.
+#(type:E)
+#(type:T with {fn write(self, buffer: read [u8]) Result<usize,E>;})
+pub fn send_record(cipher: RecordCipher, stream: T, kind: read u8, content: read [u8],
+                   padding: read usize, scratch: [u8], wire: [u8]) Result<(),Error> {
+    let total = cipher.seal(kind,content,padding,scratch,wire)?;
+    return send_sealed<E,T>(cipher,stream,wire[0..total]);
 }

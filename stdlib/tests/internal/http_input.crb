@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Exercise strict line endings and failure provenance without any head allocation.
+
+#(datastack:region_size=4K)
+enum Fault { Broken(u8) }
+
+struct Source {
+    at: usize;
+    bytes: [u8];
+    fail: bool;
+    oversized: bool;
+
+    new() {
+        self.at = 0;
+        self.fail = false;
+        self.oversized = false;
+    }
+
+    pub fn read(self, buffer: [u8]) Result<usize,Fault> {
+        if self.oversized { return Result::Ok(2); }
+        if self.at == self.bytes.len() {
+            if self.fail { return Result::Err(Fault::Broken(17)); }
+            return Result::Ok(0);
+        }
+        buffer[0] = self.bytes[self.at];
+        self.at += 1;
+        return Result::Ok(1);
+    }
+}
+
+fn main() i64 {
+    let source = Source::new();
+    let byte = Source::new();
+    byte.bytes.push(0);
+    let output = Source::new();
+    output.bytes.push(0);
+    output.bytes.push(0);
+    {
+        let input = Input<Fault,Source>::new(Handle::new(source));
+        match input.line(byte.bytes,output.bytes,0,2) {
+            Result::Ok(0) => {}, _ => { return 1; }
+        }
+    }
+    source.bytes.push(65);
+    source.bytes.push(13);
+    {
+        let input = Input<Fault,Source>::new(Handle::new(source));
+        match input.line(byte.bytes,output.bytes,0,2) {
+            Result::Err(ParseError::UnexpectedEof) => {}, _ => { return 2; }
+        }
+    }
+    source.at = 0;
+    source.fail = true;
+    {
+        let input = Input<Fault,Source>::new(Handle::new(source));
+        match input.line(byte.bytes,output.bytes,0,2) {
+            Result::Err(ParseError::Read(Result::Err(Fault::Broken(17)))) => {},
+            _ => { return 3; }
+        }
+    }
+    source.oversized = true;
+    {
+        let input = Input<Fault,Source>::new(Handle::new(source));
+        match input.line(byte.bytes,output.bytes,0,2) {
+            Result::Err(ParseError::InvalidReadCount) => {}, _ => { return 4; }
+        }
+    }
+    source.oversized = false;
+    source.at = 0;
+    source.bytes[1] = 66;
+    {
+        let input = Input<Fault,Source>::new(Handle::new(source));
+        match input.line(byte.bytes,output.bytes,0,1) {
+            Result::Err(ParseError::LineTooLong) => {}, _ => { return 5; }
+        }
+    }
+    source.at = 0;
+    source.bytes[0] = 10;
+    {
+        let input = Input<Fault,Source>::new(Handle::new(source));
+        match input.line(byte.bytes,output.bytes,0,2) {
+            Result::Err(ParseError::InvalidHeader) => {}, _ => { return 6; }
+        }
+    }
+    if source.at != 1 { return 7; }
+    return 42;
+}

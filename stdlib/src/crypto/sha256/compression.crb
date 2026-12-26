@@ -50,7 +50,7 @@ fn round_constant(i: read usize) u64 {
 
 // The input block already occupies the first sixteen big-endian words.
 // The oldest word is consumed before its cell is replaced.
-fn compress(state: [u64], words: [u64]) {
+fn compress(state: [u64], words: [u64], accelerated: read bool) {
     let a = state[0]; let b = state[1];
     let c = state[2]; let d = state[3];
     let e = state[4]; let f = state[5];
@@ -65,6 +65,19 @@ fn compress(state: [u64], words: [u64]) {
             let s1 = rotate(y,17) ^ rotate(y,19) ^ (y >> 10);
             let next = words[slot] + s0 + words[(i-7) % 16] + s1;
             words[slot] = next & WORD_MASK;
+        }
+        // The hardware rounds mutate state, leaving a..h as the
+        // original chaining words. The portable rounds do the reverse.
+        if accelerated {
+            if slot % 4 == 3 {
+                let w0 = words[slot-3] + round_constant(i-3);
+                let w1 = words[slot-2] + round_constant(i-2);
+                let w2 = words[slot-1] + round_constant(i-1);
+                let w3 = words[slot] + round_constant(i);
+                four_rounds(state,w0,w1,w2,w3);
+            }
+            i += 1;
+            continue;
         }
         let sum1 = rotate(e,6) ^ rotate(e,11) ^ rotate(e,25);
         let choose = (e & f) ^ ((e ^ WORD_MASK) & g);

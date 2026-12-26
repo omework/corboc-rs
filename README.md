@@ -169,8 +169,17 @@ scope and unresolved native interface decisions.
 - [ ] Prove uncertain runtime-region disjointness and preserve conditional stored-item identities for dynamic composite indexing.
 - [ ] Integrate source-level sequence push through finite repetition, prefix finalization, memory planning and native execution.
 - [x] Compile scoped structs and enums, typed address acquisition, `valueof`, explicit and forwarded dereference and `std::Handle<T>` through native execution. See [Stage 108](docs/stages/108-scoped-handles.md).
+- [x] Run blocking and async buffered stream clients with owned windows and scoped handles through native execution. See [Stage 109](docs/stages/109-buffered-streams.md).
+- [x] Install both buffered stream modules with the intact typed stream result on failure.
 - [x] Run installed hex, binary orders, Base64, DER and PEM clients through native execution. See [Stage 107](docs/stages/107-stdlib-migration.md).
+- [x] Exercise scoped iteration, filtering, same-type mapping, reduction and collection into an owning sink. See [Stage 110](docs/stages/110-stdlib-streams-and-keys.md).
+- [x] Round-trip Gzip and Zstandard streams with scoped workspaces, backpressure, partial frames and reset.
+- [x] Import X.509 public keys from SEC1, DER, PEM and a parsed certificate.
+- [x] Run issuer, chain and TLS rejection tests, including malformed signatures and mismatched DER. See [Stage 111](docs/stages/111-stdlib-records-and-verification.md).
+- [x] Test target-enabled AES, GHASH and SHA-256 on macOS arm64 alongside the portable implementations.
+- [x] Test TLS record I/O with fragmented streams, failed transfers and authenticated close notification.
 - [x] Test finite Vector insertion, explicit indexing and region queries.
+- [x] Exercise public std::io::File with bounded paths, typed errors, positioned I/O and cleanup on macOS.
 - [x] Exercise Unix file operations, PlatformSocket loopback and OS randomness on macOS.
 - [x] Verify portable SHA-256, snapshots, HMAC and HKDF against known results.
 - [x] Test SHA-384, SHA-512, SHA-3, SHAKE, PBKDF2-HMAC-SHA-256 and legacy MD5 checksums.
@@ -190,7 +199,11 @@ scope and unresolved native interface decisions.
 - [x] Test portable AES, GHASH, detached authentication, TLS record framing, protected closure and transcript snapshots.
 - [x] Compare AES-256-CBC with OpenSSL and exercise PKCS#8 encryption and decryption in DER and PEM.
 - [x] Test HTTP start lines, headers, fixed and chunked bodies, trailers and pipelined input in the private byte cursor.
+- [x] Verify [bounded HTTP stream parsing](docs/stages/112-http-streams.md), read-only field access, typed failures and stream restitution inside std.
+- [x] Publish HTTP request and response factories with distinct message, clean EOF and error outcomes (STD-054, STD-056).
 - [x] Verify TLS hello framing, traffic keys and Finished messages.
+- [x] Reassemble a fragmented TLS hello and retain a coalesced message across protected reads.
+- [ ] Execute an authenticated TLS session between client and server.
 - [x] Test one-shot kqueue and epoll readiness on macOS and Linux. Task wake integration remains pending.
 - [x] Check P-256 SPKI and DER integer framing and unkeyed BLAKE2b against known bytes.
 - [x] Check DNS labels, single-label wildcards, DER time intervals and certificate extensions.

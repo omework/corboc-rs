@@ -140,6 +140,20 @@ fn payload_length(bytes: read [u8], chunk: read bool) (bool,u64) {
     return (true,value);
 }
 
+fn trim(line: read [u8], start: read usize, stop: read usize) (usize,usize) {
+    let begin = start;
+    let end = stop;
+    while begin < end {
+        if line[begin] != 32 && line[begin] != 9 { break; }
+        begin += 1;
+    }
+    while end > begin {
+        if line[end-1] != 32 && line[end-1] != 9 { break; }
+        end -= 1;
+    }
+    return (begin,end);
+}
+
 struct Framing {
     length_seen: bool;
     chunked: bool;
@@ -175,16 +189,8 @@ struct Framing {
         let transfer = same_name(line[0..colon],self.transfer_name);
         if !length && !transfer { return true; }
         if self.length_seen || self.chunked { return false; }
-        let begin = colon+1;
-        let end = line.len();
-        while begin < end {
-            if line[begin] != 32 && line[begin] != 9 { break; }
-            begin += 1;
-        }
-        while end > begin {
-            if line[end-1] != 32 && line[end-1] != 9 { break; }
-            end -= 1;
-        }
+        let n = line.len();
+        let (begin,end) = trim(line,colon+1,n);
         if transfer {
             if !same_name(line[begin..end],self.chunk_name) { return false; }
             self.chunked = true;

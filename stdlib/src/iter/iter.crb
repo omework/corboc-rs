@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Iterator stages keep their predecessor for the lifetime of the chain.
+use std::{Handle,Option};
+
+#(type:V)
+#(type:T with { fn next(self) Option<V>; })
+pub struct Iter {
+    // The caller supplies the handle so its scope covers the whole chain.
+    source: Handle<T>;
+
+    pub new(source: retain Handle<T>)
+    #(return: source) {
+        self.source = source;
+    }
+
+    pub fn next(self) Option<V> {
+        return self.source.next();
+    }
+
+    #(type:G)
+    pub fn filter(self: retain, action: retain G) Filter<V,Iter<V,T>,G>
+    #(return: (self,action)) {
+        return Filter<V,Iter<V,T>,G>::new(self,action);
+    }
+
+    #(type:G)
+    pub fn map(self: retain, action: retain G) Map<V,V,Iter<V,T>,G>
+    #(return: (self,action)) {
+        return Map<V,V,Iter<V,T>,G>::new(self,action);
+    }
+
+    #(type:G)
+    pub fn reduce(self: retain, action: retain G) Reduce<V,Iter<V,T>,G>
+    #(return: (self,action)) {
+        return Reduce<V,Iter<V,T>,G>::new(self,action);
+    }
+
+    // Consume this chain. The destination permanently accepts each item.
+    #(type:D with { fn push(self, item: retain V); })
+    pub fn collect(self: retain, destination: D) {
+        loop {
+            let item = self.next()?.break;
+            destination.push(item);
+        }
+    }
+}
+
+#(type:V)
+#(type:T with { fn next(self) Option<V>; })
+pub fn iter(source: retain Handle<T>) Iter<V,T>
+#(return: source) {
+    return Iter<V,T>::new(source);
+}
+
+#(type:V)
+#(type:T with { fn next(self) Option<V>; })
+#(type:F)
+pub struct Filter {
+    // Rejected items end in the loop. Accepted items leave with the result.
+    previous: T;
+    predicate: F;
+
+    pub new(previous: retain T, predicate: retain F)
+    #(return: (previous,predicate)) {
+        self.previous = previous;
+        self.predicate = predicate;
+    }
+
+    pub fn next(self) Option<V> {
+        loop {
+            let item = self.previous.next()?;
+            if self.predicate(item) { return Option::Some(item); }
+        }
+    }
+
+    #(type:G)
+    pub fn filter(self: retain, action: retain G) Filter<V,Filter<V,T,F>,G>
+    #(return: (self,action)) {
+        return Filter<V,Filter<V,T,F>,G>::new(self,action);
+    }
+
+    #(type:G)
+    pub fn map(self: retain, action: retain G) Map<V,V,Filter<V,T,F>,G>
+    #(return: (self,action)) {
+        return Map<V,V,Filter<V,T,F>,G>::new(self,action);
+    }
+
+    #(type:G)
+    pub fn reduce(self: retain, action: retain G) Reduce<V,Filter<V,T,F>,G>
+    #(return: (self,action)) {
+        return Reduce<V,Filter<V,T,F>,G>::new(self,action);
+    }
+
+    // Consume this chain. The destination permanently accepts each item.
+    #(type:D with { fn push(self, item: retain V); })
+    pub fn collect(self: retain, destination: D) {
+        loop {
+            let item = self.next()?.break;
+            destination.push(item);
+        }
+    }
+}
+
+#(type:V)
+#(type:X)
+#(type:T with { fn next(self) Option<V>; })
+#(type:F)
+pub struct Map {
+    // Store the concrete callable, including its capture state.
+    previous: T;
+    mapper: F;
+
+    pub new(previous: retain T, mapper: retain F)
+    #(return: (previous,mapper)) {
+        self.previous = previous;
+        self.mapper = mapper;
+    }
+
+    pub fn next(self) Option<X> {
+        let item = self.previous.next()?;
+        let mapped = self.mapper(item);
+        return Option::Some(mapped);
+    }
+
+    #(type:G)
+    pub fn filter(self: retain, action: retain G) Filter<X,Map<V,X,T,F>,G>
+    #(return: (self,action)) {
+        return Filter<X,Map<V,X,T,F>,G>::new(self,action);
+    }
+
+    #(type:G)
+    pub fn map(self: retain, action: retain G) Map<X,X,Map<V,X,T,F>,G>
+    #(return: (self,action)) {
+        return Map<X,X,Map<V,X,T,F>,G>::new(self,action);
+    }
+
+    #(type:G)
+    pub fn reduce(self: retain, action: retain G) Reduce<X,Map<V,X,T,F>,G>
+    #(return: (self,action)) {
+        return Reduce<X,Map<V,X,T,F>,G>::new(self,action);
+    }
+
+    // Consume this chain. The destination permanently accepts each item.
+    #(type:D with { fn push(self, item: retain X); })
+    pub fn collect(self: retain, destination: D) {
+        loop {
+            let item = self.next()?.break;
+            destination.push(item);
+        }
+    }
+}
+
+#(type:V)
+#(type:T with { fn next(self) Option<V>; })
+#(type:F)
+pub struct Reduce {
+    previous: T;
+    combine: F;
+    finished: bool;
+
+    pub new(previous: retain T, combine: retain F)
+    #(return: (previous,combine)) {
+        self.previous = previous;
+        self.combine = combine;
+        self.finished = false;
+    }
+
+    // Seed with the first item. The empty case requires no default V.
+    pub fn next(self) Option<V> {
+        if self.finished { return Option::None; }
+        self.finished = true;
+        let accumulator = self.previous.next()?;
+        loop {
+            let item = self.previous.next()?.break;
+            accumulator = self.combine(accumulator,item);
+        }
+        return Option::Some(accumulator);
+    }
+
+    #(type:G)
+    pub fn filter(self: retain, action: retain G) Filter<V,Reduce<V,T,F>,G>
+    #(return: (self,action)) {
+        return Filter<V,Reduce<V,T,F>,G>::new(self,action);
+    }
+
+    #(type:G)
+    pub fn map(self: retain, action: retain G) Map<V,V,Reduce<V,T,F>,G>
+    #(return: (self,action)) {
+        return Map<V,V,Reduce<V,T,F>,G>::new(self,action);
+    }
+
+    #(type:G)
+    pub fn reduce(self: retain, action: retain G) Reduce<V,Reduce<V,T,F>,G>
+    #(return: (self,action)) {
+        return Reduce<V,Reduce<V,T,F>,G>::new(self,action);
+    }
+
+    // Consume this chain. The destination permanently accepts each item.
+    #(type:D with { fn push(self, item: retain V); })
+    pub fn collect(self: retain, destination: D) {
+        loop {
+            let item = self.next()?.break;
+            destination.push(item);
+        }
+    }
+}

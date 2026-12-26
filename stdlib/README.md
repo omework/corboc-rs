@@ -16,25 +16,28 @@ The implemented APIs are:
 | `std::text` | `Utf8Error` | InvalidEncoding variant |
 | `std::time` | `Duration` | Dedicated nanosecond constructor, from_nanos/from_millis/from_secs, read as_nanos |
 | `std` | `Result<T,E>`, `Option<T>` | Ordinary annotated enums, unit payloads and shared question propagation |
-| `std::io` | `FileStats`, `FileMode`, `FilePerm`, `SeekFrom` | Size metadata, access/creation flags, permissions and seek variants |
+| `std::io::buffered`, `std::io::asyn::buffered` | `BufReader<E,T>`, `BufWriter<E,T>`, `BufferedError<E>` | Scoped stream access, read-ahead, short writes and explicit flush |
+| `std::io` | `File`, `FileError`, `FileStats`, `FileMode`, `FilePerm`, `SeekFrom` | Bounded paths, sequential and positioned I/O, seek, metadata, sync, truncate, rename and delete |
 | `std::sys::time` | `clock()`, `pause(nanos)` | POSIX monotonic nanoseconds and bounded blocking waits |
 | `std::time` | `Instant` | now/after/elapsed/remaining using ordinary typed results |
 | `std::time` | `Timer`, `sleep` | after/at, reusable read wait and blocking monotonic sleep |
-| `std::net::http` | REQUEST_LINE_MAX_SIZE, HEADER_LINE_MAX_SIZE, HEADERS_MAX_SIZE, HEADER_COUNT_MAX | HTTP/1 line, section and field limits. Body parsing is private. |
+| `std::net::http` | request, response, Request, Response, ParseError, framing limits | [Bounded HTTP/1 messages](../docs/stages/112-http-streams.md). Ok(Some) carries the stream, Ok(None) signals clean EOF and Err preserves the failure. |
 | `std::net::ipv4` | `Addr`, `SocketAddr`, `from_parts` | Network-order octet packing, numeric endpoints and decimal SocketAddr::parse |
 | `std::net` | `SocketError`, `Datagram`, `datagram` | OS error codes, receive byte counts and decoded sender metadata |
 | `std::sys::unix::native` | `stats`, `seek`, `close`, `sync_all`, `unsupported_permissions` | POSIX descriptor metadata, checked offsets/handles, close and sync contracts |
+| `std::iter` | iter, Iter, Filter, Map, Reduce | Scoped input, same-type mapping, empty reduction and collection into a retaining sink |
 | `std::Vector<T>` | new, len, capacity, is_empty, push, index | Finite insertions and explicit element selection |
 | `std::encoding` | hex, binary, base64, der, pem | Caller-owned initialized output and explicit errors |
+| `std::compression::gzip`, `std::compression::zstd` | Encoder, Decoder | Caller-owned staging and scratch through handles. See [streaming contracts](../docs/stages/110-stdlib-streams-and-keys.md). |
 | `std::compression::zstd` | compress, decompress, compress_with_dictionary, decompress_with_dictionary, Params | Caller-owned initialized workspace of 36,864 u64 words for compression and 131,072 bytes for decoding |
 | `std::compression::gzip` | decompress, compress, Params | Native decoding with CRC and size checks. Public encoding with a 36,864-word workspace and short workspace rejection |
 | `std::crypto::aes` | cbc_encrypt_padded, cbc_decrypt_padded | AES-256-CBC, checked key and IV lengths, PKCS#7 padding |
 | `std::crypto::pkcs8` | encrypt_der, decrypt_der, encrypt_pem, decrypt_pem | PBES2 with caller-bounded iteration count on input |
-| `std::crypto::aes` | AES128GCM, AES256GCM, Tag | Portable detached authentication with initialized output |
-| `std::net::tls` | Certificate::from_message, context_range, der_range, extensions_range | Checked message framing and offsets only |
+| `std::crypto::aes` | AES128GCM, AES256GCM, Tag | Detached authentication with initialized output and target-enabled AES and GHASH |
+| `std::net::tls` | Certificate::from_message, context_range, der_range, extensions_range, server_key | Checked framing and server path rejection. Successful trust path unverified |
 | `std::net::tls::keys` | Transcript, HKDF, traffic_secret, verify_finished | TLS 1.3 SHA-256 schedule through record keys and Finished |
-| `std::net::tls::record` | encode_plaintext, decode_plaintext, RecordCipher | Bounded framing and protected records without transport |
-| `std::crypto::sha256` | Sha256, digest, Digest, hmac, hmac_parts, hkdf_extract, hkdf_expand | Portable streaming, snapshots and bounded output |
+| `std::net::tls::record` | encode_plaintext, decode_plaintext, read_record, write_record, RecordCipher | Bounded blocking streams and protected records with sticky failure |
+| `std::crypto::sha256` | Sha256, digest, Digest, hmac, hmac_parts, hkdf_extract, hkdf_expand | Portable and target-enabled streaming, snapshots and bounded output |
 | `std::crypto::sha512` | Sha384, Sha512, digest384, digest512 | Separate owned digests and shared compression |
 | `std::crypto::sha384` | hmac, hkdf_extract, hkdf_expand | HMAC and HKDF with SHA-384 |
 | `std::crypto::pbkdf2` | derive_sha256 | HMAC-SHA-256 output into initialized bytes |
@@ -44,7 +47,7 @@ The implemented APIs are:
 | `std::crypto::argon2id` | Params, derive | Caller supplies initialized blocks of 128 u64 words each. The small test is very slow. |
 | `std::crypto::rsa` | public/private DER and PEM import and export | Parse and wrap canonical PKCS#1 syntax. Key arithmetic is outside this API |
 | `std::crypto::p256` | spki_point_offset, PublicKey, SigningKey, EphemeralKey | Public DER and PEM, scalar sampling, unencrypted SEC1 and PKCS#8 imports. Full signature and agreement operations are experimental and unverified. |
-| `std::crypto::x509` | Certificate | Parse v3 certificates and check the original DER before using saved offsets. Trust validation is pending. |
+| `std::crypto::x509` | Certificate, PublicKey, validate_server_chain, validate_server_path | Parse v3, import SEC1, round-trip DER and PEM, reject invalid paths. Successful signed chains remain unverified. |
 | `std::crypto::x509` | valid_dns_name | DNS syntax only |
 | `std::sys::unix` | File | Open, read, write, positioned operations, metadata, sync, truncate, rename and delete |
 | `std::sys::net` | PlatformSocket | Unix TCP and UDP with automatic cleanup, Windows checked only |
@@ -78,15 +81,43 @@ and scalar indexing/writes execute natively. General repeated insertion and
 incoming-prefix finalization are still unfinished.
 String, the remaining collection APIs and executor bindings are pending.
 
+## Buffered streams
+
+The [blocking](src/io/buffered/buffered.crb) and
+[async](src/io/asyn/buffered/buffered.crb) modules accept a
+caller-created `Handle<T>`. Each reader or writer owns a 1 KiB window.
+Call `flush()` before releasing a writer. Dropping a reader discards
+read-ahead and restores the stream at its current position.
+
+The installed modules preserve a failed operation as
+`BufferedError::Stream(Result::Err(error))`. A stalled nonempty write
+returns `BufferedError::WriteZero`. See the [file client](tests/buffered_file.crb) and
+[Stage 109](../docs/stages/109-buffered-streams.md) for examples.
+
+## Record streams and target instructions
+
+Record I/O uses ordinary read and write constraints. For example,
+`record::read_record<IoError,Reader>(source,wire)` reads one frame. It
+leaves any subsequent frame in the stream. See [Stage 111](../docs/stages/111-stdlib-records-and-verification.md)
+for failure semantics, target selection and certificate verification limits.
+
 ## Running the migration tests
 
 ```sh
 cargo build
+cargo build --offline --release
 cargo test --test packages
 python3 stdlib/tests/run.py
+python3 stdlib/tests/run.py buffered_reader buffered_writer buffered_file async_buffered
+python3 stdlib/tests/run.py iter iter_owned cert_key cert_point
+python3 stdlib/tests/run.py --compiler target/release/corboc-rs gzip_stream stream_limits zstd_stream
+python3 stdlib/tests/run.py --compiler target/release/corboc-rs record_io protected_io flight cert_chain cert_issuer cert_policy tls_path
+python3 stdlib/tests/run.py --compiler target/release/corboc-rs --cpu native sha256 stream hmac hkdf aes ghash gcm gcm256 cbc
 python3 stdlib/tests/run.py hex base64 bits pem
 python3 stdlib/tests/run.py private_scalar private_der private_pem key_errors nonce multiply_step
 python3 stdlib/tests/run.py cert_der cert_pem path_rules http_limits http_body http_errors finished
+python3 stdlib/tests/run.py http http_input http_fixed http_chunk http_outcomes zstd_frame
+python3 stdlib/tests/run.py public_file public_file_errors
 python3 stdlib/tests/targets.py
 sh stdlib/tests/linux.sh
 ```
@@ -103,7 +134,7 @@ Pass `amd64` or `arm64` to run a single architecture. It builds the frozen
 compiler offline inside the container, mounts inputs read-only and tests
 loopback with external networking disabled.
 
-The targets script checks the shared platform clients for Windows and
+The targets script checks the platform, GCM and SHA-256 clients for Windows and
 emits C++ for Linux on x86_64 and aarch64. The main runner executes native
 clients on macOS and accepts individual client names. Allow extra time for
 Argon2id. Its eight-block test took over ten minutes on the development host. The split case checks UTF-8 piece boundaries on initialized bytes. It covers

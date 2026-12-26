@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// The parsed TBS and signature offsets are runtime values.
+#(datastack:region_size=1K)
+struct Bytes {
+    data: [u8];
+    new() { self.data.push(40); self.data.push(2); }
+}
+
+fn inspect(message: read [u8], signature: read [u8]) u8 {
+    return message[0] + signature[0];
+}
+
+fn verify(der: read [u8], start: read usize, end: read usize,
+          signature: read usize, stop: read usize) u8 {
+    if end > signature { return 0; }
+    return inspect(der[start..end],der[signature..stop]);
+}
+
+fn main() i64 {
+    let source = Bytes::new();
+    if verify(source.data,0,1,1,2) == 42 { return 42; }
+    return 1;
+}

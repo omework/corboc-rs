@@ -616,6 +616,24 @@ impl<T: Eq> ConditionalFact<T> {
         }
         Ok(visit(self, arena, &f, &mut HashMap::new()))
     }
+
+    /// Return a value only if it is the same on every reachable path.
+    /// Absence is an ordinary distinct value when T is an Option. An empty
+    /// guard has no witness, even for an unconditional fact.
+    pub(crate) fn unique_under(
+        &self,
+        arena: &mut GuardArena,
+        reachable: GuardId,
+    ) -> Result<Option<&T>, GuardError> {
+        if let Some(value) = self.as_known() {
+            return Ok((!arena.is_false(reachable)?).then_some(value));
+        }
+        Ok(match self.guarded_values(arena, reachable)?.as_slice() {
+            [(_, value)] => Some(*value),
+            _ => None,
+        })
+    }
+
     /// Visit only this resource's distinct values under their exact guards.
     /// A shared node is processed once after all its incoming guards have been
     /// combined. This never expands predicate assignments or other resources.
@@ -749,6 +767,42 @@ mod tests {
         assert_eq!(restored.as_known(), Some(&'a'));
         assert!(arena.node_count() < 10);
     }
+
+    #[test]
+    fn unique_value_requires_one_witness_across_the_active_guard() {
+        let mut arena = GuardArena::new();
+        let ok = arena.new_predicate();
+        let some = arena.new_predicate();
+        let present = arena.and(ok, some).unwrap();
+        let absent = arena.not(present).unwrap();
+        let target = ConditionalFact::known(Some(42));
+        let missing = ConditionalFact::known(None);
+        let binding = ConditionalFact::select(&arena, present, &target, &missing).unwrap();
+
+        assert_eq!(
+            binding.unique_under(&mut arena, present),
+            Ok(Some(&Some(42)))
+        );
+        assert_eq!(binding.unique_under(&mut arena, absent), Ok(Some(&None)));
+        assert_eq!(binding.unique_under(&mut arena, ok), Ok(None));
+        let never = arena.falsehood();
+        assert_eq!(target.unique_under(&mut arena, never), Ok(None));
+        assert_eq!(binding.unique_under(&mut arena, never), Ok(None));
+
+        let other = ConditionalFact::known(Some(43));
+        let ambiguous = ConditionalFact::select(&arena, some, &target, &other).unwrap();
+        assert_eq!(ambiguous.unique_under(&mut arena, ok), Ok(None));
+        let foreign = GuardArena::new().truth();
+        assert_eq!(
+            binding.unique_under(&mut arena, foreign),
+            Err(GuardError::ForeignDomain)
+        );
+        assert_eq!(
+            target.unique_under(&mut arena, foreign),
+            Err(GuardError::ForeignDomain)
+        );
+    }
+
     #[test]
     fn guarded_resource_visits_coalesce_equal_leaves_and_skip_unreachable_values() {
         let mut arena = GuardArena::new();

@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded stream progress, shared by Gzip and Zstandard.
+//! Handles stay in the codec. These offsets never outlive their buffers.
+pub struct Cursor {
+    pub used: usize;
+    pub next: usize;
+    pub count: usize;
+    pub accepted: usize;
+    pub written: usize;
+    pub seen: bool;
+    pub ending: bool;
+    pub done: bool;
+    pub failed: bool;
+
+    pub new() {
+        self.used = 0;
+        self.next = 0;
+        self.count = 0;
+        self.accepted = 0;
+        self.written = 0;
+        self.seen = false;
+        self.ending = false;
+        self.done = false;
+        self.failed = false;
+    }
+
+    pub fn begin(self) {
+        self.accepted = 0;
+        self.written = 0;
+    }
+
+    // Never consume input while an output suffix is still pending.
+    pub fn drain(self, pending: read [u8], output: [u8]) bool {
+        while self.next < self.count && self.written < output.len() {
+            output[self.written] = pending[self.next];
+            self.next += 1;
+            self.written += 1;
+        }
+        if self.next < self.count { return false; }
+        self.next = 0;
+        self.count = 0;
+        return true;
+    }
+
+    // EOF belongs to the last accepted byte, even under backpressure.
+    pub fn fill(self, input: read [u8], staging: [u8], finish: read bool) {
+        while self.accepted < input.len() && self.used < staging.len() {
+            staging[self.used] = input[self.accepted];
+            self.used += 1;
+            self.accepted += 1;
+        }
+        if finish && self.accepted == input.len() { self.ending = true; }
+    }
+
+    // A decoded frame may be followed by a prefix of the next frame.
+    pub fn advance(self, staging: [u8], consumed: read usize, produced: read usize) {
+        self.used -= consumed;
+        let i: usize = 0;
+        while i < self.used {
+            staging[i] = staging[consumed + i];
+            i += 1;
+        }
+        self.count = produced;
+        self.seen = true;
+    }
+}

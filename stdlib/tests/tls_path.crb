@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::net::tls::{Certificate,HandshakeError};
+#(datastack:region_size=4K)
+struct Message {
+    data: [u8];
+    new() {
+        self.data.push(11); self.data.push(0); self.data.push(0); self.data.push(14);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(10);
+        self.data.push(0); self.data.push(0); self.data.push(1); self.data.push(48);
+        self.data.push(0); self.data.push(4); self.data.push(0); self.data.push(1);
+        self.data.push(0); self.data.push(0);
+    }
+}
+struct Bytes {
+    data: [u8];
+    new() { self.data.push(97); }
+}
+fn main() i64 {
+    let anchor = Bytes::new();
+    let name = Bytes::new();
+    let m = Message::new();
+    match Certificate::from_message(m.data) {
+        Result::Ok(cert) => {
+            if cert.count() != 1 || cert.context_length() != 0 { return 1; }
+            let (a,b) = cert.context_range();
+            if a != 5 || b != 5 { return 2; }
+            let (c,d) = cert.der_range(0);
+            if c != 11 || d != 12 { return 3; }
+            let (e,f) = cert.extensions_range(0);
+            if e != 14 || f != 18 { return 4; }
+            match cert.server_key(m.data,anchor.data,name.data,1735689600) {
+                Result::Err(HandshakeError::Authentication) => {}, _ => { return 5; }
+            }
+        },
+        _ => { return 6; }
+    }
+    m.data[17] = 1;
+    match Certificate::from_message(m.data) {
+        Result::Err(error) => {},
+        _ => { return 7; }
+    }
+    m.data[3] = 10;
+    m.data[7] = 6;
+    m.data[13] = 0;
+    match Certificate::from_message(m.data[0..14]) {
+        Result::Ok(cert) => {
+            if !cert.supports_server_certificate() { return 8; }
+            match cert.server_key(m.data[0..14],anchor.data,name.data,1735689600) {
+                Result::Err(HandshakeError::Authentication) => {}, _ => { return 10; }
+            }
+            m.data[0] = 12;
+            match cert.server_key(m.data[0..14],anchor.data,name.data,1735689600) {
+                Result::Err(HandshakeError::Authentication) => {}, _ => { return 11; }
+            }
+        },
+        _ => { return 9; }
+    }
+    return 42;
+}

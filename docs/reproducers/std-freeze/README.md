@@ -72,8 +72,10 @@ The `Ok(file)` match arm acquires a temporary payload. Passing that value
 to the retaining constructor fails ownership validation with
 `ExistingObligation`. The two APIs declare different error types, so
 plain `?` cannot perform the translation. Preserve the single descriptor
-owner and CORE-07. Run a future successful binary in a fresh directory
-because it creates and deletes a relative path named `file`.
+owner and CORE-07. The installed wrapper returns the entire platform
+result from its private helper, extracting the owner from the fresh call.
+The candidate above retains the original failure for comparison. Run
+`public_file` and `public_file_errors` through the isolated std test runner.
 
 ## Whole-library variants
 
@@ -129,4 +131,45 @@ target/debug/corboc-rs check "$cases/clients/cert_key.crb" --stdlib-dir "$d/std"
 
 The client uses a P-256 generator and a modified point. The wrapper fails
 before execution because the selected Ok payload is a temporary possession.
-See STD-042. Keep the candidate outside the installed module.
+The installed implementation applies `?.return(...)` directly to a fresh
+result. The historical candidate above still reproduces STD-042. Test the
+installed version with `python3 stdlib/tests/run.py cert_key cert_point`.
+
+## STD-046 — Async-local buffered stream
+
+Use the scoped-handle compiler at 1431ae0 with the installed buffered adapters.
+
+```sh
+d=$(mktemp -d)
+target/debug/corboc-rs emit-cpp docs/reproducers/std-freeze/clients/buffered_local.crb --stdlib-dir stdlib/src -o "$d/local.cpp"
+```
+
+Creating the reader in the async body reaches a missing linked requirement
+in backend lowering. The positive control `python3 stdlib/tests/run.py async_buffered`
+creates the adapters in the caller and exercises them across suspension.
+See [Stage 109](../../stages/109-buffered-streams.md).
+
+## Scoped iterator and issuer checks
+
+These cases use the installed sources.
+
+```sh
+for client in iter_capture iter_closure issuer_ranges; do
+    target/debug/corboc-rs check "docs/reproducers/std-freeze/clients/$client.crb" --stdlib-dir stdlib/src
+done
+```
+
+All three currently stop in ownership. See [STD-047](../../ISSUES.md#std-047--iteration-over-a-scoped-source)
+and [STD-049](../../ISSUES.md#std-049--dynamic-disjoint-ranges-for-issuer-verification).
+
+## Nested optional handle holder
+
+```sh
+target/release/corboc-rs check docs/reproducers/std-freeze/clients/nested_handle.crb --stdlib-dir stdlib/src
+```
+
+On 1431ae0 ownership rejects Result::Ok with DanglingTarget. This
+reproduces STD-054 with one scalar and a scoped handle, without HTTP.
+The source stays live across the match. The current compiler builds this
+case and its native binary exits 42. The scoped_handles package tests cover the three exits and reject
+access while masked. See [Stage 112](../../stages/112-http-streams.md).

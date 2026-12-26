@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Result};
+use std::io::buffered::{BufReader,BufferedError};
+use std::io::window::Window;
+
+#(datastack:region_size=2K)
+enum Fault { Broken(u8) }
+
+struct Source {
+    calls: usize;
+    requested: usize;
+
+    new() { self.calls = 0; self.requested = 0; }
+
+    pub fn read(self, buffer: [u8]) Result<usize,Fault> {
+        self.calls += 1;
+        self.requested = buffer.len();
+        if self.calls == 1 {
+            buffer[0] = 10;
+            buffer[1] = 20;
+            buffer[2] = 30;
+            return Result::Ok(3);
+        }
+        if self.calls == 2 { return Result::Err(Fault::Broken(17)); }
+        return Result::Ok(0);
+    }
+}
+
+fn main() i64 {
+    let source = Source::new();
+    let data = Window::new();
+    {
+        let reader = BufReader<Fault,Source>::new(Handle::new(source));
+        match reader.read(data.bytes[0..0]) {
+            Result::Ok(n) => { if n != 0 { return 1; } }, _ => { return 2; }
+        }
+        match reader.read(data.bytes[0..1]) {
+            Result::Ok(n) => { if n != 1 { return 3; } }, _ => { return 4; }
+        }
+        if data.bytes[0] != 10 { return 5; }
+        // Even a large read drains the two cached bytes first.
+        match reader.read(data.bytes) {
+            Result::Ok(n) => { if n != 2 { return 6; } }, _ => { return 7; }
+        }
+        if data.bytes[0] != 20 || data.bytes[1] != 30 { return 8; }
+        match reader.read(data.bytes[0..1]) {
+            Result::Err(BufferedError::Stream(Result::Err(Fault::Broken(code)))) => {
+                if code != 17 { return 9; }
+            },
+            _ => { return 10; }
+        }
+        match reader.read(data.bytes[0..1]) {
+            Result::Ok(n) => { if n != 0 { return 11; } }, _ => { return 12; }
+        }
+    }
+    if source.calls != 3 { return 13; }
+
+    if source.requested != 1024 { return 19; }
+
+    // One byte larger than the internal window distinguishes direct
+    // reads from a second refill followed by a copy.
+    data.bytes.push(0);
+    let other = Source::new();
+    {
+        let reader = BufReader<Fault,Source>::from_tcp(Handle::new(other));
+        match reader.read(data.bytes) {
+            Result::Ok(n) => { if n != 3 { return 14; } }, _ => { return 15; }
+        }
+        if data.bytes[2] != 30 { return 16; }
+        match reader.read(data.bytes) {
+            Result::Err(BufferedError::Stream(Result::Err(Fault::Broken(_)))) => {},
+            _ => { return 17; }
+        }
+    }
+    if other.calls != 2 || other.requested != 1025 { return 18; }
+    return 42;
+}

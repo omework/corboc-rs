@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::net::tls::record;
+use std::net::tls::record::Error;
+use std::Result;
+
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {
+        self.data.push(21); self.data.push(3); self.data.push(3);
+        self.data.push(0); self.data.push(2); self.data.push(1);
+        self.data.push(0); self.data.push(22);
+    }
+}
+
+struct Stream {
+    bytes: Bytes;
+    at: usize;
+    mode: usize;
+    new() {
+        self.bytes = Bytes::new();
+        self.at = 0;
+        self.mode = 0;
+    }
+    pub fn read(self, buffer: [u8]) Result<usize,()> {
+        if self.mode == 1 { return Result::Ok(0); }
+        if self.mode == 2 { return Result::Ok(buffer.len()+1); }
+        if self.mode == 3 { return Result::Err(()); }
+        buffer[0] = self.bytes.data[self.at];
+        self.at += 1;
+        return Result::Ok(1);
+    }
+    pub fn write(self, buffer: read [u8]) Result<usize,()> {
+        if self.mode == 1 { return Result::Ok(0); }
+        if self.mode == 2 { return Result::Ok(buffer.len()+1); }
+        if self.mode == 3 { return Result::Err(()); }
+        self.bytes.data[self.at] = buffer[0];
+        self.at += 1;
+        return Result::Ok(1);
+    }
+}
+
+fn main() i64 {
+    let io = Stream::new();
+    let wire = Bytes::new();
+    wire.data[5] = 9;
+    wire.data[7] = 99;
+    match record::read_record<(),Stream>(io,wire.data) {
+        Result::Ok(n) => { if n != 7 { return 1; } }, _ => { return 2; }
+    }
+    if io.at != 7 || wire.data[5] != 1 || wire.data[7] != 99 { return 3; }
+    io.at = 0;
+    wire.data[5] = 2;
+    match record::write_record<(),Stream>(io,wire.data[0..7]) {
+        Result::Ok(_) => {}, _ => { return 4; }
+    }
+    if io.at != 7 || io.bytes.data[5] != 2 || io.bytes.data[7] != 22 { return 5; }
+    io.at = 0;
+    match record::read_record<(),Stream>(io,wire.data[0..4]) {
+        Result::Err(Error::BufferTooSmall) => {}, _ => { return 6; }
+    }
+    if io.at != 0 { return 7; }
+    match record::read_record<(),Stream>(io,wire.data[0..6]) {
+        Result::Err(Error::BufferTooSmall) => {}, _ => { return 8; }
+    }
+    if io.at != 5 { return 9; }
+    io.mode = 1;
+    match record::read_record<(),Stream>(io,wire.data) {
+        Result::Err(Error::Truncated) => {}, _ => { return 10; }
+    }
+    match record::write_record<(),Stream>(io,wire.data[0..7]) {
+        Result::Err(Error::Transport) => {}, _ => { return 11; }
+    }
+    io.mode = 2;
+    while io.mode <= 3 {
+        match record::read_record<(),Stream>(io,wire.data) {
+            Result::Err(Error::Transport) => {}, _ => { return 12; }
+        }
+        match record::write_record<(),Stream>(io,wire.data[0..7]) {
+            Result::Err(Error::Transport) => {}, _ => { return 13; }
+        }
+        io.mode += 1;
+    }
+    return 42;
+}

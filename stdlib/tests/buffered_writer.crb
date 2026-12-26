@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Result};
+use std::io::buffered::{BufWriter,BufferedError};
+use std::io::window::Window;
+
+#(datastack:region_size=1K)
+enum Fault { Broken(u8) }
+
+struct Sink {
+    calls: usize;
+    accepted: usize;
+    first: u8;
+
+    new() { self.calls = 0; self.accepted = 0; self.first = 0; }
+
+    pub fn write(self, buffer: read [u8]) Result<usize,Fault> {
+        self.calls += 1;
+        if self.calls == 2 { return Result::Err(Fault::Broken(17)); }
+        if self.calls == 3 { return Result::Ok(0); }
+        self.first = buffer[0];
+        if self.calls == 1 {
+            self.accepted += 1;
+            return Result::Ok(1);
+        }
+        self.accepted += buffer.len();
+        return Result::Ok(buffer.len());
+    }
+}
+
+fn main() i64 {
+    let sink = Sink::new();
+    let data = Window::new();
+    data.bytes[0] = 7;
+    data.bytes[1] = 8;
+    {
+        let writer = BufWriter<Fault,Sink>::new(Handle::new(sink));
+        match writer.write(data.bytes[0..3]) {
+            Result::Ok(n) => { if n != 3 { return 1; } }, _ => { return 2; }
+        }
+        match writer.flush() {
+            Result::Err(BufferedError::Stream(Result::Err(Fault::Broken(code)))) => {
+                if code != 17 { return 3; }
+            },
+            _ => { return 4; }
+        }
+        match writer.flush() {
+            Result::Err(BufferedError::WriteZero) => {}, _ => { return 5; }
+        }
+        match writer.flush() { Result::Ok(_) => {}, _ => { return 6; } }
+        match writer.flush() { Result::Ok(_) => {}, _ => { return 7; } }
+        // Leave a pending byte. Destruction does no I/O.
+        match writer.write(data.bytes[0..1]) {
+            Result::Ok(n) => { if n != 1 { return 8; } }, _ => { return 9; }
+        }
+    }
+    if sink.calls != 4 || sink.accepted != 3 || sink.first != 8 { return 10; }
+
+    // Only the remaining prefix fits. Empty writes never trigger a flush.
+    {
+        let writer = BufWriter<Fault,Sink>::from_tcp(Handle::new(sink));
+        match writer.write(data.bytes[0..1]) { Result::Ok(_) => {}, _ => { return 11; } }
+        match writer.write(data.bytes) {
+            Result::Ok(n) => { if n != 1023 { return 12; } }, _ => { return 13; }
+        }
+        match writer.write(data.bytes[0..0]) {
+            Result::Ok(n) => { if n != 0 { return 14; } }, _ => { return 15; }
+        }
+        match writer.write(data.bytes[1..2]) {
+            Result::Ok(n) => { if n != 1 { return 16; } }, _ => { return 17; }
+        }
+    }
+    if sink.calls != 5 || sink.accepted != 1027 || sink.first != 7 { return 18; }
+    return 42;
+}

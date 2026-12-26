@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::net::tls::record::{RecordCipher,Error};
+use std::Result;
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new(){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+struct Pipe {
+    bytes: Bytes;
+    used: usize;
+    at: usize;
+    limit: usize;
+    new() {
+        self.bytes = Bytes::new();
+        self.used = 0;
+        self.at = 0;
+        self.limit = 24;
+    }
+
+    pub fn write(self, input: read [u8]) Result<usize,()> {
+        if self.used >= self.limit { return Result::Err(()); }
+        let n: usize = 0;
+        while n < input.len() {
+            if n == 7 || self.used == self.limit { break; }
+            self.bytes.data[self.used] = input[n];
+            self.used += 1;
+            n += 1;
+        }
+        return Result::Ok(n);
+    }
+
+    pub fn read(self, output: [u8]) Result<usize,()> {
+        let n: usize = 0;
+        while n < output.len() {
+            if n == 4 || self.at == self.used { break; }
+            output[n] = self.bytes.data[self.at];
+            self.at += 1;
+            n += 1;
+        }
+        return Result::Ok(n);
+    }
+}
+
+fn main() i64 {
+    let key = Bytes::new();
+    let iv = Bytes::new();
+    let out = Bytes::new();
+    let wire = Bytes::new();
+    let pipe = Pipe::new();
+    let writer = RecordCipher::writer(key.data[0..16],iv.data[0..12]);
+    let reader = RecordCipher::reader(key.data[0..16],iv.data[0..12]);
+    match writer.close_notify<(),Pipe>(pipe,out.data,wire.data) {
+        Result::Ok(_) => {}, _ => { return 1; }
+    }
+    if pipe.used != 24 { return 2; }
+    match writer.close_notify<(),Pipe>(pipe,out.data,wire.data) {
+        Result::Err(Error::Closed) => {}, _ => { return 3; }
+    }
+    match reader.receive_record<(),Pipe>(pipe,wire.data[0..4],out.data) {
+        Result::Err(Error::BufferTooSmall) => {}, _ => { return 4; }
+    }
+    if pipe.at != 0 { return 5; }
+    match reader.receive_record<(),Pipe>(pipe,wire.data,out.data) {
+        Result::Ok(meta) => { if !meta.is_close_notify() { return 6; } }, _ => { return 7; }
+    }
+    if pipe.at != 24 || out.data[0] != 1 || out.data[1] != 0 { return 8; }
+    let sender = RecordCipher::writer(key.data[0..16],iv.data[0..12]);
+    let receiver = RecordCipher::reader(key.data[0..16],iv.data[0..12]);
+    pipe.at = 0;
+    pipe.used = 0;
+    pipe.limit = 9;
+    match sender.close_notify<(),Pipe>(pipe,out.data,wire.data) {
+        Result::Err(Error::Transport) => {}, _ => { return 9; }
+    }
+    match sender.close_notify<(),Pipe>(pipe,out.data,wire.data) {
+        Result::Err(Error::Failed) => {}, _ => { return 10; }
+    }
+    match receiver.receive_record<(),Pipe>(pipe,wire.data,out.data) {
+        Result::Err(Error::Truncated) => {}, _ => { return 11; }
+    }
+    match receiver.receive_record<(),Pipe>(pipe,wire.data,out.data) {
+        Result::Err(Error::Failed) => {}, _ => { return 12; }
+    }
+    // A corrupted tag must leave the destination untouched. A second
+    // read on that direction must fail without reaching the stream.
+    let payload = Bytes::new();
+    payload.data[0] = 9;
+    key.data[0] = 1;
+    let tx = RecordCipher::writer(key.data[0..16],iv.data[0..12]);
+    let rx = RecordCipher::reader(key.data[0..16],iv.data[0..12]);
+    pipe.at = 0;
+    pipe.used = 0;
+    pipe.limit = 24;
+    let kind: u8 = 23;
+    let padding: usize = 0;
+    match tx.send_record<(),Pipe>(pipe,kind,payload.data[0..2],padding,out.data,wire.data) {
+        Result::Ok(_) => {}, _ => { return 13; }
+    }
+    pipe.bytes.data[23] = pipe.bytes.data[23] ^ 1;
+    out.data[0] = 55;
+    match rx.receive_record<(),Pipe>(pipe,wire.data,out.data) {
+        Result::Err(Error::AuthenticationFailed) => {}, _ => { return 14; }
+    }
+    if out.data[0] != 55 { return 15; }
+    match rx.receive_record<(),Pipe>(pipe,wire.data,out.data) {
+        Result::Err(Error::Failed) => {}, _ => { return 16; }
+    }
+    return 42;
+}

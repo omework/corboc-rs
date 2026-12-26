@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Result};
+use std::io::asyn::buffered::{BufReader,BufWriter,BufferedError};
+
+#(datastack:region_size=1K)
+enum Fault { Broken }
+
+struct Data {
+    bytes: [u8];
+    new() { self.bytes.push(0); self.bytes.push(0); }
+}
+
+struct Source {
+    calls: usize;
+    new() { self.calls = 0; }
+
+    pub async fn read(self, buffer: [u8]) Result<usize,Fault> {
+        yield;
+        self.calls += 1;
+        if self.calls > 1 { return Result::Err(Fault::Broken); }
+        buffer[0] = 41;
+        buffer[1] = 42;
+        return Result::Ok(2);
+    }
+}
+
+struct Sink {
+    calls: usize;
+    last: u8;
+    new() { self.calls = 0; self.last = 0; }
+
+    pub async fn write(self, buffer: read [u8]) Result<usize,Fault> {
+        yield;
+        self.calls += 1;
+        if self.calls == 2 { return Result::Ok(0); }
+        self.last = buffer[0];
+        return Result::Ok(1);
+    }
+}
+
+async fn exercise(reader: BufReader<Fault,Source>, writer: BufWriter<Fault,Sink>, output: [u8]) i64 {
+    match reader.read(output[0..1]).await {
+        Result::Ok(n) => { if n != 1 { return 1; } }, _ => { return 2; }
+    }
+    match reader.read(output[1..2]).await {
+        Result::Ok(n) => { if n != 1 { return 3; } }, _ => { return 4; }
+    }
+    if output[0] != 41 || output[1] != 42 { return 5; }
+    match reader.read(output).await {
+        Result::Err(BufferedError::Stream(Result::Err(Fault::Broken))) => {},
+        _ => { return 6; }
+    }
+    match writer.write(output).await {
+        Result::Ok(n) => { if n != 2 { return 7; } }, _ => { return 8; }
+    }
+    match writer.flush().await {
+        Result::Err(BufferedError::WriteZero) => {}, _ => { return 9; }
+    }
+    match writer.flush().await { Result::Ok(_) => {}, _ => { return 10; } }
+    return 42;
+}
+
+fn main() i64 {
+    let source = Source::new();
+    let sink = Sink::new();
+    let data = Data::new();
+    let status: i64 = 0;
+    {
+        let reader = BufReader<Fault,Source>::new(Handle::new(source));
+        let writer = BufWriter<Fault,Sink>::new(Handle::new(sink));
+        // A dropped, unpolled read must release the wrapper and output.
+        { let cancelled = reader.read(data.bytes); }
+        let run = exercise(reader,writer,data.bytes);
+        // Test harness only. Drive the local task on this thread.
+        unchecked {
+            const frame = addrof(run);
+            @c++(includes={"stdint.h","string.h"}) {
+                uintptr_t word = 0;
+                memcpy(&word, ${frame}, sizeof(word));
+                auto* control = reinterpret_cast<DeferredControl*>(word);
+                CorboTaskResult result{};
+                corbo_task_block_on(control->task, &result);
+                auto* code = corbo_address_pointer(result.stack, result.address, 0, 8, 8);
+                memcpy(&${status}, code, 8);
+            }
+        }
+    }
+    if status != 42 { return status; }
+    if source.calls != 2 || sink.calls != 3 || sink.last != 42 { return 11; }
+    return 42;
+}

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::x509::{validate_server_chain,validate_server_path,CertificateError};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+}
+struct Bounds {
+    data: [u64];
+    new() { self.data.push(0); self.data.push(3); }
+}
+fn main() i64 {
+    let chain = Bytes::new();
+    let anchor = Bytes::new();
+    let name = Bytes::new();
+    let ranges = Bounds::new();
+    chain.data.push(48); chain.data.push(0);
+    name.data.push(97);
+    match validate_server_path(chain.data,ranges.data,1,anchor.data,name.data,1735689600) {
+        Result::Err(CertificateError::InvalidCertificate) => {}, _ => { return 1; }
+    }
+    match validate_server_chain(chain.data,anchor.data,name.data,1735689600) {
+        Result::Err(CertificateError::InvalidCertificate) => {}, _ => { return 2; }
+    }
+    name.data[0] = 45;
+    match validate_server_chain(chain.data,anchor.data,name.data,1735689600) {
+        Result::Err(CertificateError::NameMismatch) => {}, _ => { return 3; }
+    }
+    return 42;
+}

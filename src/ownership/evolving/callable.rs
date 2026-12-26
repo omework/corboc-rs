@@ -223,12 +223,18 @@ impl Engine<'_> {
         shapes: &ShapeTable,
         origin: LabelOrigin,
     ) -> Result<(), ValidationError> {
+        let when = state.reachable();
         let storage = state.structural(position, StructuralField::Storage);
-        let Some(StructuralValue::Storage(Some(address))) = storage.as_known() else {
+        // Inline positions are registered at argument birth. A target and
+        // its children are born under their carrier's presence guard. Their
+        // storage must be unique there, even when other arms have no target.
+        let Some(StructuralValue::Storage(Some(address))) = storage
+            .unique_under(&mut state.guards, when)
+            .map_err(guard_error)?
+        else {
             return Err(ValidationError::DanglingTarget(position.clone()));
         };
         let address = *address;
-        let when = state.reachable();
         out.origins.insert(address, source.clone());
         out.input_presence.insert(source.clone(), when);
         // A typed address is a leaf of the inline layout. Its external
@@ -253,11 +259,9 @@ impl Engine<'_> {
             let external = self.create_at(state, loan, schema, false, Some(address))?;
             let external = external
                 .value
-                .guarded_values(&mut state.guards, when)
+                .unique_under(&mut state.guards, when)
                 .map_err(guard_error)?
-                .into_iter()
-                .next()
-                .and_then(|(_, value)| value.as_ref())
+                .and_then(Option::as_ref)
                 .ok_or(ValidationError::InvalidAddressOrigin)?;
             let mut input = source.clone();
             input.path.push(Component::Target);

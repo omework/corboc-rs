@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Every proper prefix must ask for more input. A complete frame must
+//! stop before the sentinel, including when a checksum follows the data.
+
+#(datastack:region_size=4K)
+struct Wire {
+    bytes: [u8];
+
+    new() {
+        self.bytes.push(40); self.bytes.push(181); self.bytes.push(47); self.bytes.push(253);
+        // Two-byte content size, window descriptor, four-byte dictionary ID, checksum.
+        self.bytes.push(71); self.bytes.push(0);
+        self.bytes.push(1); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(2); self.bytes.push(0);
+        // Two raw bytes, then a final RLE block of 256 copies of byte 67.
+        self.bytes.push(16); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(65); self.bytes.push(66);
+        self.bytes.push(3); self.bytes.push(8); self.bytes.push(0); self.bytes.push(67);
+        // The envelope scanner budgets these bytes. Only decoding verifies their value.
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(99);
+    }
+}
+
+fn prefixes(bytes: read [u8], end: read usize) bool {
+    let n: usize = 0;
+    while n < end {
+        match frame_size(bytes[0..n]) {
+            Result::Ok(0) => {},
+            _ => { return false; }
+        }
+        n += 1;
+    }
+    match frame_size(bytes) {
+        Result::Ok(size) => { return size == end; },
+        _ => { return false; }
+    }
+}
+
+fn main() i64 {
+    let wire = Wire::new();
+    if !prefixes(wire.bytes,25) { return 1; }
+    // A block over 128 KiB is invalid even if its payload is missing.
+    wire.bytes[12] = 8;
+    wire.bytes[14] = 16;
+    match frame_size(wire.bytes) {
+        Result::Err(Error::InvalidData) => {}, _ => { return 2; }
+    }
+    wire.bytes[4] = 8;
+    match frame_size(wire.bytes[0..5]) {
+        Result::Err(Error::InvalidData) => {}, _ => { return 3; }
+    }
+    // Last skippable magic, 17 bytes of opaque data and the same sentinel.
+    wire.bytes[0] = 95; wire.bytes[1] = 42; wire.bytes[2] = 77; wire.bytes[3] = 24;
+    wire.bytes[4] = 17; wire.bytes[5] = 0; wire.bytes[6] = 0; wire.bytes[7] = 0;
+    if !prefixes(wire.bytes,25) { return 4; }
+    return 42;
+}

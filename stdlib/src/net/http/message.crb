@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The message owns the start line and header section. Accessors narrow
+//! their initialized storage to just the selected wire bytes.
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+pub struct Request {
+    line: [u8];
+    method_end: usize;
+    target_end: usize;
+    fields: Headers;
+    reader: BodyReader<E,T>;
+
+    new(stream: retain Handle<T>)
+    #(return: stream) {
+        line_space(self.line);
+        self.method_end = 0;
+        self.target_end = 0;
+        self.fields = Headers::new();
+        self.reader = BodyReader<E,T>::new(stream);
+    }
+
+    pub fn method(self: read) [u8]
+    #(return: self.line) {
+        return self.line[0..self.method_end];
+    }
+
+    pub fn target(self: read) [u8]
+    #(return: self.line) {
+        let start = self.method_end+1;
+        return self.line[start..self.target_end];
+    }
+
+    pub fn version(self: read) Version { return protocol(self.line[self.target_end+8]); }
+
+    pub fn headers(self: read) Headers
+    #(return: self.fields) { return self.fields; }
+
+    pub fn body(self) Option<BodyReader<E,T>>
+    #(return: self.reader) {
+        if self.reader.present { return Option::Some(self.reader); }
+        return Option::None;
+    }
+
+    // Called exactly once, before publishing any field to the client.
+    // False means no byte of this message was ever received.
+    fn read_head(self) Result<bool,ParseError<Result<usize,E>>> {
+        let size = self.reader.input.line(self.reader.byte,self.line,0,REQUEST_LINE_MAX_SIZE)?;
+        if size == 0 { return Result::Ok(false); }
+        let end = size-2;
+        let (method,target) = request_line(self.line[0..end]);
+        if method == 0 { return Result::Err(ParseError::InvalidStartLine); }
+        self.method_end = method;
+        self.target_end = target;
+        let rules = Framing::new();
+        self.reader.headers(self.fields,rules)?;
+        return Result::Ok(true);
+    }
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+pub struct Response {
+    line: [u8];
+    code: u16;
+    line_length: usize;
+    fields: Headers;
+    reader: BodyReader<E,T>;
+
+    new(stream: retain Handle<T>)
+    #(return: stream) {
+        line_space(self.line);
+        self.code = 0;
+        self.line_length = 0;
+        self.fields = Headers::new();
+        self.reader = BodyReader<E,T>::new(stream);
+    }
+
+    pub fn status(self: read) u16 {
+        let code = self.code;
+        return code;
+    }
+
+    pub fn reason(self: read) [u8]
+    #(return: self.line) {
+        return self.line[13..self.line_length];
+    }
+
+    pub fn version(self: read) Version { return protocol(self.line[7]); }
+
+    pub fn headers(self: read) Headers
+    #(return: self.fields) { return self.fields; }
+
+    pub fn body(self) Option<BodyReader<E,T>>
+    #(return: self.reader) {
+        if self.reader.present { return Option::Some(self.reader); }
+        return Option::None;
+    }
+
+    // Called exactly once, before publishing any field to the client.
+    // False means no byte of this message was ever received.
+    fn read_head(self) Result<bool,ParseError<Result<usize,E>>> {
+        let size = self.reader.input.line(self.reader.byte,self.line,0,REQUEST_LINE_MAX_SIZE)?;
+        if size == 0 { return Result::Ok(false); }
+        let end = size-2;
+        let status = response_status(self.line[0..end]);
+        if status == 0 { return Result::Err(ParseError::InvalidStartLine); }
+        self.code = status;
+        self.line_length = end;
+        let rules = Framing::new();
+        self.reader.headers(self.fields,rules)?;
+        return Result::Ok(true);
+    }
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+pub fn request(stream: retain Handle<T>) Result<Option<Request<E,T>>,ParseError<Result<usize,E>>>
+#(return: stream) {
+    let message = Request<E,T>::new(stream);
+    let received = message.read_head()?;
+    if !received { return Result::Ok(Option::None); }
+    return Result::Ok(Option::Some(message));
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+pub fn response(stream: retain Handle<T>) Result<Option<Response<E,T>>,ParseError<Result<usize,E>>>
+#(return: stream) {
+    let message = Response<E,T>::new(stream);
+    let received = message.read_head()?;
+    if !received { return Result::Ok(Option::None); }
+    return Result::Ok(Option::Some(message));
+}

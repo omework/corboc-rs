@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Option,Result};
+use std::net::http;
+use std::net::http::Version;
+
+#(datastack:region_size=64K)
+struct Source {
+    bytes: [u8];
+    at: usize;
+
+    new() {
+        self.at = 0;
+        // HTTP/1.0 200 OK, chunked, 1;abc, A, 0, End: yes, empty line.
+        self.bytes.push(72); self.bytes.push(84); self.bytes.push(84); self.bytes.push(80); self.bytes.push(47); self.bytes.push(49);
+        self.bytes.push(46); self.bytes.push(48); self.bytes.push(32); self.bytes.push(50); self.bytes.push(48); self.bytes.push(48);
+        self.bytes.push(32); self.bytes.push(79); self.bytes.push(75); self.bytes.push(13); self.bytes.push(10); self.bytes.push(84);
+        self.bytes.push(114); self.bytes.push(97); self.bytes.push(110); self.bytes.push(115); self.bytes.push(102); self.bytes.push(101);
+        self.bytes.push(114); self.bytes.push(45); self.bytes.push(69); self.bytes.push(110); self.bytes.push(99); self.bytes.push(111);
+        self.bytes.push(100); self.bytes.push(105); self.bytes.push(110); self.bytes.push(103); self.bytes.push(58); self.bytes.push(32);
+        self.bytes.push(99); self.bytes.push(104); self.bytes.push(117); self.bytes.push(110); self.bytes.push(107); self.bytes.push(101);
+        self.bytes.push(100); self.bytes.push(13); self.bytes.push(10); self.bytes.push(13); self.bytes.push(10); self.bytes.push(49);
+        self.bytes.push(59); self.bytes.push(97); self.bytes.push(98); self.bytes.push(99); self.bytes.push(13); self.bytes.push(10);
+        self.bytes.push(65); self.bytes.push(13); self.bytes.push(10); self.bytes.push(48); self.bytes.push(13); self.bytes.push(10);
+        self.bytes.push(69); self.bytes.push(110); self.bytes.push(100); self.bytes.push(58); self.bytes.push(32); self.bytes.push(121);
+        self.bytes.push(101); self.bytes.push(115); self.bytes.push(13); self.bytes.push(10); self.bytes.push(13); self.bytes.push(10);
+        self.bytes.push(33);
+    }
+
+    pub fn read(self, buffer: [u8]) Result<usize,()> {
+        if self.at == self.bytes.len() { return Result::Ok(0); }
+        buffer[0] = self.bytes[self.at];
+        self.at += 1;
+        return Result::Ok(1);
+    }
+}
+
+fn main() i64 {
+    let src = Source::new();
+    let dst = Source::new();
+    match http::response<(),Source>(Handle::new(src)) {
+        Result::Ok(Option::Some(response)) => {
+            if response.status() != 200 { return 1; }
+            match response.version() { Version::Http10 => {}, _ => { return 2; } }
+            { let bytes := response.reason(); if bytes.len() != 2 || bytes[1] != 75 { return 3; } }
+            match response.body() {
+                Option::Some(body) => {
+                    match body.read(dst.bytes[0..0]) {
+                        Result::Ok(0) => {}, _ => { return 20; }
+                    }
+                    match body.read(dst.bytes) {
+                        Result::Ok(n) => { if n != 1 || dst.bytes[0] != 65 { return 9; } },
+                        _ => { return 10; }
+                    }
+                    match body.read(dst.bytes) {
+                        Result::Ok(n) => { if n != 0 { return 11; } },
+                        _ => { return 12; }
+                    }
+                },
+                _ => { return 13; }
+            }
+        },
+        _ => { return 4; }
+    }
+    // The stream is restituted here. The next message starts with a sentinel.
+    if src.at != 72 { return 39; }
+    if src.bytes[src.at] != 33 { return 40; }
+    return 42;
+}

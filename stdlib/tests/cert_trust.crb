@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Extended vector. A successful return must execute P-256 verification.
+fn check_path_fixture(child: [u8], anchor: [u8], name: [u8]) i64 {
+    match validate_server_chain(child,anchor,name,1800000000) {
+        Result::Ok(_) => { return 42; }, _ => { return 4; }
+    }
+}

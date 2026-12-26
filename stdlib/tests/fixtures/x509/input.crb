@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Public fixture bytes are staged by run.py. Both files are smaller than
+// the initialized prefix. The validation instant is fixed inside both dates.
+#(if: target.os == "macos" || target.os == "linux")
+use std::sys::unix::{File,FileError};
+#(endif)
+#(if: target.os == "windows")
+use std::sys::win::{File,FileError};
+#(endif)
+use std::Result;
+use std::crypto::x509::{validate_server_chain,CertificateError};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn row(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn block(self) {
+        self.row(); self.row(); self.row(); self.row();
+        self.row(); self.row(); self.row(); self.row();
+    }
+    fn load(self, name: read u8) Result<usize,FileError> {
+        self.block(); self.block(); self.block();
+        self.block(); self.block(); self.block();
+        let path = Bytes::new();
+        let byte = name;
+        path.data.push(byte); path.data.push(0);
+        let file = File::open(path.data,0,false,384)?;
+        return file.read(self.data);
+    }
+}
+
+fn main() i64 {
+    let child = Bytes::new();
+    let anchor = Bytes::new();
+    let name = Bytes::new();
+    name.data.push(108); name.data.push(111); name.data.push(99);
+    name.data.push(97); name.data.push(108); name.data.push(104);
+    name.data.push(111); name.data.push(115); name.data.push(116);
+    let n = child.load(97)?.return(1);
+    let m = anchor.load(98)?.return(2);
+    if n != 364 || m != 366 { return 3; }
+    return check_path_fixture(child.data[0..n],anchor.data[0..m],name.data);
+}

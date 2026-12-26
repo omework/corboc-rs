@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::io::{File,FileMode,FilePerm,FileError,SeekFrom};
+use std::Result;
+
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+
+    new() {
+        self.data.push(65);
+        self.data.push(66);
+    }
+}
+
+fn exercise(fd: File) i64 {
+    let bytes = Bytes::new();
+    match fd.seek(SeekFrom::Start(-1)) {
+        Result::Err(FileError::InvalidOptions) => {}, _ => { return 15; }
+    }
+    match fd.read_at(bytes.data,9223372036854775807) {
+        Result::Err(FileError::InvalidOptions) => {}, _ => { return 16; }
+    }
+    match fd.truncate(9223372036854775808) {
+        Result::Err(FileError::InvalidOptions) => {}, _ => { return 17; }
+    }
+    match fd.write(bytes.data) { Result::Ok(2) => {}, _ => { return 1; } }
+    match fd.write_at(bytes.data[0..1],1) { Result::Ok(1) => {}, _ => { return 2; } }
+    match fd.stats() {
+        Result::Ok(info) => { if info.size() != 2 { return 3; } },
+        _ => { return 4; }
+    }
+    bytes.data[0] = 0;
+    match fd.read_at(bytes.data,0) { Result::Ok(2) => {}, _ => { return 5; } }
+    if bytes.data[0] != 65 || bytes.data[1] != 65 { return 6; }
+    match fd.seek(SeekFrom::Current(0)) { Result::Ok(2) => {}, _ => { return 7; } }
+    match fd.seek(SeekFrom::Start(0)) { Result::Ok(0) => {}, _ => { return 8; } }
+    match fd.truncate(1) { Result::Ok(_) => {}, _ => { return 9; } }
+    match fd.read(bytes.data) { Result::Ok(1) => {}, _ => { return 10; } }
+    match fd.sync_all() { Result::Ok(_) => {}, _ => { return 11; } }
+    return 42;
+}
+
+fn main() i64 {
+    match File::create("a",FileMode::READ_WRITE | FileMode::CREATE_NEW,FilePerm::Perm(384)) {
+        Result::Ok(fd) => {
+            let code = exercise(fd);
+            if code != 42 { return code; }
+        },
+        _ => { return 12; }
+    }
+    match File::rename("a","b") { Result::Ok(_) => {}, _ => { return 13; } }
+    match File::open("b",FileMode::READ_ONLY) {
+        Result::Ok(reader) => {
+            let buffer = Bytes::new();
+            buffer.data[0] = 0;
+            match reader.read(buffer.data) { Result::Ok(1) => {}, _ => { return 18; } }
+            if buffer.data[0] != 65 { return 19; }
+            match reader.write_at(buffer.data,0) {
+                Result::Err(FileError::InvalidOptions) => {}, _ => { return 20; }
+            }
+        },
+        _ => { return 21; }
+    }
+    match File::delete("b") { Result::Ok(_) => {}, _ => { return 14; } }
+    return 42;
+}

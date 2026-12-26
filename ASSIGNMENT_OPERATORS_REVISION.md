@@ -66,6 +66,25 @@ from that produced result transports its existing contract; it does not
 cancel the obligation or convert the result into an unrestricted definitive
 possession. This differs from retaining an already acquired named source.
 
+### Deferred improvement — automatic copying of enums
+
+Revisit this after the std migration. The current implicit copy rule for
+`=` remains limited to primitive scalars. No enum qualifies today.
+
+The proposal starts with payload-free enums such as `enum Fault { Broken }`.
+For enums with payloads, consider requiring every payload in every variant
+to qualify recursively. For example, `enum FileError { InvalidPath, Os(i64) }`
+would be a candidate. An enum containing a `Handle<T>` must never duplicate
+its exclusive acquisition. Eligibility for structs remains undecided.
+
+The motivating operation is `let copied = e;` inside a `Result::Err(e)`
+match arm. A qualifying copy would create an independent value and leave
+the original payload's restitution intact. This proposal changes neither
+argument nor return contracts. Generic buffered streams still need to
+preserve errors of arbitrary type. See [Stage 109](docs/stages/109-buffered-streams.md).
+
+Before adoption, verify that copying preserves cleanup and ownership
+guarantees and measure generated code for representative layouts.
 
 ## 3. Temporary assignment: `:=`
 

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Each completed input chunk produces one independent Zstandard frame.
+use std::{Handle,Result};
+use std::compression::stream::Cursor;
+
+pub struct Encoder {
+    input: Handle<[u8]>;
+    pending: Handle<[u8]>;
+    workspace: Handle<[u64]>;
+    dictionary: Handle<[u8]>;
+    params: Params;
+    cursor: Cursor;
+
+    pub new(level: read u32, checksum: read bool, input: retain Handle<[u8]>, pending: retain Handle<[u8]>,
+            workspace: retain Handle<[u64]>, dictionary: retain Handle<[u8]>)
+    #(return: (input,pending,workspace,dictionary)) {
+        self.input = input;
+        self.pending = pending;
+        self.workspace = workspace;
+        self.params = Params::new();
+        self.params.level = level;
+        self.params.checksum = checksum;
+        self.dictionary = dictionary;
+        self.cursor = Cursor::new();
+    }
+
+    pub fn consumed(self: read) usize { let n = self.cursor.accepted; return n; }
+    pub fn finished(self: read) bool { let done = self.cursor.done; return done; }
+    pub fn reset(self) { self.cursor = Cursor::new(); }
+
+    // Return the output count. Re-submit the suffix after consumed().
+    pub fn process(self, input: read [u8], output: [u8], finish: read bool) Result<usize,Error> {
+        if self.cursor.failed { return Result::Err(Error::InvalidState); }
+        if self.cursor.ending && input.len() != 0 { return Result::Err(Error::InvalidState); }
+        let capacity = self.input.len();
+        if capacity == 0 || capacity > 4294967295 { return Result::Err(Error::InvalidParams); }
+        if self.pending.len() < capacity * 2 + 128 { return Result::Err(Error::InvalidParams); }
+        self.cursor.begin();
+        loop {
+            if !self.cursor.drain(*self.pending,output) { break; }
+            if self.cursor.ending { self.cursor.done = true; break; }
+            self.cursor.fill(input,*self.input,finish);
+            if self.cursor.used < capacity && !self.cursor.ending { break; }
+            if self.cursor.used == 0 && self.cursor.seen { self.cursor.done = true; break; }
+            // Leave a sticky error on any failed codec operation.
+            self.cursor.failed = true;
+            let block = self.input.range(0,self.cursor.used);
+            let size = compress_with_dictionary(block,*self.pending,self.params,*self.workspace,*self.dictionary)?;
+            self.cursor.failed = false;
+            self.cursor.used = 0;
+            self.cursor.count = size;
+            self.cursor.seen = true;
+        }
+        let n = self.cursor.written;
+        return Result::Ok(n);
+    }
+}
+
+// Validate a complete frame before exposing any of its output.
+pub struct Decoder {
+    encoded: Handle<[u8]>;
+    decoded: Handle<[u8]>;
+    workspace: Handle<[u8]>;
+    dictionary: Handle<[u8]>;
+    cursor: Cursor;
+
+    pub new(encoded: retain Handle<[u8]>, decoded: retain Handle<[u8]>,
+            workspace: retain Handle<[u8]>, dictionary: retain Handle<[u8]>)
+    #(return: (encoded,decoded,workspace,dictionary)) {
+        self.encoded = encoded;
+        self.decoded = decoded;
+        self.workspace = workspace;
+        self.dictionary = dictionary;
+        self.cursor = Cursor::new();
+    }
+
+    pub fn consumed(self: read) usize { let n = self.cursor.accepted; return n; }
+    pub fn finished(self: read) bool { let done = self.cursor.done; return done; }
+    pub fn reset(self) { self.cursor = Cursor::new(); }
+
+    // A truncated prefix can be completed in a later call. A malformed
+    // frame, exhausted frame budget or incomplete final input needs reset.
+    pub fn process(self, input: read [u8], output: [u8], finish: read bool) Result<usize,Error> {
+        if self.cursor.failed { return Result::Err(Error::InvalidState); }
+        if self.cursor.ending && input.len() != 0 { return Result::Err(Error::InvalidState); }
+        let capacity = self.encoded.len();
+        if capacity == 0 { return Result::Err(Error::InvalidParams); }
+        self.cursor.begin();
+        loop {
+            if !self.cursor.drain(*self.decoded,output) { break; }
+            self.cursor.fill(input,*self.encoded,finish);
+            if self.cursor.used == 0 && self.cursor.seen {
+                if self.cursor.ending { self.cursor.done = true; }
+                break;
+            }
+            let consumed: usize = 0;
+            let produced: usize = 0;
+            self.cursor.failed = true;
+            {
+                let prefix = self.encoded.range(0,self.cursor.used);
+                consumed = frame_size(prefix)?;
+                if consumed != 0 {
+                    let frame = prefix[0..consumed];
+                    produced = decompress_with_dictionary(frame,*self.decoded,*self.workspace,*self.dictionary)?;
+                }
+            }
+            if consumed == 0 {
+                if self.cursor.ending { return Result::Err(Error::TruncatedInput); }
+                if self.cursor.used == capacity { return Result::Err(Error::FrameTooLarge); }
+                self.cursor.failed = false;
+                break;
+            }
+            self.cursor.failed = false;
+            self.cursor.advance(*self.encoded,consumed,produced);
+        }
+        let n = self.cursor.written;
+        return Result::Ok(n);
+    }
+}

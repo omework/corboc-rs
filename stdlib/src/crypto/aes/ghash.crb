@@ -39,6 +39,12 @@ struct Ghash {
         let last = self.low ^ b;
         let top = self.h;
         let bottom = self.l;
+        if product_available() {
+            let (high,low) = accelerated_product(first,last,top,bottom);
+            self.high = high;
+            self.low = low;
+            return;
+        }
         let x: u64 = 0;
         let y: u64 = 0;
         let i: usize = 0;
@@ -78,4 +84,50 @@ struct Ghash {
         let b = length64(size)*8;
         self.absorb(a,b);
     }
+}
+
+// GHASH numbers coefficients from the most significant transmitted bit.
+// PMULL and PCLMUL number them from the least significant bit.
+fn reverse_word(value: read u64) u64 {
+    let x = value;
+    let mask: u64 = 6148914691236517205;
+    x = ((x & mask) << 1) | ((x >> 1) & mask);
+    mask = 3689348814741910323;
+    x = ((x & mask) << 2) | ((x >> 2) & mask);
+    mask = 1085102592571150095;
+    x = ((x & mask) << 4) | ((x >> 4) & mask);
+    mask = 71777214294589695;
+    x = ((x & mask) << 8) | ((x >> 8) & mask);
+    mask = 281470681808895;
+    x = ((x & mask) << 16) | ((x >> 16) & mask);
+    return ((x & 4294967295) << 32) | (x >> 32);
+}
+
+fn fold(value: read u64) u64 {
+    // Shift only bits which fit the low word. carry() receives the rest.
+    let one = (value & 9223372036854775807) << 1;
+    let two = (value & 4611686018427387903) << 2;
+    let seven = (value & 144115188075855871) << 7;
+    return value ^ one ^ two ^ seven;
+}
+
+fn carry(value: read u64) u64 {
+    return (value >> 63) ^ (value >> 62) ^ (value >> 57);
+}
+
+// As in the original std, fold the upper 128 coefficients and then
+// the at-most-seven bits that crossed the boundary during that fold.
+fn accelerated_product(first: read u64, last: read u64, top: read u64, bottom: read u64) (u64,u64) {
+    let a = reverse_word(first);
+    let b = reverse_word(last);
+    let c = reverse_word(top);
+    let d = reverse_word(bottom);
+    let (p0,p1) = carryless(a,c);
+    let (q0,q1) = carryless(a,d);
+    let (r0,r1) = carryless(b,c);
+    let (s0,s1) = carryless(b,d);
+    let middle = s0 ^ q1 ^ r1;
+    let x = p0 ^ fold(middle) ^ fold(carry(s1));
+    let y = p1 ^ q0 ^ r0 ^ fold(s1) ^ carry(middle);
+    return (reverse_word(x),reverse_word(y));
 }

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::io::{File,FileMode,FilePerm,FileError};
+use std::Result;
+
+#(datastack:region_size=4K)
+fn main() i64 {
+    match File::open("",FileMode::READ) {
+        Result::Err(FileError::InvalidPath) => {}, _ => { return 1; }
+    }
+    match File::open("a",FileMode::READ | FileMode::TRUNCATE) {
+        Result::Err(FileError::InvalidOptions) => {}, _ => { return 2; }
+    }
+    match File::create("a",FileMode::WRITE,FilePerm::Perm(512)) {
+        Result::Err(FileError::InvalidOptions) => {}, _ => { return 3; }
+    }
+    match File::open("missing",FileMode::READ) {
+        Result::Err(FileError::Os(code)) => { if code >= 0 { return 4; } },
+        _ => { return 5; }
+    }
+    return 42;
+}

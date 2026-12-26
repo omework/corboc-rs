@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Check input budgets and sticky errors without large codec workspaces.
+use std::{Handle,Result};
+use std::compression::gzip;
+use std::compression::zstd;
+
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() { self.data.push(0); self.data.push(0); }
+}
+
+fn main() i64 {
+    let source = Bytes::new();
+    let result = Bytes::new();
+    let encoded = Bytes::new();
+    let decoded = Bytes::new();
+    let scratch = Bytes::new();
+    let dictionary = Bytes::new();
+    {
+        let reader = gzip::Decoder::new(Handle::new(encoded.data),Handle::new(decoded.data));
+        match reader.process(source.data,result.data,false) {
+            Result::Err(FrameTooLarge) => {}, _ => { return 1; }
+        }
+        match reader.process(source.data,result.data,false) {
+            Result::Err(InvalidState) => {}, _ => { return 2; }
+        }
+        reader.reset();
+        match reader.process(source.data[0..0],result.data,true) {
+            Result::Err(TruncatedInput) => {}, _ => { return 3; }
+        }
+    }
+    {
+        let reader = zstd::Decoder::new(Handle::new(encoded.data),Handle::new(decoded.data),
+                                       Handle::new(scratch.data),Handle::new(dictionary.data));
+        match reader.process(source.data,result.data,false) {
+            Result::Err(FrameTooLarge) => {}, _ => { return 4; }
+        }
+        match reader.process(source.data,result.data,false) {
+            Result::Err(InvalidState) => {}, _ => { return 5; }
+        }
+        reader.reset();
+        match reader.process(source.data[0..0],result.data,true) {
+            Result::Err(TruncatedInput) => {}, _ => { return 6; }
+        }
+    }
+    encoded.data[0] = 42;
+    if encoded.data[0] != 42 { return 7; }
+    return 42;
+}

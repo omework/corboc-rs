@@ -3,7 +3,9 @@
 **Status** — Agreed ownership rules. The implementation uses the shared
 pipeline through native execution. See [Stage 108](docs/stages/108-scoped-handles.md)
 for the supported protocol and tests. The buffered reader here illustrates
-a client of the API.
+a client of the API. [Stage 109](docs/stages/109-buffered-streams.md)
+covers the blocking and async implementations, including their owned
+byte windows and native stream restitution tests.
 
 ## Agreed model
 

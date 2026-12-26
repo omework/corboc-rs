@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+fn check_path_fixture(child: [u8], anchor: [u8], name: [u8]) i64 {
+    match validate_server_chain(child,anchor,name,0) {
+        Result::Err(CertificateError::InvalidTime) => {}, _ => { return 4; }
+    }
+    name[0] = 97;
+    match validate_server_chain(child,anchor,name,1800000000) {
+        Result::Err(CertificateError::NameMismatch) => {}, _ => { return 5; }
+    }
+    name[0] = 108;
+    // Invalidate only the signature encoding. The earlier DNS and
+    // certificate profile checks must succeed to reach UntrustedChain.
+    if child[294] != 48 { return 6; }
+    child[294] = 49;
+    match validate_server_chain(child,anchor,name,1800000000) {
+        Result::Err(CertificateError::UntrustedChain) => {}, _ => { return 7; }
+    }
+    return 42;
+}

@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! The certificate profile uses P-256 keys exclusively.
+use std::crypto::p256;
+
+pub struct PublicKey {
+    key: p256::PublicKey;
+
+    new(key: retain p256::PublicKey)
+    #(return: key) {
+        self.key = key;
+    }
+
+    // Extract the successful temporary directly. A named result would
+    // keep the key attached to its original variant.
+    pub fn from_p256_sec1(encoded: read [u8]) Result<PublicKey,CertificateError> {
+        let key = p256::PublicKey::from_sec1_uncompressed(encoded)?.return(Result::Err(CertificateError::InvalidCertificate));
+        return Result::Ok(PublicKey::new(key));
+    }
+
+    pub fn from_der(input: read [u8]) Result<PublicKey,CertificateError> {
+        let key = p256::PublicKey::from_der(input)?.return(Result::Err(CertificateError::InvalidCertificate));
+        return Result::Ok(PublicKey::new(key));
+    }
+
+    pub fn from_pem(input: read [u8], scratch: [u8]) Result<PublicKey,CertificateError> {
+        let label = PublicLabel::new();
+        match pem::decode(input,label.bytes,scratch) {
+            Result::Ok(count) => { return PublicKey::from_der(scratch[0..count]); },
+            Result::Err(BufferTooSmall) => { return Result::Err(CertificateError::BufferTooSmall); },
+            _ => { return Result::Err(CertificateError::InvalidCertificate); }
+        }
+    }
+
+    pub fn to_der(self: read, output: [u8]) Result<usize,CertificateError> {
+        match self.key.to_der(output) {
+            Result::Ok(n) => { let size = n; return Result::Ok(size); },
+            _ => { return Result::Err(CertificateError::BufferTooSmall); }
+        }
+    }
+
+    pub fn to_pem(self: read, output: [u8]) Result<usize,CertificateError> {
+        match self.key.to_pem(output) {
+            Result::Ok(n) => { let size = n; return Result::Ok(size); },
+            _ => { return Result::Err(CertificateError::BufferTooSmall); }
+        }
+    }
+
+    pub fn verify_ecdsa_sha256(self: read, message: read [u8], signature: read [u8]) Result<bool,CertificateError> {
+        match p256::verify_sha256(self.key,message,signature) {
+            Result::Ok(valid) => { let result = valid; return Result::Ok(result); },
+            _ => { return Result::Err(CertificateError::InvalidCertificate); }
+        }
+    }
+}
+
+struct PublicLabel {
+    bytes: [u8];
+    new() {
+        self.bytes.push(80); self.bytes.push(85); self.bytes.push(66); self.bytes.push(76);
+        self.bytes.push(73); self.bytes.push(67); self.bytes.push(32); self.bytes.push(75);
+        self.bytes.push(69); self.bytes.push(89);
+    }
+}

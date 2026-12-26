@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! HTTP/1 stream framing. Read one byte at a time for delimiters so a
+//! pipelined message always remains with the caller's reader.
+use std::{Handle,Option};
+
+// Only initialized positions can be handed to a reader. Use finite batches
+// for the 8 KiB line and 32 KiB section budgets.
+fn eight(bytes: [u8]) {
+    bytes.push(0); bytes.push(0); bytes.push(0); bytes.push(0);
+    bytes.push(0); bytes.push(0); bytes.push(0); bytes.push(0);
+}
+
+fn row(bytes: [u8]) {
+    eight(bytes); eight(bytes); eight(bytes); eight(bytes);
+    eight(bytes); eight(bytes); eight(bytes); eight(bytes);
+}
+
+fn block(bytes: [u8]) {
+    row(bytes); row(bytes); row(bytes); row(bytes);
+    row(bytes); row(bytes); row(bytes); row(bytes);
+}
+
+fn page(bytes: [u8]) {
+    block(bytes); block(bytes); block(bytes); block(bytes);
+    block(bytes); block(bytes); block(bytes); block(bytes);
+}
+
+fn line_space(bytes: [u8]) { page(bytes); page(bytes); }
+
+pub struct Headers {
+    bytes: [u8];
+    count: usize;
+
+    new() {
+        self.count = 0;
+        line_space(self.bytes); line_space(self.bytes);
+        line_space(self.bytes); line_space(self.bytes);
+    }
+
+    pub fn len(self: read) usize {
+        let n = self.count;
+        return n;
+    }
+
+    // Only validated complete lines count. The ordinal is checked before
+    // this walk, so a colon and CRLF exist for every selected line.
+    fn start(self: read, index: read usize) usize {
+        let i: usize = 0;
+        let at: usize = 0;
+        while i < index {
+            at = delimiter(self.bytes,at,13);
+            at += 2;
+            i += 1;
+        }
+        return at;
+    }
+
+    pub fn name(self: read, index: read usize) Option<[u8]>
+    #(return: self.bytes) {
+        if index >= self.count { return Option::None; }
+        let first = self.start(index);
+        let end = delimiter(self.bytes,first,58);
+        return Option::Some(self.bytes[first..end]);
+    }
+
+    pub fn value(self: read, index: read usize) Option<[u8]>
+    #(return: self.bytes) {
+        if index >= self.count { return Option::None; }
+        let at = self.start(index);
+        at = delimiter(self.bytes,at,58);
+        let end = delimiter(self.bytes,at+1,13);
+        let (first,last) = trim(self.bytes,at+1,end);
+        return Option::Some(self.bytes[first..last]);
+    }
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+struct Input {
+    stream: Handle<T>;
+    new(stream: retain Handle<T>)
+    #(return: stream) { self.stream = stream; }
+
+    fn receive(self, buffer: [u8]) Result<usize,ParseError<Result<usize,E>>> {
+        let limit = buffer.len();
+        let result = ParseError::Read(self.stream.read(buffer));
+        match result {
+            ParseError::Read(Result::Ok(n)) => {
+                if n > limit { return Result::Err(ParseError::InvalidReadCount); }
+                let count = n;
+                return Result::Ok(count);
+            },
+            _ => {}
+        }
+        return Result::Err(result);
+    }
+
+    // Zero denotes clean initial EOF. A complete line includes both
+    // delimiter bytes in its count, even when the line itself is empty.
+    fn line(self, byte: [u8], output: [u8], start: read usize, limit: read usize) Result<usize,ParseError<Result<usize,E>>> {
+        let n: usize = 0;
+        let cr = false;
+        while true {
+            let count = self.receive(byte)?;
+            if cr {
+                if count == 0 { return Result::Err(ParseError::UnexpectedEof); }
+                if byte[0] != 10 {
+                    if limit == 0 { return Result::Err(ParseError::InvalidChunk); }
+                    return Result::Err(ParseError::InvalidHeader);
+                }
+                return Result::Ok(n+2);
+            }
+            if count == 0 {
+                if n == 0 { return Result::Ok(0); }
+                return Result::Err(ParseError::UnexpectedEof);
+            }
+            let b = byte[0];
+            if b == 13 { cr = true; continue; }
+            if limit == 0 { return Result::Err(ParseError::InvalidChunk); }
+            if b == 10 { return Result::Err(ParseError::InvalidHeader); }
+            if n == limit { return Result::Err(ParseError::LineTooLong); }
+            if start+n >= output.len() { return Result::Err(ParseError::HeadersTooLarge); }
+            output[start+n] = b;
+            n += 1;
+        }
+        return Result::Err(ParseError::UnexpectedEof);
+    }
+}
+
+#(type:E)
+#(type:T with {fn read(self, buffer: [u8]) Result<usize,E>;})
+pub struct BodyReader {
+    input: Input<E,T>;
+    byte: [u8];
+    scratch: [u8];
+    remaining: u64;
+    chunked: bool;
+    present: bool;
+    delimiter: bool;
+    finished: bool;
+
+    new(stream: retain Handle<T>)
+    #(return: stream) {
+        self.input = Input<E,T>::new(stream);
+        self.byte.push(0);
+        line_space(self.scratch);
+        self.remaining = 0;
+        self.chunked = false;
+        self.present = false;
+        self.delimiter = false;
+        self.finished = false;
+    }
+
+    fn section(self, fields: Headers, rules: Framing) Result<usize,ParseError<Result<usize,E>>> {
+        let at: usize = 0;
+        while true {
+            let size = self.input.line(self.byte,fields.bytes,at,HEADER_LINE_MAX_SIZE)?;
+            if size == 0 { return Result::Err(ParseError::UnexpectedEof); }
+            if at+size > HEADERS_MAX_SIZE { return Result::Err(ParseError::HeadersTooLarge); }
+            if size == 2 { break; }
+            if fields.count == HEADER_COUNT_MAX { return Result::Err(ParseError::TooManyHeaders); }
+            let end = at+size-2;
+            fields.bytes[end] = 13;
+            fields.bytes[end+1] = 10;
+            fields.count += 1;
+            at += size;
+        }
+        fields.bytes[at] = 13;
+        fields.bytes[at+1] = 10;
+        let checked = validate(fields,rules);
+        if checked == 1 { return Result::Err(ParseError::InvalidHeader); }
+        if checked == 2 { return Result::Err(ParseError::InvalidFraming); }
+        return Result::Ok(at+2);
+    }
+
+    fn headers(self, fields: Headers, rules: Framing) Result<(),ParseError<Result<usize,E>>> {
+        self.section(fields,rules)?;
+        self.present = rules.length_seen || rules.chunked;
+        self.chunked = rules.chunked;
+        self.remaining = rules.length;
+        return Result::Ok(());
+    }
+
+    fn trailers(self) Result<(),ParseError<Result<usize,E>>> {
+        let fields = Headers::new();
+        let rules = Framing::new();
+        self.section(fields,rules)?;
+        if rules.length_seen || rules.chunked { return Result::Err(ParseError::InvalidFraming); }
+        return Result::Ok(());
+    }
+
+    fn chunk(self) Result<(),ParseError<Result<usize,E>>> {
+        if self.delimiter {
+            let end = self.input.line(self.byte,self.scratch,0,0)?;
+            if end == 0 { return Result::Err(ParseError::UnexpectedEof); }
+            self.delimiter = false;
+        }
+        let size = self.input.line(self.byte,self.scratch,0,HEADER_LINE_MAX_SIZE)?;
+        if size == 0 { return Result::Err(ParseError::UnexpectedEof); }
+        let end = size-2;
+        let (valid,count) = payload_length(self.scratch[0..end],true);
+        if !valid { return Result::Err(ParseError::InvalidChunk); }
+        if count == 0 {
+            self.trailers()?;
+            self.finished = true;
+        }
+        self.remaining = count;
+        return Result::Ok(());
+    }
+
+    // One read never crosses a chunk boundary. Empty destinations do not
+    // acknowledge a pending delimiter or cause a read of the next size.
+    pub fn read(self, output: [u8]) Result<usize,ParseError<Result<usize,E>>> {
+        let space = output.len();
+        if self.finished || space == 0 { return Result::Ok(0); }
+        if self.chunked && self.remaining == 0 { self.chunk()?; }
+        if self.remaining == 0 { return Result::Ok(0); }
+        let end = bounded_count(space,self.remaining);
+        let count = self.input.receive(output[0..end])?;
+        if count == 0 { return Result::Err(ParseError::UnexpectedEof); }
+        self.remaining -= wide_count(count);
+        if self.remaining == 0 {
+            if self.chunked { self.delimiter = true; }
+            else { self.finished = true; }
+        }
+        return Result::Ok(count);
+    }
+}
+
+fn delimiter(bytes: read [u8], first: read usize, needle: read u8) usize {
+    let at = first;
+    let size = bytes.len();
+    while at < size {
+        if bytes[at] == needle { break; }
+        at += 1;
+    }
+    return at;
+}
+
+// Section is also used for complete in-memory inputs. The stream has
+// already checked all budgets and supplied the final empty line. Preserve
+// the distinction between malformed fields and ambiguous framing.
+fn validate(fields: read Headers, rules: Framing) u8 {
+    let cursor = Section::new(0);
+    while cursor.advance(fields.bytes,0,rules) {}
+    if cursor.ambiguous { return 2; }
+    if cursor.malformed || cursor.fields != fields.count { return 1; }
+    return 0;
+}
+
+// A wire length is u64 even when the target's byte indices are narrower.
+fn wide_count(n: read usize) u64 {
+    let count: u64 = 0;
+    unchecked { @c++ { ${count} = ${n}; } }
+    return count;
+}
+
+fn bounded_count(size: read usize, left: read u64) usize {
+    let limit = size;
+    if left < wide_count(size) {
+        unchecked { @c++ { ${limit} = ${left}; } }
+    }
+    return limit;
+}

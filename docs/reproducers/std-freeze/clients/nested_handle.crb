@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::{Handle,Result,Option};
+
+#(datastack:region_size=4K)
+struct Data {
+    h: Handle<i64>;
+
+    new(h: retain Handle<i64>)
+    #(return: h) { self.h = h; }
+}
+
+fn test(h: retain Handle<i64>) Result<Option<Data>,()>
+#(return: h) {
+    return Result::Ok(Option::Some(Data::new(h)));
+}
+
+fn main() i64 {
+    let val = 42;
+    match test(Handle::new(val)) {
+        Result::Ok(Option::Some(x)) => { return 42; },
+        _ => { return 1; }
+    }
+}

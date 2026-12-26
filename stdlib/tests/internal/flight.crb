@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Bytes {
+    data:[u8];
+    new() {}
+    fn extend(self){
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+struct Pipe {
+    bytes: Bytes;
+    used: usize;
+    at: usize;
+    limit: usize;
+    new() {
+        self.bytes = Bytes::new();
+        self.used = 0;
+        self.at = 0;
+        self.bytes.extend(); self.bytes.extend();
+        self.limit = self.bytes.data.len();
+    }
+
+    pub fn write(self, input: read [u8]) Result<usize,()> {
+        if self.used >= self.limit { return Result::Err(()); }
+        let n: usize = 0;
+        while n < input.len() {
+            if n == 7 || self.used == self.limit { break; }
+            self.bytes.data[self.used] = input[n];
+            self.used += 1;
+            n += 1;
+        }
+        return Result::Ok(n);
+    }
+
+    pub fn read(self, output: [u8]) Result<usize,()> {
+        let n: usize = 0;
+        while n < output.len() {
+            if n == 4 || self.at == self.used { break; }
+            output[n] = self.bytes.data[self.at];
+            self.at += 1;
+            n += 1;
+        }
+        return Result::Ok(n);
+    }
+}
+
+fn main() i64 {
+    let source = Pipe::new();
+    let wire = Bytes::new();
+    wire.extend();
+    wire.extend();
+    let message = Bytes::new();
+    message.extend();
+    let out = Bytes::new();
+    out.extend();
+    message.data[0] = 1;
+    message.data[3] = 2;
+    message.data[4] = 12;
+    message.data[5] = 13;
+    if !has_workspace(16406,16385,256) || has_workspace(16405,16385,256) { return 1; }
+    match send_hello<(),Pipe>(source,true,message.data[0..2],wire.data) {
+        Result::Ok(_) => {}, _ => { return 2; }
+    }
+    match send_hello<(),Pipe>(source,false,message.data[2..6],wire.data) {
+        Result::Ok(_) => {}, _ => { return 3; }
+    }
+    match receive_hello<(),Pipe>(source,1,wire.data,out.data) {
+        Result::Ok(n) => { if n != 6 || out.data[5] != 13 { return 4; } },
+        _ => { return 5; }
+    }
+    source.at = 0;
+    match receive_hello<(),Pipe>(source,1,wire.data,out.data[0..5]) {
+        Result::Err(HandshakeError::BufferTooSmall) => {}, _ => { return 6; }
+    }
+    source.at = 0;
+    match receive_hello<(),Pipe>(source,2,wire.data,out.data) {
+        Result::Err(HandshakeError::Protocol) => {}, _ => { return 7; }
+    }
+    let transcript = keys::Transcript::new();
+    match append_message(transcript,message.data[0..6]) {
+        Result::Ok(_) => {}, _ => { return 8; }
+    }
+    let flight = Flight::new();
+    wire.data[0] = 20;
+    wire.data[5] = 1;
+    if !flight.compatibility(wire.data[0..6]) { return 9; }
+    if flight.compatibility(wire.data[0..6]) { return 10; }
+    return protected_flight();
+}
+
+// Two messages share one authenticated record. The second must consume
+// the saved suffix even when the stream has no more data.
+fn protected_flight() i64 {
+    let source = Pipe::new();
+    let wire = Bytes::new();
+    wire.extend();
+    wire.extend();
+    let key = Bytes::new();
+    key.extend();
+    let iv = Bytes::new();
+    iv.extend();
+    let fragment = Bytes::new();
+    fragment.extend();
+    let output = Bytes::new();
+    output.extend();
+    let message = Bytes::new();
+    message.extend();
+    message.data[0] = 8;
+    message.data[3] = 1;
+    message.data[4] = 45;
+    message.data[5] = 11;
+    message.data[8] = 2;
+    message.data[9] = 17;
+    message.data[10] = 19;
+    let writer = record::RecordCipher::writer(key.data[0..16],iv.data[0..12]);
+    let reader = record::RecordCipher::reader(key.data[0..16],iv.data[0..12]);
+    let flight = Flight::new();
+    match send_handshake_message<(),Pipe>(source,writer,message.data[0..11],fragment.data,wire.data) {
+        Result::Ok(_) => {}, _ => { return 11; }
+    }
+    match receive_handshake_message<(),Pipe>(source,reader,flight,8,wire.data,fragment.data,output.data) {
+        Result::Ok(n) => { if n != 5 || output.data[4] != 45 { return 12; } },
+        _ => { return 13; }
+    }
+    if flight.empty() || source.at != source.used { return 14; }
+    match receive_handshake_message<(),Pipe>(source,reader,flight,11,wire.data,fragment.data,output.data) {
+        Result::Ok(n) => { if n != 6 || output.data[5] != 19 { return 15; } },
+        _ => { return 16; }
+    }
+    if !flight.empty() { return 17; }
+    return 42;
+}
