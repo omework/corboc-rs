@@ -169,12 +169,19 @@ pub fn decode_peer(peer: read u64) (u32,u16) {
 // Use one local byte solely to provide a valid address for a zero-byte syscall.
 fn transmit(socket: read u64, buffer: read [u8], length: read usize, direct: read bool, ipv4: read u32, port: read u16) (i64,usize) {
     if length > buffer.len() { return (-22,0); }
+    if length == 0 {
+        let dummy: u8 = 0;
+        return transmit_bytes(socket, dummy, length, direct, ipv4, port);
+    }
+    return transmit_bytes(socket, buffer[0], length, direct, ipv4, port);
+}
+
+fn transmit_bytes(socket: read u64, first: read u8, length: read usize,
+                  direct: read bool, ipv4: read u32, port: read u16) (i64,usize) {
     let status:i64=0;
     let count:usize=0;
-    let dummy:u8=0;
     unchecked {
-        let start=addrof(dummy);
-        if length != 0 { start=addrof(buffer[0]); }
+        const start = addrof(first);
         @c++(includes={"sys/socket.h","arpa/inet.h","netinet/in.h","errno.h","limits.h"}) {
             sockaddr_in address{};
             address.sin_family=AF_INET;
@@ -227,13 +234,19 @@ pub fn receive(socket: read u64, buffer: [u8]) (i64,usize) {
 /// dummy in that case, then compare the count with the actual capacity.
 pub fn receive_from(socket: read u64, buffer: [u8]) (i64,usize,u64) {
     let length=buffer.len();
+    if length == 0 {
+        let dummy: u8 = 0;
+        return receive_bytes(socket, dummy, length);
+    }
+    return receive_bytes(socket, buffer[0], length);
+}
+
+fn receive_bytes(socket: read u64, first: u8, length: read usize) (i64,usize,u64) {
     let status:i64=0;
     let count:usize=0;
     let peer:u64=0;
-    let dummy:u8=0;
     unchecked {
-        let start=addrof(dummy);
-        if length != 0 { start=addrof(buffer[0]); }
+        const start = addrof(first);
         @c++(includes={"sys/socket.h","sys/uio.h","arpa/inet.h","netinet/in.h","errno.h","limits.h","stdint.h"}) {
             sockaddr_in address{};
             const size_t capacity = ${length};

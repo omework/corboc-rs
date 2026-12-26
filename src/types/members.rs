@@ -33,6 +33,8 @@ pub struct DeferredMember {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberTable {
+    /// Ordered implicit receiver calls, keyed by the original member access.
+    pub(crate) dereferences: HashMap<NodeId, Vec<super::CallTyping>>,
     pub(crate) baseline: Option<Box<super::inference::InferencePlan>>,
     pub(crate) inference: Option<Box<super::inference::InferencePlan>>,
     pub(crate) resolved: HashMap<NodeId, ResolvedMember>,
@@ -43,6 +45,12 @@ pub struct MemberTable {
     pub(crate) selections: FieldResolutionTable,
 }
 impl MemberTable {
+    pub fn dereferences(&self, node: NodeId) -> &[super::CallTyping] {
+        self.dereferences
+            .get(&node)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
     pub fn is_primitive(&self, node: NodeId) -> bool {
         self.byte_ranges.contains_key(&node)
             || self.sequence_pushes.contains_key(&node)

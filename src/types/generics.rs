@@ -74,7 +74,11 @@ impl Substitution {
                     Type::Callable(callable)
                 })?
             }
-            Type::Unit | Type::NativeAddress | Type::Builtin(_) => ty,
+            Type::Unit | Type::Builtin(_) => ty,
+            Type::Address(target) => {
+                let target = self.apply_inner(table, target, memo)?;
+                table.intern(Type::Address(target))?
+            }
             Type::Sequence(element) => {
                 let element = self.apply_inner(table, element, memo)?;
                 table.intern(Type::Sequence(element))?

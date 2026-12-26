@@ -9,6 +9,7 @@ The implemented APIs are:
 
 | Module | API | Behavior |
 | --- | --- | --- |
+| `std::Handle` | `Handle<T>::new(value)`, `deref`, `*handle` | Exclusive scoped access. A holder inherits the limit and `!send`. [Example](tests/handle.crb) |
 | `std::bytes` | `content_eq(left: read [u8], right: read [u8])` | Equal initialized lengths and bytes, including empty ranges |
 | `std::num` | `min_i64(left, right)` | Minimum of two signed 64-bit inputs |
 | `std::text` | `SliceError` | OutOfBounds / NotCharBoundary variants |
@@ -19,6 +20,7 @@ The implemented APIs are:
 | `std::sys::time` | `clock()`, `pause(nanos)` | POSIX monotonic nanoseconds and bounded blocking waits |
 | `std::time` | `Instant` | now/after/elapsed/remaining using ordinary typed results |
 | `std::time` | `Timer`, `sleep` | after/at, reusable read wait and blocking monotonic sleep |
+| `std::net::http` | REQUEST_LINE_MAX_SIZE, HEADER_LINE_MAX_SIZE, HEADERS_MAX_SIZE, HEADER_COUNT_MAX | HTTP/1 line, section and field limits. Body parsing is private. |
 | `std::net::ipv4` | `Addr`, `SocketAddr`, `from_parts` | Network-order octet packing, numeric endpoints and decimal SocketAddr::parse |
 | `std::net` | `SocketError`, `Datagram`, `datagram` | OS error codes, receive byte counts and decoded sender metadata |
 | `std::sys::unix::native` | `stats`, `seek`, `close`, `sync_all`, `unsupported_permissions` | POSIX descriptor metadata, checked offsets/handles, close and sync contracts |
@@ -41,7 +43,8 @@ The implemented APIs are:
 | `std::crypto::random` | fill | OS entropy on Unix |
 | `std::crypto::argon2id` | Params, derive | Caller supplies initialized blocks of 128 u64 words each. The small test is very slow. |
 | `std::crypto::rsa` | public/private DER and PEM import and export | Parse and wrap canonical PKCS#1 syntax. Key arithmetic is outside this API |
-| `std::crypto::p256` | spki_point_offset, PublicKey | Public DER and PEM import and export with curve checks, uncompressed SEC1 output. No signature verification |
+| `std::crypto::p256` | spki_point_offset, PublicKey, SigningKey, EphemeralKey | Public DER and PEM, scalar sampling, unencrypted SEC1 and PKCS#8 imports. Full signature and agreement operations are experimental and unverified. |
+| `std::crypto::x509` | Certificate | Parse v3 certificates and check the original DER before using saved offsets. Trust validation is pending. |
 | `std::crypto::x509` | valid_dns_name | DNS syntax only |
 | `std::sys::unix` | File | Open, read, write, positioned operations, metadata, sync, truncate, rename and delete |
 | `std::sys::net` | PlatformSocket | Unix TCP and UDP with automatic cleanup, Windows checked only |
@@ -67,7 +70,7 @@ fn main() i64 {
 Ordinary argument acquisitions and restitution apply. Scalar assignments copy;
 there is no user Copy trait, reference type or mut qualifier. Duration conversion
 overflow is a fatal checked-arithmetic failure. Clock native execution is tested
-on the development macOS target; Linux has C++ emission coverage. Windows file, socket, clock and entropy sources pass check for both supported target spellings. Windows native emission remains unavailable. Timer/sleep use the shared finite repeated-result placement
+on the development macOS target and in x86_64 and aarch64 Linux containers. Windows file, socket, clock and entropy sources pass check for both supported target spellings. Windows native emission remains unavailable. Timer/sleep use the shared finite repeated-result placement
 proof, with native success and injected clock-failure coverage.
 Primitive `[T]` queries `len(self: read) usize` and `capacity(self: read) usize`
 are available. Derived ranges report only their narrowed capacity; finite push
@@ -82,8 +85,23 @@ cargo build
 cargo test --test packages
 python3 stdlib/tests/run.py
 python3 stdlib/tests/run.py hex base64 bits pem
+python3 stdlib/tests/run.py private_scalar private_der private_pem key_errors nonce multiply_step
+python3 stdlib/tests/run.py cert_der cert_pem path_rules http_limits http_body http_errors finished
 python3 stdlib/tests/targets.py
+sh stdlib/tests/linux.sh
 ```
+
+The `--extended` option adds four P-256 clients. They can also be named directly.
+`scalar`, `agreement`, `sign` and `ecdsa`. These can take hours. Set
+`--run-timeout SECONDS` to choose a native time limit per client. Build
+and execution have separate deadlines. A timeout counts as a failure.
+Keep the full vectors separate from the nonce, key input and bit-step
+checks when reporting results.
+
+The Linux script requires Docker with support for the selected architectures.
+Pass `amd64` or `arm64` to run a single architecture. It builds the frozen
+compiler offline inside the container, mounts inputs read-only and tests
+loopback with external networking disabled.
 
 The targets script checks the shared platform clients for Windows and
 emits C++ for Linux on x86_64 and aarch64. The main runner executes native

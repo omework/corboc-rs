@@ -90,8 +90,8 @@ pub enum Type {
     /// saved signatures provide partial storage layouts. return_type is awaited output.
     Future(CallableType),
     Unit,
-    /// Compiler-owned raw address resource; source operations are unchecked-only.
-    NativeAddress,
+    /// Scoped, immutable binding to the given target type. Only unchecked code may form or inspect one.
+    Address(TypeId),
     Builtin(BuiltinTypeKind),
     Struct {
         symbol: SymbolId,
@@ -182,6 +182,7 @@ impl std::error::Error for TypeTableError {}
 pub struct TypeTable {
     types: Vec<Type>,
     index: HashMap<Type, TypeId>,
+    scoped_declarations: std::collections::BTreeMap<SymbolId, crate::ast::NodeId>,
     read_declarations: std::collections::BTreeMap<SymbolId, crate::ast::NodeId>,
 }
 
@@ -201,6 +202,23 @@ impl TypeTable {
     }
     pub fn is_read(&self, ty: TypeId) -> bool {
         self.read_origin(ty).is_some()
+    }
+
+    pub(crate) fn declare_scoped(&mut self, symbol: SymbolId, origin: crate::ast::NodeId) {
+        self.scoped_declarations.insert(symbol, origin);
+    }
+    /// The declaration qualifier, independent of generic arguments and value/input contracts.
+    pub fn scoped_origin(&self, ty: TypeId) -> Option<crate::ast::NodeId> {
+        match self.get(ty)? {
+            Type::Struct { symbol, .. } | Type::Enum { symbol, .. } => {
+                self.scoped_declarations.get(symbol).copied()
+            }
+            Type::Partial { base, .. } => self.scoped_origin(*base),
+            _ => None,
+        }
+    }
+    pub fn is_scoped(&self, ty: TypeId) -> bool {
+        matches!(self.get(ty), Some(Type::Address(_))) || self.scoped_origin(ty).is_some()
     }
 
     pub fn new() -> Self {
@@ -272,13 +290,9 @@ impl TypeTable {
             | Type::Enum { arguments, .. }
             | Type::Parameter { arguments, .. } => arguments.as_slice(),
             Type::Tuple(elements) => elements.as_slice(),
-            Type::Sequence(element) => std::slice::from_ref(element),
+            Type::Address(element) | Type::Sequence(element) => std::slice::from_ref(element),
             Type::Partial { base, .. } => std::slice::from_ref(base),
-            Type::Unit
-            | Type::NativeAddress
-            | Type::Builtin(_)
-            | Type::Callable(_)
-            | Type::Future(_) => &[],
+            Type::Unit | Type::Builtin(_) | Type::Callable(_) | Type::Future(_) => &[],
         };
         for &child in children {
             if self.get(child).is_none() {

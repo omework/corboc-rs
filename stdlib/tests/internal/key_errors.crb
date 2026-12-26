@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+fn main() i64 {
+    let scalar = ScalarBytes::new();
+    scalar.data[31] = 2;
+    let peer = PublicKey::new(generator());
+    let ephemeral = EphemeralKey::new(scalar.data);
+    let destination = ScalarBytes::new();
+    destination.data[0] = 17;
+    match ephemeral.agree(peer,destination.data[0..31]) {
+        Result::Err(Error::BufferTooSmall) => {},
+        _ => { return 1; }
+    }
+    let signing = SigningKey::new(scalar.data);
+    match signing.sign_sha256(scalar.data,destination.data) {
+        Result::Err(Error::BufferTooSmall) => {},
+        _ => { return 2; }
+    }
+    if destination.data[0] != 17 { return 3; }
+    let invalid = ScalarBytes::new();
+    invalid.data[0] = 48; invalid.data[1] = 6;
+    invalid.data[2] = 2; invalid.data[3] = 1; invalid.data[4] = 1;
+    invalid.data[5] = 2; invalid.data[6] = 1;
+    match verify_sha256(peer,scalar.data,invalid.data[0..8]) {
+        Result::Err(Error::InvalidSignature) => {},
+        _ => { return 4; }
+    }
+    invalid.data[7] = 1;
+    match verify_sha256(peer,scalar.data,invalid.data[0..7]) {
+        Result::Err(Error::InvalidSignature) => {},
+        _ => { return 5; }
+    }
+    return 42;
+}

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Transport-independent TLS 1.3 authentication messages.
+use std::net::tls::keys;
+
+fn encode_finished(secret: read [u8], hash: read [u8], message: [u8]) Result<(),HandshakeError> {
+    if message.len() < 36 { return Result::Err(HandshakeError::BufferTooSmall); }
+    if secret.len() != 32 || hash.len() != 32 { return Result::Err(HandshakeError::Crypto); }
+    match keys::finished_verify_data(secret,hash) {
+        Result::Ok(tag) => {
+            handshake_header(message,20,36);
+            place(message,4,tag.data);
+            return Result::Ok(());
+        },
+        _ => { return Result::Err(HandshakeError::Crypto); }
+    }
+}
+
+fn check_finished(secret: read [u8], hash: read [u8], message: read [u8]) Result<(),HandshakeError> {
+    if message.len() != 36 { return Result::Err(HandshakeError::Protocol); }
+    if message[0] != 20 || get24(message,1) != 32 { return Result::Err(HandshakeError::Protocol); }
+    if secret.len() != 32 || hash.len() != 32 { return Result::Err(HandshakeError::Crypto); }
+    match keys::verify_finished(secret,hash,message[4..36]) {
+        Result::Ok(true) => { return Result::Ok(()); },
+        _ => { return Result::Err(HandshakeError::Authentication); }
+    }
+}
+
+// Build the exact server CertificateVerify input. The first 64 spaces and
+// the separator are part of the signed bytes. Leave any output tail alone.
+fn certificate_input(hash: read [u8], output: [u8]) bool {
+    if hash.len() != 32 || output.len() < 130 { return false; }
+    let i: usize = 0;
+    while i < 64 { output[i] = 32; i += 1; }
+    // TLS 1.3, server CertificateVerify
+    output[64] = 84; output[65] = 76; output[66] = 83; output[67] = 32;
+    output[68] = 49; output[69] = 46; output[70] = 51; output[71] = 44;
+    output[72] = 32; output[73] = 115; output[74] = 101; output[75] = 114;
+    output[76] = 118; output[77] = 101; output[78] = 114; output[79] = 32;
+    output[80] = 67; output[81] = 101; output[82] = 114; output[83] = 116;
+    output[84] = 105; output[85] = 102; output[86] = 105; output[87] = 99;
+    output[88] = 97; output[89] = 116; output[90] = 101; output[91] = 86;
+    output[92] = 101; output[93] = 114; output[94] = 105; output[95] = 102;
+    output[96] = 121;
+    output[97] = 0;
+    place(output,98,hash);
+    return true;
+}
+
+// The negotiated scheme is ecdsa_secp256r1_sha256. Check the two framing
+// lengths before selecting signature bytes for the verifier.
+fn signature_end(message: read [u8]) usize {
+    let n = message.len();
+    if n < 16 || n > 80 { return 0; }
+    if message[0] != 15 || get24(message,1) != n-4 { return 0; }
+    if get16(message,4) != 1027 || get16(message,6) != n-8 { return 0; }
+    return n;
+}

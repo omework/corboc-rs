@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::p256::{SigningKey,Error};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn pad(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let sec = Bytes::new();
+    sec.data.push(48); sec.data.push(49); sec.data.push(2); sec.data.push(1);
+    sec.data.push(1); sec.data.push(4); sec.data.push(32); sec.data.push(0);
+    sec.data.push(0); sec.data.push(0); sec.data.push(0); sec.data.push(0);
+    sec.data.push(0); sec.data.push(0); sec.data.push(0); sec.data.push(0);
+    sec.data.push(0); sec.data.push(0); sec.data.push(0); sec.data.push(0);
+    sec.data.push(0); sec.data.push(0); sec.data.push(0); sec.data.push(0);
+    sec.data.push(0); sec.data.push(0); sec.data.push(0); sec.data.push(0);
+    sec.data.push(0); sec.data.push(0); sec.data.push(0); sec.data.push(0);
+    sec.data.push(0); sec.data.push(0); sec.data.push(0); sec.data.push(0);
+    sec.data.push(0); sec.data.push(0); sec.data.push(2); sec.data.push(160);
+    sec.data.push(10); sec.data.push(6); sec.data.push(8); sec.data.push(42);
+    sec.data.push(134); sec.data.push(72); sec.data.push(206); sec.data.push(61);
+    sec.data.push(3); sec.data.push(1); sec.data.push(7);
+    let pk = Bytes::new();
+    pk.data.push(48); pk.data.push(65); pk.data.push(2); pk.data.push(1);
+    pk.data.push(0); pk.data.push(48); pk.data.push(19); pk.data.push(6);
+    pk.data.push(7); pk.data.push(42); pk.data.push(134); pk.data.push(72);
+    pk.data.push(206); pk.data.push(61); pk.data.push(2); pk.data.push(1);
+    pk.data.push(6); pk.data.push(8); pk.data.push(42); pk.data.push(134);
+    pk.data.push(72); pk.data.push(206); pk.data.push(61); pk.data.push(3);
+    pk.data.push(1); pk.data.push(7); pk.data.push(4); pk.data.push(39);
+    pk.data.push(48); pk.data.push(37); pk.data.push(2); pk.data.push(1);
+    pk.data.push(1); pk.data.push(4); pk.data.push(32); pk.data.push(0);
+    pk.data.push(0); pk.data.push(0); pk.data.push(0); pk.data.push(0);
+    pk.data.push(0); pk.data.push(0); pk.data.push(0); pk.data.push(0);
+    pk.data.push(0); pk.data.push(0); pk.data.push(0); pk.data.push(0);
+    pk.data.push(0); pk.data.push(0); pk.data.push(0); pk.data.push(0);
+    pk.data.push(0); pk.data.push(0); pk.data.push(0); pk.data.push(0);
+    pk.data.push(0); pk.data.push(0); pk.data.push(0); pk.data.push(0);
+    pk.data.push(0); pk.data.push(0); pk.data.push(0); pk.data.push(0);
+    pk.data.push(0); pk.data.push(0); pk.data.push(2);
+
+    let out = Bytes::new();
+    match SigningKey::from_der(sec.data) {
+        Result::Ok(key) => {
+            match key.to_sec1_der(out.data) {
+                Result::Err(Error::BufferTooSmall) => {},
+                _ => { return 1; }
+            }
+        },
+        _ => { return 2; }
+    }
+    match SigningKey::from_der(pk.data) {
+        Result::Ok(key) => {
+            match key.to_der(out.data) {
+                Result::Err(Error::BufferTooSmall) => {},
+                _ => { return 3; }
+            }
+        },
+        _ => { return 4; }
+    }
+    pk.data[27] = 8;
+    match SigningKey::from_der(pk.data) {
+        Result::Err(Error::InvalidPrivateKey) => {},
+        _ => { return 5; }
+    }
+    sec.data[50] = 8;
+    match SigningKey::from_der(sec.data) {
+        Result::Err(Error::InvalidPrivateKey) => {},
+        _ => { return 6; }
+    }
+    return 42;
+}

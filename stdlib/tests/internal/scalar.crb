@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+// Compare the entire uncompressed public point for scalar 2 with OpenSSL.
+fn main() i64 {
+    let base = generator();
+    let scalar = Limbs::new();
+    scalar.data[0] = 2;
+    let point = scalar_multiply(base.data,scalar.data);
+    let encoded = EncodedPoint::new();
+    serialize_point(point.data,encoded.data);
+    let expected = EncodedPoint::new();
+    expected.data[0] = 4; expected.data[1] = 124; expected.data[2] = 242; expected.data[3] = 123;
+    expected.data[4] = 24; expected.data[5] = 141; expected.data[6] = 3; expected.data[7] = 79;
+    expected.data[8] = 126; expected.data[9] = 138; expected.data[10] = 82; expected.data[11] = 56;
+    expected.data[12] = 3; expected.data[13] = 4; expected.data[14] = 181; expected.data[15] = 26;
+    expected.data[16] = 195; expected.data[17] = 192; expected.data[18] = 137; expected.data[19] = 105;
+    expected.data[20] = 226; expected.data[21] = 119; expected.data[22] = 242; expected.data[23] = 27;
+    expected.data[24] = 53; expected.data[25] = 166; expected.data[26] = 11; expected.data[27] = 72;
+    expected.data[28] = 252; expected.data[29] = 71; expected.data[30] = 102; expected.data[31] = 153;
+    expected.data[32] = 120; expected.data[33] = 7; expected.data[34] = 119; expected.data[35] = 85;
+    expected.data[36] = 16; expected.data[37] = 219; expected.data[38] = 142; expected.data[39] = 208;
+    expected.data[40] = 64; expected.data[41] = 41; expected.data[42] = 61; expected.data[43] = 154;
+    expected.data[44] = 198; expected.data[45] = 159; expected.data[46] = 116; expected.data[47] = 48;
+    expected.data[48] = 219; expected.data[49] = 186; expected.data[50] = 125; expected.data[51] = 173;
+    expected.data[52] = 230; expected.data[53] = 60; expected.data[54] = 233; expected.data[55] = 130;
+    expected.data[56] = 41; expected.data[57] = 158; expected.data[58] = 4; expected.data[59] = 183;
+    expected.data[60] = 157; expected.data[61] = 34; expected.data[62] = 120; expected.data[63] = 115;
+    expected.data[64] = 209;
+    let i: usize = 0;
+    while i < 65 {
+        if encoded.data[i] != expected.data[i] { return 1; }
+        i += 1;
+    }
+    return 42;
+}

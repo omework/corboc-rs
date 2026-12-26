@@ -104,6 +104,23 @@ impl BindingState<'_> {
                     let Some(condition) = value.condition.and(&self.guards, under)? else {
                         continue;
                     };
+                    if *component == Component::Target {
+                        // Resolve only direct memberships at this binding. A
+                        // nested target has its own separate projection.
+                        for key in self.memberships.keys().filter(|(p, _)| p == position) {
+                            for (guard, member) in
+                                self.memberships.at(&self.guards, key, point, when)?
+                            {
+                                if let Some(condition) = condition.and(&self.guards, guard)? {
+                                    projected.push(SavedResourceValue {
+                                        condition,
+                                        value: SavedSlotValue::Owned(member.clone()),
+                                    });
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     for (present, ()) in self.children.at(
                         &self.guards,
                         &(position.clone(), *component),

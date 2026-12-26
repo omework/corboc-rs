@@ -202,7 +202,7 @@ fn scalar_prefix_coverage_requires_complete_pure_graph_and_saved_success_evidenc
     code.captures.push(symbol(&p, "nibble"));
     assert!(prove(&code, &b.proof).is_none());
     let mut types = p.types().clone();
-    let native = types.intern(Type::NativeAddress).unwrap();
+    let native = types.intern(Type::Address(code.parameters[0].ty)).unwrap();
     code.captures.clear();
     code.parameters[0].ty = native;
     assert!(

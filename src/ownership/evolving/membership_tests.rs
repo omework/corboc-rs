@@ -125,3 +125,60 @@ fn a_live_loan_from_a_member_pins_the_carrier_until_restitution() {
     });
     assert_eq!(f.available(&original), f.state.guards.truth());
 }
+
+#[test]
+fn scoped_address_recovers_the_same_storage_and_restitutes_in_stack_order() {
+    let mut f = Fixture::new();
+    let scalar = f.scalar;
+    let address = f.types.intern(crate::types::Type::Address(scalar)).unwrap();
+    assert!(f.types.is_scoped(address));
+    let [source, receipt, binding] = [f.label(0), f.label(1), f.label(2)];
+    let original = f.birth(source, &ValueShape::leaf(scalar));
+    let carrier = f.birth(binding, &ValueShape::leaf(address));
+    f.acquire(Region::whole(source), receipt, ACQUIRE);
+    f.state.bind_slot(SlotId(0), Some(binding)).unwrap();
+    f.state.bind_slot(SlotId(1), Some(receipt)).unwrap();
+    let mut engine = Engine::new(&mut f.ids, &f.symbols, &f.types);
+    assert!(!engine.is_scalar(address));
+    let place = Place::whole(SlotId(0));
+    for action in [
+        FlowInstruction::BindAddress {
+            binding: place.clone(),
+            receipt: Place::whole(SlotId(1)),
+        },
+        FlowInstruction::Limit(place.clone()),
+    ] {
+        engine
+            .immediate_instruction_evolving(&mut f.state, &action)
+            .unwrap()
+            .unwrap();
+    }
+    let recovered = engine
+        .immediate_instruction_evolving(
+            &mut f.state,
+            &FlowInstruction::ValueOf {
+                binding: place,
+                output: SlotId(2),
+                origin: LabelOrigin::Temporary(NodeId::new(4)),
+                shape: ValueShape::leaf(scalar),
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let selected = recovered.value.as_known().unwrap().as_ref().unwrap();
+    assert_eq!(selected.address, original.address);
+    let loan = f.state.slot(SlotId(2)).unwrap().as_known().unwrap();
+    let SlotValue::Owned(loan) = *loan else {
+        panic!("expected a live acquisition")
+    };
+    assert_eq!(f.available(&carrier), f.state.guards.falsehood());
+    f.operation(&Operation::Finalize {
+        source: Region::whole(loan),
+    });
+    assert_eq!(f.available(&carrier), f.state.guards.truth());
+    assert_eq!(f.available(&original), f.state.guards.falsehood());
+    f.operation(&Operation::Finalize {
+        source: Region::whole(binding),
+    });
+    assert_eq!(f.available(&original), f.state.guards.truth());
+}

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::p256::{SigningKey,PublicKey,verify_sha256,Error};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn pad(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+// RFC 6979 A.2.5, SHA-256. Both DER integers require sign padding.
+fn main() i64 {
+    let message = Bytes::new();
+    message.data.push(115); message.data.push(97); message.data.push(109); message.data.push(112);
+    message.data.push(108); message.data.push(101);
+    let signature = Bytes::new();
+    signature.data.push(48); signature.data.push(70); signature.data.push(2); signature.data.push(33);
+    signature.data.push(0); signature.data.push(239); signature.data.push(212); signature.data.push(139);
+    signature.data.push(42); signature.data.push(172); signature.data.push(182); signature.data.push(168);
+    signature.data.push(253); signature.data.push(17); signature.data.push(64); signature.data.push(221);
+    signature.data.push(156); signature.data.push(212); signature.data.push(94); signature.data.push(129);
+    signature.data.push(214); signature.data.push(157); signature.data.push(44); signature.data.push(135);
+    signature.data.push(123); signature.data.push(86); signature.data.push(170); signature.data.push(249);
+    signature.data.push(145); signature.data.push(195); signature.data.push(77); signature.data.push(14);
+    signature.data.push(168); signature.data.push(78); signature.data.push(175); signature.data.push(55);
+    signature.data.push(22); signature.data.push(2); signature.data.push(33); signature.data.push(0);
+    signature.data.push(247); signature.data.push(203); signature.data.push(28); signature.data.push(148);
+    signature.data.push(45); signature.data.push(101); signature.data.push(124); signature.data.push(65);
+    signature.data.push(212); signature.data.push(54); signature.data.push(199); signature.data.push(161);
+    signature.data.push(182); signature.data.push(226); signature.data.push(159); signature.data.push(101);
+    signature.data.push(243); signature.data.push(233); signature.data.push(0); signature.data.push(219);
+    signature.data.push(185); signature.data.push(175); signature.data.push(244); signature.data.push(6);
+    signature.data.push(77); signature.data.push(196); signature.data.push(171); signature.data.push(47);
+    signature.data.push(132); signature.data.push(58); signature.data.push(205); signature.data.push(168);
+    let raw = Bytes::new();
+    raw.data.push(201); raw.data.push(175); raw.data.push(169); raw.data.push(216);
+    raw.data.push(69); raw.data.push(186); raw.data.push(117); raw.data.push(22);
+    raw.data.push(107); raw.data.push(92); raw.data.push(33); raw.data.push(87);
+    raw.data.push(103); raw.data.push(177); raw.data.push(214); raw.data.push(147);
+    raw.data.push(78); raw.data.push(80); raw.data.push(195); raw.data.push(219);
+    raw.data.push(54); raw.data.push(232); raw.data.push(155); raw.data.push(18);
+    raw.data.push(123); raw.data.push(138); raw.data.push(98); raw.data.push(43);
+    raw.data.push(18); raw.data.push(15); raw.data.push(103); raw.data.push(33);
+
+    let out = Bytes::new();
+    out.pad(); out.pad(); out.pad();
+    match SigningKey::from_bytes(raw.data) {
+        Result::Ok(key) => {
+            match key.sign_sha256(message.data,out.data[0..71]) {
+                Result::Err(Error::BufferTooSmall) => {},
+                _ => { return 1; }
+            }
+            match key.sign_sha256(message.data,out.data) {
+                Result::Ok(size) => { if size != 72 { return 2; } },
+                _ => { return 3; }
+            }
+        },
+        _ => { return 4; }
+    }
+    let i: usize = 0;
+    while i < 72 {
+        if out.data[i] != signature.data[i] { return 5; }
+        i += 1;
+    }
+    return 42;
+}

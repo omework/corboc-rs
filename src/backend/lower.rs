@@ -345,7 +345,7 @@ impl Lowerer<'_> {
     fn value_kind(&self, ty: TypeId) -> Result<ValueKind, Error> {
         Ok(match self.program.types().get(ty) {
             Some(Type::Unit) => ValueKind::Unit,
-            Some(Type::NativeAddress) => ValueKind::NativeAddress,
+            Some(Type::Address(_)) => ValueKind::NativeAddress,
             Some(Type::Builtin(b)) => match b {
                 B::U8 => ValueKind::Integer {
                     signed: false,
@@ -546,6 +546,7 @@ impl Lowerer<'_> {
                 for i in &b.instructions {
                     match &i.instruction {
                         F::SequenceQuery { output, shape, .. }
+                        | F::ValueOf { output, shape, .. }
                         | F::AddressOf { output, shape, .. } => {
                             types.insert(*output, shape.ty);
                         }
@@ -1004,6 +1005,24 @@ impl Lowerer<'_> {
                             });
                         }
                     }
+                    F::Limit(_) | F::BindAddress { .. } => {}
+                    F::ValueOf {
+                        binding,
+                        output,
+                        shape,
+                        ..
+                    } => push(Instruction::ValueOf {
+                        binding: self.place(binding, &types)?,
+                        output: *output,
+                        layout: self
+                            .program
+                            .memory()
+                            .unwrap()
+                            .layouts
+                            .get(shape.ty)
+                            .ok_or_else(|| self.gap("missing addressed layout"))?
+                            .layout,
+                    }),
                     F::AddressOf { source, output, .. } => push(Instruction::AddressOf {
                         source: self.place(source, &types)?,
                         target: *output,

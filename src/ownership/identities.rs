@@ -79,6 +79,8 @@ pub enum LabelOrigin {
 /// Resolved components; no source spelling or re-evaluated index expressions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Component {
+    /// An external typed binding, without an inline payload.
+    Target,
     Field(SymbolId),
     Index(u64),
     Interval(super::ByteRange, SelectionId),

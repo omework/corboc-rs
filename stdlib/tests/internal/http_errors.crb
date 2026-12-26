@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn pad(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let bad = Bytes::new();
+    bad.data.push(71); bad.data.push(13); bad.data.push(10);
+    let cut = Bytes::new();
+    cut.data.push(49); cut.data.push(13); cut.data.push(10); cut.data.push(120);
+    cut.data.push(10); cut.data.push(13);
+    let trailer = Bytes::new();
+    trailer.data.push(48); trailer.data.push(13); trailer.data.push(10); trailer.data.push(67);
+    trailer.data.push(111); trailer.data.push(110); trailer.data.push(116); trailer.data.push(101);
+    trailer.data.push(110); trailer.data.push(116); trailer.data.push(45); trailer.data.push(76);
+    trailer.data.push(101); trailer.data.push(110); trailer.data.push(103); trailer.data.push(116);
+    trailer.data.push(104); trailer.data.push(58); trailer.data.push(32); trailer.data.push(49);
+    trailer.data.push(13); trailer.data.push(10); trailer.data.push(13); trailer.data.push(10);
+    let line = Bytes::new();
+    line.data.push(120); line.data.push(10); line.data.push(121); line.data.push(13);
+    line.data.push(10);
+    let out = Bytes::new();
+    out.data.push(33);
+
+    let rules = Framing::new();
+    rules.chunked = true;
+    let a = BodyCursor::new(0,rules);
+    match a.read(bad.data,out.data) {
+        Result::Err(ParseError::InvalidChunk) => {}, _ => { return 1; }
+    }
+    let b = BodyCursor::new(0,rules);
+    match b.read(cut.data,out.data) {
+        Result::Ok(1) => {}, _ => { return 2; }
+    }
+    match b.read(cut.data,out.data) {
+        Result::Err(ParseError::InvalidChunk) => {}, _ => { return 3; }
+    }
+    let c = BodyCursor::new(0,rules);
+    match c.read(trailer.data,out.data) {
+        Result::Err(ParseError::InvalidFraming) => {}, _ => { return 4; }
+    }
+    match line_end(line.data,0,20) {
+        Result::Err(ParseError::InvalidHeader) => {}, _ => { return 5; }
+    }
+    match line_end(line.data,0,0) {
+        Result::Err(ParseError::LineTooLong) => {}, _ => { return 6; }
+    }
+    match line_end(line.data[2..4],0,20) {
+        Result::Err(ParseError::UnexpectedEof) => {}, _ => { return 7; }
+    }
+    rules.chunked = false;
+    rules.length = 1;
+    let d = BodyCursor::new(0,rules);
+    match d.read(cut.data[0..0],out.data) {
+        Result::Err(ParseError::UnexpectedEof) => {}, _ => { return 8; }
+    }
+    return 42;
+}

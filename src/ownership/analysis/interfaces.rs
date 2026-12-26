@@ -2,6 +2,47 @@
 //! the lowered slots. Invocation itself only applies the saved interface.
 use super::*;
 
+/// Check each installation against the constructor's declared source.
+/// Bindings record the physical field separately from the input contract.
+pub(super) fn address_bindings(
+    code: &CallableEffects,
+) -> Result<Vec<(Component, usize)>, (NodeId, ValidationError)> {
+    let mut bindings = vec![];
+    for step in code.graph.blocks.iter().flat_map(|b| &b.instructions) {
+        let FlowInstruction::BindAddress { binding, receipt } = &step.instruction else {
+            continue;
+        };
+        if binding.path.is_empty() {
+            continue;
+        } // A local address owns its own receipt.
+        let invalid = || (step.node, ValidationError::InvalidAddressOrigin);
+        let [Projection::Static(field)] = binding.path.as_slice() else {
+            return Err(invalid());
+        };
+        let input = code
+            .parameters
+            .iter()
+            .position(|p| p.slot == receipt.slot && !p.contract.retain && receipt.path.is_empty())
+            .ok_or_else(invalid)?;
+        let contract = code.return_contract.as_ref().ok_or_else(invalid)?;
+        if contract.alternatives.is_empty()
+            || !contract
+                .alternatives
+                .iter()
+                .all(|group| group.contains(&crate::types::ReturnSource::input(input)))
+        {
+            return Err(invalid());
+        }
+        if bindings.iter().any(|&(f, i)| f == *field && i != input) {
+            return Err(invalid());
+        }
+        if !bindings.contains(&(*field, input)) {
+            bindings.push((*field, input));
+        }
+    }
+    Ok(bindings)
+}
+
 /// Only locally produced scalar slots qualify. A descriptor, argument,
 /// captured field or opaque call output cannot establish independence.
 /// This selects a candidate before scheduling. The ordinary live-return
@@ -118,6 +159,7 @@ pub(super) fn propagate_positions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::ownership::integration_tests::typed;
 
     fn resolved(source: &str) -> Program {

@@ -373,19 +373,23 @@ pub(crate) fn analyze_context(
                         if resolved_owner.is_none() {
                             signature.receiver = None;
                         }
-                        let (interface, mut substitution) = crate::callable_resolver::interface(
+                        let (interface, mut substitution) = crate::callable_resolver::interface_on(
                             &mut s,
                             &signature,
                             resolved_owner.map(|_| receiver),
                             &member.type_arguments,
+                            members
+                                .dereferences(node)
+                                .last()
+                                .map(|call| call.return_type),
                         )
                         .map_err(|e| {
                             vec![error(node, CallErrorKind::Callable(format!("{e:?}")))]
                         })?;
                         let mut interface = interface;
-                        let base = match s.types.get(owner) {
+                        let base = match s.types.get(member.owner) {
                             Some(Type::Partial { base, .. }) => *base,
-                            _ => owner,
+                            _ => member.owner,
                         };
                         if let Some(
                             Type::Struct { symbol, arguments } | Type::Enum { symbol, arguments },
@@ -817,7 +821,7 @@ pub(crate) fn analyze_context(
     }
     s.publish();
     for (&node, &ty) in &s.output.resolved {
-        if !matches!(s.types.get(ty), Some(Type::NativeAddress)) || !s.includes(node) {
+        if !matches!(s.types.get(ty), Some(Type::Address(_))) || !s.includes(node) {
             continue;
         }
         let mut current = Some(node);
@@ -852,6 +856,7 @@ pub(crate) fn analyze_context(
     )?;
     s.output.inference = original;
     if s.context_root.is_some() {
+        members.dereferences.retain(|&n, _| s.includes(n));
         members.resolved.retain(|&n, _| s.includes(n));
         members.byte_ranges.retain(|&n, _| s.includes(n));
         members.sequence_pushes.retain(|&n, _| s.includes(n));

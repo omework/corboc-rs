@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! P-256 ECDSA with the SHA-256 deterministic nonce from RFC 6979.
+use std::crypto::sha256;
+
+fn hash_scalar(input: read [u8]) Result<Limbs,Error> {
+    let bytes = ScalarBytes::new();
+    match sha256::digest(input) {
+        Result::Ok(hash) => {
+            let i: usize = 0;
+            while i < 32 { bytes.data[i] = hash.index(i); i += 1; }
+        },
+        _ => { return Result::Err(Error::InputTooLong); }
+    }
+    let raw = read_words(bytes.data,0);
+    let order = modulus(true);
+    return Result::Ok(reduce_once(raw.data,0,order.data));
+}
+
+/// Nonce updates hash at most 97 bytes per invocation.
+fn authenticate(key: read [u8], message: read [u8], out: [u8]) bool {
+    match sha256::hmac(key,message) {
+        Result::Ok(tag) => {
+            let i: usize = 0;
+            while i < 32 { out[i] = tag.index(i); i += 1; }
+            return true;
+        },
+        _ => { return false; }
+    }
+}
+
+struct Nonce {
+    key: ScalarBytes;
+    value: ScalarBytes;
+    new() {
+        self.key = ScalarBytes::new();
+        self.value = ScalarBytes::new();
+        let i: usize = 0;
+        while i < 32 { self.value.data[i] = 1; i += 1; }
+    }
+
+    fn update(self, seed: read [u8], flag: read u8) bool {
+        let input = PrivateEncoding::new();
+        input.initialize();
+        copy_key_bytes(self.value.data,input.bytes,0);
+        input.bytes[32] = flag;
+        copy_key_bytes(seed,input.bytes,33);
+        let size = 33+seed.len();
+        let next = ScalarBytes::new();
+        if !authenticate(self.key.data,input.bytes[0..size],next.data) { return false; }
+        copy_key_bytes(next.data,self.key.data,0);
+        return self.advance();
+    }
+
+    fn advance(self) bool {
+        let next = ScalarBytes::new();
+        if !authenticate(self.key.data,self.value.data,next.data) { return false; }
+        copy_key_bytes(next.data,self.value.data,0);
+        return true;
+    }
+}
+
+fn sign_candidate(secret: read [u64], hash: read [u64], nonce: read [u8], output: [u8]) usize {
+    let k = read_words(nonce,0);
+    if !valid_scalar(k.data) { return 0; }
+    let base = generator();
+    let point = scalar_multiply(base.data,k.data);
+    let x = affine_x(point.data);
+    let order = modulus(true);
+    let r = reduce_once(x.data,0,order.data);
+    let rm = to_montgomery(r.data,true);
+    let km = to_montgomery(k.data,true);
+    let inverse = modular_inverse(km.data,true);
+    let rd = montgomery_mul(rm.data,secret,true);
+    let sum = modular_add(hash,rd.data,true);
+    let sm = montgomery_mul(inverse.data,sum.data,true);
+    let s = from_montgomery(sm.data,true);
+    if (zero_bit(r.data) | zero_bit(s.data)) != 0 { return 0; }
+    return encode_signature(r.data,s.data,output);
+}
+
+fn sign_message(secret: read [u64], input: read [u8], output: [u8]) Result<usize,Error> {
+    if output.len() < 72 { return Result::Err(Error::BufferTooSmall); }
+    let z = hash_scalar(input)?;
+    let n = sign_digest(secret,z.data,output);
+    if n == 0 { return Result::Err(Error::InputTooLong); }
+    return Result::Ok(n);
+}
+
+// Keep the HMAC state and seed alive together until the retry loop ends.
+// Only a hash input error can leave the result length at zero.
+fn sign_digest(secret: read [u64], hash: read [u64], output: [u8]) usize {
+    let d = to_montgomery(secret,true);
+    let zm = to_montgomery(hash,true);
+    let seed = PrivateEncoding::new();
+    seed.initialize();
+    write_words(secret,seed.bytes,0);
+    write_words(hash,seed.bytes,32);
+    let nonce = Nonce::new();
+    let count: usize = 0;
+    let valid = nonce.update(seed.bytes[0..64],0);
+    if valid { valid = nonce.update(seed.bytes[0..64],1); }
+    while valid {
+        if !nonce.advance() { break; }
+        count = sign_candidate(d.data,zm.data,nonce.value.data,output);
+        if count != 0 { break; }
+        valid = nonce.update(seed.bytes[0..0],0);
+    }
+    return count;
+}
+
+// Both scalars and the input point are validated before the group operations.
+fn check_signature(point: read [u64], z: read [u64], r: read [u64], s: read [u64]) bool {
+    let rm = to_montgomery(r,true);
+    let sm = to_montgomery(s,true);
+    let zm = to_montgomery(z,true);
+    let inverse = modular_inverse(sm.data,true);
+    let left_scalar = montgomery_mul(zm.data,inverse.data,true);
+    let right_scalar = montgomery_mul(rm.data,inverse.data,true);
+    let u1 = from_montgomery(left_scalar.data,true);
+    let u2 = from_montgomery(right_scalar.data,true);
+    let base = generator();
+    let left = scalar_multiply(base.data,u1.data);
+    let right = scalar_multiply(point,u2.data);
+    let combined = point_add(left.data,right.data);
+    let combined_z = coordinate(combined.data,16);
+    if zero_bit(combined_z.data) == 1 { return false; }
+    let x = affine_x(combined.data);
+    let order = modulus(true);
+    let reduced = reduce_once(x.data,0,order.data);
+    let difference = modular_sub(reduced.data,r,true);
+    return zero_bit(difference.data) == 1;
+}
+
+pub fn verify_sha256(key: read PublicKey, message: read [u8], signature: read [u8]) Result<bool,Error> {
+    let size = extent(signature);
+    if size < 8 || size > 72 { return Result::Err(Error::InvalidSignature); }
+    let envelope = der(signature,0,size,48);
+    if envelope.body != 2 || envelope.end != size { return Result::Err(Error::InvalidSignature); }
+    let rb = ScalarBytes::new();
+    let sb = ScalarBytes::new();
+    let next = decode_integer(signature,2,rb.data);
+    if next == 0 { return Result::Err(Error::InvalidSignature); }
+    if decode_integer(signature,next,sb.data) != size { return Result::Err(Error::InvalidSignature); }
+    let r = read_words(rb.data,0);
+    let s = read_words(sb.data,0);
+    if !valid_scalar(r.data) || !valid_scalar(s.data) { return Result::Err(Error::InvalidSignature); }
+    let z = hash_scalar(message)?;
+    let valid = check_signature(key.point.data,z.data,r.data,s.data);
+    return Result::Ok(valid);
+}

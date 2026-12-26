@@ -18,6 +18,45 @@ impl Engine<'_> {
         let when = state.reachable();
         let mut remaining = when;
         let mut result = ConditionalFact::known(None);
+        // A member's address is distinct from its carrier. Rebase the
+        // receiver acquisition as a whole, keeping the live target on its
+        // existing stack. Bypassing only the member would strand the carrier.
+        if let Some(binding) = self
+            .ids
+            .owner_label(target.owner)
+            .and_then(|label| state.binding(label))
+            .cloned()
+        {
+            for (under, entry) in binding
+                .guarded_values(&mut state.guards, when)
+                .map_err(guard_error)?
+            {
+                let EncounteredBinding::Position { position, .. } = entry else {
+                    continue;
+                };
+                if position.owner != target.owner || position.address == target.address {
+                    continue;
+                }
+                let covered = self.resource_covered_evolving(state, position, target)?;
+                let live = state.guards.and(under, covered).map_err(guard_error)?;
+                if state.guards.is_false(live).map_err(guard_error)? {
+                    continue;
+                }
+                let temporary = state.temporary_when(position, live)?;
+                if !state.guards.implies(live, temporary).map_err(guard_error)? {
+                    return Err(ValidationError::EscapingLocalTarget(target.clone()));
+                }
+                result = ConditionalFact::select(
+                    &state.guards,
+                    live,
+                    &ConditionalFact::known(Some(position.clone())),
+                    &result,
+                )
+                .map_err(guard_error)?;
+                let outside = state.guards.not(live).map_err(guard_error)?;
+                remaining = state.guards.and(remaining, outside).map_err(guard_error)?;
+            }
+        }
         for depth in 0..=target.path.len() {
             if state.guards.is_false(remaining).map_err(guard_error)? {
                 break;

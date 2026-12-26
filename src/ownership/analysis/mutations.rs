@@ -183,6 +183,11 @@ impl OwnershipAnalyzer {
         } = check(program, prepared, &report)?;
         for key in &prepared.keys {
             let body = &bodies[key];
+            if let Some(field) = prepared.effects.address_results.get(key) {
+                result_requirements::verify_target(&body.proof, *field).map_err(|error| {
+                    vec![report(Some(key.declaration), Some(key.declaration), error)]
+                })?;
+            }
             let certificate =
                 super::super::return_contract::verify(&body.proof, &body.effects, &identities)
                     .map_err(|error| {

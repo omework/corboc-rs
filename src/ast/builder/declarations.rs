@@ -340,9 +340,13 @@ impl Builder {
     fn type_qualifiers(
         &self,
         cursor: &mut Cursor<'_>,
-    ) -> Result<(Option<ReadQualifier>, Option<NonSendQualifier>)> {
+    ) -> Result<(
+        Option<ReadQualifier>,
+        Option<ScopedQualifier>,
+        Option<NonSendQualifier>,
+    )> {
         let Some(node) = cursor.take("TYPE_QUALIFIERS") else {
-            return Ok((None, None));
+            return Ok((None, None, None));
         };
         let mut parts = Cursor::new(node);
         let read = if let Some(node) = parts.take("READ_QUALIFIER") {
@@ -359,13 +363,25 @@ impl Builder {
         } else {
             None
         };
+        let scoped = parts
+            .take(if read.is_some() {
+                "SCOPED"
+            } else {
+                "SCOPED_QUALIFIER"
+            })
+            .map(|node| ScopedQualifier {
+                syntax: node.clone(),
+                node_id: None,
+                scope_id: None,
+                span: node.span(),
+            });
         let not_send = if parts.peek().is_some() {
             Some(self.non_send_qualifier(parts.next()?)?)
         } else {
             None
         };
         parts.finish()?;
-        Ok((read, not_send))
+        Ok((read, scoped, not_send))
     }
 
     /// Build ordered stored/associated members and the dedicated new construction
@@ -381,7 +397,7 @@ impl Builder {
         let struct_visibility = visibility(&mut cursor);
         cursor.expect("TYPE_STRUCT")?;
         let name = self.identifier(cursor.expect("STRUCT_NAME")?)?;
-        let (read, not_send) = self.type_qualifiers(&mut cursor)?;
+        let (read, scoped, not_send) = self.type_qualifiers(&mut cursor)?;
         cursor.expect("LEFT_BRACE")?;
         let mut members = vec![];
         while !cursor.is("RIGHT_BRACE") {
@@ -470,6 +486,7 @@ impl Builder {
             name,
             visibility: struct_visibility,
             annotations,
+            scoped,
             not_send,
             read,
             members,
@@ -492,7 +509,7 @@ impl Builder {
         let visibility = visibility(&mut cursor);
         cursor.expect("ENUM")?;
         let declaration = self.generic_declaration(cursor.expect("GENERIC_TYPE_DECLARATION")?)?;
-        let (read, not_send) = self.type_qualifiers(&mut cursor)?;
+        let (read, scoped, not_send) = self.type_qualifiers(&mut cursor)?;
         cursor.expect("LEFT_BRACE")?;
         let mut variants = vec![];
         loop {
@@ -534,6 +551,7 @@ impl Builder {
         cursor.finish()?;
         Ok(EnumDefinition {
             annotations,
+            scoped,
             not_send,
             read,
             visibility,

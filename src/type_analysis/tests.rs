@@ -443,10 +443,8 @@ fn native_address_and_operand_typing_consume_existing_resolutions() {
     for node in p.node_ids() {
         let any = p.node(node).unwrap().as_any();
         if any.is::<ast::AddressOfExpression>() {
-            assert_eq!(
-                p.types().get(p.type_of(node).unwrap()),
-                Some(&crate::types::Type::NativeAddress)
-            );
+            assert!(matches!(p.types().get(p.type_of(node).unwrap()),
+                Some(crate::types::Type::Address(target)) if p.types().get(*target) == Some(&crate::types::Type::Builtin(ast::BuiltinTypeKind::I64))));
         }
         if any.is::<ast::ValueOfExpression>() {
             assert_eq!(

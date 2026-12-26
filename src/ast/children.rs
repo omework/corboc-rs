@@ -398,10 +398,12 @@ component_children!(ConstantHeader {
     configurable
 });
 component_children!(NonSendQualifier {});
+component_children!(ScopedQualifier {});
 component_children!(ReadQualifier {});
 component_children!(StructDefinition {
     name,
     annotations,
+    scoped,
     not_send,
     read,
     members
@@ -409,6 +411,7 @@ component_children!(StructDefinition {
 component_children!(StructFieldDefinition { name, ty });
 component_children!(EnumDefinition {
     annotations,
+    scoped,
     not_send,
     read,
     declaration,

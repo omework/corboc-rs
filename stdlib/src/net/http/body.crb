@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded HTTP/1 parsing over an initialized input prefix. All offsets are
+//! relative to that input. Never consume a byte of the next message.
+
+use std::Result;
+
+pub const REQUEST_LINE_MAX_SIZE: usize = 8192;
+pub const HEADER_LINE_MAX_SIZE: usize = 8192;
+pub const HEADERS_MAX_SIZE: usize = 32768;
+pub const HEADER_COUNT_MAX: usize = 100;
+
+// Return the first byte after CRLF. The line budget excludes the delimiter.
+fn line_end(input: read [u8], start: read usize, limit: read usize) Result<usize,ParseError<()>> {
+    let at = start;
+    let size = input.len();
+    while at < size {
+        let b = input[at];
+        if b == 10 { return Result::Err(ParseError::InvalidHeader); }
+        if b == 13 {
+            if at+1 == size { return Result::Err(ParseError::UnexpectedEof); }
+            if input[at+1] != 10 { return Result::Err(ParseError::InvalidHeader); }
+            return Result::Ok(at+2);
+        }
+        if at-start == limit { return Result::Err(ParseError::LineTooLong); }
+        at += 1;
+    }
+    return Result::Err(ParseError::UnexpectedEof);
+}
+
+// Keep both counters in the same scope for the entire section.
+struct Section {
+    at: usize;
+    fields: usize;
+    large: bool;
+    full: bool;
+    long_line: bool;
+    truncated: bool;
+    malformed: bool;
+    ambiguous: bool;
+
+    new(start: read usize) {
+        self.at = start;
+        self.fields = 0;
+        self.large = false;
+        self.full = false;
+        self.long_line = false;
+        self.truncated = false;
+        self.malformed = false;
+        self.ambiguous = false;
+    }
+
+    fn advance(self, input: read [u8], start: read usize, rules: Framing) bool {
+        let at = self.at;
+        let limit = HEADER_LINE_MAX_SIZE;
+        match line_end(input,at,limit) {
+            Result::Ok(next) => {
+                if next-start > HEADERS_MAX_SIZE { self.large = true; return false; }
+                let end = next-2;
+                self.at = next;
+                if at == end { return false; }
+                if self.fields == HEADER_COUNT_MAX { self.full = true; return false; }
+                if field_colon(input[at..end]) == 0 { self.malformed = true; return false; }
+                if !rules.accept(input[at..end]) { self.ambiguous = true; return false; }
+                self.fields += 1;
+                return true;
+            },
+            Result::Err(UnexpectedEof) => { self.truncated = true; },
+            Result::Err(LineTooLong) => { self.long_line = true; },
+            _ => { self.malformed = true; }
+        }
+        return false;
+    }
+}
+
+fn section(input: read [u8], start: read usize, rules: Framing) Result<usize,ParseError<()>> {
+    let cursor = Section::new(start);
+    while cursor.advance(input,start,rules) {}
+    if cursor.large { return Result::Err(ParseError::HeadersTooLarge); }
+    if cursor.full { return Result::Err(ParseError::TooManyHeaders); }
+    if cursor.long_line { return Result::Err(ParseError::LineTooLong); }
+    if cursor.truncated { return Result::Err(ParseError::UnexpectedEof); }
+    if cursor.malformed { return Result::Err(ParseError::InvalidHeader); }
+    if cursor.ambiguous { return Result::Err(ParseError::InvalidFraming); }
+    let stop = cursor.at;
+    return Result::Ok(stop);
+}
+
+struct BodyCursor {
+    position: usize;
+    remaining: u64;
+    chunked: bool;
+    delimiter: bool;
+    finished: bool;
+
+    new(at: read usize, rules: read Framing) {
+        self.position = at;
+        self.remaining = rules.length;
+        self.chunked = rules.chunked;
+        self.delimiter = false;
+        self.finished = false;
+    }
+
+    fn next_chunk(self, input: read [u8]) Result<(),ParseError<()>> {
+        let at = self.position;
+        if self.delimiter {
+            if input.len()-at < 2 { return Result::Err(ParseError::UnexpectedEof); }
+            if input[at] != 13 || input[at+1] != 10 { return Result::Err(ParseError::InvalidChunk); }
+            at += 2;
+        }
+        let next = line_end(input,at,HEADER_LINE_MAX_SIZE)?;
+        let end = next-2;
+        let (valid,count) = payload_length(input[at..end],true);
+        if !valid { return Result::Err(ParseError::InvalidChunk); }
+        if count == 0 {
+            let trailers = Framing::new();
+            let stop = section(input,next,trailers)?;
+            if trailers.length_seen || trailers.chunked { return Result::Err(ParseError::InvalidFraming); }
+            self.position = stop;
+            self.finished = true;
+        } else {
+            self.position = next;
+            self.remaining = count;
+        }
+        self.delimiter = false;
+        return Result::Ok(());
+    }
+
+    // One read stops at the current chunk boundary. Empty destinations do
+    // not consume delimiters, data or trailers. A failed parse is discarded.
+    fn read(self, input: read [u8], output: [u8]) Result<usize,ParseError<()>> {
+        if self.finished || output.len() == 0 { return Result::Ok(0); }
+        if self.position > input.len() { return Result::Err(ParseError::UnexpectedEof); }
+        if self.chunked && self.remaining == 0 { self.next_chunk(input)?; }
+        if self.remaining == 0 {
+            self.finished = true;
+            return Result::Ok(0);
+        }
+        let n: usize = 0;
+        while n < output.len() {
+            if self.remaining == 0 { break; }
+            if self.position == input.len() { break; }
+            output[n] = input[self.position];
+            self.position += 1;
+            self.remaining -= 1;
+            n += 1;
+        }
+        if n == 0 { return Result::Err(ParseError::UnexpectedEof); }
+        if self.remaining == 0 {
+            if self.chunked { self.delimiter = true; }
+            else { self.finished = true; }
+        }
+        return Result::Ok(n);
+    }
+}
+
+fn body_start(input: read [u8], request: read bool) Result<BodyCursor,ParseError<()>> {
+    let next = line_end(input,0,REQUEST_LINE_MAX_SIZE)?;
+    let end = next-2;
+    if request {
+        let (method,target) = request_line(input[0..end]);
+        if method == 0 { return Result::Err(ParseError::InvalidStartLine); }
+    } else {
+        if response_status(input[0..end]) == 0 { return Result::Err(ParseError::InvalidStartLine); }
+    }
+    let rules = Framing::new();
+    let at = section(input,next,rules)?;
+    return Result::Ok(BodyCursor::new(at,rules));
+}

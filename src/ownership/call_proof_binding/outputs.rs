@@ -297,35 +297,36 @@ pub(super) fn resolve(
                 .address(*storage)
                 .ok_or_else(|| gap("missing result type"))?
                 .ty;
-            let origin = if let Some(input) = callee.entry.input_origin(identities, *storage) {
-                OutputOrigin::Input(input)
-            } else {
-                let (source, path) = callee
-                    .resources
-                    .birth_coordinate(*storage)
-                    .ok_or_else(|| gap("result has no saved construction origin"))?;
-                if let Some((invocation, _)) =
-                    callee.calls.iter().enumerate().find(|(_, nested)| {
-                        let mut prefix = nested.source.calls.clone();
-                        prefix.push(nested.source.node);
-                        nested.declared_signature
-                            && source.instruction.is_none()
-                            && source.body == nested.key
-                            && source.node == nested.source.node
-                            && source.calls == prefix
-                    })
-                {
-                    OutputOrigin::CallResult {
-                        invocation,
-                        path: path.to_vec(),
-                    }
+            let origin =
+                if let Some(input) = callee.entry.physical_input_origin(identities, *storage) {
+                    OutputOrigin::Input(input)
                 } else {
-                    OutputOrigin::Constructed {
-                        source: source.clone(),
-                        path: path.to_vec(),
+                    let (source, path) = callee
+                        .resources
+                        .birth_coordinate(*storage)
+                        .ok_or_else(|| gap("result has no saved construction origin"))?;
+                    if let Some((invocation, _)) =
+                        callee.calls.iter().enumerate().find(|(_, nested)| {
+                            let mut prefix = nested.source.calls.clone();
+                            prefix.push(nested.source.node);
+                            nested.declared_signature
+                                && source.instruction.is_none()
+                                && source.body == nested.key
+                                && source.node == nested.source.node
+                                && source.calls == prefix
+                        })
+                    {
+                        OutputOrigin::CallResult {
+                            invocation,
+                            path: path.to_vec(),
+                        }
+                    } else {
+                        OutputOrigin::Constructed {
+                            source: source.clone(),
+                            path: path.to_vec(),
+                        }
                     }
-                }
-            };
+                };
             let input_binding = match &origin {
                 OutputOrigin::Input(input) => Some(
                     inputs

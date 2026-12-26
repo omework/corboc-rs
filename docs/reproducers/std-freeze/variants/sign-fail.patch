@@ -1,0 +1,43 @@
+--- src/crypto/p256/signature.crb
++++ src/crypto/p256/signature.crb
+@@ -81,31 +81,21 @@
+ fn sign_message(secret: read [u64], input: read [u8], output: [u8]) Result<usize,Error> {
+     if output.len() < 72 { return Result::Err(Error::BufferTooSmall); }
+     let z = hash_scalar(input)?;
+-    let n = sign_digest(secret,z.data,output);
+-    if n == 0 { return Result::Err(Error::InputTooLong); }
+-    return Result::Ok(n);
+-}
+-
+-// Keep the HMAC state and seed alive together until the retry loop ends.
+-// Only a hash input error can leave the result length at zero.
+-fn sign_digest(secret: read [u64], hash: read [u64], output: [u8]) usize {
+     let d = to_montgomery(secret,true);
+-    let zm = to_montgomery(hash,true);
++    let zm = to_montgomery(z.data,true);
+     let seed = PrivateEncoding::new();
+     seed.initialize();
+     write_words(secret,seed.bytes,0);
+-    write_words(hash,seed.bytes,32);
++    write_words(z.data,seed.bytes,32);
+     let nonce = Nonce::new();
+-    let count: usize = 0;
+-    let valid = nonce.update(seed.bytes[0..64],0);
+-    if valid { valid = nonce.update(seed.bytes[0..64],1); }
+-    while valid {
+-        if !nonce.advance() { break; }
+-        count = sign_candidate(d.data,zm.data,nonce.value.data,output);
+-        if count != 0 { break; }
+-        valid = nonce.update(seed.bytes[0..0],0);
++    if !nonce.update(seed.bytes[0..64],0) { return Result::Err(Error::InputTooLong); }
++    if !nonce.update(seed.bytes[0..64],1) { return Result::Err(Error::InputTooLong); }
++    loop {
++        if !nonce.advance() { return Result::Err(Error::InputTooLong); }
++        let count = sign_candidate(d.data,zm.data,nonce.value.data,output);
++        if count != 0 { return Result::Ok(count); }
++        if !nonce.update(seed.bytes[0..0],0) { return Result::Err(Error::InputTooLong); }
+     }
+-    return count;
+ }
+ 
+ // Both scalars and the input point are validated before the group operations.

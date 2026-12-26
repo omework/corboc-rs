@@ -1,5 +1,5 @@
 //! Signature-only state application. Ordinary callable bodies are never entered
-//! here. Compiler-only construction applies its prepared initialization primitives.
+//! here. Finite construction recipes apply prepared initialization primitives.
 use super::*;
 mod result;
 
@@ -251,7 +251,16 @@ where
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut choices =
                     engine.declared_return_choices_evolving(state, key, contract, &formal)?;
-                if requires_position {
+                let bindings = self.effects.address_inputs.get(key);
+                let projection = self.effects.address_results.get(key);
+                // A freshly constructed scoped value cannot leave its own
+                // creating body. Forwarding a scoped input therefore has no
+                // independent creation arm.
+                let forwards_scope = engine.types.is_scoped(shape.ty)
+                    && !self.effects.constructed_returns.contains(key)
+                    && !choices.carried.is_empty();
+                if requires_position || bindings.is_some() || projection.is_some() || forwards_scope
+                {
                     // This is a saved operation precondition, not an inferred
                     // public contract. Its later return proof must establish
                     // that the concrete output is an acquired position.
@@ -319,7 +328,42 @@ where
                         for action in selected {
                             self.emit(engine, state, &header, EvolvingFlowEvent::Action(action))?;
                         }
-                        let actions = if requires_position {
+                        let actions = if let Some(field) = projection {
+                            let binding = source[0].1.component(*field);
+                            engine
+                                .resolve_target(
+                                    state,
+                                    &binding,
+                                    slot,
+                                    LabelOrigin::Temporary(point.node),
+                                    &shape,
+                                )?
+                                .actions
+                        } else if let Some(bindings) = bindings {
+                            let mut actions = engine
+                                .bind_value_evolving(
+                                    state,
+                                    slot,
+                                    LabelOrigin::Temporary(point.node),
+                                    &ValueInit::Fresh(shape.clone()),
+                                )?
+                                .actions;
+                            for &(field, input) in bindings {
+                                let binding = Place::whole(slot).component(field);
+                                let receipt = Place::whole(code.parameters[input].slot);
+                                engine.mark_binding(
+                                    state,
+                                    &binding,
+                                    StructuralField::AddressBinding,
+                                )?;
+                                actions.extend(
+                                    engine
+                                        .hold_resource_evolving(state, &binding, &receipt)?
+                                        .actions,
+                                );
+                            }
+                            actions
+                        } else if requires_position {
                             result::receipt(
                                 engine,
                                 state,

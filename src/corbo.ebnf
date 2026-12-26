@@ -225,6 +225,9 @@ RETAIN
 SEND
     = "send";
 
+SCOPED
+    = "scoped";
+
 WITH
     = "with";
 
@@ -611,8 +614,12 @@ READ_QUALIFIER
 NON_SEND_MARKER
     = EXCLAMATION, SEND;
 
+SCOPED_QUALIFIER
+    = COLON, SCOPED;
+
 TYPE_QUALIFIERS
-    = READ_QUALIFIER, [ NON_SEND_MARKER ]
+    = READ_QUALIFIER, [ SCOPED ], [ NON_SEND_MARKER ]
+    | SCOPED_QUALIFIER, [ NON_SEND_MARKER ]
     | NON_SEND_QUALIFIER;
 
 TYPE_ANNOTATION
@@ -817,12 +824,18 @@ SPECIALIZED_STRUCT
 method_type_arguments
     = LEFT_CHEVRON, TYPE, { COMMA, TYPE }, RIGHT_CHEVRON;
 
+deref_expression
+    = STAR, ( reference_expression | call | deref_expression | indexed_place_expression
+            | LEFT_PARENT, expression, RIGHT_PARENT );
+
 reference_expression
     = ( ( (NAME - (RESERVED_NAME | "self")), [ method_type_arguments ] | SPECIALIZED_STRUCT
         | UNDERSCORED_CONST_NAME ),
         { DOUBLE_COLON, ( (NAME - RESERVED_NAME), [ method_type_arguments ] | NEW | SPECIALIZED_STRUCT
           | UNDERSCORED_CONST_NAME ) }
-      | SELF ),
+      | SELF
+      | LEFT_PARENT, deref_expression, RIGHT_PARENT, DOT,
+          (NAME - (RESERVED_NAME | "await")), [ method_type_arguments ] ),
       { [ call_arguments ], (
           DOT, (NAME - (RESERVED_NAME | "await")), [ method_type_arguments ]
         | range_access
@@ -898,6 +911,7 @@ unit_expression
 
 primary_expression
     = unit_expression
+    | deref_expression
     | addrof_expression
     | valueof_expression
     | type_layout_expression
@@ -953,7 +967,8 @@ var_declaration
     = LET, ( (NAME - RESERVED_NAME), [ COLON, TYPE ], INITIALIZATION_OPERATOR, assignment_value, SEMICOLON
     | LEFT_PARENT, (NAME - RESERVED_NAME), COMMA, (NAME - RESERVED_NAME), { COMMA, (NAME - RESERVED_NAME) }, RIGHT_PARENT, [ COLON, LEFT_PARENT, TYPE, COMMA, TYPE, { COMMA, TYPE }, RIGHT_PARENT ], INITIALIZATION_OPERATOR, ( call
     | place_expression
-    | tuple_expression ), SEMICOLON );
+    | tuple_expression ), SEMICOLON )
+    | CONST, (NAME - RESERVED_NAME), [ COLON, TYPE ], EQUAL, addrof_expression, SEMICOLON;
 
 struct_annotation
     = TYPE_ANNOTATION

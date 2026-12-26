@@ -79,7 +79,7 @@ because it creates and deletes a relative path named `file`.
 
 For these patches copy the entire stdlib tree including tests. Each run
 uses a new directory. Private clients compile the altered module through
-ordinary package visibility. For example, from the repository root run
+ordinary package or single-file visibility (STD-037). For example, from the repository root run
 
 ```sh
 d=$(mktemp -d)
@@ -96,3 +96,37 @@ python3 "$d/stdlib/tests/run.py" --compiler "$PWD/target/debug/corboc-rs" x509
 | inverse-loop | point | Inconsistent reservation order in the inversion loop |
 | zero-datagram | sockets | An empty destination could hide truncation on macOS |
 | certificate-capacity | x509 | Importing all key operations gave RegionCapacityRequired |
+| body-fail | http_body | Section loop reservation order conflict |
+| body-escape | http_body | Escaping result from a section step |
+| cert-escape | cert_der | Escaping certificate metadata |
+| sign-fail | sign | Conditional finalization in the signing retry loop |
+
+## Multi-file private test capacity
+
+Keep this as a package test when investigating STD-037. Compare the result
+with `python3 stdlib/tests/run.py finished`, which uses the same declarations in
+one source scope. To reproduce the two HTTP variants, pass `http_body`
+to the whole-library runner shown above after applying the selected patch.
+
+```sh
+d=$(mktemp -d)
+mkdir -p "$d/checks/src"
+printf '[package]\nname = "checks"\n' > "$d/checks/package.toml"
+cp stdlib/src/net/tls/*.crb "$d/checks/src/"
+cp stdlib/tests/internal/finished.crb "$d/checks/src/main.crb"
+target/debug/corboc-rs build "$d/checks" --stdlib-dir "$PWD/stdlib/src" -o "$d/probe"
+```
+
+## Installing a public key from a variant payload
+
+```sh
+d=$(mktemp -d)
+cases=docs/reproducers/std-freeze
+cp -R stdlib/src "$d/std"
+cp "$cases/candidates/crypto/x509/key.crb" "$d/std/crypto/x509/"
+target/debug/corboc-rs check "$cases/clients/cert_key.crb" --stdlib-dir "$d/std"
+```
+
+The client uses a P-256 generator and a modified point. The wrapper fails
+before execution because the selected Ok payload is a temporary possession.
+See STD-042. Keep the candidate outside the installed module.

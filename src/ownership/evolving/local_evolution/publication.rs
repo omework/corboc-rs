@@ -28,6 +28,7 @@ fn view<'a>(
         }
     }
     let bindings = Arc::new(publication::BindingState {
+        memberships: LocalColumn::new(&ctx, membership_keys, memberships),
         guards: ctx.guards.clone(),
         points: publisher.points.clone(),
         scopes: LocalColumn::new(&ctx, raw.scopes.rows.keys().copied(), scopes),
@@ -67,7 +68,6 @@ fn view<'a>(
         ),
         booleans: LocalColumn::new(&ctx, raw.booleans.rows.keys().copied(), booleans),
         tags: LocalColumn::new(&ctx, raw.tags.rows.keys().copied(), tags),
-        memberships: LocalColumn::new(&ctx, membership_keys, memberships),
         alternatives: LocalColumn::new(&ctx, alternatives_keys, alternatives),
         constants: LocalColumn::new(&ctx, constant_keys, constants),
         initializing: LocalColumn::new(&ctx, positions.iter().cloned(), initializing),

@@ -116,6 +116,9 @@ pub struct ConstructorSignature {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignatureTable {
+    /// A protocol declaration identifies one typed address field. Actual
+    /// return storage is checked separately on every successful body exit.
+    pub(crate) dereference_fields: HashMap<NodeId, SymbolId>,
     restrictions: HashMap<SymbolId, TypeRestriction>,
     functions: HashMap<SymbolId, FunctionSignature>,
     constructors: HashMap<NodeId, ConstructorSignature>,
@@ -126,6 +129,9 @@ pub struct SignatureTable {
     partials: HashMap<NodeId, PartialTypeSignature>,
 }
 impl SignatureTable {
+    pub fn dereference_field(&self, method: NodeId) -> Option<SymbolId> {
+        self.dereference_fields.get(&method).copied()
+    }
     pub fn restriction(&self, parameter: SymbolId) -> Option<&TypeRestriction> {
         self.restrictions.get(&parameter)
     }

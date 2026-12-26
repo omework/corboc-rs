@@ -83,7 +83,7 @@ fn scalar_computation_cannot_manufacture_a_composite_result() {
 #[test]
 fn native_address_formation_preserves_the_original_owner_and_obligations() {
     let mut h = Harness::new();
-    let native = h.types.intern(Type::NativeAddress).unwrap();
+    let native = h.types.intern(Type::Address(h.scalar)).unwrap();
     let source = h.create(h.scalar);
     let reader = h.take(Region::whole(source), READ);
     let mut state = FlowState::new(h.state.clone());

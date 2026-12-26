@@ -253,7 +253,12 @@ impl CallableResolver {
                         })
                         .collect::<Result<_, _>>()?;
                 }
-                interface(&mut session, &signature, receiver, &arguments)
+                let forwarded = program
+                    .member_types()
+                    .dereferences(node)
+                    .last()
+                    .map(|call| call.return_type);
+                interface_on(&mut session, &signature, receiver, &arguments, forwarded)
             };
             match result {
                 Ok((mut interface, mut substitution)) => {
@@ -363,6 +368,16 @@ pub(crate) fn interface(
     receiver: Option<NodeId>,
     arguments: &[TypeId],
 ) -> Result<(CallableType, Substitution), CallableErrorKind> {
+    interface_on(session, signature, receiver, arguments, None)
+}
+
+pub(crate) fn interface_on(
+    session: &mut Session<'_>,
+    signature: &FunctionSignature,
+    receiver: Option<NodeId>,
+    arguments: &[TypeId],
+    forwarded: Option<TypeId>,
+) -> Result<(CallableType, Substitution), CallableErrorKind> {
     let mut substitution = session.environment.clone();
     let mut generics: Vec<_> = signature
         .generic_parameters
@@ -417,9 +432,12 @@ pub(crate) fn interface(
             .is_some_and(|p| p.symbol == parameter.symbol)
             && receiver.is_some()
         {
-            let actual = session
-                .graph
-                .resolve(session.inputs[&receiver.unwrap()].slot, &mut session.types)
+            let actual = forwarded
+                .or_else(|| {
+                    session
+                        .graph
+                        .resolve(session.inputs[&receiver.unwrap()].slot, &mut session.types)
+                })
                 .ok_or(CallableErrorKind::MissingType(parameter.declaration))?;
             if !types::compatibility::accepts(&session.types, ty, actual) {
                 return Err(CallableErrorKind::ReceiverType);

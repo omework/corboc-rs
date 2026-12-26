@@ -133,12 +133,19 @@ fn transmit(socket: read u64, buffer: read [u8], length: read usize, direct: rea
         if !direct { return (-10040,0); }
         size = 2147483647;
     }
+    if size == 0 {
+        let dummy: u8 = 0;
+        return transmit_bytes(socket, dummy, size, direct, ipv4, port);
+    }
+    return transmit_bytes(socket, buffer[0], size, direct, ipv4, port);
+}
+
+fn transmit_bytes(socket: read u64, first: read u8, size: read usize,
+                  direct: read bool, ipv4: read u32, port: read u16) (i64,usize) {
     let status: i64 = 0;
     let count: usize = 0;
-    let dummy: u8 = 0;
     unchecked {
-        let start = addrof(dummy);
-        if size != 0 { start = addrof(buffer[0]); }
+        const start = addrof(first);
         @c++(includes={"winsock2.h"}) {
             sockaddr_in address{};
             address.sin_family = AF_INET;
@@ -183,13 +190,19 @@ pub fn receive(socket: read u64, buffer: [u8]) (i64,usize) {
 pub fn receive_from(socket: read u64, buffer: [u8]) (i64,usize,u64) {
     let size = buffer.len();
     if size > 2147483647 { size = 2147483647; }
+    if size == 0 {
+        let dummy: u8 = 0;
+        return receive_bytes(socket, dummy, size);
+    }
+    return receive_bytes(socket, buffer[0], size);
+}
+
+fn receive_bytes(socket: read u64, first: u8, size: read usize) (i64,usize,u64) {
     let status: i64 = 0;
     let count: usize = 0;
     let peer: u64 = 0;
-    let dummy: u8 = 0;
     unchecked {
-        let start = addrof(dummy);
-        if size != 0 { start = addrof(buffer[0]); }
+        const start = addrof(first);
         @c++(includes={"winsock2.h","stdint.h"}) {
             sockaddr_in address{};
             int len = sizeof(address);

@@ -80,7 +80,7 @@ impl<'a> ShapeBuilder<'a> {
             .ok_or(ValidationError::InvalidType(ty))?;
         let mut shape = ValueShape::leaf(ty);
         match description {
-            Type::Unit | Type::NativeAddress | Type::Builtin(_) => {}
+            Type::Unit | Type::Address(_) | Type::Builtin(_) => {}
             Type::Sequence(element) => {
                 self.table.sequences.insert(ty, element);
                 self.shape(element)?;

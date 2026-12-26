@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::p256::{SigningKey,EphemeralKey,Error};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn eight(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let bytes = Bytes::new();
+    match SigningKey::from_bytes(bytes.data) {
+        Result::Err(Error::InvalidPrivateKey) => {},
+        _ => { return 1; }
+    }
+    bytes.eight(); bytes.eight(); bytes.eight(); bytes.eight();
+    match SigningKey::from_bytes(bytes.data) {
+        Result::Err(Error::InvalidPrivateKey) => {},
+        _ => { return 2; }
+    }
+    bytes.data[31] = 1;
+    match SigningKey::from_bytes(bytes.data) {
+        Result::Ok(key) => {},
+        _ => { return 3; }
+    }
+    let i: usize = 0;
+    while i < 32 { bytes.data[i] = 255; i += 1; }
+    match SigningKey::from_bytes(bytes.data) {
+        Result::Err(Error::InvalidPrivateKey) => {},
+        _ => { return 4; }
+    }
+    match SigningKey::generate() {
+        Result::Ok(key) => {},
+        _ => { return 5; }
+    }
+    match EphemeralKey::generate() {
+        Result::Ok(key) => {},
+        _ => { return 6; }
+    }
+    return 42;
+}

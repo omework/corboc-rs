@@ -125,7 +125,12 @@ impl Builder {
             }
             "bloc" => Statement::Block(self.block(node)?),
             "var_declaration" => {
-                cursor.expect("LET")?;
+                // Local const addrof is a runtime binding with an intrinsically
+                // immutable type. Keep it separate from compile-time constants.
+                let address = cursor.take("CONST").is_some();
+                if !address {
+                    cursor.expect("LET")?;
+                }
                 let binding = if let Some(opening) = cursor.take("LEFT_PARENT") {
                     let mut names = vec![self.identifier(cursor.expect("NAME")?)?];
                     while cursor.take("COMMA").is_some() {
@@ -165,8 +170,11 @@ impl Builder {
                 } else {
                     None
                 };
-                let operator =
-                    self.assignment_operator(cursor.expect("INITIALIZATION_OPERATOR")?)?;
+                let operator = self.assignment_operator(cursor.expect(if address {
+                    "EQUAL"
+                } else {
+                    "INITIALIZATION_OPERATOR"
+                })?)?;
                 let initializer = self.expression(cursor.next()?)?;
                 cursor.expect("SEMICOLON")?;
                 cursor.finish()?;

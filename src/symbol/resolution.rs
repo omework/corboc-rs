@@ -21,6 +21,8 @@ pub struct LayoutReference {
 /// and Self types. Receiver-dependent dot-member access follows in later analyses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResolutionTable {
+    /// Source occurrences of the compiler address constructor, never a nominal symbol.
+    pub(crate) address_types: std::collections::HashSet<NodeId>,
     dependent: HashMap<NodeId, DependentPath>,
     layouts: BTreeMap<NodeId, LayoutReference>,
     bindings: HashMap<NodeId, SymbolId>,

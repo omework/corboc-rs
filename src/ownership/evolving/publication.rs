@@ -55,6 +55,7 @@ pub type EvolvingResourceProof = EvolvingResourceView<'static>;
 #[derive(Debug)]
 pub struct BindingState<'a> {
     pub guards: GuardProof,
+    pub memberships: LocalColumn<'a, (OwnershipPosition, StackRegion), OwnershipPosition>,
     pub points: Vec<GuardedResourcePoint>,
     pub scopes: LocalColumn<'a, ActivationId, SavedScope>,
     pub slots: LocalColumn<'a, (ActivationId, SlotId), SavedSlotValue>,
@@ -85,7 +86,6 @@ pub struct EvolvingResourceView<'a> {
     pub receiver_storage: LocalColumn<'a, (ActivationId, crate::ast::NodeId), AddressId>,
     pub sources: BTreeMap<OwnershipPosition, BTreeSet<(ActivationId, SlotId)>>,
     pub read: LocalColumn<'a, OwnershipPosition, ()>,
-    pub memberships: LocalColumn<'a, (OwnershipPosition, StackRegion), OwnershipPosition>,
     pub alternatives: LocalColumn<'a, (OwnershipPosition, crate::symbol::SymbolId), ()>,
     pub constants: LocalColumn<'a, (OwnershipPosition, Component), ConstantValue>,
     pub incoming: LocalColumn<'a, OwnershipPosition, Option<u64>>,

@@ -3614,3 +3614,120 @@ No global capacity override or change to compiler policy was made.
 The first external PEM client read the private EncodedPoint.data field and
 correctly failed with PrivateMember. As for an owned digest, expose len
 and a scalar index operation. The producer keeps the sequence private.
+
+## STD-037 — Region policy in multi-file private clients
+
+The private finished, nonce and x509 packages failed at memory planning with
+RegionCapacityRequired after imports brought in keys, SHA-256 or PEM storage.
+A 4 KiB datastack default in main.crb and even a local block around the
+entry call did not cover all allocation sites. The exact compiler cause is
+open. See the [package reproducer](reproducers/std-freeze/README.md#multi-file-private-test-capacity).
+Private tests of these three modules now use the same test entry and the
+entire unchanged module in one file under that default. Finished and x509
+returned 42. The public DER and PEM clients import the installed modules
+normally. Single-file success does not resolve the package diagnostic.
+
+## STD-038 — HTTP header iteration
+
+Run the body-fail and body-escape variants with http_body. A loop with
+local section counters failed reservation ordering. Propagating the result
+of each step then failed with UnresolvedEscape. The private Section cursor
+now owns its counters and termination flags for the entire loop. The
+outer operation decodes the observed terminal state once. The http_body
+and http_errors binaries exercised fragmented reads and malformed frames.
+
+## STD-039 — Escape during X.509 construction
+
+The cert-escape variant with cert_der caused UnresolvedEscape in from_der
+when passing through the parsed aggregate and digest. The final Certificate
+initializes its own fields from named scalars and the bounded original
+point and fingerprint. The DER and PEM clients returned 42. A mismatched
+input is rejected before output is touched. These framing tests establish
+no certificate trust.
+
+## STD-040 — Private key scratch lifetime and signing exits
+
+Calling self.block() from PrivateEncoding.new() before the receiver was
+complete failed ownership with InitializationInProgress. The caller now
+runs initialize() on the completed empty workspace before writing bytes.
+Both format clients passed. In the sign-fail variant, early returns while
+the retry workspace was live caused the backend to report a conditional
+finalization source without a covering executable binding. sign_digest
+now owns the workspace across all retries and exits once. The sign client
+linked and entered native execution. Linking alone cannot verify a signature.
+
+## STD-041 — Linux test toolchain
+
+The ARM64 Linux build using rust:1.94-bookworm stopped in Rust compilation
+with E0658 on try_update. Use Rust 1.99 for the frozen compiler. The clock,
+random, files, sockets and reactor clients all ran in both Linux architectures.
+The x86_64 container ran under emulation on an ARM64 host. No compiler edits
+or cross-target substitutions were required.
+
+## STD-042 — An Ok payload cannot initialize an owned key field
+
+The [cert_key client](reproducers/std-freeze/README.md#installing-a-public-key-from-a-variant-payload)
+exercises the former X.509 PublicKey wrapper. Ownership reports ExistingObligation
+at PublicKey::new(key) in the Ok arm of the import. Matching a payload creates
+a temporary acquisition. The constructor requires a definitive key, as does
+CORE-07. The wrapper stays outside the installed tree. The direct P-256
+reader and the X.509 parser remain independently testable. Selecting how
+the wrapper should own the key requires a design decision.
+
+## STD-043 — Time to execute portable P-256 vectors
+
+Build and run `python3 stdlib/tests/run.py multiply_step` to exercise the
+two bit transitions in isolation. On the development Mac under concurrent
+test load the binary returned 42 in 31.06 seconds, measured after linking.
+The complete scalar loop executes 256 transitions before conversion to
+affine form. The scalar client linked in 56.25 seconds, then timed out
+after 1,200 seconds of native execution. Signing and verification also do modular inversion. A full
+signature cannot be certified from the nonce or two steps.
+
+All four clients built and entered native execution. The signing, verification
+and agreement runs were stopped after more than 15, 16 and 4 minutes
+respectively while awaiting API decisions. None produced a verified result.
+
+The runner labels the four full point-operation vectors as extended tests,
+accepts them by name and has a separate native timeout override. A timeout
+remains a failure. No compiler option, algorithm or validation was weakened
+to reduce the measurement.
+
+## STD-044 — Region policy for the HTTP limits client
+
+Importing even the public HTTP constants with no datastack policy gave
+RegionCapacityRequired in memory planning. The module includes byte-backed
+framing fields. The http_limits entry now supplies the same 4 KiB default
+used by the other HTTP clients. The binary checked all four values and
+returned 42. The compiler has no special treatment for these imports.
+
+## STD-045 — Scoped addresses and stream holders
+
+The earlier address value could be copied as a scalar. Its source stayed
+available and a second `addrof(value)` succeeded. The runtime binding now
+has a target type, a temporary acquisition and a creator activation.
+Both local spellings reject a second acquisition even when the first
+address has never been used. A move keeps the original mask.
+
+Four related failures appeared during integration.
+
+- A fresh temporary accepted as a constructor argument had no position
+  for restitution. Address-backed construction now checks the declared
+  argument's origin before acquiring it.
+- A whole-receiver relationship alone could lose the exact field carrying
+  an external target when an input crossed a retained holder or nested
+  handle. Saved constructor mappings and typed target projections preserve
+  that binding. Dereference bodies must return the actual target on every
+  exit. The whole receiver stays protected through nested acquisitions.
+- Explicit dereference worked for a sequence while a forwarded push was
+  rejected during lookup. Primitive method selection now runs at every
+  receiver in the chain. The native regression appends a byte, reads the
+  length, narrows a range and checks the restored sequence.
+- The Unix and Windows socket wrappers assigned a second address when a
+  buffer was nonempty. They now choose the first byte or the zero-length
+  syscall's dummy byte before forming one immutable address. The local
+  TCP/UDP client needs loopback access. Its sandboxed run returned 1 and
+  the same client passed with loopback enabled.
+
+See [Stage 108](stages/108-scoped-handles.md) for native and cross-target
+coverage and the [stream client](../stdlib/tests/handle.crb) for cleanup.

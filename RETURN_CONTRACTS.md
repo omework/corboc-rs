@@ -103,6 +103,19 @@ cannot satisfy a declaration permitting only `a.left`: the parent carries more
 than that source. Ordinary same-type bounded narrowing retains its existing
 identity/bounds rules.
 
+## Whole receivers and explicit indirection
+
+For the [dereference protocol](HANDLE.md), `#(return: self)` covers the
+receiver's active acquisition, including access through `*self`. A live
+result carrying the acquisition prevents reuse of the whole receiver.
+The callee must establish the actual bound target for every successful
+dereference. A fresh value of the same type cannot satisfy that operation.
+The physical projection through the address field stays internal.
+
+A constructor such as `Handle::new(value)` uses `#(return: value)`.
+The result owns its address binding and continues the target acquisition
+until the holder ends. Returning the holder never lifts its scope limit.
+
 ## Partial input sources and unique selections
 
 ```corbo

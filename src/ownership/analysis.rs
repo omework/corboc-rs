@@ -599,6 +599,18 @@ pub(super) fn prepare(
                     .and_then(|node| node.downcast_ref::<crate::ast::ConstructorDefinition>());
                 if constructor.is_some() {
                     effects.constructed_returns.insert(key.clone());
+                    let bindings =
+                        interfaces::address_bindings(&code).map_err(|(node, error)| {
+                            vec![report(Some(key.declaration), Some(node), error)]
+                        })?;
+                    if !bindings.is_empty() {
+                        effects.address_inputs.insert(key.clone(), bindings);
+                    }
+                }
+                if let Some(field) = program.signatures().dereference_field(key.declaration) {
+                    effects
+                        .address_results
+                        .insert(key.clone(), Component::Field(field));
                 }
                 // With no user instructions the compiler's BeginInitialization
                 // is the complete initializer. Its direct sequences start at
@@ -610,12 +622,22 @@ pub(super) fn prepare(
                         && c.body.statements.is_empty()
                         && c.body.tail.is_none()
                         && shapes.get(code.return_type).is_some_and(|shape| {
-                            shape.children.values().any(|field| {
-                                shapes.sequence_element(field.ty).is_some()
-                            })
+                            shape
+                                .children
+                                .values()
+                                .any(|field| shapes.sequence_element(field.ty).is_some())
                         })
                 });
+                // Retaining a descriptor in a field preserves its exact
+                // attachment. Reuse the finite construction recipe for that
+                // mapping, including nested holders. Body checks still run.
+                let stores_binding = constructor.is_some()
+                    && code.parameters.iter().any(|p| {
+                        p.contract.retain
+                            && shapes.get(p.ty).is_some_and(|s| s.contains_address(&types))
+                    });
                 if (default_sequences
+                    || stores_binding
                     || declaration.is_some_and(|node| node.is::<crate::ast::EnumVariant>()))
                     && let Some(mapping) = SimpleStateFunction::candidate(&code)
                 {

@@ -905,11 +905,16 @@ witness ordinal or manufacture an AST instruction for an implicit scope exit.
 
 ### 6.10 Unchecked native access boundaries
 
-Native blocks and addrof/valueof operations occur only under unchecked. Address
-formation validates the original position and creates an address resource without
-acquiring, copying or relocating the pointed-to value. Address values retain their
-native class through ordinary internal transport. C++ exposes them as constant
-pointer inputs; pointer constness does not imply immutable pointees.
+Native blocks and addrof/valueof operations occur only under unchecked.
+`addrof(value)` acquires the position temporarily and masks its original
+owner immediately. `Address<T>` is intrinsically scoped, immutable and
+transferred by ownership. A second acquisition of an overlapping position
+fails until restitution. A directly initialized address field keeps the
+constructor parameter's acquisition. The binding itself is definitive
+under CORE-07. The target stays in its original storage. See [HANDLE.md](HANDLE.md)
+for whole-receiver masking and nested restitution.
+C++ exposes addresses as constant pointer inputs. The target retains its
+own access restrictions.
 
 Opaque content effects use the shared access operations, invalidate stale scalar
 facts and conservatively publish mutable input effects. They do not reconstruct

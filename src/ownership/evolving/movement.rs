@@ -24,6 +24,9 @@ impl Engine<'_> {
         from: &OwnershipPosition,
         to: &OwnershipPosition,
     ) -> Result<(), ValidationError> {
+        if let Some(target) = state.owner_activation(to.owner) {
+            state.check_scope_limit(from, target, state.reachable())?;
+        }
         self.copy_evolving_structure(state, from, to, true)?;
         let mut ended = state
             .position(from)
@@ -205,6 +208,9 @@ impl Engine<'_> {
                 let old = source_position
                     .as_ref()
                     .ok_or_else(|| ValidationError::UnknownLabel(source.label))?;
+                if matches!(movement, Movement::Relocate(_) | Movement::Carry(_)) {
+                    state.check_scope_limit(old, activation, source_when)?;
+                }
                 let storage = state.structural(old, StructuralField::Storage);
                 for (storage_when, storage) in storage
                     .guarded_values(&mut state.guards, source_when)

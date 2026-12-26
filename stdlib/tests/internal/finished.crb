@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn pad(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    #(stack_region:max_size=4K) { return handshake_check(); }
+}
+
+fn handshake_check() i64 {
+    let secret = Bytes::new();
+    secret.pad();
+    let hash = Bytes::new();
+    hash.pad();
+    let output = Bytes::new();
+    output.pad(); output.pad(); output.pad(); output.pad(); output.pad();
+    let expected = Bytes::new();
+    expected.data.push(20); expected.data.push(0); expected.data.push(0); expected.data.push(32);
+    expected.data.push(239); expected.data.push(173); expected.data.push(141); expected.data.push(88);
+    expected.data.push(43); expected.data.push(12); expected.data.push(110); expected.data.push(161);
+    expected.data.push(132); expected.data.push(135); expected.data.push(152); expected.data.push(168);
+    expected.data.push(105); expected.data.push(51); expected.data.push(120); expected.data.push(245);
+    expected.data.push(27); expected.data.push(204); expected.data.push(78); expected.data.push(200);
+    expected.data.push(151); expected.data.push(167); expected.data.push(95); expected.data.push(124);
+    expected.data.push(29); expected.data.push(228); expected.data.push(68); expected.data.push(68);
+    expected.data.push(102); expected.data.push(20); expected.data.push(75); expected.data.push(36);
+    let context = Bytes::new();
+    context.data.push(84); context.data.push(76); context.data.push(83); context.data.push(32);
+    context.data.push(49); context.data.push(46); context.data.push(51); context.data.push(44);
+    context.data.push(32); context.data.push(115); context.data.push(101); context.data.push(114);
+    context.data.push(118); context.data.push(101); context.data.push(114); context.data.push(32);
+    context.data.push(67); context.data.push(101); context.data.push(114); context.data.push(116);
+    context.data.push(105); context.data.push(102); context.data.push(105); context.data.push(99);
+    context.data.push(97); context.data.push(116); context.data.push(101); context.data.push(86);
+    context.data.push(101); context.data.push(114); context.data.push(105); context.data.push(102);
+    context.data.push(121);
+    let signature = Bytes::new();
+    signature.data.push(15); signature.data.push(0); signature.data.push(0); signature.data.push(12);
+    signature.data.push(4); signature.data.push(3); signature.data.push(0); signature.data.push(8);
+    signature.data.push(48); signature.data.push(6); signature.data.push(2); signature.data.push(1);
+    signature.data.push(1); signature.data.push(2); signature.data.push(1); signature.data.push(1);
+
+    match encode_finished(secret.data,hash.data,output.data[0..35]) {
+        Result::Err(HandshakeError::BufferTooSmall) => {}, _ => { return 1; }
+    }
+    match encode_finished(secret.data,hash.data,output.data) {
+        Result::Ok(value) => {}, _ => { return 2; }
+    }
+    let i: usize = 0;
+    while i < 36 {
+        if output.data[i] != expected.data[i] { return 3; }
+        i += 1;
+    }
+    match check_finished(secret.data,hash.data,output.data[0..36]) {
+        Result::Ok(value) => {}, _ => { return 4; }
+    }
+    output.data[35] = 0;
+    match check_finished(secret.data,hash.data,output.data[0..36]) {
+        Result::Err(HandshakeError::Authentication) => {}, _ => { return 5; }
+    }
+    output.data[3] = 31;
+    match check_finished(secret.data,hash.data,output.data[0..36]) {
+        Result::Err(HandshakeError::Protocol) => {}, _ => { return 6; }
+    }
+    hash.data[31] = 42;
+    output.data[130] = 255;
+    if certificate_input(hash.data,output.data[0..129]) { return 7; }
+    if !certificate_input(hash.data,output.data) { return 8; }
+    i = 0;
+    while i < 64 {
+        if output.data[i] != 32 { return 9; }
+        i += 1;
+    }
+    while i < 97 {
+        if output.data[i] != context.data[i-64] { return 10; }
+        i += 1;
+    }
+    if output.data[97] != 0 || output.data[129] != 42 || output.data[130] != 255 { return 11; }
+    if signature_end(signature.data) != 16 { return 12; }
+    signature.data[5] = 1;
+    if signature_end(signature.data) != 0 { return 13; }
+    signature.data[5] = 3;
+    signature.data[7] = 9;
+    if signature_end(signature.data) != 0 { return 14; }
+    return 42;
+}

@@ -65,3 +65,45 @@ pub(super) fn check(
     }
     Ok(())
 }
+
+/// Ordinary return annotations allow independent paths. Dereference promises
+/// the actual bound storage, so every reachable result must prove that identity.
+pub(super) fn verify_target(
+    proof: &GuardedBodyProof,
+    field: Component,
+) -> Result<(), ValidationError> {
+    let expected = InputRegion {
+        parameter: 0,
+        path: vec![field, Component::Target],
+    };
+    let guards = &proof.resources.guards;
+    for &event in &proof.root_returns {
+        let exit = &proof.events[event];
+        let GuardedWitness::Return {
+            when, positions, ..
+        } = &exit.witness
+        else {
+            return Err(ValidationError::InvalidAddressOrigin);
+        };
+        let mut covered = vec![];
+        for (under, position) in positions {
+            for (at, address) in proof
+                .resources
+                .storage
+                .at(guards, position, exit.point, *when)
+                .map_err(|_| ValidationError::InvalidAddressOrigin)?
+            {
+                if proof.entry.origins.get(address) == Some(&expected) {
+                    covered.push(vec![*under, at]);
+                }
+            }
+        }
+        if !guards
+            .all_imply_any_terms(&[*when], &covered)
+            .map_err(|_| ValidationError::InvalidAddressOrigin)?
+        {
+            return Err(ValidationError::InvalidAddressOrigin);
+        }
+    }
+    Ok(())
+}

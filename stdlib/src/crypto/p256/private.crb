@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Private key ownership, sampling and P-256 key agreement.
+use std::crypto::random;
+
+struct ScalarBytes {
+    data: [u8];
+    new() {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn valid_scalar(words: read [u64]) bool {
+    let order = modulus(true);
+    let valid = (zero_bit(words) ^ 1) & less_than(words,order.data);
+    return valid == 1;
+}
+
+fn sample_scalar(bytes: [u8]) Result<(),Error> {
+    loop {
+        match random::fill(bytes) {
+            Result::Ok(value) => {},
+            _ => { return Result::Err(Error::RandomFailed); }
+        }
+        if in_range(bytes) { return Result::Ok(()); }
+    }
+}
+
+fn in_range(input: read [u8]) bool {
+    if input.len() != 32 { return false; }
+    let scalar = read_words(input,0);
+    return valid_scalar(scalar.data);
+}
+
+fn derive_public(scalar: read [u64]) PublicKey {
+    let base = generator();
+    let point = scalar_multiply(base.data,scalar);
+    return PublicKey::new(point);
+}
+
+/// A fresh ephemeral scalar can be used for one agreement only.
+pub struct EphemeralKey {
+    secret: Limbs;
+
+    new(bytes: read [u8]) {
+        self.secret = read_words(bytes,0);
+    }
+
+    pub fn generate() Result<EphemeralKey,Error> {
+        let bytes = ScalarBytes::new();
+        sample_scalar(bytes.data)?;
+        return Result::Ok(EphemeralKey::new(bytes.data));
+    }
+
+    pub fn public_key(self: read) PublicKey {
+        return derive_public(self.secret.data);
+    }
+
+    pub fn agree(self: retain, peer: read PublicKey, output: [u8]) Result<(),Error> {
+        if output.len() < 32 { return Result::Err(Error::BufferTooSmall); }
+        let shared = scalar_multiply(peer.point.data,self.secret.data);
+        let z = coordinate(shared.data,16);
+        if zero_bit(z.data) == 1 { return Result::Err(Error::InvalidPublicKey); }
+        let x = affine_x(shared.data);
+        write_words(x.data,output,0);
+        return Result::Ok(());
+    }
+}
+
+pub struct SigningKey {
+    secret: Limbs;
+
+    new(bytes: read [u8]) {
+        self.secret = read_words(bytes,0);
+    }
+
+    pub fn generate() Result<SigningKey,Error> {
+        let bytes = ScalarBytes::new();
+        sample_scalar(bytes.data)?;
+        return Result::Ok(SigningKey::new(bytes.data));
+    }
+
+    pub fn from_bytes(bytes: read [u8]) Result<SigningKey,Error> {
+        if !in_range(bytes) { return Result::Err(Error::InvalidPrivateKey); }
+        return Result::Ok(SigningKey::new(bytes));
+    }
+
+    pub fn public_key(self: read) PublicKey {
+        return derive_public(self.secret.data);
+    }
+
+    /// Write a canonical DER signature. The destination must hold 72 bytes.
+    pub fn sign_sha256(self: read, message: read [u8], output: [u8]) Result<usize,Error> {
+        return sign_message(self.secret.data,message,output);
+    }
+
+    /// Unencrypted SEC1 or PKCS#8. An optional public key must match.
+    pub fn from_der(input: read [u8]) Result<SigningKey,Error> {
+        let size = extent(input);
+        let seq = der(input,0,size,48);
+        if seq.end == 0 || seq.end != size { return Result::Err(Error::InvalidPrivateKey); }
+        if version_is(input,seq.body,size,1) { return read_sec1(input,false); }
+        return read_pkcs8(input);
+    }
+
+    /// The caller's scratch region contains private bytes after decoding.
+    pub fn from_pem(input: read [u8], scratch: [u8]) Result<SigningKey,Error> {
+        let label = PrivateLabel::new(false);
+        match pem::decode(input,label.bytes,scratch) {
+            Result::Ok(size) => { return read_pkcs8(scratch[0..size]); },
+            Result::Err(BufferTooSmall) => { return Result::Err(Error::BufferTooSmall); },
+            Result::Err(InvalidEnvelope) => {},
+            _ => { return Result::Err(Error::InvalidPrivateKey); }
+        }
+        let legacy = PrivateLabel::new(true);
+        match pem::decode(input,legacy.bytes,scratch) {
+            Result::Ok(size) => { return read_sec1(scratch[0..size],false); },
+            Result::Err(BufferTooSmall) => { return Result::Err(Error::BufferTooSmall); },
+            _ => { return Result::Err(Error::InvalidPrivateKey); }
+        }
+    }
+
+    pub fn to_der(self: read, output: [u8]) Result<usize,Error> {
+        if output.len() < 138 { return Result::Err(Error::BufferTooSmall); }
+        output[0] = 48; output[1] = 129; output[2] = 135;
+        output[3] = 2; output[4] = 1; output[5] = 0;
+        let identifiers = Algorithm::new();
+        copy_key_bytes(identifiers.bytes,output,6);
+        output[27] = 4; output[28] = 109;
+        write_sec1(self,false,output[29..138]);
+        return Result::Ok(138);
+    }
+
+    pub fn to_sec1_der(self: read, output: [u8]) Result<usize,Error> {
+        if output.len() < 121 { return Result::Err(Error::BufferTooSmall); }
+        write_sec1(self,true,output);
+        return Result::Ok(121);
+    }
+
+    pub fn to_pem(self: read, output: [u8]) Result<usize,Error> {
+        let buffer = PrivateEncoding::new();
+        buffer.initialize();
+        let size = self.to_der(buffer.bytes)?;
+        return key_pem(buffer.bytes[0..size],false,output);
+    }
+
+    pub fn to_sec1_pem(self: read, output: [u8]) Result<usize,Error> {
+        let buffer = PrivateEncoding::new();
+        buffer.initialize();
+        let size = self.to_sec1_der(buffer.bytes)?;
+        return key_pem(buffer.bytes[0..size],true,output);
+    }
+}

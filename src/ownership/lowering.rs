@@ -452,8 +452,7 @@ impl<'a> Lowerer<'a> {
         Ok(self.bind(n, LabelOrigin::Temporary(n), ValueInit::Fresh(shape), ty))
     }
     fn scalar(&self, ty: TypeId) -> bool {
-        matches!(self.types.get(ty), Some(Type::NativeAddress))
-            || matches!(self.types.get(ty),Some(Type::Builtin(b)) if *b!=ast::BuiltinTypeKind::Str)
+        matches!(self.types.get(ty),Some(Type::Builtin(b)) if *b!=ast::BuiltinTypeKind::Str)
     }
     fn read(&mut self, n: NodeId, v: &Value) {
         self.emit(
@@ -650,6 +649,32 @@ impl<'a> Lowerer<'a> {
         self.env.insert(symbol, place);
     }
 
+    /// Both local and field initializers form the same bounded address. The
+    /// receipt is already an exclusive acquisition at this point.
+    fn form_address(
+        &mut self,
+        n: NodeId,
+        ty: TypeId,
+        source: Place,
+    ) -> Result<Value, ValidationError> {
+        let shape = self.shape(ty)?;
+        let output = self.slot();
+        self.emit(
+            n,
+            FlowInstruction::AddressOf {
+                source,
+                output,
+                origin: LabelOrigin::Temporary(n),
+                shape,
+            },
+        );
+        Ok(Value {
+            place: Place::whole(output),
+            ty,
+            owned: true,
+        })
+    }
+
     fn expr(&mut self, e: &ast::Expression) -> Result<Value, ValidationError> {
         let value = self.lower_expr(e)?;
         self.record_place(id(e), &value.place);
@@ -678,12 +703,26 @@ impl<'a> Lowerer<'a> {
         match e {
             ast::Expression::AddressOf(address) => {
                 let source = self.expr(&address.source)?;
+                let receipt = self.acquire(n, source, TEMP);
+                let binding = self.form_address(n, ty, receipt.place.clone())?;
+                self.emit(
+                    n,
+                    FlowInstruction::BindAddress {
+                        binding: binding.place.clone(),
+                        receipt: receipt.place,
+                    },
+                );
+                self.emit(n, FlowInstruction::Limit(binding.place.clone()));
+                Ok(binding)
+            }
+            ast::Expression::ValueOf(value) => {
+                let binding = self.expr(&value.address)?;
                 let shape = self.shape(ty)?;
                 let output = self.slot();
                 self.emit(
                     n,
-                    FlowInstruction::AddressOf {
-                        source: source.place,
+                    FlowInstruction::ValueOf {
+                        binding: binding.place,
                         output,
                         origin: LabelOrigin::Temporary(n),
                         shape,
@@ -694,9 +733,6 @@ impl<'a> Lowerer<'a> {
                     ty,
                     owned: true,
                 })
-            }
-            ast::Expression::ValueOf(_) => {
-                Err(gap("native value access lowering is not yet available"))
             }
             ast::Expression::TypeLayout(_) => Err(gap("missing saved layout query")),
             ast::Expression::Await(a) => self.await_value(a),
@@ -772,6 +808,9 @@ impl<'a> Lowerer<'a> {
                     .is_some_and(|s| s.kind == crate::symbol::SymbolKind::Variant)
                 {
                     let value = self.fresh(n, ty)?;
+                    if self.types.is_scoped(ty) {
+                        self.emit(n, FlowInstruction::Limit(value.place.clone()));
+                    }
                     self.emit(
                         n,
                         FlowInstruction::RestrictAlternatives {
@@ -923,6 +962,29 @@ impl<'a> Lowerer<'a> {
             }
         }
     }
+    /// Evaluate the receiver once, then apply the saved protocol calls in
+    /// order. Primitive sequence methods share this path with user methods.
+    fn method_receiver(&mut self, f: &ast::FieldAccessExpression) -> Result<Value, ValidationError> {
+        let mut v = self.expr(&f.receiver)?;
+        let chain = self
+            .context
+            .map(|c| &c.members)
+            .unwrap_or_else(|| self.program.member_types())
+            .dereferences(id(f))
+            .to_vec();
+        for step in chain {
+            let mut finish = vec![];
+            if v.owned {
+                finish.push(v.place.slot);
+            }
+            let input = self.acquire(id(f), v, TEMP);
+            finish.push(input.place.slot);
+            let target = self.substitute(step.return_type)?;
+            v = self.invoke_typed(id(f), &step, vec![input.place], finish, None, target)?;
+        }
+        Ok(v)
+    }
+
     fn call(&mut self, c: &ast::CallExpression) -> Result<Value, ValidationError> {
         let n = id(c);
         if let Some(query) = self
@@ -966,7 +1028,7 @@ impl<'a> Lowerer<'a> {
         };
         if let (Some(sig), ast::Expression::FieldAccess(f)) = (sig, &*c.callee) {
             if let Some(receiver) = &sig.receiver {
-                let v = self.expr(&f.receiver)?;
+                let v = self.method_receiver(f)?;
                 if v.owned {
                     cleanup.push(v.place.slot);
                 }
@@ -1031,6 +1093,30 @@ impl<'a> Lowerer<'a> {
                 self.emit(n, FlowInstruction::Finalize(target.place));
             }
         }
+        let ty = self.ty(n)?;
+        // A directly initialized address field is scoped at the constructor
+        // call even when the holder has no explicit qualifier. A retained
+        // nested holder keeps its earlier limit instead.
+        let mut address_fields = vec![];
+        if self
+            .program
+            .signatures()
+            .constructor_at(saved.declaration)
+            .is_some()
+        {
+            if self.shapes.get(ty).is_none() {
+                self.shape(ty)?;
+            }
+            let shape = self
+                .shapes
+                .get(ty)
+                .ok_or_else(|| gap("missing constructor shape"))?;
+            for (&field, child) in &shape.children {
+                if let Some(Type::Address(target)) = self.types.get(child.ty) {
+                    address_fields.push((field, *target));
+                }
+            }
+        }
         for (i, arg) in c.arguments.iter().enumerate() {
             let v = self.expr(&arg.value)?;
             if v.owned {
@@ -1042,12 +1128,33 @@ impl<'a> Lowerer<'a> {
                 .or_else(|| contracts.get(i).copied())
                 .unwrap_or(TEMP);
             let expected = self.substitute(saved.parameters[i])?;
+            if !contract.retain
+                && address_fields.iter().any(|&(_, target)| target == expected)
+                && self
+                    .program
+                    .signature_of(saved.declaration)
+                    .is_some_and(|sig| {
+                        sig.return_contract
+                            .alternatives
+                            .iter()
+                            .flatten()
+                            .any(|s| s.parameter == i)
+                    })
+            {
+                self.emit(
+                    id(arg),
+                    FlowInstruction::CheckTemporarySource(v.place.clone()),
+                );
+            }
             let v = self.call_argument(id(arg), v, expected, contract)?;
             cleanup.push(v.place.slot);
             arguments.push(v.place);
         }
-        let ty = self.ty(n)?;
-        self.invoke_typed(n, &saved, arguments, cleanup, descriptor, ty)
+        let result = self.invoke_typed(n, &saved, arguments, cleanup, descriptor, ty)?;
+        for (field, _) in address_fields {
+            self.emit(n, FlowInstruction::Limit(result.place.component(field)));
+        }
+        Ok(result)
     }
     fn call_argument(
         &mut self,
@@ -1125,6 +1232,14 @@ impl<'a> Lowerer<'a> {
                     cleanup,
                 },
             );
+        }
+        if self.types.is_scoped(ty)
+            && self.program.node(saved.declaration).is_some_and(|node| {
+                node.as_any().is::<ast::ConstructorDefinition>()
+                    || node.as_any().is::<ast::EnumVariant>()
+            })
+        {
+            self.emit(n, FlowInstruction::Limit(Place::whole(output)));
         }
         Ok(Value {
             place: Place::whole(output),
@@ -1316,7 +1431,6 @@ impl<'a> Lowerer<'a> {
             }
             ast::Statement::Assignment(a) => {
                 let (target, target_temporaries) = self.place(&a.target)?;
-                let value = self.expr(&a.value)?;
                 let ty = self
                     .context
                     .and_then(|c| c.values.assignment(n))
@@ -1324,6 +1438,28 @@ impl<'a> Lowerer<'a> {
                     .map(|t| t.target)
                     .ok_or_else(|| gap("missing saved assignment typing"))?;
                 let ty = self.substitute(ty)?;
+                // A direct field initializer installs the constructor's
+                // existing parameter receipt in the caller-created result.
+                // A local address has its own, shorter activation instead.
+                let (value, receipt) = if matches!(self.types.get(ty), Some(Type::Address(_))) {
+                    let Some(owner) = &self.construction else {
+                        return Err(ValidationError::ImmutableAddress);
+                    };
+                    if target.slot != owner.place.slot || target.path.len() != 1 {
+                        return Err(ValidationError::InvalidAddressOrigin);
+                    }
+                    let ast::Expression::AddressOf(address) = &a.value else {
+                        return Err(ValidationError::InvalidAddressOrigin);
+                    };
+                    let expr = id(&a.value);
+                    let ty = self.ty(expr)?;
+                    let source = self.expr(&address.source)?;
+                    let value = self.form_address(expr, ty, source.place.clone())?;
+                    self.record_place(expr, &value.place);
+                    (value, Some(source.place))
+                } else {
+                    (self.expr(&a.value)?, None)
+                };
                 let value = if !matches!(
                     a.operator.kind,
                     ast::AssignmentOperatorKind::Assign | ast::AssignmentOperatorKind::Temporary
@@ -1380,6 +1516,15 @@ impl<'a> Lowerer<'a> {
                         survivors: vec![],
                     },
                 );
+                if let Some(receipt) = receipt {
+                    self.emit(
+                        n,
+                        FlowInstruction::BindAddress {
+                            binding: target.clone(),
+                            receipt,
+                        },
+                    );
+                }
                 self.emit(n, FlowInstruction::FinishProjection(target));
             }
             ast::Statement::Conditional(c) => {

@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::p256::{SigningKey,PublicKey,verify_sha256,Error};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn pad(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+// RFC 6979 A.2.5, SHA-256. Both DER integers require sign padding.
+fn main() i64 {
+    let message = Bytes::new();
+    message.data.push(115); message.data.push(97); message.data.push(109); message.data.push(112);
+    message.data.push(108); message.data.push(101);
+    let signature = Bytes::new();
+    signature.data.push(48); signature.data.push(70); signature.data.push(2); signature.data.push(33);
+    signature.data.push(0); signature.data.push(239); signature.data.push(212); signature.data.push(139);
+    signature.data.push(42); signature.data.push(172); signature.data.push(182); signature.data.push(168);
+    signature.data.push(253); signature.data.push(17); signature.data.push(64); signature.data.push(221);
+    signature.data.push(156); signature.data.push(212); signature.data.push(94); signature.data.push(129);
+    signature.data.push(214); signature.data.push(157); signature.data.push(44); signature.data.push(135);
+    signature.data.push(123); signature.data.push(86); signature.data.push(170); signature.data.push(249);
+    signature.data.push(145); signature.data.push(195); signature.data.push(77); signature.data.push(14);
+    signature.data.push(168); signature.data.push(78); signature.data.push(175); signature.data.push(55);
+    signature.data.push(22); signature.data.push(2); signature.data.push(33); signature.data.push(0);
+    signature.data.push(247); signature.data.push(203); signature.data.push(28); signature.data.push(148);
+    signature.data.push(45); signature.data.push(101); signature.data.push(124); signature.data.push(65);
+    signature.data.push(212); signature.data.push(54); signature.data.push(199); signature.data.push(161);
+    signature.data.push(182); signature.data.push(226); signature.data.push(159); signature.data.push(101);
+    signature.data.push(243); signature.data.push(233); signature.data.push(0); signature.data.push(219);
+    signature.data.push(185); signature.data.push(175); signature.data.push(244); signature.data.push(6);
+    signature.data.push(77); signature.data.push(196); signature.data.push(171); signature.data.push(47);
+    signature.data.push(132); signature.data.push(58); signature.data.push(205); signature.data.push(168);
+    let raw = Bytes::new();
+    raw.data.push(4); raw.data.push(96); raw.data.push(254); raw.data.push(212);
+    raw.data.push(186); raw.data.push(37); raw.data.push(90); raw.data.push(157);
+    raw.data.push(49); raw.data.push(201); raw.data.push(97); raw.data.push(235);
+    raw.data.push(116); raw.data.push(198); raw.data.push(53); raw.data.push(109);
+    raw.data.push(104); raw.data.push(192); raw.data.push(73); raw.data.push(184);
+    raw.data.push(146); raw.data.push(59); raw.data.push(97); raw.data.push(250);
+    raw.data.push(108); raw.data.push(230); raw.data.push(105); raw.data.push(98);
+    raw.data.push(46); raw.data.push(96); raw.data.push(242); raw.data.push(159);
+    raw.data.push(182); raw.data.push(121); raw.data.push(3); raw.data.push(254);
+    raw.data.push(16); raw.data.push(8); raw.data.push(184); raw.data.push(188);
+    raw.data.push(153); raw.data.push(164); raw.data.push(26); raw.data.push(233);
+    raw.data.push(233); raw.data.push(86); raw.data.push(40); raw.data.push(188);
+    raw.data.push(100); raw.data.push(242); raw.data.push(241); raw.data.push(178);
+    raw.data.push(12); raw.data.push(45); raw.data.push(126); raw.data.push(159);
+    raw.data.push(81); raw.data.push(119); raw.data.push(163); raw.data.push(194);
+    raw.data.push(148); raw.data.push(212); raw.data.push(70); raw.data.push(34);
+    raw.data.push(153);
+
+    match PublicKey::from_sec1_uncompressed(raw.data) {
+        Result::Ok(key) => {
+            match verify_sha256(key,message.data,signature.data[0..71]) {
+                Result::Err(Error::InvalidSignature) => {},
+                _ => { return 1; }
+            }
+            match verify_sha256(key,message.data,signature.data) {
+                Result::Ok(true) => {},
+                _ => { return 2; }
+            }
+            message.data[0] = 83;
+            match verify_sha256(key,message.data,signature.data) {
+                Result::Ok(false) => {},
+                _ => { return 3; }
+            }
+        },
+        _ => { return 4; }
+    }
+    return 42;
+}

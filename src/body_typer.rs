@@ -224,7 +224,11 @@ impl BodyTyper {
             );
         }
 
-        for call in program.call_types().resolved() {
+        for call in program
+            .call_types()
+            .resolved()
+            .chain(program.member_types().dereferences.values().flatten())
+        {
             enqueue(program, program.types(), call, &mut queue, 0);
         }
         // A layout query can instantiate a generated future without a call.
@@ -338,7 +342,10 @@ impl BodyTyper {
                     BodyErrorKind::MissingTarget,
                 )]);
             }
-            for call in calls.resolved() {
+            for call in calls
+                .resolved()
+                .chain(members.dereferences.values().flatten())
+            {
                 enqueue(program, &types, call, &mut queue, depth + 1);
             }
             let mut surrounding = Substitution::default();

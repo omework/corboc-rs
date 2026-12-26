@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! X.509 metadata owns its fingerprint and public point. The caller
+//! supplies the original signed bytes for each operation using offsets.
+use std::crypto::sha256;
+use std::encoding::pem;
+
+struct CertificateLabel {
+    data: [u8];
+    new() {
+        self.data.push(67); self.data.push(69); self.data.push(82); self.data.push(84);
+        self.data.push(73); self.data.push(70); self.data.push(73); self.data.push(67);
+        self.data.push(65); self.data.push(84); self.data.push(69);
+    }
+}
+
+fn extent(input: read [u8]) u64 {
+    let n = input.len();
+    let size: u64 = 0;
+    unchecked { @c++ { ${size} = ${n}; } }
+    return size;
+}
+
+pub struct Certificate {
+    parsed: ParsedCertificate;
+    fingerprint: [u8];
+    point: [u8];
+
+    new(parsed: read ParsedCertificate, fingerprint: read sha256::Digest, input: read [u8]) {
+        let start = offset(parsed.point);
+        self.parsed = ParsedCertificate::new();
+        self.parsed.tbs_start = parsed.tbs_start;
+        self.parsed.tbs_end = parsed.tbs_end;
+        self.parsed.issuer = parsed.issuer;
+        self.parsed.issuer_end = parsed.issuer_end;
+        self.parsed.subject = parsed.subject;
+        self.parsed.subject_end = parsed.subject_end;
+        self.parsed.point = parsed.point;
+        self.parsed.signature = parsed.signature;
+        self.parsed.signature_end = parsed.signature_end;
+        self.parsed.rules.is_ca = parsed.rules.is_ca;
+        self.parsed.rules.path_limit = parsed.rules.path_limit;
+        self.parsed.rules.usage = parsed.rules.usage;
+        self.parsed.rules.server_usage = parsed.rules.server_usage;
+        self.parsed.rules.san = parsed.rules.san;
+        self.parsed.rules.san_end = parsed.rules.san_end;
+        self.parsed.rules.san_critical = parsed.rules.san_critical;
+        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+        let byte: usize = 0;
+        while byte < 32 {
+            self.fingerprint[byte] = fingerprint.index(byte);
+            byte += 1;
+        }
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+        self.point.push(0);
+        let i: usize = 0;
+        while i < 65 {
+            self.point[i] = input[start+i];
+            i += 1;
+        }
+    }
+
+    /// Parse and check the validity interval. This alone establishes no trust.
+    pub fn from_der(input: read [u8], now: read i64) Result<Certificate,CertificateError> {
+        let parsed = parse_certificate(input,now)?;
+        let hash = sha256::Sha256::new();
+        match hash.update(input) {
+            Result::Ok(value) => {},
+            _ => { return Result::Err(CertificateError::InvalidCertificate); }
+        }
+        let fingerprint = hash.finish();
+        return Result::Ok(Certificate::new(parsed,fingerprint,input));
+    }
+
+    pub fn from_pem(input: read [u8], scratch: [u8], now: read i64) Result<Certificate,CertificateError> {
+        let label = CertificateLabel::new();
+        match pem::decode(input,label.data,scratch) {
+            Result::Ok(n) => { return Certificate::from_der(scratch[0..n],now); },
+            Result::Err(BufferTooSmall) => { return Result::Err(CertificateError::BufferTooSmall); },
+            _ => { return Result::Err(CertificateError::InvalidCertificate); }
+        }
+    }
+
+    pub fn der_len(self: read) u64 {
+        let n = self.parsed.signature_end;
+        return n;
+    }
+
+    fn matches_der(self: read, input: read [u8]) bool {
+        if extent(input) != self.parsed.signature_end { return false; }
+        match sha256::digest(input) {
+            Result::Ok(hash) => {
+                let i: usize = 0;
+                while i < 32 {
+                    if hash.index(i) != self.fingerprint[i] { return false; }
+                    i += 1;
+                }
+                return true;
+            },
+            _ => { return false; }
+        }
+    }
+
+    pub fn to_der(self: read, input: read [u8], output: [u8]) Result<usize,CertificateError> {
+        if !self.matches_der(input) { return Result::Err(CertificateError::InvalidCertificate); }
+        let n = input.len();
+        if output.len() < n { return Result::Err(CertificateError::BufferTooSmall); }
+        let i: usize = 0;
+        while i < n { output[i] = input[i]; i += 1; }
+        return Result::Ok(n);
+    }
+
+    pub fn to_pem(self: read, input: read [u8], output: [u8]) Result<usize,CertificateError> {
+        if !self.matches_der(input) { return Result::Err(CertificateError::InvalidCertificate); }
+        let label = CertificateLabel::new();
+        match pem::encode(input,label.data,output) {
+            Result::Ok(n) => { let size = n; return Result::Ok(size); },
+            _ => { return Result::Err(CertificateError::BufferTooSmall); }
+        }
+    }
+
+    pub fn matches_dns_name(self: read, input: read [u8], name: read [u8]) Result<bool,CertificateError> {
+        if !self.matches_der(input) { return Result::Err(CertificateError::InvalidCertificate); }
+        if !valid_dns_name(name) { return Result::Ok(false); }
+        let start = self.parsed.rules.san;
+        let end = self.parsed.rules.san_end;
+        if start == 0 { return Result::Ok(false); }
+        let matched = check_san(input,start,end,name) == 2;
+        return Result::Ok(matched);
+    }
+}

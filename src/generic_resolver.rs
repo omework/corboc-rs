@@ -215,7 +215,7 @@ impl Pass<'_> {
                     TypeKind::Type
                 }
             }
-            Some(Type::Sequence(element)) => {
+            Some(Type::Address(element) | Type::Sequence(element)) => {
                 valid &= self.validate(element, TypeKind::Type, node);
                 TypeKind::Type
             }
@@ -239,7 +239,7 @@ impl Pass<'_> {
                 }
                 TypeKind::Type
             }
-            Some(Type::Unit | Type::NativeAddress | Type::Builtin(_)) => TypeKind::Type,
+            Some(Type::Unit | Type::Builtin(_)) => TypeKind::Type,
             None => {
                 self.error(
                     node,
@@ -407,7 +407,7 @@ impl Pass<'_> {
                 | Type::Parameter { arguments, .. }
                 | Type::Tuple(arguments) => arguments.clone(),
                 Type::Partial { base, .. } => vec![*base],
-                Type::Sequence(element) => vec![*element],
+                Type::Address(element) | Type::Sequence(element) => vec![*element],
                 Type::Callable(callable) => callable
                     .parameters
                     .iter()

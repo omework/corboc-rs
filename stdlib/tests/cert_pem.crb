@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Synthetic framing only. The placeholder point and signature convey no trust.
+use std::Result;
+use std::crypto::x509::{Certificate,CertificateError};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn clear32(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn part0(self) {
+        self.data.push(48); self.data.push(129); self.data.push(197); self.data.push(48);
+        self.data.push(129); self.data.push(171); self.data.push(160); self.data.push(3);
+        self.data.push(2); self.data.push(1); self.data.push(2); self.data.push(2);
+        self.data.push(1); self.data.push(1); self.data.push(48); self.data.push(10);
+        self.data.push(6); self.data.push(8); self.data.push(42); self.data.push(134);
+        self.data.push(72); self.data.push(206); self.data.push(61); self.data.push(4);
+        self.data.push(3); self.data.push(2); self.data.push(48); self.data.push(12);
+        self.data.push(49); self.data.push(10); self.data.push(48); self.data.push(8);
+    }
+    fn part32(self) {
+        self.data.push(6); self.data.push(3); self.data.push(85); self.data.push(4);
+        self.data.push(3); self.data.push(12); self.data.push(1); self.data.push(97);
+        self.data.push(48); self.data.push(30); self.data.push(23); self.data.push(13);
+        self.data.push(50); self.data.push(52); self.data.push(48); self.data.push(49);
+        self.data.push(48); self.data.push(49); self.data.push(48); self.data.push(48);
+        self.data.push(48); self.data.push(48); self.data.push(48); self.data.push(48);
+        self.data.push(90); self.data.push(23); self.data.push(13); self.data.push(51);
+        self.data.push(48); self.data.push(48); self.data.push(49); self.data.push(48);
+    }
+    fn part64(self) {
+        self.data.push(49); self.data.push(48); self.data.push(48); self.data.push(48);
+        self.data.push(48); self.data.push(48); self.data.push(48); self.data.push(90);
+        self.data.push(48); self.data.push(12); self.data.push(49); self.data.push(10);
+        self.data.push(48); self.data.push(8); self.data.push(6); self.data.push(3);
+        self.data.push(85); self.data.push(4); self.data.push(3); self.data.push(12);
+        self.data.push(1); self.data.push(97); self.data.push(48); self.data.push(89);
+        self.data.push(48); self.data.push(19); self.data.push(6); self.data.push(7);
+        self.data.push(42); self.data.push(134); self.data.push(72); self.data.push(206);
+    }
+    fn part96(self) {
+        self.data.push(61); self.data.push(2); self.data.push(1); self.data.push(6);
+        self.data.push(8); self.data.push(42); self.data.push(134); self.data.push(72);
+        self.data.push(206); self.data.push(61); self.data.push(3); self.data.push(1);
+        self.data.push(7); self.data.push(3); self.data.push(66); self.data.push(0);
+        self.data.push(4); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn part128(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+    fn part160(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(48); self.data.push(10); self.data.push(6);
+        self.data.push(8); self.data.push(42); self.data.push(134); self.data.push(72);
+        self.data.push(206); self.data.push(61); self.data.push(4); self.data.push(3);
+        self.data.push(2); self.data.push(3); self.data.push(9); self.data.push(0);
+    }
+    fn part192(self) {
+        self.data.push(48); self.data.push(6); self.data.push(2); self.data.push(1);
+        self.data.push(1); self.data.push(2); self.data.push(1); self.data.push(1);
+    }
+}
+fn main() i64 {
+    let encoded = Bytes::new();
+    encoded.part0();
+    encoded.part32();
+    encoded.part64();
+    encoded.part96();
+    encoded.part128();
+    encoded.part160();
+    encoded.part192();
+
+    let out = Bytes::new();
+    out.clear32(); out.clear32(); out.clear32(); out.clear32();
+    out.clear32(); out.clear32(); out.clear32();
+    let armor = Bytes::new();
+    armor.clear32(); armor.clear32(); armor.clear32(); armor.clear32();
+    armor.clear32(); armor.clear32(); armor.clear32(); armor.clear32();
+    armor.clear32(); armor.clear32(); armor.clear32(); armor.clear32();
+    let name = Bytes::new();
+    name.data.push(97); name.data.push(46); name.data.push(98);
+    match Certificate::from_der(encoded.data,1735689600) {
+        Result::Ok(cert) => {
+            match cert.to_pem(encoded.data,armor.data) {
+                Result::Ok(n) => {
+                    match Certificate::from_pem(armor.data[0..n],out.data,1735689600) {
+                        Result::Ok(parsed) => {
+                            if parsed.der_len() != 200 { return 1; }
+                            let i: usize = 0;
+                            while i < 200 {
+                                if out.data[i] != encoded.data[i] { return 2; }
+                                i += 1;
+                            }
+                            match parsed.matches_dns_name(encoded.data,name.data) {
+                                Result::Ok(false) => {},
+                                _ => { return 3; }
+                            }
+                        },
+                        _ => { return 4; }
+                    }
+                },
+                _ => { return 5; }
+            }
+        },
+        _ => { return 6; }
+    }
+    return 42;
+}

@@ -402,6 +402,13 @@ impl Engine<'_> {
                     .predicate(&mut state.guards, |i| *i == Initialization::Initialized)
                     .map_err(guard_error)?;
                 let init = state.guards.and(under, init).map_err(guard_error)?;
+                if matches!(
+                    engine.types.get(expected),
+                    Some(crate::types::Type::Address(_))
+                ) && !state.guards.is_false(init).map_err(guard_error)?
+                {
+                    return Err(ValidationError::ImmutableAddress);
+                }
                 initialized = state.guards.or(initialized, init).map_err(guard_error)?;
                 let started = engine.started_evolving_position_when(state, position)?;
                 let started = state.guards.and(under, started).map_err(guard_error)?;

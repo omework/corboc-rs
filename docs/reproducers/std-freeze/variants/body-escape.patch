@@ -1,0 +1,74 @@
+--- src/net/http/body.crb
++++ src/net/http/body.crb
+@@ -31,56 +31,32 @@
+ struct Section {
+     at: usize;
+     fields: usize;
+-    large: bool;
+-    full: bool;
+-    long_line: bool;
+-    truncated: bool;
+-    malformed: bool;
+-    ambiguous: bool;
+-
+     new(start: read usize) {
+         self.at = start;
+         self.fields = 0;
+-        self.large = false;
+-        self.full = false;
+-        self.long_line = false;
+-        self.truncated = false;
+-        self.malformed = false;
+-        self.ambiguous = false;
+     }
+ 
+-    fn advance(self, input: read [u8], start: read usize, rules: Framing) bool {
++    fn advance(self, input: read [u8], start: read usize, rules: Framing) Result<bool,ParseError<()>> {
+         let at = self.at;
+-        let limit = HEADER_LINE_MAX_SIZE;
+-        match line_end(input,at,limit) {
+-            Result::Ok(next) => {
+-                if next-start > HEADERS_MAX_SIZE { self.large = true; return false; }
+-                let end = next-2;
+-                self.at = next;
+-                if at == end { return false; }
+-                if self.fields == HEADER_COUNT_MAX { self.full = true; return false; }
+-                if field_colon(input[at..end]) == 0 { self.malformed = true; return false; }
+-                if !rules.accept(input[at..end]) { self.ambiguous = true; return false; }
+-                self.fields += 1;
+-                return true;
+-            },
+-            Result::Err(UnexpectedEof) => { self.truncated = true; },
+-            Result::Err(LineTooLong) => { self.long_line = true; },
+-            _ => { self.malformed = true; }
+-        }
+-        return false;
++        let next = line_end(input,at,HEADER_LINE_MAX_SIZE)?;
++        if next-start > HEADERS_MAX_SIZE { return Result::Err(ParseError::HeadersTooLarge); }
++        let end = next-2;
++        self.at = next;
++        if at == end { return Result::Ok(true); }
++        if self.fields == HEADER_COUNT_MAX { return Result::Err(ParseError::TooManyHeaders); }
++        if field_colon(input[at..end]) == 0 { return Result::Err(ParseError::InvalidHeader); }
++        if !rules.accept(input[at..end]) { return Result::Err(ParseError::InvalidFraming); }
++        self.fields += 1;
++        return Result::Ok(false);
+     }
+ }
+ 
+ fn section(input: read [u8], start: read usize, rules: Framing) Result<usize,ParseError<()>> {
+     let cursor = Section::new(start);
+-    while cursor.advance(input,start,rules) {}
+-    if cursor.large { return Result::Err(ParseError::HeadersTooLarge); }
+-    if cursor.full { return Result::Err(ParseError::TooManyHeaders); }
+-    if cursor.long_line { return Result::Err(ParseError::LineTooLong); }
+-    if cursor.truncated { return Result::Err(ParseError::UnexpectedEof); }
+-    if cursor.malformed { return Result::Err(ParseError::InvalidHeader); }
+-    if cursor.ambiguous { return Result::Err(ParseError::InvalidFraming); }
++    loop {
++        let done = cursor.advance(input,start,rules)?;
++        if done { break; }
++    }
+     let stop = cursor.at;
+     return Result::Ok(stop);
+ }

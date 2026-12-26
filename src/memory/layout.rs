@@ -262,7 +262,7 @@ impl<'a> Builder<'a> {
                 }),
             ),
             Type::Unit => (LayoutKind::Unit, Some(Layout { size: 0, align: 1 })),
-            Type::NativeAddress => (
+            Type::Address(_) => (
                 LayoutKind::Scalar,
                 Some(Layout {
                     size: self.table.abi.pointer_size,
@@ -313,6 +313,17 @@ impl<'a> Builder<'a> {
             fields: BTreeMap::new(),
             state_fields: BTreeMap::new(),
         };
+        if let Some(Type::Address(target)) = self.program.types().get(ty) {
+            result.fields.insert(
+                Component::Target,
+                FieldLayout {
+                    ty: *target,
+                    link_offset: 0,
+                    inline_offset: None,
+                    inline_layout: None,
+                },
+            );
+        }
         if let Type::Enum { symbol, .. } = self.program.types().get(ty).unwrap() {
             let namespace = self
                 .program

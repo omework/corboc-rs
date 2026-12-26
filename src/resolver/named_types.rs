@@ -5,6 +5,10 @@ impl Pass {
         // Type arguments are existing Type nodes. Resolve them independently,
         // including arguments attached to value paths in the normal traversal.
         self.children(ty, scope);
+        if matches!(ty.path.segments.as_slice(), [name] if name.name.text == "Address") {
+            self.resolutions.address_types.insert(id(ty));
+            return;
+        }
         if let Some(symbol) = self.path(&ty.path, scope) {
             let target = self.symbols.symbol(symbol).unwrap();
             let future = self.async_declarations.contains(&target.declaration);

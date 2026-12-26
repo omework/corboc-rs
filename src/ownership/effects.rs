@@ -96,6 +96,9 @@ pub(crate) type BodyPlaces = HashMap<NodeId, Vec<Place>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct EffectTable {
+    /// Concrete typed bindings for constructor inputs and whole-receiver access.
+    pub(super) address_inputs: HashMap<BodyKey, Vec<(Component, usize)>>,
+    pub(super) address_results: HashMap<BodyKey, Component>,
     pub(super) places: HashMap<BodyKey, Arc<BodyPlaces>>,
     /// Only the prepared argument receipt can carry an incomplete selection parent.
     pub(super) selection_arguments: std::collections::HashSet<(BodyKey, SlotId)>,
@@ -112,7 +115,8 @@ pub struct EffectTable {
     /// Complete RHS batches selected once from saved concrete typing, indexed
     /// by their actual instruction coordinate. Never inferred by the live state.
     pub(super) rhs_mutations: HashMap<BodyKey, BodyRhsMutations>,
-    /// Compiler-only construction (variants and default sequence initialization).
+    /// Finite constructor recipes preserve exact retained address fields,
+    /// variant payloads and default sequence initialization.
     /// The caller applies the prepared primitives without entering user code.
     pub(super) intrinsic_constructions: HashMap<BodyKey, Arc<SimpleStateFunction>>,
     /// Internal callable interfaces established during upper preparation.

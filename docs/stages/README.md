@@ -273,3 +273,4 @@ defines the validation architecture; state storage alone is not a proof.
 - [105 — Placement queries and lifetime intersections](105-placement-queries.md)
 - [106 — Direct physical storage mutations](106-storage-mutations.md)
 - [107 — Standard library migration with the compiler frozen](107-stdlib-migration.md)
+- [108 — Scoped addresses, dereference and std::Handle](108-scoped-handles.md)

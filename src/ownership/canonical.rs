@@ -268,6 +268,7 @@ impl Canonical<'_> {
     }
     fn component(&mut self, component: Component) -> Result<String, ValidationError> {
         Ok(match component {
+            Component::Target => "target".into(),
             Component::Field(symbol) => format!("field{}", symbol.index()),
             Component::Index(index) => format!("index{index}"),
             Component::Interval(range, selection) => format!(

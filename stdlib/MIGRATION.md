@@ -39,14 +39,20 @@ See [native blocks](../docs/stages/65-native-blocks.md). Generated state
 machines, finalizers and ABI adaptation remain compiler responsibilities.
 Errors are explicitly typed. Automatic error absorption is deferred.
 
-A native entry below means a behavior client ran on macOS. Target-specific
-Linux file, socket, entropy and clock sources have reached C++ emission.
+Native evidence names the tested platform or defaults to macOS. The
+[Linux runner](tests/linux.sh) builds and executes clock, entropy, file,
+loopback socket and epoll clients on both x86_64 and aarch64 Linux.
 Windows file, socket, entropy and clock clients pass check. Windows execution,
 general sequence insertion in loops, pop and the
 higher-level TCP/UDP wrappers remain open. See the [reproducers](../docs/reproducers/std-freeze/README.md).
 Private helper coverage is listed separately from public codec coverage.
 
-The compiler remains frozen by agreement. Keep STD-013 open for the mixed
+[Stage 108](../docs/stages/108-scoped-handles.md) adds the approved
+`std::Handle` and scoped address support. The buffered stream client
+demonstrates ownership of a buffer alongside temporary stream acquisition.
+The complete buffered I/O modules remain separate migration entries.
+
+The compiler freeze otherwise remains in place. Keep STD-013 open for the mixed
 Boolean result and STD-014 open for returned socket owners. Do not install
 the TCP and UDP candidates until their end-to-end regressions pass. The
 platform socket layer has independent loopback tests.
@@ -59,24 +65,32 @@ Remaining dependencies are grouped by what prevents completion.
 | Buffered I/O, streaming compression, HTTP | Legacy descriptors kept temporary acquisitions in fields. CORE-07 requires an owned design or separate per-call inputs. |
 | File and socket wrappers | Typed error translation and escaping nested owners. See STD-014 and STD-031. |
 | Async, synchronization, process APIs | Executor wake and blocking offload, channel and mutex lifetime contracts, argument and metric resources. |
-| Cryptography and TLS | Private P-256 keys, signature and agreement, trust paths, handshake and transport integration, acceleration and external provider bindings. |
-| Platforms | IOCP completion and cancellation, Windows emission and linking, native execution on Windows and Linux. |
+| Cryptography and TLS | Full private-key export, signature and agreement verification, trust paths, handshake and transport integration, acceleration and external provider bindings. |
+| Platforms | IOCP completion and cancellation, Windows emission and linking, native execution on Windows. |
 
 ### Reading the 107 source entries
 
 | Status | Files | Evidence |
 | --- | ---: | --- |
 | Complete | 7 | Previously ported source with native regression coverage |
-| Native | 50 | At least one migrated behavior ran on macOS, including private helpers |
+| Native | 52 | At least one migrated behavior ran on macOS or Linux, including private helpers |
 | Windows | 5 | Checked on both Windows targets |
-| Linux | 2 | C++ emitted on both Linux targets |
-| Partial | 14 | A named part is available, with explicit gaps in the row |
+| Partial | 16 | A named part is available, with explicit gaps in the row |
 | Blocked | 3 | File, TCP and UDP wrappers have reproducible compilation failures |
-| Pending | 26 | Source still to port |
+| Pending | 24 | Source still to port |
 
 One reference file may map to multiple installed files or share an implementation
 with another row. The counts measure the state of the source inventory.
 They do not measure API parity or test coverage as a percentage.
+
+## Boundary of the compiler freeze
+
+| Dependency | Affected work |
+| --- | --- |
+| API ownership decision | Buffered streams and codecs need a definitive owner for bytes retained between calls. Iteration needs a source with an explicit lifetime under CORE-07. The X.509 wrapper requires a decision on its key representation (STD-042). |
+| Slow native verification | Full P-256 point, signing, verification and agreement vectors. The short tests establish selected operations only. See [Stage 107](../docs/stages/107-stdlib-migration.md#p-256-keys-and-certificate-inputs). |
+| Existing compiler limits | Repeated sequence insertion, pop, generic selection, text selection, file and socket owner placement, and multi-file policies. Assembly emission and foreign linking also limit hardware and OpenSSL adapters. |
+| Runtime or OS contracts | Executor wake and blocking offload, channel and mutex lifetime, process inputs, managed allocation counters and Windows completion and cancellation. The Linux tests cover synchronous loopback and readiness only. |
 
 ## File inventory
 
@@ -130,10 +144,10 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 | `crypto/argon2id/blake2b.crb` | Native private unkeyed BLAKE2b, two output sizes and multiblock input | refs, fixed arrays, casts |
 | `crypto/md5/md5.crb` | Native — legacy checksum and streaming | refs, fixed arrays, casts |
 | `crypto/p256/der.crb` | Native private canonical signature framing | refs, fixed arrays, casts |
-| `crypto/p256/key_der.crb` | Partial — native spki_point_offset, private key formats pending | refs, fixed arrays, casts |
-| `crypto/p256/p256.crb` | Partial — native public DER and PEM import and export, private keys and agreement pending | refs, fixed arrays, casts |
-| `crypto/p256/point.crb` | Partial — native generator, equation and identity addition, full scalar multiplication unverified | refs, fixed arrays, casts |
-| `crypto/p256/signature.crb` | Pending | refs, fixed arrays, casts |
+| `crypto/p256/key_der.crb` | Partial — native SPKI and unencrypted SEC1 and PKCS#8 private imports, successful private export unverified | refs, fixed arrays, casts |
+| `crypto/p256/p256.crb` | Partial — native public DER and PEM, private scalar sampling and import, full agreement unverified | refs, fixed arrays, casts |
+| `crypto/p256/point.crb` | Partial — native curve equation, addition and both bit transitions, full scalar multiplication unverified | refs, fixed arrays, casts |
+| `crypto/p256/signature.crb` | Partial — native RFC 6979 nonce and invalid signature tests, full signing and verification built but unverified | refs, fixed arrays, casts |
 | `crypto/p256/words.crb` | Partial — native field and order arithmetic, inversion unverified | refs, fixed arrays, casts |
 | `crypto/pbkdf2/pbkdf2.crb` | Native — SHA-256, two rounds and partial second block | refs, fixed arrays, casts |
 | `crypto/pkcs8/pkcs8.crb` | Native — PBES2 DER and PEM round trips, iteration limit and malformed envelopes | refs, fixed arrays, casts |
@@ -151,7 +165,7 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 | `crypto/sha384/hmac.crb` | Native — HMAC via extract and expand | refs, fixed arrays |
 | `crypto/sha512/compression.crb` | Native — rolling 80-round schedule | refs, fixed arrays, casts |
 | `crypto/sha512/sha512.crb` | Native — Sha384 and Sha512, owned digests | refs, fixed arrays, casts |
-| `crypto/x509/certificate.crb` | Partial — private native v3 parser and date checks, no signature or path validation | refs, fixed arrays, casts |
+| `crypto/x509/certificate.crb` | Partial — native v3 DER and PEM, dates, input binding, usage and path bounds. Key wrapper blocked by STD-042, no trust validation | refs, fixed arrays, casts |
 | `crypto/x509/extensions.crb` | Native private extension parsing, SAN and usage checks | refs, fixed arrays, casts |
 | `crypto/x509/identity.crb` | Native — DNS syntax, wildcard matching and validity dates | refs, casts |
 | `encoding/base64/base64.crb` | Native — encode, decode and decode_wrapped | refs, fixed arrays |
@@ -169,12 +183,12 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 | `iter/iter.crb` | Pending | refs, casts |
 | `net/asyn/tcp/socket.crb` | Pending | refs |
 | `net/asyn/udp/socket.crb` | Pending | refs |
-| `net/http/http.crb` | Partial — private native start lines and framing, body reader pending | refs, fixed arrays, casts |
+| `net/http/http.crb` | Partial — public limits, private native start lines, framing, fixed and chunked body cursor, streaming API pending | refs, fixed arrays, casts |
 | `net/ipv4/address.crb` | Native — numeric endpoints and SocketAddr::parse | numeric native conversions visible in std |
 | `net/socket.crb` | Complete — src/net/socket.crb | ordinary error payloads, metadata, checked native scalar conversions |
 | `net/tcp/socket.crb` | Blocked — STD-014, candidate outside installed sources | refs |
 | `net/tls/codec.crb` | Partial — native hello and certificate framing, verification pending | refs, fixed arrays, casts |
-| `net/tls/handshake.crb` | Pending | refs, fixed arrays, casts |
+| `net/tls/handshake.crb` | Partial — private Finished and CertificateVerify framing, no authenticated session | refs, fixed arrays, casts |
 | `net/tls/keys/keys.crb` | Native — transcript, HKDF schedule, record keys and Finished verification | refs, fixed arrays, casts |
 | `net/tls/openssl/connection.crb` | Pending | refs, casts |
 | `net/tls/openssl/openssl.crb` | Pending | native asm, refs |
@@ -191,12 +205,12 @@ Pending files are not installed as invalid or stubbed Corbo modules.
 | `sys/net/asyn/iocp.crb` | Pending | native asm, refs, fixed arrays, casts |
 | `sys/net/asyn/socket.crb` | Pending | refs, fixed arrays, casts |
 | `sys/net/reactor/iocp.crb` | Pending | native asm, refs |
-| `sys/net/reactor/queue.crb` | Partial — native kqueue and emitted epoll, task wake pending | native asm |
+| `sys/net/reactor/queue.crb` | Partial — native kqueue and epoll, task wake pending | native asm |
 | `sys/net/socket.crb` | Native — Unix PlatformSocket TCP and UDP, Windows checked | refs, fixed arrays, casts |
 | `sys/time/time.crb` | Native POSIX clock and pause, Windows checked | native boundary rewrite |
 | `sys/unix/file.crb` | Native — File descriptor owner, permissions and operations | refs, casts |
-| `sys/unix/linux/x86_64/file.crb` | Linux C++ emitted via shared POSIX file module | native asm, refs |
-| `sys/unix/linux/x86_64/socket/abi.crb` | Linux C++ emitted via shared POSIX socket module | native asm, refs, casts |
+| `sys/unix/linux/x86_64/file.crb` | Native Linux x86_64 and aarch64 via shared POSIX file module | native asm, refs |
+| `sys/unix/linux/x86_64/socket/abi.crb` | Native Linux x86_64 and aarch64 via shared POSIX socket module | native asm, refs, casts |
 | `sys/unix/native/file.crb` | Native — POSIX paths, buffers, offsets, metadata and sync | visible native C++ scalar ABI |
 | `sys/unix/native/socket/abi.crb` | Native — POSIX endpoints and byte transfers | native asm, refs, casts |
 | `sys/unix/random/random.crb` | Native — bounded getentropy chunks | native asm, refs |

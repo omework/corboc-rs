@@ -1732,3 +1732,408 @@ fn a_call_cannot_widen_a_byte_range_or_grow_a_read_input() {
         );
     }
 }
+
+mod scoped_handles {
+    use super::*;
+
+    fn compile(source: &str, native: bool) -> (Temp, Output) {
+        let t = Temp::new();
+        t.write("handle.crb", source);
+        let mut command = t.command();
+        command.env(
+            "CORBO_STDLIB_DIR",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib/src"),
+        );
+        command.args(if native {
+            &["build", "handle.crb", "-o", "client"][..]
+        } else {
+            &["check", "handle.crb"][..]
+        });
+        let result = command.output().unwrap();
+        (t, result)
+    }
+
+    fn reject(source: &str, expected: &str) {
+        let (_, output) = compile(source, false);
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && message.contains(expected),
+            "{source}\n{message}"
+        );
+    }
+
+    fn execute(source: &str, trace: &[u8]) {
+        let (t, result) = compile(source, true);
+        success(result);
+        let output = Command::new(t.0.join("client")).output().unwrap();
+        assert_eq!(output.status.code(), Some(42), "{source}\n{output:?}");
+        assert_eq!(output.stdout, trace);
+    }
+
+    #[test]
+    fn buffered_stream_restitutes_after_nested_retention_and_cleans_once() {
+        execute(include_str!("../stdlib/tests/handle.crb"), &[42]);
+    }
+
+    #[test]
+    fn both_explicit_forms_forwarding_and_repeated_receivers_use_the_same_target() {
+        execute(
+            r#"
+            use std::Handle;
+            struct File {
+                n:i64;
+                new() { self.n=36; }
+                pub fn bump(self) { self.n+=1; }
+            }
+            fn get(h:Handle<File>,calls:i64) Handle<File>
+            #(return:h) { calls+=1; return h; }
+
+            fn recurse(h:Handle<File>,i:i64) {
+                if i>0 { h.bump(); recurse(h,i-1); }
+            }
+
+            fn work(file:File) {
+                let h=Handle::new(file);
+                let calls=0;
+                get(h,calls).bump();
+                if calls!=1 { return; }
+                h.deref().bump();
+                { let y:=*h; y.bump(); }
+                recurse(h,2);
+                return;
+            }
+
+            fn main() i64 {
+                let file=File::new();
+                work(file);
+                file.bump();
+                let result=file.n;
+                return result;
+            }
+        "#,
+            &[],
+        );
+    }
+
+    #[test]
+    fn scalar_copy_and_address_round_trip() {
+        execute(
+            r#"
+            use std::Handle;
+            fn main() i64 {
+                let n=40;
+                unchecked {
+                    const address: Address<i64> = addrof(n);
+                    let p = address;
+                    let item:=valueof<i64>(p);
+                    item+=1;
+                }
+                {
+                    let h=Handle::new(n);
+                    let copied=*(h);
+                    {let y:=*h; y+=1;}
+                    if copied!=41 {return 1;}
+                }
+                return n;
+            }
+        "#,
+            &[],
+        );
+    }
+
+    #[test]
+    fn cancellation_of_a_lazy_future_restitutes_the_target() {
+        execute(
+            r#"
+            use std::Handle;
+            struct File { n:i64; new(){self.n=42;} pub fn bump(self){self.n+=1;} }
+            async fn work(h:retain Handle<File>){yield;h.bump();}
+            fn main()i64 {
+                let file=File::new();
+                {let h=Handle::new(file);let future=work(h);}
+                let n=file.n;
+                return n;
+            }
+        "#,
+            &[],
+        );
+    }
+
+    #[test]
+    fn exclusive_positions_are_restored_only_when_the_active_holder_ends() {
+        let prelude = "use std::Handle; struct F{new(){}pub fn b(self){}} fn take(x:retain F){}";
+        for (body, reason) in [
+            ("let h=Handle::new(F::new());", "NoRestitutionOrigin"),
+            ("let h=Handle::new(f);let k=Handle::new(f);", "Inactive"),
+            ("let h=Handle::new(f);let y:=*h;h.b();", "Unavailable"),
+            ("let h=Handle::new(f);take(*h);", "ExistingObligation"),
+            ("let h=Handle::new(f);f.b();", "Inactive"),
+        ] {
+            reject(
+                &format!("{prelude}fn main(){{let f=F::new();{body}}}"),
+                reason,
+            );
+        }
+        reject(
+            "use std::Handle;struct F{new(){}}fn give(x:send Handle<F>){}fn main(){let f=F::new();let h=Handle::new(f);give(h);}",
+            "requires send",
+        );
+        reject(
+            "use std::Handle;struct F{n:i64;new(){self.n=0;}pub fn b(self){self.n+=1;}}fn change(h:read Handle<F>){h.b();}fn main(){let f=F::new();let h=Handle::new(f);change(h);}",
+            "ReadOnly",
+        );
+    }
+
+    #[test]
+    fn activation_limits_apply_to_holders_and_assignments() {
+        let prelude =
+            "struct X:scoped{new(){}} struct R{x:X;new(x:retain X) #(return:x){self.x=x;}}";
+        for invalid in [
+            "fn fail()X{return X::new();}fn main(){let x=fail();}",
+            "fn fail()R{return R::new(X::new());}fn main(){let x=fail();}",
+            "fn fail()(X,i64){return (X::new(),1);}fn main(){let t=fail();}",
+            "enum E:scoped{A,B}fn fail()E{return E::A;}fn main(){let e=fail();}",
+            "fn main(){let x=X::new();{x=X::new();}}",
+            "fn mutate(r:R){r.x=X::new();}fn main(){let r=R::new(X::new());mutate(r);}",
+        ] {
+            reject(&format!("{prelude}{invalid}"), "ScopedEscape");
+        }
+        let (_, result) = compile(
+            &format!(
+                "{prelude}fn forward(x:retain X)X #(return:x){{return x;}}fn main(){{let x=X::new();let y=forward(x);}}"
+            ),
+            false,
+        );
+        success(result);
+    }
+
+    #[test]
+    fn raw_addresses_mask_immediately_even_when_unused_or_moved() {
+        for body in [
+            "const a = addrof(value); const b = addrof(value);",
+            "let a = addrof(value); value += 1;",
+            "const a = addrof(value); let b = a; let c = addrof(value);",
+        ] {
+            reject(
+                &format!("fn main() {{ let value=42; unchecked {{ {body} }} }}"),
+                "Inactive",
+            );
+        }
+
+        execute(
+            r#"
+            struct Data { a:i64; b:i64; new(){self.a=39;self.b=1;} }
+            fn main() i64 {
+                let d=Data::new();
+                unchecked {
+                    const p=addrof(d.a);
+                    const q=addrof(d.b);
+                    let x:=valueof<i64>(p);
+                    let y:=valueof<i64>(q);
+                    x+=1;
+                    y+=1;
+                }
+                return d.a+d.b;
+            }
+        "#,
+            &[],
+        );
+    }
+
+    #[test]
+    fn retained_fields_preserve_exact_bindings_and_direct_methods_win() {
+        execute(
+            r#"
+            struct File {
+                n:i64;
+                new() {self.n=40;}
+                pub fn score(self)i64 {let n=self.n;return n;}
+                pub fn bump(self){self.n+=1;}
+            }
+            struct Wrapper: !send {
+                p:Address<File>;
+                new(value:File) #(return:value) {unchecked{self.p=addrof(value);}}
+                pub fn deref(self) File #(return:self) {unchecked{return valueof<File>(self.p);}}
+                fn score(self)i64 {return 1;}
+            }
+            struct Reader {
+                h:Wrapper;
+                new(h:retain Wrapper) #(return:h) {self.h=h;}
+            }
+            fn main()i64 {
+                let file=File::new();
+                let reader=Reader::new(Wrapper::new(file));
+                reader.h.bump();
+                return reader.h.score()+(*reader.h).score();
+            }
+        "#,
+            &[],
+        );
+    }
+
+    #[test]
+    fn same_scope_replacement_restores_each_target_before_cleanup() {
+        execute(
+            r#"
+            use std::Handle;
+            struct File {
+                n:i64;
+                new(){self.n=41;}
+                pub fn bump(self){self.n+=1;}
+                fn clean(self) {
+                    unchecked {
+                        const p = addrof(self.n);
+                        @c++(includes={"stdio.h","stdint.h"}) {
+                            putchar(*static_cast<int64_t*>(${p}));
+                        }
+                    }
+                }
+            }
+            fn main()i64 {
+                let a=File::new();
+                let h=Handle::new(a);
+                let b=File::new();
+                h=Handle::new(b);
+                h.bump();
+                a.bump();
+                return 42;
+            }
+        "#,
+            b"**",
+        );
+    }
+
+    #[test]
+    fn scoped_address_checks_apply_before_native_emission() {
+        reject(
+            r#"
+            struct Cell {
+                p:Address<i64>;
+                new(n:i64) #(return:n) {unchecked{self.p=addrof(n);}}
+            }
+            fn bad(n:i64) Cell #(return:n) {return Cell::new(n);}
+            fn main(){let x=42;let p=bad(x);}
+        "#,
+            "ScopedEscape",
+        );
+        reject(
+            "fn main(){let x=42;const p=addrof(x);}",
+            "enclosing unchecked",
+        );
+        reject(
+            "fn bad(value:i64) Address<i64> #(return:value) {unchecked{return addrof(value);}}fn main(){let x=1;unchecked{let p=bad(x);}}",
+            "ScopedEscape",
+        );
+        reject(
+            "fn bad(x:read i64){unchecked{let p=addrof(x);let m:=valueof<i64>(p);m+=1;}}fn main(){let x=42;bad(x);}",
+            "ReadOnly",
+        );
+        reject(
+            "fn main(){let x=42;unchecked{let p=addrof(x);let m:=valueof<i64>(p);let z:=valueof<i64>(p);}}",
+            "Unavailable",
+        );
+        reject(
+            r#"
+            use std::Handle;
+            struct File {new(){}}
+            struct Reader {
+                h:Handle<File>;
+                new(h:retain Handle<File>) #(return:h) {self.h=h;}
+            }
+            fn send_it(x:send Reader){}
+            fn main(){let f=File::new();let h=Handle::new(f);let r=Reader::new(h);send_it(r);}
+        "#,
+            "requires send",
+        );
+    }
+
+    #[test]
+    fn primitive_sequence_methods_use_the_same_forwarded_receiver() {
+        execute(
+            r#"
+            use std::Handle;
+            #(datastack:region_size=4K)
+            struct Data { bytes:[u8]; new(){} }
+            fn main()i64 {
+                let d=Data::new();
+                {
+                    let h=Handle::new(d.bytes);
+                    h.push(42);
+                    if h.len()!=1 {return 1;}
+                    let view=h.range(0,1);
+                    if view[0]!=42 {return 3;}
+                }
+                if d.bytes[0]!=42 {return 2;}
+                return 42;
+            }
+        "#,
+            &[],
+        );
+    }
+
+    #[test]
+    fn nested_receivers_follow_each_binding_and_cycles_end_at_resolution() {
+        execute(
+            r#"
+            use std::Handle;
+            struct File {
+                n:i64;
+                new(){self.n=40;}
+                pub fn bump(self){self.n+=1;}
+            }
+            fn bump(h:Handle<Handle<File>>){h.bump();}
+            fn main()i64 {
+                let f=File::new();
+                {
+                    let h=Handle::new(f);
+                    {let h2=Handle::new(h);bump(h2);}
+                    h.bump();
+                }
+                let r=f.n;
+                return r;
+            }
+        "#,
+            &[],
+        );
+        reject(
+            r#"
+            struct Cycle:scoped {
+                p:Address<Cycle>;
+                new(x:Cycle) #(return:x){unchecked{self.p=addrof(x);}}
+                fn deref(self) Cycle #(return:self){unchecked{return valueof<Cycle>(self.p);}}
+            }
+            fn probe(x:Cycle){x.absent();}
+            fn main(){}
+        "#,
+            "cyclic dereference",
+        );
+    }
+
+    #[test]
+    fn address_provenance_and_protocol_are_checked() {
+        for (source, reason) in [
+            (
+                "fn main(){let x:i64=1;unchecked{let p=addrof(x);let m=valueof<bool>(p);}}",
+                "expected bool, found i64",
+            ),
+            (
+                "fn main(){let x=1;unchecked{let p=addrof(x);p=addrof(x);}}",
+                "ImmutableAddress",
+            ),
+            (
+                "struct H:scoped{a:Address<i64>;new(n:i64,m:i64) #(return:n){unchecked{self.a=addrof(m);}}}fn main(){let a=1;let b=2;let h=H::new(a,b);}",
+                "InvalidAddressOrigin",
+            ),
+            (
+                "struct F{new(){}fn deref(self)i64{return 1;}}fn main(){let f=F::new();let x=*f;}",
+                "expected deref",
+            ),
+            (
+                "struct H:scoped{a:Address<i64>;new(x:i64) #(return:x){unchecked{self.a=addrof(x);}}fn deref(self)i64 #(return:self){return 1;}}fn main(){let n=1;let h=H::new(n);let x=*h;}",
+                "InvalidAddressOrigin",
+            ),
+        ] {
+            reject(source, reason);
+        }
+    }
+}

@@ -168,6 +168,7 @@ scope and unresolved native interface decisions.
 - [x] Eliminate repeated physical lifetime publication and whole-body release scans in the normal planner. See [PERF-007](docs/ISSUES.md) and [the full hex comparison](docs/measurements/99-memory-planning.md).
 - [ ] Prove uncertain runtime-region disjointness and preserve conditional stored-item identities for dynamic composite indexing.
 - [ ] Integrate source-level sequence push through finite repetition, prefix finalization, memory planning and native execution.
+- [x] Compile scoped structs and enums, typed address acquisition, `valueof`, explicit and forwarded dereference and `std::Handle<T>` through native execution. See [Stage 108](docs/stages/108-scoped-handles.md).
 - [x] Run installed hex, binary orders, Base64, DER and PEM clients through native execution. See [Stage 107](docs/stages/107-stdlib-migration.md).
 - [x] Test finite Vector insertion, explicit indexing and region queries.
 - [x] Exercise Unix file operations, PlatformSocket loopback and OS randomness on macOS.
@@ -179,15 +180,18 @@ scope and unresolved native interface decisions.
 - [x] Test the minimum Argon2id workspace against OpenSSL and check clearing the used words.
 - [x] Read and write a P-256 public key in DER and PEM and reject an off-curve point.
 - [x] Check file, socket, random and clock clients for Windows and emit Linux C++ on both architectures.
-- [x] Parse X.509 v3 framing and test P-256 field operations and addition with the identity.
+- [x] Run clock, entropy, file, socket and readiness clients on Linux x86_64 and aarch64 with [the Linux runner](stdlib/tests/linux.sh).
+- [x] Exercise P-256 scalar validation and sampling, unencrypted SEC1 and PKCS#8 key import and X.509 DER input binding.
+- [ ] Verify the complete P-256 signing, verification and agreement paths.
+- [x] Round-trip X.509 DER and PEM, check path bounds and usage, and verify both scalar step choices and the RFC 6979 sample nonce.
 - [ ] Verify certificate signatures and trust paths through the public API.
 - [x] Check Zstandard frame scanning, XXH64, bit readers, FSE tables and Huffman literal sections independently of block coding.
 - [x] Verify Zstandard frame coding with full workspaces and check table reuse and overlapping matches.
 - [x] Test portable AES, GHASH, detached authentication, TLS record framing, protected closure and transcript snapshots.
 - [x] Compare AES-256-CBC with OpenSSL and exercise PKCS#8 encryption and decryption in DER and PEM.
-- [x] Test HTTP start lines and framing independently of the body reader.
+- [x] Test HTTP start lines, headers, fixed and chunked bodies, trailers and pipelined input in the private byte cursor.
 - [x] Verify TLS hello framing, traffic keys and Finished messages.
-- [x] Test one-shot kqueue readiness and emit Linux epoll code. Task wake integration remains pending.
+- [x] Test one-shot kqueue and epoll readiness on macOS and Linux. Task wake integration remains pending.
 - [x] Check P-256 SPKI and DER integer framing and unkeyed BLAKE2b against known bytes.
 - [x] Check DNS labels, single-label wildcards, DER time intervals and certificate extensions.
 - [x] Test UTF-8 split boundaries and empty pieces with the private byte cursor.

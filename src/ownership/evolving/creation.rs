@@ -147,6 +147,17 @@ impl Engine<'_> {
         shape: &ValueShape,
         reserved: bool,
     ) -> Result<EvolvingTransition, ValidationError> {
+        self.create_at(state, destination, shape, reserved, None)
+    }
+
+    pub(super) fn create_at(
+        &mut self,
+        state: &mut EvolvingScopeState,
+        destination: LabelId,
+        shape: &ValueShape,
+        reserved: bool,
+        binding: Option<AddressId>,
+    ) -> Result<EvolvingTransition, ValidationError> {
         if state
             .guards
             .is_false(state.reachable())
@@ -160,7 +171,10 @@ impl Engine<'_> {
             for ty in super::super::engine::shape_types(shape) {
                 self.types.get(ty).ok_or(ValidationError::InvalidType(ty))?;
             }
-            let mut tree = self.ids.tree(shape);
+            let mut tree = match binding {
+                Some(parent) => self.ids.component_tree(parent, Component::Target, shape)?,
+                None => self.ids.tree(shape),
+            };
             if reserved {
                 tree.reserve();
             }

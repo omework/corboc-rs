@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+struct Envelopes {
+    data: [u8];
+    new() {}
+    fn append(self) { self.data.push(48); self.data.push(0); }
+}
+
+fn main() i64 {
+    let rules = Properties::new();
+    if !server_leaf(rules) || signing_authority(rules,0) { return 1; }
+    rules.usage = 4;
+    if server_leaf(rules) { return 2; }
+    rules.usage = 128;
+    if !server_leaf(rules) { return 3; }
+    rules.is_ca = true;
+    if server_leaf(rules) || signing_authority(rules,0) { return 4; }
+    rules.usage = 4;
+    rules.path_limit = 1;
+    if !signing_authority(rules,1) || signing_authority(rules,2) { return 5; }
+    rules.server_usage = false;
+    if signing_authority(rules,0) { return 6; }
+
+    let chain = Envelopes::new();
+    let ranges = ChainRanges::new();
+    if ranges.scan(chain.data) { return 7; }
+    chain.append(); chain.append(); chain.append(); chain.append();
+    chain.append(); chain.append(); chain.append(); chain.append();
+    if !ranges.scan(chain.data) || ranges.count != 8 { return 8; }
+    if !valid_ranges(ranges.pairs,8,16) { return 9; }
+    if valid_ranges(ranges.pairs,8,15) || valid_ranges(ranges.pairs,9,16) { return 10; }
+    ranges.pairs[2] = 1;
+    if valid_ranges(ranges.pairs,8,16) { return 11; }
+    ranges.pairs[2] = 3;
+    if !valid_ranges(ranges.pairs,8,16) { return 12; }
+    ranges.pairs[2] = 4;
+    if valid_ranges(ranges.pairs,8,16) { return 13; }
+    chain.append();
+    if ranges.scan(chain.data) { return 14; }
+    if ranges.scan(chain.data[0..15]) { return 15; }
+    return 42;
+}

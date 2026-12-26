@@ -5,6 +5,11 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StructuralField {
+    /// Active creator of this concrete instance on the selected path.
+    ScopeLimit(ActivationId),
+    /// The binding is owned inline. Its external target lives on a
+    /// separate stack and must be restored after the binding ends.
+    AddressBinding,
     Storage,
     StoredConstant(Component),
     Region,
@@ -35,9 +40,12 @@ impl StructuralField {
             Self::Storage => StructuralValue::Storage(None),
             Self::StoredConstant(_) => StructuralValue::Constant(None),
             Self::Region => StructuralValue::Region(None),
-            Self::Child(_) | Self::Alternative(_) | Self::Opaque | Self::SequenceContents => {
-                StructuralValue::Flag(false)
-            }
+            Self::ScopeLimit(_)
+            | Self::AddressBinding
+            | Self::Child(_)
+            | Self::Alternative(_)
+            | Self::Opaque
+            | Self::SequenceContents => StructuralValue::Flag(false),
             Self::InitializedElements | Self::IncomingElements => StructuralValue::Count(None),
             Self::Insertion(_) => StructuralValue::Insertion(None),
             Self::Resource(_) => StructuralValue::Resource(None),
@@ -50,7 +58,12 @@ impl StructuralField {
                 | (Self::StoredConstant(_), StructuralValue::Constant(_))
                 | (Self::Region, StructuralValue::Region(_))
                 | (
-                    Self::Child(_) | Self::Alternative(_) | Self::Opaque | Self::SequenceContents,
+                    Self::ScopeLimit(_)
+                        | Self::AddressBinding
+                        | Self::Child(_)
+                        | Self::Alternative(_)
+                        | Self::Opaque
+                        | Self::SequenceContents,
                     StructuralValue::Flag(_)
                 )
                 | (

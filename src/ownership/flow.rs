@@ -76,6 +76,20 @@ pub struct ScalarComputation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowInstruction {
+    /// Record the creator activation after a construction returns to its caller.
+    Limit(Place),
+    /// Install a receipt on its definitive typed binding. No target bytes move.
+    BindAddress {
+        binding: Place,
+        receipt: Place,
+    },
+    /// Acquire the live target, preserving its bounded origin.
+    ValueOf {
+        binding: Place,
+        output: SlotId,
+        origin: LabelOrigin,
+        shape: ValueShape,
+    },
     FinishProjection(Place),
     CaptureRegion {
         source: Place,

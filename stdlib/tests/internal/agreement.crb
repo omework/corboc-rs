@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+// x(2G) from the independently encoded OpenSSL point used in scalar.crb.
+fn main() i64 {
+    let bytes = ScalarBytes::new();
+    bytes.data[31] = 2;
+    let key = EphemeralKey::new(bytes.data);
+    let peer = PublicKey::new(generator());
+    let shared = ScalarBytes::new();
+    match key.agree(peer,shared.data) {
+        Result::Ok(value) => {},
+        _ => { return 1; }
+    }
+    let expected = EncodedPoint::new();
+    expected.data[0] = 4; expected.data[1] = 124; expected.data[2] = 242; expected.data[3] = 123;
+    expected.data[4] = 24; expected.data[5] = 141; expected.data[6] = 3; expected.data[7] = 79;
+    expected.data[8] = 126; expected.data[9] = 138; expected.data[10] = 82; expected.data[11] = 56;
+    expected.data[12] = 3; expected.data[13] = 4; expected.data[14] = 181; expected.data[15] = 26;
+    expected.data[16] = 195; expected.data[17] = 192; expected.data[18] = 137; expected.data[19] = 105;
+    expected.data[20] = 226; expected.data[21] = 119; expected.data[22] = 242; expected.data[23] = 27;
+    expected.data[24] = 53; expected.data[25] = 166; expected.data[26] = 11; expected.data[27] = 72;
+    expected.data[28] = 252; expected.data[29] = 71; expected.data[30] = 102; expected.data[31] = 153;
+    expected.data[32] = 120; expected.data[33] = 7; expected.data[34] = 119; expected.data[35] = 85;
+    let i: usize = 0;
+    while i < 32 {
+        if shared.data[i] != expected.data[i+1] { return 2; }
+        i += 1;
+    }
+    return 42;
+}

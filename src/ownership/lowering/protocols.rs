@@ -11,7 +11,7 @@ impl Lowerer<'_> {
             return Err(gap("query requires saved receiver"));
         };
         let mut cleanup = vec![];
-        let source = self.expr(&field.receiver)?;
+        let source = self.method_receiver(field)?;
         if source.owned {
             cleanup.push(source.place.slot);
         }
@@ -61,7 +61,7 @@ impl Lowerer<'_> {
             return Err(gap("push requires saved sequence receiver"));
         };
         let mut cleanup = vec![];
-        let source = self.expr(&field.receiver)?;
+        let source = self.method_receiver(field)?;
         if source.owned {
             cleanup.push(source.place.slot);
         }
@@ -144,7 +144,7 @@ impl Lowerer<'_> {
         let ast::Expression::FieldAccess(field) = &*c.callee else {
             return Err(gap("byte range requires saved receiver"));
         };
-        let mut receiver = self.expr(&field.receiver)?;
+        let mut receiver = self.method_receiver(field)?;
         let values: Option<Vec<u64>> = c
             .arguments
             .iter()

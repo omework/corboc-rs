@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn pad(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+// RFC 6979 A.2.5 SHA-256, "sample". Exercise only deterministic nonce
+// construction so this check stays independent of scalar multiplication.
+fn main() i64 {
+    let secret = Bytes::new();
+    secret.data.push(201); secret.data.push(175); secret.data.push(169); secret.data.push(216);
+    secret.data.push(69); secret.data.push(186); secret.data.push(117); secret.data.push(22);
+    secret.data.push(107); secret.data.push(92); secret.data.push(33); secret.data.push(87);
+    secret.data.push(103); secret.data.push(177); secret.data.push(214); secret.data.push(147);
+    secret.data.push(78); secret.data.push(80); secret.data.push(195); secret.data.push(219);
+    secret.data.push(54); secret.data.push(232); secret.data.push(155); secret.data.push(18);
+    secret.data.push(123); secret.data.push(138); secret.data.push(98); secret.data.push(43);
+    secret.data.push(18); secret.data.push(15); secret.data.push(103); secret.data.push(33);
+    let message = Bytes::new();
+    message.data.push(115); message.data.push(97); message.data.push(109); message.data.push(112);
+    message.data.push(108); message.data.push(101);
+    let expected = Bytes::new();
+    expected.data.push(166); expected.data.push(227); expected.data.push(197); expected.data.push(125);
+    expected.data.push(208); expected.data.push(26); expected.data.push(190); expected.data.push(144);
+    expected.data.push(8); expected.data.push(101); expected.data.push(56); expected.data.push(57);
+    expected.data.push(131); expected.data.push(85); expected.data.push(221); expected.data.push(76);
+    expected.data.push(59); expected.data.push(23); expected.data.push(170); expected.data.push(135);
+    expected.data.push(51); expected.data.push(130); expected.data.push(176); expected.data.push(242);
+    expected.data.push(77); expected.data.push(97); expected.data.push(41); expected.data.push(73);
+    expected.data.push(61); expected.data.push(138); expected.data.push(173); expected.data.push(96);
+
+    let seed = PrivateEncoding::new();
+    seed.initialize();
+    copy_key_bytes(secret.data,seed.bytes,0);
+    match hash_scalar(message.data) {
+        Result::Ok(z) => { write_words(z.data,seed.bytes,32); },
+        _ => { return 1; }
+    }
+    let nonce = Nonce::new();
+    if !nonce.update(seed.bytes[0..64],0) { return 2; }
+    if !nonce.update(seed.bytes[0..64],1) { return 3; }
+    if !nonce.advance() { return 4; }
+    let i: usize = 0;
+    while i < 32 {
+        if nonce.value.data[i] != expected.data[i] { return 5; }
+        i += 1;
+    }
+    return 42;
+}

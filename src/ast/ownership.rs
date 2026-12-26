@@ -175,6 +175,7 @@ no_scope_mutation!(
     ConditionalPackageSection,
     ReadQualifier,
     NonSendQualifier,
+    ScopedQualifier,
 );
 
 // Spelling, type syntax, qualifiers and selectors do not themselves acquire data.

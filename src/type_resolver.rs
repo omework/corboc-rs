@@ -22,6 +22,7 @@ pub enum TypeResolutionErrorKind {
     MissingSelfOwner,
     RecursiveGenericDeclaration(SymbolId),
     ExpectedTupleType,
+    AddressArity(usize),
     FutureArity { expected: usize, actual: usize },
     TupleBindingArity { bindings: usize, types: usize },
     InvalidType(TypeTableError),
@@ -63,6 +64,9 @@ impl fmt::Display for TypeResolutionError {
                 "cyclic generic declaration arguments for symbol {}",
                 symbol.index()
             ),
+            TypeResolutionErrorKind::AddressArity(n) => {
+                write!(out, "Address expects one target type, received {n}")
+            }
             TypeResolutionErrorKind::FutureArity { expected, actual } => write!(
                 out,
                 "future type expects {expected} arguments, received {actual}"
@@ -371,6 +375,14 @@ impl<'a> Pass<'a> {
                 .map(|ty| self.lower(ty.as_component()))
                 .collect::<Option<Vec<_>>>()?;
             self.intern(node, Type::Tuple(elements))
+        } else if self.program.resolutions().address_types.contains(&id(node)) {
+            let args = &value.downcast_ref::<ast::NamedType>()?.path.segments[0].type_arguments;
+            let [target] = args.as_slice() else {
+                self.error(node, TypeResolutionErrorKind::AddressArity(args.len()));
+                return None;
+            };
+            let target = self.lower(target.as_component())?;
+            self.intern(node, Type::Address(target))
         } else {
             let Some(symbol) = self.program.symbol_of(id(node)) else {
                 self.error(node, TypeResolutionErrorKind::MissingNameBinding);
@@ -522,6 +534,20 @@ impl<'a> Pass<'a> {
             if let Some(qualifier) = qualifier {
                 self.types.declare_read(symbol.id, id(qualifier));
             }
+            let qualifier = program.node(symbol.declaration).and_then(|n| {
+                let value = n.as_any();
+                value
+                    .downcast_ref::<ast::StructDefinition>()
+                    .and_then(|s| s.scoped.as_ref())
+                    .or_else(|| {
+                        value
+                            .downcast_ref::<ast::EnumDefinition>()
+                            .and_then(|e| e.scoped.as_ref())
+                    })
+            });
+            if let Some(qualifier) = qualifier {
+                self.types.declare_scoped(symbol.id, id(qualifier));
+            }
             if matches!(
                 symbol.kind,
                 SymbolKind::Struct | SymbolKind::Enum | SymbolKind::TypeParameter
@@ -639,6 +665,46 @@ impl<'a> Pass<'a> {
                 self.variant(variant);
             }
         }
+        // Selection is based on the saved interface, regardless of whether
+        // the method precedes the field in declaration order.
+        let mut targets = HashMap::new();
+        for signature in self.signatures.functions() {
+            let Some(receiver) = &signature.receiver else {
+                continue;
+            };
+            if receiver.ty.type_id().is_none()
+                || signature.is_async
+                || !signature.parameters.is_empty()
+                || !signature.generic_parameters.is_empty()
+                || receiver.contract.read
+                || receiver.contract.retain
+                || receiver.contract.send
+                || signature.return_contract.alternatives
+                    != [vec![crate::types::ReturnSource::input(0)]]
+            {
+                continue;
+            }
+            let Some(method) = program.symbols().symbol(signature.symbol) else {
+                continue;
+            };
+            if method.name != "deref" {
+                continue;
+            }
+            let Some(scope) = program.symbols().scope(method.scope_id) else {
+                continue;
+            };
+            let mut candidates = scope.symbols().iter().filter(|field| {
+                if !program.symbols().symbol(**field).is_some_and(|s| s.kind == crate::symbol::SymbolKind::Field) {
+                    return false;
+                }
+                let field_type = self.symbols.get(field).and_then(|ty| self.types.get(*ty));
+                matches!(field_type, Some(Type::Address(target)) if Some(*target) == signature.return_type)
+            });
+            if let Some(&field) = candidates.next().filter(|_| candidates.next().is_none()) {
+                targets.insert(signature.declaration, field);
+            }
+        }
+        self.signatures.dereference_fields = targets;
     }
     fn variable(&mut self, variable: &ast::VariableDeclaration) {
         let Some(ty) = variable

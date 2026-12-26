@@ -831,7 +831,7 @@ impl GuardedBodyProof {
                             types.get(*element),
                             Some(
                                 crate::types::Type::Builtin(_)
-                                    | crate::types::Type::NativeAddress
+                                    | crate::types::Type::Address(_)
                                     | crate::types::Type::Unit
                             )
                         ) =>

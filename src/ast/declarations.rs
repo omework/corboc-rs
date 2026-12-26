@@ -396,6 +396,24 @@ pub struct NonSendQualifier {
     pub span: Span,
 }
 
+/// A scoped declaration limits newly constructed instances to the active
+/// creation scope. Holders may also inherit a limit without this marker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopedQualifier {
+    /// Owned CST provenance for diagnostics and tools; inspecting this component never needs the
+    /// parser or source input again.
+    pub syntax: crate::cst::Node,
+    /// Program-assigned identity for this occurrence. Builder-produced or detached components
+    /// initially have no assigned ID.
+    pub node_id: Option<NodeId>,
+    /// Containing lexical scope installed by resolution; a scope opened by this component is
+    /// recorded separately in Program.
+    pub scope_id: Option<ScopeId>,
+    /// Precise source range for this component, including line/column. A folded component may cover
+    /// less than its retained CST production.
+    pub span: Span,
+}
+
 /// A nominal aggregate declaration with ordered storage fields and associated
 /// constants/callables. Its AST contains source membership, not offsets, padding or
 /// reservation decisions. Type analysis derives stored restrictions; memory planning
@@ -410,6 +428,8 @@ pub struct StructDefinition {
     pub annotations: Vec<Annotation>,
     /// Explicit send opt-out, distinct from non-sendness derived from stored members.
     pub not_send: Option<NonSendQualifier>,
+    /// Explicit creation-scope limit and the source of its diagnostic.
+    pub scoped: Option<ScopedQualifier>,
     /// Intrinsic restriction applied to completed instances; constructors use the separate
     /// initialization phase.
     pub read: Option<ReadQualifier>,
@@ -484,6 +504,8 @@ pub struct EnumDefinition {
     pub annotations: Vec<Annotation>,
     /// Written !send marker; payload-derived non-sendness remains a separate semantic fact.
     pub not_send: Option<NonSendQualifier>,
+    /// Explicit creation-scope limit and the source of its diagnostic.
+    pub scoped: Option<ScopedQualifier>,
     /// Written intrinsic read qualifier governing completed enum instances.
     pub read: Option<ReadQualifier>,
     /// Export intent for the nominal enum declaration.
@@ -559,6 +581,7 @@ pub struct ConditionalPackageSection {
 
 component_spans!(
     NonSendQualifier,
+    ScopedQualifier,
     ReadQualifier,
     SourceFile,
     Import,

@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn pad(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let chunk = Bytes::new();
+    chunk.data.push(72); chunk.data.push(84); chunk.data.push(84); chunk.data.push(80);
+    chunk.data.push(47); chunk.data.push(49); chunk.data.push(46); chunk.data.push(49);
+    chunk.data.push(32); chunk.data.push(50); chunk.data.push(48); chunk.data.push(48);
+    chunk.data.push(32); chunk.data.push(79); chunk.data.push(75); chunk.data.push(13);
+    chunk.data.push(10); chunk.data.push(84); chunk.data.push(114); chunk.data.push(97);
+    chunk.data.push(110); chunk.data.push(115); chunk.data.push(102); chunk.data.push(101);
+    chunk.data.push(114); chunk.data.push(45); chunk.data.push(69); chunk.data.push(110);
+    chunk.data.push(99); chunk.data.push(111); chunk.data.push(100); chunk.data.push(105);
+    chunk.data.push(110); chunk.data.push(103); chunk.data.push(58); chunk.data.push(32);
+    chunk.data.push(99); chunk.data.push(104); chunk.data.push(117); chunk.data.push(110);
+    chunk.data.push(107); chunk.data.push(101); chunk.data.push(100); chunk.data.push(13);
+    chunk.data.push(10); chunk.data.push(13); chunk.data.push(10); chunk.data.push(51);
+    chunk.data.push(59); chunk.data.push(102); chunk.data.push(111); chunk.data.push(111);
+    chunk.data.push(13); chunk.data.push(10); chunk.data.push(99); chunk.data.push(97);
+    chunk.data.push(116); chunk.data.push(13); chunk.data.push(10); chunk.data.push(49);
+    chunk.data.push(13); chunk.data.push(10); chunk.data.push(115); chunk.data.push(13);
+    chunk.data.push(10); chunk.data.push(48); chunk.data.push(13); chunk.data.push(10);
+    chunk.data.push(88); chunk.data.push(58); chunk.data.push(32); chunk.data.push(121);
+    chunk.data.push(13); chunk.data.push(10); chunk.data.push(13); chunk.data.push(10);
+    chunk.data.push(33);
+    let fixed = Bytes::new();
+    fixed.data.push(80); fixed.data.push(79); fixed.data.push(83); fixed.data.push(84);
+    fixed.data.push(32); fixed.data.push(47); fixed.data.push(32); fixed.data.push(72);
+    fixed.data.push(84); fixed.data.push(84); fixed.data.push(80); fixed.data.push(47);
+    fixed.data.push(49); fixed.data.push(46); fixed.data.push(49); fixed.data.push(13);
+    fixed.data.push(10); fixed.data.push(67); fixed.data.push(111); fixed.data.push(110);
+    fixed.data.push(116); fixed.data.push(101); fixed.data.push(110); fixed.data.push(116);
+    fixed.data.push(45); fixed.data.push(76); fixed.data.push(101); fixed.data.push(110);
+    fixed.data.push(103); fixed.data.push(116); fixed.data.push(104); fixed.data.push(58);
+    fixed.data.push(32); fixed.data.push(51); fixed.data.push(13); fixed.data.push(10);
+    fixed.data.push(13); fixed.data.push(10); fixed.data.push(100); fixed.data.push(111);
+    fixed.data.push(103); fixed.data.push(33);
+    let out = Bytes::new();
+    out.data.push(46); out.data.push(46); out.data.push(46); out.data.push(46);
+
+    match body_start(chunk.data,false) {
+        Result::Ok(body) => {
+            let start = body.position;
+            match body.read(chunk.data,out.data[0..0]) { Result::Ok(0) => {}, _ => { return 1; } }
+            if body.position != start { return 2; }
+            match body.read(chunk.data,out.data[0..2]) { Result::Ok(2) => {}, _ => { return 3; } }
+            match body.read(chunk.data,out.data[2..4]) { Result::Ok(1) => {}, _ => { return 4; } }
+            match body.read(chunk.data,out.data[3..4]) { Result::Ok(1) => {}, _ => { return 5; } }
+            match body.read(chunk.data,out.data) { Result::Ok(0) => {}, _ => { return 6; } }
+            if !body.finished || chunk.data[body.position] != 33 { return 7; }
+            if out.data[0] != 99 || out.data[1] != 97 { return 8; }
+            if out.data[2] != 116 || out.data[3] != 115 { return 9; }
+        },
+        _ => { return 10; }
+    }
+    match body_start(fixed.data,true) {
+        Result::Ok(body) => {
+            match body.read(fixed.data,out.data) { Result::Ok(3) => {}, _ => { return 11; } }
+            if !body.finished || fixed.data[body.position] != 33 { return 12; }
+            if out.data[0] != 100 || out.data[1] != 111 || out.data[2] != 103 { return 13; }
+        },
+        _ => { return 14; }
+    }
+    return 42;
+}

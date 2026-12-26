@@ -15,6 +15,16 @@ pub struct ValueShape {
 }
 
 impl ValueShape {
+    /// An inline address field needs its exact resource attachment when a
+    /// containing value crosses a call. Never follow the indirect target here.
+    pub(super) fn contains_address(&self, types: &crate::types::TypeTable) -> bool {
+        matches!(types.get(self.ty), Some(crate::types::Type::Address(_)))
+            || self
+                .children
+                .values()
+                .any(|child| child.contains_address(types))
+    }
+
     pub fn leaf(ty: TypeId) -> Self {
         Self {
             ty,

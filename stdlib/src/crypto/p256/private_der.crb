@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bounded unencrypted key envelopes. Private bytes never escape as a view.
+use std::encoding::der::bytes_equal;
+
+struct PrivateLabel {
+    bytes: [u8];
+    new(legacy: read bool) {
+        if legacy {
+            self.bytes.push(69); self.bytes.push(67); self.bytes.push(32);
+        }
+        self.bytes.push(80); self.bytes.push(82); self.bytes.push(73); self.bytes.push(86);
+        self.bytes.push(65); self.bytes.push(84); self.bytes.push(69); self.bytes.push(32);
+        self.bytes.push(75); self.bytes.push(69); self.bytes.push(89);
+    }
+}
+
+struct Algorithm {
+    bytes: [u8];
+    new() {
+        self.bytes.push(48); self.bytes.push(19); self.bytes.push(6); self.bytes.push(7);
+        self.bytes.push(42); self.bytes.push(134); self.bytes.push(72); self.bytes.push(206);
+        self.bytes.push(61); self.bytes.push(2); self.bytes.push(1); self.bytes.push(6);
+        self.bytes.push(8); self.bytes.push(42); self.bytes.push(134); self.bytes.push(72);
+        self.bytes.push(206); self.bytes.push(61); self.bytes.push(3); self.bytes.push(1);
+        self.bytes.push(7);
+    }
+}
+
+struct PrivateEncoding {
+    bytes: [u8];
+    new() {}
+
+    fn initialize(self) {
+        self.block(); self.block(); self.block(); self.block();
+        self.block(); self.block(); self.block(); self.block();
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0);
+    }
+    fn block(self) {
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+        self.bytes.push(0); self.bytes.push(0); self.bytes.push(0); self.bytes.push(0);
+    }
+}
+
+fn version_is(input: read [u8], start: read u64, limit: read u64, expected: read u8) bool {
+    let v = der(input,start,limit,2);
+    if v.end == 0 || v.end-v.body != 1 { return false; }
+    return input[offset(v.body)] == expected;
+}
+
+fn read_pkcs8(input: read [u8]) Result<SigningKey,Error> {
+    let size = extent(input);
+    let seq = der(input,0,size,48);
+    if seq.end == 0 || seq.end != size { return Result::Err(Error::InvalidPrivateKey); }
+    if !version_is(input,seq.body,size,0) { return Result::Err(Error::InvalidPrivateKey); }
+    let at = seq.body+3;
+    let alg = der(input,at,size,48);
+    if alg.end == 0 { return Result::Err(Error::InvalidPrivateKey); }
+    let expected = Algorithm::new();
+    if !bytes_equal(input[offset(at)..offset(alg.end)],expected.bytes) {
+        return Result::Err(Error::InvalidPrivateKey);
+    }
+    let key = der(input,alg.end,size,4);
+    if key.end != size { return Result::Err(Error::InvalidPrivateKey); }
+    return read_sec1(input[offset(key.body)..offset(size)],true);
+}
+
+fn read_sec1(input: read [u8], outer: read bool) Result<SigningKey,Error> {
+    let size = extent(input);
+    let seq = der(input,0,size,48);
+    if seq.end == 0 || seq.end != size { return Result::Err(Error::InvalidPrivateKey); }
+    if !version_is(input,seq.body,size,1) { return Result::Err(Error::InvalidPrivateKey); }
+    let raw = der(input,seq.body+3,size,4);
+    if raw.end == 0 || raw.end-raw.body != 32 { return Result::Err(Error::InvalidPrivateKey); }
+    let at = raw.end;
+    let explicit = false;
+    if at < size { explicit = input[offset(at)] == 160; }
+    if explicit {
+        let params = der(input,at,size,160);
+        if params.end == 0 { return Result::Err(Error::InvalidPrivateKey); }
+        let expected = Algorithm::new();
+        if !bytes_equal(input[offset(params.body)..offset(params.end)],expected.bytes[11..21]) {
+            return Result::Err(Error::InvalidPrivateKey);
+        }
+        at = params.end;
+    } else if !outer { return Result::Err(Error::InvalidPrivateKey); }
+    let key = SigningKey::from_bytes(input[offset(raw.body)..offset(raw.end)])?;
+    if at < size {
+        let wrapper = der(input,at,size,161);
+        if wrapper.end != size { return Result::Err(Error::InvalidPrivateKey); }
+        let bits = der(input,wrapper.body,size,3);
+        if bits.end != size || bits.end-bits.body != 66 { return Result::Err(Error::InvalidPrivateKey); }
+        if input[offset(bits.body)] != 0 { return Result::Err(Error::InvalidPrivateKey); }
+        let derived = key.public_key();
+        let point = derived.to_sec1_uncompressed();
+        if !bytes_equal(input[offset(bits.body+1)..offset(size)],point.data) {
+            return Result::Err(Error::InvalidPrivateKey);
+        }
+    }
+    return Result::Ok(key);
+}
+
+fn copy_key_bytes(bytes: read [u8], output: [u8], at: read usize) {
+    let i: usize = 0;
+    while i < bytes.len() { output[at+i] = bytes[i]; i += 1; }
+}
+
+fn write_sec1(key: read SigningKey, curve: read bool, output: [u8]) {
+    output[0] = 48; output[1] = 107; output[2] = 2; output[3] = 1;
+    output[4] = 1; output[5] = 4; output[6] = 32;
+    write_words(key.secret.data,output,7);
+    let at: usize = 39;
+    if curve {
+        output[1] = 119; output[39] = 160; output[40] = 10;
+        let alg = Algorithm::new();
+        copy_key_bytes(alg.bytes[11..21],output,41);
+        at = 51;
+    }
+    output[at] = 161; output[at+1] = 68; output[at+2] = 3;
+    output[at+3] = 66; output[at+4] = 0;
+    let point = key.public_key();
+    let encoded = point.to_sec1_uncompressed();
+    copy_key_bytes(encoded.data,output,at+5);
+}
+
+fn key_pem(input: read [u8], legacy: read bool, output: [u8]) Result<usize,Error> {
+    let label = PrivateLabel::new(legacy);
+    match pem::encode(input,label.bytes,output) {
+        Result::Ok(size) => { let n = size; return Result::Ok(n); },
+        _ => { return Result::Err(Error::BufferTooSmall); }
+    }
+}

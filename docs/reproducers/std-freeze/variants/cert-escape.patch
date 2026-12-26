@@ -1,0 +1,58 @@
+--- src/crypto/x509/encoded.crb
++++ src/crypto/x509/encoded.crb
+@@ -22,41 +22,14 @@
+ 
+ pub struct Certificate {
+     parsed: ParsedCertificate;
+-    fingerprint: [u8];
++    fingerprint: sha256::Digest;
+     point: [u8];
+ 
+-    new(parsed: read ParsedCertificate, fingerprint: read sha256::Digest, input: read [u8]) {
++    new(parsed: retain ParsedCertificate, fingerprint: retain sha256::Digest, input: read [u8])
++    #(return: (parsed,fingerprint)) {
+         let start = offset(parsed.point);
+-        self.parsed = ParsedCertificate::new();
+-        self.parsed.tbs_start = parsed.tbs_start;
+-        self.parsed.tbs_end = parsed.tbs_end;
+-        self.parsed.issuer = parsed.issuer;
+-        self.parsed.issuer_end = parsed.issuer_end;
+-        self.parsed.subject = parsed.subject;
+-        self.parsed.subject_end = parsed.subject_end;
+-        self.parsed.point = parsed.point;
+-        self.parsed.signature = parsed.signature;
+-        self.parsed.signature_end = parsed.signature_end;
+-        self.parsed.rules.is_ca = parsed.rules.is_ca;
+-        self.parsed.rules.path_limit = parsed.rules.path_limit;
+-        self.parsed.rules.usage = parsed.rules.usage;
+-        self.parsed.rules.server_usage = parsed.rules.server_usage;
+-        self.parsed.rules.san = parsed.rules.san;
+-        self.parsed.rules.san_end = parsed.rules.san_end;
+-        self.parsed.rules.san_critical = parsed.rules.san_critical;
+-        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+-        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+-        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+-        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+-        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+-        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+-        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+-        self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0); self.fingerprint.push(0);
+-        let byte: usize = 0;
+-        while byte < 32 {
+-            self.fingerprint[byte] = fingerprint.index(byte);
+-            byte += 1;
+-        }
++        self.parsed = parsed;
++        self.fingerprint = fingerprint;
+         self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+         self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+         self.point.push(0); self.point.push(0); self.point.push(0); self.point.push(0);
+@@ -113,7 +86,7 @@
+             Result::Ok(hash) => {
+                 let i: usize = 0;
+                 while i < 32 {
+-                    if hash.index(i) != self.fingerprint[i] { return false; }
++                    if hash.index(i) != self.fingerprint.index(i) { return false; }
+                     i += 1;
+                 }
+                 return true;

@@ -809,8 +809,8 @@ pub struct AwaitExpression {
 }
 
 /// Unchecked-only addrof operation over a source place expression. It requests an
-/// actual compiler-managed storage address for a native boundary without creating
-/// a source reference or copying/moving the payload. Enclosing unchecked status and
+/// exclusive temporary acquisition tied to a scoped address. The target stays
+/// in its existing storage. Enclosing unchecked status and
 /// storage access eligibility are checked after AST construction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AddressOfExpression {

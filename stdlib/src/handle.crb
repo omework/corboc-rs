@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Exclusive access to an existing value until the last holder ends.
+//! Moving the handle preserves the original scope limit and restitution.
+#(type:T)
+pub struct Handle: scoped !send {
+    address: Address<T>;
+
+    pub new(value: T)
+    #(return: value) {
+        unchecked {
+            self.address = addrof(value);
+        }
+    }
+
+    pub fn deref(self) T
+    #(return: self) {
+        unchecked {
+            return valueof<T>(self.address);
+        }
+    }
+}

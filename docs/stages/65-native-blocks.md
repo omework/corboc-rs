@@ -63,15 +63,15 @@ validated and deduplicated; they are not arbitrary compiler options.
 
 ## Saved type and ownership resources
 
-Type::NativeAddress is a compiler-owned address value, separate from ordinary
-usize. Its ABI layout uses pointer size/alignment. This lets copying a pointer
-binding preserve its native class and constness rather than lose that information
-in an ordinary integer. Address expressions are rejected outside unchecked,
+Type::Address(target) stores the concrete target TypeId. Its ABI layout
+uses pointer size and alignment. The binding is immutable and scoped.
+A Corbo move transfers its acquisition. Address expressions are rejected outside unchecked,
 including a pointer result consumed through an inferred callable.
 
-The AddressOf flow primitive checks the source through common access validation
-and creates only the address value. It does not acquire or duplicate the source,
-change its existing obligations, or commit the source's payload pages.
+Address formation composes temporary acquisition, AddressOf, BindAddress
+and a scope limit. The constructor can supply the existing parameter
+acquisition directly. ValueOf acquires the same live target. See
+[Stage 108](108-scoped-handles.md) for masking and restitution.
 OpaqueEffect validates its operand positions through the same engine and
 invalidates scalar boolean facts across native execution. Mutable input effects
 are conservatively recorded. It does not independently implement ownership or
@@ -103,8 +103,8 @@ the original payload, including selected component storage and temporary inputs.
 
 Grammar/CST/AST, enclosure/name resolution and typing cover all three native
 forms and both address expressions. Source-to-binary execution currently covers
-addrof and C++ blocks with scalar/address operands. C emission, assembly emission,
-valueof execution and direct aggregate operand exposure still fail explicitly at
+addrof, validated valueof and C++ blocks with scalar/address operands.
+C emission, assembly emission and direct aggregate operand exposure still fail explicitly at
 their unsupported stage. They must be completed through the same pipeline before
 claiming the entire std migration complete. No C-as-C++ compatibility is inferred.
 
@@ -122,7 +122,7 @@ invalidation and failure without partial state changes.
 
 `tests/support/backend_native.rs` uses the full source-to-binary path. It checks
 constant pointer types, compilation failure on rebinding, mutation of the original
-payload, local native pointer copies, Corbo pointer copies, selected-field
+payload, local native pointer copies, Corbo address moves, selected-field
 restitution and boolean updates through calls. Positive cases include debug and
 optimized execution on macOS/arm64. The std migration consumes the same machinery;
 see [Stage 64](64-standard-library.md).

@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::Result;
+use std::crypto::p256::{SigningKey,Error};
+#(datastack:region_size=4K)
+struct Bytes {
+    data: [u8];
+    new() {}
+    fn pad(self) {
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+        self.data.push(0); self.data.push(0); self.data.push(0); self.data.push(0);
+    }
+}
+
+fn main() i64 {
+    let sec = Bytes::new();
+    sec.data.push(45); sec.data.push(45); sec.data.push(45); sec.data.push(45);
+    sec.data.push(45); sec.data.push(66); sec.data.push(69); sec.data.push(71);
+    sec.data.push(73); sec.data.push(78); sec.data.push(32); sec.data.push(69);
+    sec.data.push(67); sec.data.push(32); sec.data.push(80); sec.data.push(82);
+    sec.data.push(73); sec.data.push(86); sec.data.push(65); sec.data.push(84);
+    sec.data.push(69); sec.data.push(32); sec.data.push(75); sec.data.push(69);
+    sec.data.push(89); sec.data.push(45); sec.data.push(45); sec.data.push(45);
+    sec.data.push(45); sec.data.push(45); sec.data.push(10); sec.data.push(77);
+    sec.data.push(68); sec.data.push(69); sec.data.push(67); sec.data.push(65);
+    sec.data.push(81); sec.data.push(69); sec.data.push(69); sec.data.push(73);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(65); sec.data.push(65);
+    sec.data.push(65); sec.data.push(65); sec.data.push(67); sec.data.push(111);
+    sec.data.push(65); sec.data.push(111); sec.data.push(71); sec.data.push(67);
+    sec.data.push(67); sec.data.push(113); sec.data.push(71); sec.data.push(83);
+    sec.data.push(77); sec.data.push(52); sec.data.push(57); sec.data.push(10);
+    sec.data.push(65); sec.data.push(119); sec.data.push(69); sec.data.push(72);
+    sec.data.push(10); sec.data.push(45); sec.data.push(45); sec.data.push(45);
+    sec.data.push(45); sec.data.push(45); sec.data.push(69); sec.data.push(78);
+    sec.data.push(68); sec.data.push(32); sec.data.push(69); sec.data.push(67);
+    sec.data.push(32); sec.data.push(80); sec.data.push(82); sec.data.push(73);
+    sec.data.push(86); sec.data.push(65); sec.data.push(84); sec.data.push(69);
+    sec.data.push(32); sec.data.push(75); sec.data.push(69); sec.data.push(89);
+    sec.data.push(45); sec.data.push(45); sec.data.push(45); sec.data.push(45);
+    sec.data.push(45); sec.data.push(10);
+    let pk = Bytes::new();
+    pk.data.push(45); pk.data.push(45); pk.data.push(45); pk.data.push(45);
+    pk.data.push(45); pk.data.push(66); pk.data.push(69); pk.data.push(71);
+    pk.data.push(73); pk.data.push(78); pk.data.push(32); pk.data.push(80);
+    pk.data.push(82); pk.data.push(73); pk.data.push(86); pk.data.push(65);
+    pk.data.push(84); pk.data.push(69); pk.data.push(32); pk.data.push(75);
+    pk.data.push(69); pk.data.push(89); pk.data.push(45); pk.data.push(45);
+    pk.data.push(45); pk.data.push(45); pk.data.push(45); pk.data.push(10);
+    pk.data.push(77); pk.data.push(69); pk.data.push(69); pk.data.push(67);
+    pk.data.push(65); pk.data.push(81); pk.data.push(65); pk.data.push(119);
+    pk.data.push(69); pk.data.push(119); pk.data.push(89); pk.data.push(72);
+    pk.data.push(75); pk.data.push(111); pk.data.push(90); pk.data.push(73);
+    pk.data.push(122); pk.data.push(106); pk.data.push(48); pk.data.push(67);
+    pk.data.push(65); pk.data.push(81); pk.data.push(89); pk.data.push(73);
+    pk.data.push(75); pk.data.push(111); pk.data.push(90); pk.data.push(73);
+    pk.data.push(122); pk.data.push(106); pk.data.push(48); pk.data.push(68);
+    pk.data.push(65); pk.data.push(81); pk.data.push(99); pk.data.push(69);
+    pk.data.push(74); pk.data.push(122); pk.data.push(65); pk.data.push(108);
+    pk.data.push(65); pk.data.push(103); pk.data.push(69); pk.data.push(66);
+    pk.data.push(66); pk.data.push(67); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(10); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(65); pk.data.push(65);
+    pk.data.push(65); pk.data.push(65); pk.data.push(103); pk.data.push(61);
+    pk.data.push(61); pk.data.push(10); pk.data.push(45); pk.data.push(45);
+    pk.data.push(45); pk.data.push(45); pk.data.push(45); pk.data.push(69);
+    pk.data.push(78); pk.data.push(68); pk.data.push(32); pk.data.push(80);
+    pk.data.push(82); pk.data.push(73); pk.data.push(86); pk.data.push(65);
+    pk.data.push(84); pk.data.push(69); pk.data.push(32); pk.data.push(75);
+    pk.data.push(69); pk.data.push(89); pk.data.push(45); pk.data.push(45);
+    pk.data.push(45); pk.data.push(45); pk.data.push(45); pk.data.push(10);
+
+    let scratch = Bytes::new();
+    match SigningKey::from_pem(sec.data,scratch.data) {
+        Result::Err(Error::BufferTooSmall) => {},
+        _ => { return 1; }
+    }
+    scratch.pad(); scratch.pad(); scratch.pad();
+    match SigningKey::from_pem(sec.data,scratch.data) {
+        Result::Ok(key) => {},
+        _ => { return 2; }
+    }
+    match SigningKey::from_pem(pk.data,scratch.data) {
+        Result::Ok(key) => {},
+        _ => { return 3; }
+    }
+    return 42;
+}

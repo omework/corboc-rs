@@ -58,6 +58,22 @@ impl Engine<'_> {
             let when = state.reachable();
             let mut result = EvolvingTransition::default();
             match instruction {
+                FlowInstruction::Limit(place) => {
+                    let activation = state.activation();
+                    engine.mark_binding(state, place, StructuralField::ScopeLimit(activation))?;
+                }
+                FlowInstruction::BindAddress { binding, receipt } => {
+                    engine.mark_binding(state, binding, StructuralField::AddressBinding)?;
+                    result = engine.hold_resource_evolving(state, binding, receipt)?;
+                }
+                FlowInstruction::ValueOf {
+                    binding,
+                    output,
+                    origin,
+                    shape,
+                } => {
+                    result = engine.resolve_target(state, binding, *output, *origin, shape)?;
+                }
                 FlowInstruction::Bind {
                     slot,
                     origin,
@@ -427,7 +443,7 @@ impl Engine<'_> {
                 } => {
                     if !matches!(
                         engine.types.get(shape.ty),
-                        Some(crate::types::Type::NativeAddress)
+                        Some(crate::types::Type::Address(_))
                     ) {
                         return Err(ValidationError::ImplementationGap(
                             "address output needs native address type".into(),

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#(datastack:region_size=4K)
+// These are the first two bit transitions used by the full scalar test.
+// A zero leaves the identity unchanged. A one selects the generator.
+fn main() i64 {
+    let base = generator();
+    let result = infinity();
+    multiply_step(result.data,base.data,0);
+    let z = coordinate(result.data,16);
+    if zero_bit(z.data) != 1 { return 1; }
+    multiply_step(result.data,base.data,1);
+    let i: usize = 0;
+    while i < 24 {
+        if result.data[i] != base.data[i] { return 2; }
+        i += 1;
+    }
+    return 42;
+}

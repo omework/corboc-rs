@@ -15,21 +15,104 @@ pub(crate) fn select(
     field: &ast::FieldAccessExpression,
     owner: TypeId,
 ) -> Result<Option<ResolvedMember>, MemberErrorKind> {
-    if super::byte_ops::select(session, output, field, owner)?
-        || super::sequence_ops::select(session, output, field, owner)?
-    {
-        return Ok(None);
+    let mut current = owner;
+    let mut seen = std::collections::HashSet::new();
+    let mut chain = vec![];
+    let node = id(field);
+    output.dereferences.remove(&node);
+    loop {
+        if !seen.insert(current) {
+            return Err(MemberErrorKind::TypeData("cyclic dereference".into()));
+        }
+        if super::byte_ops::select(session, output, field, current)?
+            || super::sequence_ops::select(session, output, field, current)?
+        {
+            if !chain.is_empty() {
+                output.dereferences.insert(node, chain);
+            }
+            return Ok(None);
+        }
+        let selected = select_named(
+            session,
+            output,
+            node,
+            id(&field.field),
+            id(&*field.receiver),
+            &field.field.text,
+            &field.type_arguments,
+            current,
+        );
+        match selected {
+            Err(missing @ MemberErrorKind::UnknownMember { .. }) if field.field.text != "deref" => {
+                let step = match select_named(
+                    session,
+                    output,
+                    node,
+                    id(&field.field),
+                    id(&*field.receiver),
+                    "deref",
+                    &[],
+                    current,
+                ) {
+                    Ok(Some(step)) => step,
+                    Err(MemberErrorKind::UnknownMember { .. }) | Ok(None) => return Err(missing),
+                    Err(other) => return Err(other),
+                };
+                let call = deref_call(session, &step)?;
+                current = call.return_type;
+                chain.push(call);
+            }
+            Ok(Some(member)) => {
+                if field.syntax.production_name() == "deref_expression" {
+                    deref_call(session, &member)?;
+                }
+                if !chain.is_empty() {
+                    if member.kind != MemberKind::Method {
+                        return Err(MemberErrorKind::TypeData(
+                            "implicit dereference requires a method".into(),
+                        ));
+                    }
+                    output.dereferences.insert(node, chain);
+                }
+                return Ok(Some(member));
+            }
+            other => return other,
+        }
     }
-    select_named(
-        session,
-        output,
-        id(field),
-        id(&field.field),
-        id(&*field.receiver),
-        &field.field.text,
-        &field.type_arguments,
-        owner,
-    )
+}
+
+/// A protocol call carries the normal generic substitution and the whole
+/// receiver contract. Its body still has to establish the origin.
+fn deref_call(
+    session: &Session<'_>,
+    member: &ResolvedMember,
+) -> Result<types::CallTyping, MemberErrorKind> {
+    let error = || MemberErrorKind::TypeData("expected deref(self) T #(return: self)".into());
+    let sig = member.signature.as_ref().ok_or_else(error)?;
+    session
+        .program
+        .signatures()
+        .dereference_field(sig.declaration)
+        .ok_or_else(error)?;
+    let mut substitution = Substitution::default();
+    if let Some(Type::Struct { symbol, arguments } | Type::Enum { symbol, arguments }) =
+        session.types.get(member.owner)
+    {
+        let data = session.program.symbols().symbol(*symbol).unwrap();
+        for (&formal, &argument) in data.generic_parameters.iter().zip(arguments) {
+            substitution.insert(formal, argument);
+        }
+    }
+    Ok(types::CallTyping {
+        node_id: member.node_id,
+        callee: member.node_id,
+        declaration: sig.declaration,
+        parameters: vec![],
+        contracts: vec![],
+        return_type: sig.return_type.ok_or_else(error)?,
+        return_contract: Some(sig.return_contract.clone()),
+        substitution,
+    })
 }
 pub(crate) fn select_named(
     session: &mut Session<'_>,

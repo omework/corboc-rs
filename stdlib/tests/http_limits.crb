@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use std::net::http::{REQUEST_LINE_MAX_SIZE,HEADER_LINE_MAX_SIZE,HEADERS_MAX_SIZE,HEADER_COUNT_MAX};
+
+#(datastack:region_size=4K)
+fn main() i64 {
+    if REQUEST_LINE_MAX_SIZE != 8192 { return 1; }
+    if HEADER_LINE_MAX_SIZE != 8192 { return 2; }
+    if HEADERS_MAX_SIZE != 32768 { return 3; }
+    if HEADER_COUNT_MAX != 100 { return 4; }
+    return 42;
+}

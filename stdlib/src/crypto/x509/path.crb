@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Structural prerequisites for a leaf-first P-256 server path. A path
+//! still needs a trust anchor, matching issuer names and valid signatures.
+
+fn signing_authority(rules: read Properties, depth: read u64) bool {
+    if !rules.is_ca || !rules.server_usage { return false; }
+    if depth > rules.path_limit { return false; }
+    return rules.usage == 256 || (rules.usage & 4) != 0;
+}
+
+fn server_leaf(rules: read Properties) bool {
+    if rules.is_ca || !rules.server_usage { return false; }
+    return rules.usage == 256 || (rules.usage & 128) != 0;
+}
+
+// Entries from TLS may have extensions between successive DER ranges.
+// Require an initialized pair for each nonempty, ordered certificate.
+fn valid_ranges(ranges: read [u64], count: read usize, size: read u64) bool {
+    if count == 0 || count > 8 { return false; }
+    if ranges.len() < count*2 { return false; }
+    let previous: u64 = 0;
+    let i: usize = 0;
+    while i < count {
+        let start = ranges[i*2];
+        let end = ranges[i*2+1];
+        if start < previous || end <= start || end > size { return false; }
+        previous = end;
+        i += 1;
+    }
+    return true;
+}
+
+// The standalone encoding has no gaps. Parse only the outer envelopes
+// here. Each certificate needs complete validation before its contents
+// may be used. On failure discard the entire set of offsets.
+struct ChainRanges {
+    pairs: [u64];
+    count: usize;
+
+    new() {
+        self.count = 0;
+        self.pairs.push(0); self.pairs.push(0); self.pairs.push(0); self.pairs.push(0);
+        self.pairs.push(0); self.pairs.push(0); self.pairs.push(0); self.pairs.push(0);
+        self.pairs.push(0); self.pairs.push(0); self.pairs.push(0); self.pairs.push(0);
+        self.pairs.push(0); self.pairs.push(0); self.pairs.push(0); self.pairs.push(0);
+    }
+
+    fn scan(self, chain: read [u8]) bool {
+        self.count = 0;
+        let size = extent(chain);
+        let at: u64 = 0;
+        while at < size {
+            if self.count == 8 { return false; }
+            let item = der(chain,at,size,48);
+            if item.end <= at { return false; }
+            let index = self.count*2;
+            self.pairs[index] = at;
+            self.pairs[index+1] = item.end;
+            at = item.end;
+            self.count += 1;
+        }
+        return self.count > 0;
+    }
+}

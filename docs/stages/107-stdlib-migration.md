@@ -72,7 +72,7 @@ The [frozen compiler reproducers](../reproducers/std-freeze/README.md)
 record outstanding failures outside the installed library. The compiler
 and runtime have no std-specific recognition for these ports.
 
-### Evidence collected against b719982
+### First migration batch against b719982
 
 | Run | Result | Boundary |
 | --- | ---: | --- |
@@ -249,8 +249,7 @@ of a peer's public key and trust chain belongs to the handshake.
 The queue keeps the scheduler token separate from the low readiness
 bits on kqueue and epoll. Target conditions select entire native blocks.
 The reactor fixture uses a pipe to check delivery, explicit rearming and
-invalid tokens. It ran on macOS. Linux x86_64 and aarch64 reached C++
-emission. Registering a suspended task and waking it requires the
+invalid tokens. It ran on macOS and on Linux x86_64 and aarch64. Registering a suspended task and waking it requires the
 executor interface. The pipe test does not exercise task suspension.
 
 ## Certificate framing
@@ -346,9 +345,16 @@ and a malformed PEM boundary.
 
 The private http test supplies complete lines without CRLF. It checks request
 and response syntax, status extraction, decimal length overflow, hexadecimal
-chunk sizes and conflicting or repeated length declarations. Stream reads,
-chunk consumption and message bodies remain open. The former reader fields
-would keep temporary acquisitions in structs, contrary to CORE-07.
+chunk sizes and conflicting or repeated length declarations. The private BodyCursor now works on an initialized, unchanged message.
+Its position is relative to that input. A section accepts at most 100
+fields, 8,192 bytes per line before CRLF and 32,768 bytes overall including
+CRLF. A successful read stops at an output or chunk boundary. It consumes
+the next chunk delimiter on demand, validates trailers and preserves any
+pipelined suffix. Zero-size output consumes nothing. Discard the cursor
+after an error. This covers explicit length and chunked framing. Public
+streaming, connection-close and request-specific response behavior remain
+outside the cursor. The former reader stored temporary acquisitions in
+fields, contrary to CORE-07.
 
 Path reads bytes through the current str descriptor inside unchecked.
 It validates the byte count before initializing the sequence, rejects
@@ -401,7 +407,7 @@ of the uncompressed SEC1 point via len and index. These tests cover public
 keys. Signature checks, key agreement and signing remain unverified.
 
 The shared P-256 SPKI parser checks identifiers and bit-string bounds.
-The private X.509 v3 reader imports that parser directly. It records
+The X.509 v3 reader imports that parser directly. It records
 offsets for issuer, subject, signed bytes, key and signature. It enforces
 serial, validity, distinguished name, extension and algorithm constraints.
 Its synthetic fixture contains no usable signature. A successful parse
@@ -410,8 +416,7 @@ does not authenticate a peer.
 ## Platform target matrix
 
 `python3 stdlib/tests/targets.py` selects four source clients, two architectures
-and two targets. It runs check for Windows and emit-cpp for Linux. Only host
-native execution verifies the native blocks. Windows C++ has not been compiled
+and two targets. It runs check for Windows and emit-cpp for Linux. The Linux script also builds, links and runs both architectures. Windows C++ has not been compiled
 or linked. Windows still needs platform library linkage and OS tests.
 
 File owns one synchronous handle and one reopened OVERLAPPED companion.
@@ -423,3 +428,95 @@ call. Winsock uses a startup count per acquired socket, including accept.
 PlatformSocket ends each handle and balances startup. Both platform ABIs
 distinguish zero-capacity receive from a zero-length packet using a single
 local byte. The macOS loopback test exercises both outcomes.
+
+
+## Private client scope and installed clients
+
+The `finished`, `hello`, X.509 and P-256 private tests place the entry
+and unchanged module files in one source scope. This keeps local
+datastack policy visible where scratch is allocated. The test runner
+uses the normal build command with the installed std for dependencies.
+The separate multi-file private package still fails in planning (STD-037).
+Public clients use installed imports directly. Private tests cannot prove
+public API availability or package behavior.
+
+## P-256 keys and certificate inputs
+
+SigningKey.from_bytes checks a 32-byte big-endian scalar before installing
+eight words in owned storage. Key generation fills all 32 bytes from the
+platform source and retries an out-of-range value. EphemeralKey.agree
+consumes the ephemeral key. Its caller supplies 32 initialized output
+bytes. Unencrypted SEC1 and PKCS#8 readers validate the envelope, version,
+named curve, scalar and any embedded point. PEM decoding leaves private
+bytes in the caller's scratch. No erasure or timing guarantee is claimed.
+
+The `private_scalar`, `private_der` and `private_pem` tests cover sampling,
+invalid scalars, both envelope and label families without embedded public
+points, malformed input and undersized output. Successful exports with
+derived points and agreement require full scalar multiplication.
+
+Signing uses the fixed-width SHA-256 digest and deterministic HMAC nonce
+sequence of RFC 6979. The `nonce` client compares all 32 bytes of the
+P-256 sample independently of the point operations. The `sign` and
+`ecdsa` clients use the same published vector for DER and verification.
+`scalar` checks the full uncompressed point for scalar two and `agreement`
+checks its x coordinate. Treat the full operations as experimental until
+these end-to-end results have been verified.
+
+X.509 Certificate owns its parsed fields, the encoded point and a SHA-256
+fingerprint. Every operation using stored offsets first checks the original
+length and digest. `cert_der` modifies the input after parsing and checks
+that export leaves the destination intact. `cert_pem` reimports the PEM,
+compares all 200 DER bytes and checks the absent SAN. The synthetic point
+and signature confer no trust. `path_rules` checks nonempty, ordered range
+pairs for at most eight certificates, contiguous DER envelope scanning,
+path length, CA and key usage constraints. A full trust decision must
+also verify the signatures, hostname and chain to the supplied anchor.
+
+## TLS authentication messages
+
+`finished` checks the 36-byte TLS 1.3 Finished framing, expected MAC,
+tampering and length rejection. It compares the CertificateVerify input
+including padding, server context, separator and transcript hash, checks
+the negotiated scheme and nested signature length and verifies the byte
+beyond the output. The tests use no transport. These checks alone cannot
+authenticate an endpoint.
+
+## Linux native execution
+
+`sh stdlib/tests/linux.sh` selects amd64 and arm64 in turn. Docker may
+need to fetch the Rust image before launching the isolated container.
+The compiler build is offline. Source mounts are read-only and the build,
+link and execution directories live on temporary storage. The container
+has only loopback networking. Each target ran clock, random, files,
+sockets and reactor, including TCP and UDP and one-shot epoll. The
+x86_64 run used emulation on an ARM64 development machine. No Windows
+execution or high-level socket wrapper is implied.
+
+## Additional migration regressions
+
+The package suite passed all 35 tests. The Linux runner passed five
+clients on each of two architectures. The following 13 additional
+native clients returned 42 on macOS, exercised incrementally. This list
+records distinct client names, including private helpers.
+
+| Clients | Evidence |
+| --- | --- |
+| http_limits, http_body, http_errors | Imported limits, bounded reads, framing and error paths |
+| private_scalar, private_der, private_pem | Scalar validity, sampling, key envelopes and error handling |
+| key_errors, nonce, multiply_step | Refusal of malformed input and short buffers, deterministic nonce and both bit choices |
+| cert_der, cert_pem, path_rules | Input matching and export, interval and usage restrictions |
+| finished | Finished bytes and message checks, CertificateVerify input framing |
+
+Thirteen existing clients also passed with the revised imports. They were
+`certificate`, `dns`, `extensions`, `hello`, `http`, `identity`, `limbs`, `p256`,
+`p256_pem`, `point`, `signature_der`, `spki` and `x509`.
+
+The current runner has 92 default cases and four additional full P-256
+vectors. The 13 new passes and the previous 79 belong to separate runs.
+The short multiply_step execution took 31.06 seconds for two transitions
+under concurrent load. A full multiplication uses 256. The scalar test
+exceeded the initial 1,200-second execution limit. The other three linked
+and started but were stopped before completion (STD-043). Select an extended
+vector explicitly, for example
+`python3 stdlib/tests/run.py --run-timeout 28800 ecdsa`.

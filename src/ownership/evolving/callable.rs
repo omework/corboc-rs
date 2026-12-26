@@ -98,6 +98,8 @@ impl Engine<'_> {
                         path: vec![],
                     },
                     &mut resources,
+                    shapes,
+                    parameter.origin,
                 )?;
                 if parametric {
                     self.parameterize_input_dispositions_evolving(
@@ -212,12 +214,14 @@ impl Engine<'_> {
     }
 
     fn record_evolving_input_schema(
-        &self,
+        &mut self,
         state: &mut EvolvingScopeState,
         position: &OwnershipPosition,
         shape: &ValueShape,
         source: InputRegion,
         out: &mut EntryResources,
+        shapes: &ShapeTable,
+        origin: LabelOrigin,
     ) -> Result<(), ValidationError> {
         let storage = state.structural(position, StructuralField::Storage);
         let Some(StructuralValue::Storage(Some(address))) = storage.as_known() else {
@@ -227,6 +231,62 @@ impl Engine<'_> {
         let when = state.reachable();
         out.origins.insert(address, source.clone());
         out.input_presence.insert(source.clone(), when);
+        // A typed address is a leaf of the inline layout. Its external
+        // target is a separate input, with its own obligations and guards.
+        // Register nested targets before attaching them to their carrier.
+        if let Some(crate::types::Type::Address(target)) = self.types.get(shape.ty)
+            && let Some(schema) = shapes.get(*target)
+            && !state.guards.is_false(when).map_err(guard_error)?
+        {
+            let mut cursor = self.ids.address(address).and_then(|a| a.parent);
+            while let Some((parent, _)) = cursor {
+                let ancestor = self
+                    .ids
+                    .address(parent)
+                    .ok_or(ValidationError::InvalidAddressOrigin)?;
+                if ancestor.ty == shape.ty {
+                    return Err(ValidationError::InvalidAddressOrigin);
+                }
+                cursor = ancestor.parent;
+            }
+            let loan = self.ids.fresh_label(origin);
+            let external = self.create_at(state, loan, schema, false, Some(address))?;
+            let external = external
+                .value
+                .guarded_values(&mut state.guards, when)
+                .map_err(guard_error)?
+                .into_iter()
+                .next()
+                .and_then(|(_, value)| value.as_ref())
+                .ok_or(ValidationError::InvalidAddressOrigin)?;
+            let mut input = source.clone();
+            input.path.push(Component::Target);
+            self.record_evolving_input_schema(
+                state,
+                external,
+                schema,
+                input.clone(),
+                out,
+                shapes,
+                origin,
+            )?;
+            let inherited = state.stacks.input(input);
+            let stack = state
+                .stacks
+                .push(&mut state.guards, inherited, external.clone())
+                .map_err(|error| invalid(error.into()))?;
+            state
+                .update_stack(StackRegion::whole(external.address), stack)
+                .map_err(invalid)?;
+            state
+                .update_structural(
+                    position.clone(),
+                    StructuralField::AddressBinding,
+                    ConditionalFact::known(StructuralValue::Flag(true)),
+                )
+                .map_err(invalid)?;
+            self.hold_position_evolving(state, position, external, when, &mut vec![])?;
+        }
         if let Some(value) = state.entry_boolean_value(address) {
             out.initial_booleans.insert(source.clone(), value);
         }
@@ -266,7 +326,9 @@ impl Engine<'_> {
                 when
             };
             state.set_reachable(under).map_err(invalid)?;
-            self.record_evolving_input_schema(state, &position, child, source, out)?;
+            self.record_evolving_input_schema(
+                state, &position, child, source, out, shapes, origin,
+            )?;
         }
         state.set_reachable(when).map_err(invalid)?;
         Ok(())

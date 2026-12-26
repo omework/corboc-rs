@@ -260,6 +260,11 @@ pub enum Instruction {
         layout: Layout,
         copy: Option<ValueKind>,
     },
+    ValueOf {
+        binding: Place,
+        output: SlotId,
+        layout: Layout,
+    },
     AddressOf {
         source: Place,
         target: SlotId,

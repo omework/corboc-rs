@@ -37,6 +37,7 @@ mod publication_oracle;
 mod regions;
 mod restoration;
 mod scalar;
+mod scoped;
 mod sequences;
 mod settlement;
 mod signature_effects;
@@ -234,6 +235,9 @@ impl From<StateError> for EvolvingError {
 /// ordinary updates replace affected fields/root handles in this object.
 #[derive(Debug)]
 pub struct EvolvingScopeState {
+    /// Monotonic fast path. Once enabled the guarded fields themselves
+    /// decide whether any limit actually applies, including after rollback.
+    has_limits: bool,
     pub guards: GuardArena,
     pub stacks: ConditionalStacks<OwnershipPosition>,
     reachable: GuardId,
@@ -277,6 +281,7 @@ impl EvolvingScopeState {
             guards,
             stacks,
             reachable,
+            has_limits: false,
             cursor: InstructionCursor {
                 block: BlockId(0),
                 instruction: 0,

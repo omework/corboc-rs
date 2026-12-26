@@ -850,12 +850,27 @@ fn emit_instruction(
             }
             writeln!(out,"  auto count=load(stack,view(stack,descriptor,8,8,8),K{{64,0}});if(count==UINT64_MAX)fail(\"sequence count overflow\");commit_backing(stack,descriptor,prepared,count+1,{stride}ULL);v[{}]=initialized;}}",stored.0).unwrap();
         }
+        Instruction::ValueOf {
+            binding,
+            output,
+            layout,
+        } => {
+            writeln!(
+                out,
+                "  v[{}]=component(stack,{},Cell{{0,UINT64_MAX,{}ULL,{}ULL}});",
+                output.0,
+                place(binding),
+                layout.size,
+                layout.align
+            )
+            .unwrap();
+        }
         Instruction::AddressOf {
             source,
             target,
             site,
         } => {
-            writeln!(out, "  {{Ref address_source={};if(!address_source.valid || address_source.immediate)fail(\"address requires existing storage\");auto* home=address_source.home?address_source.home:stack;(void)corbo_address_pointer(home,address_source.address,0,corbo_address_info(home,address_source.address).size,1);v[{}]={};store(stack,v[{}],K{{64,0}},reinterpret_cast<uintptr_t>(address_source.data));}}", place(source), target.0, allocation(f, *site), target.0).unwrap();
+            writeln!(out, "  {{Ref address_source={};if(!address_source.valid || address_source.immediate)fail(\"address requires existing storage\");auto* home=address_source.home?address_source.home:stack;(void)corbo_address_pointer(home,address_source.address,0,corbo_address_info(home,address_source.address).size,1);v[{}]={};address_source.definitive=false;bind_cell(stack,v[{}],Cell{{0,UINT64_MAX,0,1}},address_source);}}", place(source), target.0, allocation(f, *site), target.0).unwrap();
         }
         Instruction::NativeCpp {
             parts, operands, ..

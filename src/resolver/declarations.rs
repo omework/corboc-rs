@@ -91,6 +91,9 @@ impl Pass {
         if let Some(qualifier) = &structure.read {
             self.visit(qualifier, context);
         }
+        if let Some(qualifier) = &structure.scoped {
+            self.visit(qualifier, context);
+        }
         if let Some(qualifier) = &structure.not_send {
             self.visit(qualifier, context);
         }
@@ -147,6 +150,9 @@ impl Pass {
     pub(super) fn enumeration(&mut self, enumeration: &ast::EnumDefinition, scope: ScopeId) {
         let (context, members) = self.prepare_enum(enumeration, scope);
         if let Some(qualifier) = &enumeration.read {
+            self.visit(qualifier, context);
+        }
+        if let Some(qualifier) = &enumeration.scoped {
             self.visit(qualifier, context);
         }
         if let Some(qualifier) = &enumeration.not_send {

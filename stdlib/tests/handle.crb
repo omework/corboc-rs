@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// An owned buffer and scoped stream have different storage and cleanup.
+use std::Handle;
+#(datastack:region_size=4K)
+
+struct Stream {
+    cursor: u8;
+
+    new() {
+        self.cursor = 39;
+    }
+
+    pub fn next(self) u8 {
+        self.cursor += 1;
+        let byte = self.cursor;
+        return byte;
+    }
+
+    fn clean(self) {
+        unchecked {
+            let p = addrof(self.cursor);
+            @c++(includes={"stdio.h","stdint.h"}) {
+                putchar(*static_cast<uint8_t*>(${p}));
+            }
+        }
+    }
+}
+
+struct Reader {
+    stream: Handle<Stream>;
+    buffer: [u8];
+
+    new(stream: retain Handle<Stream>)
+    #(return: stream) {
+        self.stream = stream;
+    }
+
+    fn fill(self) {
+        let first = self.stream.next();
+        self.buffer.push(first);
+        let second = (*self.stream).next();
+        self.buffer.push(second);
+    }
+
+    fn last(self) u8 {
+        let byte = self.buffer[1];
+        return byte;
+    }
+}
+
+fn reader(stream: retain Handle<Stream>) Reader
+#(return: stream) {
+    return Reader::new(stream);
+}
+
+fn main() i64 {
+    let source = Stream::new();
+    {
+        let h = Handle::new(source);
+        let input = reader(h);
+        input.fill();
+        if input.last() != 41 { return 1; }
+    }
+    if source.next() != 42 { return 2; }
+    return 42;
+}

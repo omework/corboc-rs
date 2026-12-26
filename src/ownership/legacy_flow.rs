@@ -928,6 +928,13 @@ impl<'a> FlowRunner<'a> {
         instruction: &FlowInstruction,
     ) -> Result<Vec<Action>, ValidationError> {
         let operation = match instruction {
+            FlowInstruction::Limit(_)
+            | FlowInstruction::BindAddress { .. }
+            | FlowInstruction::ValueOf { .. } => {
+                return Err(ValidationError::ImplementationGap(
+                    "scoped bindings require evolving states".into(),
+                ));
+            }
             FlowInstruction::SequenceQuery {
                 source,
                 output,
@@ -1058,7 +1065,7 @@ impl<'a> FlowRunner<'a> {
                     .actions;
                 if !matches!(
                     self.engine.types.get(shape.ty),
-                    Some(crate::types::Type::NativeAddress)
+                    Some(crate::types::Type::Address(_))
                 ) {
                     return Err(ValidationError::ImplementationGap(
                         "address output needs native address type".into(),

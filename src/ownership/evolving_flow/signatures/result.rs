@@ -71,23 +71,43 @@ pub(super) fn bind(
 
 /// Read the already prepared storage schema, including explicit sequence
 /// storage. No source spelling, type-name exception or layout pass is used.
-fn contains_own_type(shape: &ValueShape, shapes: &ShapeTable, types: &crate::types::TypeTable)
-    -> Result<bool, ValidationError> {
-    let mut pending = shape.children.values().map(|child| child.ty).collect::<Vec<_>>();
+fn contains_own_type(
+    shape: &ValueShape,
+    shapes: &ShapeTable,
+    types: &crate::types::TypeTable,
+) -> Result<bool, ValidationError> {
+    let mut pending = shape
+        .children
+        .values()
+        .map(|child| child.ty)
+        .collect::<Vec<_>>();
     if let Some(crate::types::Type::Sequence(element)) = types.get(shape.ty) {
         pending.push(*element);
     }
     let mut seen = std::collections::BTreeSet::new();
     while let Some(ty) = pending.pop() {
-        if ty == shape.ty { return Ok(true); }
-        if !seen.insert(ty) { continue; }
+        if ty == shape.ty {
+            return Ok(true);
+        }
+        if !seen.insert(ty) {
+            continue;
+        }
         if let Some(crate::types::Type::Sequence(element)) = types.get(ty) {
             pending.push(*element);
         }
         if let Some(child) = shapes.get(ty) {
             pending.extend(child.children.values().map(|child| child.ty));
-        } else if !matches!(types.get(ty), Some(crate::types::Type::Builtin(_) | crate::types::Type::Unit | crate::types::Type::NativeAddress)) {
-            return Err(gap("missing saved nested storage schema for a return source"));
+        } else if !matches!(
+            types.get(ty),
+            Some(
+                crate::types::Type::Builtin(_)
+                    | crate::types::Type::Unit
+                    | crate::types::Type::Address(_)
+            )
+        ) {
+            return Err(gap(
+                "missing saved nested storage schema for a return source",
+            ));
         }
     }
     Ok(false)

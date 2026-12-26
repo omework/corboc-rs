@@ -31,6 +31,19 @@ impl EntryResources {
     pub fn input_origin(
         &self,
         ids: &OwnershipIdentities,
+        address: AddressId,
+    ) -> Option<InputRegion> {
+        let mut origin = self.physical_input_origin(ids, address)?;
+        // A target projection is an implementation path. The source contract
+        // protects the entire carrier, including its other methods.
+        if let Some(index) = origin.path.iter().position(|c| *c == Component::Target) {
+            origin.path.truncate(index.saturating_sub(1));
+        }
+        Some(origin)
+    }
+    pub(super) fn physical_input_origin(
+        &self,
+        ids: &OwnershipIdentities,
         mut address: AddressId,
     ) -> Option<InputRegion> {
         let mut suffix = vec![];

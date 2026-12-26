@@ -291,22 +291,23 @@ impl<'a> Session<'a> {
             }
             ast::Expression::AddressOf(address) => {
                 // The place's base/projections keep their ordinary resolutions.
-                self.expression(&address.source);
-                let ty = self
+                let target = self.expression(&address.source);
+                // The prototype supplies only the constructor. The graph resolves
+                // the actual pointee through the same constraints as the place.
+                let unit = self.types.intern(crate::types::Type::Unit).unwrap();
+                let prototype = self
                     .types
-                    .intern(crate::types::Type::NativeAddress)
+                    .intern(crate::types::Type::Address(unit))
                     .unwrap();
-                self.equations.push((self.graph.known(ty), slot, node));
+                let pointer = self.graph.construct(prototype, vec![target]);
+                self.equations.push((pointer, slot, node));
                 InputKind::Linked(vec![id(&*address.source)])
             }
             ast::Expression::ValueOf(value) => {
                 self.expression(&value.address);
-                let pointer = self
-                    .types
-                    .intern(crate::types::Type::NativeAddress)
-                    .unwrap();
-                self.expect(id(&*value.address), pointer);
                 if let Some(&ty) = self.base_nodes.get(&id(&value.ty)) {
+                    let pointer = self.types.intern(crate::types::Type::Address(ty)).unwrap();
+                    self.expect(id(&*value.address), pointer);
                     self.equations.push((self.graph.known(ty), slot, node));
                 } else {
                     self.error(node, ExpressionTypeErrorKind::MissingNativeType);

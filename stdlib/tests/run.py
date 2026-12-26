@@ -24,13 +24,22 @@ INTERNAL = {
     "extensions": "crypto/x509",
     "signature_der": "crypto/p256",
     "limbs": "crypto/p256",
+    "nonce": "crypto/p256",
+    "agreement": "crypto/p256",
+    "key_errors": "crypto/p256",
+    "scalar": "crypto/p256",
+    "multiply_step": "crypto/p256",
     "point": "crypto/p256",
     "blake": "crypto/argon2id",
     "aes": "crypto/aes",
     "ghash": "crypto/aes",
+    "http_errors": "net/http",
+    "http_body": "net/http",
     "http": "net/http",
+    "finished": "net/tls",
     "hello": "net/tls",
     "identity": "crypto/x509",
+    "path_rules": "crypto/x509",
     "x509": "crypto/x509",
     "file_path": "io",
     "dynamic_encode": "compression/gzip",
@@ -45,34 +54,61 @@ CLIENTS.update({
 })
 
 
-def run(compiler, key):
+# See STD-037. Keep the test entry's datastack policy and all the
+# declarations it exercises in one source scope. No source rewriting.
+SINGLE_SOURCE = {"net/tls", "crypto/p256", "crypto/x509"}
+
+
+def test_source(work, key):
+    if key not in INTERNAL:
+        return CLIENTS[key]
+    module = INTERNAL[key]
+    files = sorted((STD / "src" / module).glob("*.crb"))
+    if module in SINGLE_SOURCE:
+        source = work / "checks.crb"
+        source.write_bytes(b"\n".join(f.read_bytes() for f in [CLIENTS[key], *files]))
+        return source
+
+    source = work / "checks"
+    (source / "src").mkdir(parents=True)
+    for path in files:
+        shutil.copyfile(path, source / "src" / path.name)
+    shutil.copyfile(CLIENTS[key], source / "src/main.crb")
+    (source / "package.toml").write_text('[package]\nname = "checks"\n')
+    return source
+
+
+# Each scalar multiplication runs all 256 bit transitions. Keep
+# these additional vectors selectable without changing the existing suite.
+EXTENDED = {"agreement", "scalar", "sign", "ecdsa"}
+
+
+def run(compiler, key, run_timeout=None):
     with tempfile.TemporaryDirectory(prefix="corbo-std-") as directory:
         work = Path(directory)
         binary = work / "test-client"
-        source = CLIENTS[key]
-        if key in INTERNAL:
-            # Use ordinary package visibility to test private helpers. Each
-            # module file is byte-identical to the installed implementation.
-            source = work / "checks"
-            (source / "src").mkdir(parents=True)
-            for module in (STD / "src" / INTERNAL[key]).glob("*.crb"):
-                shutil.copyfile(module, source / "src" / module.name)
-            shutil.copyfile(CLIENTS[key], source / "src/main.crb")
-            (source / "package.toml").write_text('[package]\nname = "checks"\n')
+        source = test_source(work, key)
+        large_build = key in EXTENDED or key in {
+            "private_pem", "private_der", "cert_pem", "p256_pem", "key_errors",
+        }
+        build_limit = 480 if large_build else 240
         subprocess.run(
             [compiler, "build", source, "--stdlib-dir", STD / "src", "-o", binary],
-            cwd=work, check=True, timeout=240,
+            cwd=work, check=True, timeout=build_limit,
         )
         # Building the compiler in debug mode and running generated native
         # code are distinct costs. Give long-running vectors a separate limit.
         large = {
             "rsa_public_pem", "rsa_private_pem", "p256_pem", "decode_zstd",
-            "encode_zstd", "zentropy", "dynamic_encode", "pkcs8", "pkcs8_pem",
+            "encode_zstd", "cert_pem", "nonce", "finished", "zentropy",
+            "dynamic_encode", "pkcs8", "pkcs8_pem", "multiply_step",
         }
         timeout = 300 if key in large else 90
         if key == "argon2id":
             timeout = 1200
-        result = subprocess.run([binary], cwd=work, timeout=timeout)
+        if key in EXTENDED:
+            timeout = 14400
+        result = subprocess.run([binary], cwd=work, timeout=run_timeout or timeout)
         if result.returncode != 42:
             raise RuntimeError(f"expected exit 42, got {result.returncode}")
         if key == "files" and ((work / "a").exists() or (work / "b").exists()):
@@ -82,16 +118,26 @@ def run(compiler, key):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, default=REPO / "target/debug/corboc-rs")
-    parser.add_argument("cases", nargs="*", help="default: " + ", ".join(sorted(CLIENTS)))
+    parser.add_argument("--extended", action="store_true",
+                        help="include full P-256 point, signing and verification vectors")
+    parser.add_argument("--run-timeout", type=int, help="override each native execution limit in seconds")
+    parser.add_argument("cases", nargs="*", help="named clients, including extended cases")
     args = parser.parse_args()
-    cases = args.cases or sorted(CLIENTS)
+    if args.run_timeout is not None and args.run_timeout <= 0:
+        parser.error("--run-timeout must be positive")
+    defaults = set(CLIENTS)
+    if not args.extended:
+        defaults -= EXTENDED
+    if not args.cases and not args.extended:
+        print("Additional vectors available with --extended:", ", ".join(sorted(EXTENDED)), flush=True)
+    cases = args.cases or sorted(defaults)
     unknown = set(cases) - CLIENTS.keys()
     if unknown:
         parser.error("unknown clients " + ", ".join(sorted(unknown)))
     failed = []
     for key in cases:
         try:
-            run(args.compiler.resolve(), key)
+            run(args.compiler.resolve(), key, args.run_timeout)
             print(f"PASS {key}", flush=True)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             print(f"FAIL {key} {error}", file=sys.stderr, flush=True)

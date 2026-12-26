@@ -62,7 +62,16 @@ impl EvolvingScopeState {
             if !self.guards.is_false(debt).map_err(guard_error)? {
                 return Err(ValidationError::FieldRestitution(field));
             }
-            self.enqueue_contents(&position, under, &mut pending)?;
+            // A typed address owns its binding. Its acquired target is external
+            // storage, not a stored field. The stack still settles that receipt.
+            let external = self
+                .structural_flag(&position, StructuralField::AddressBinding)
+                .map_err(invalid)?;
+            let inline = self.guards.not(external).map_err(guard_error)?;
+            let inline = self.guards.and(inline, under).map_err(guard_error)?;
+            if !self.guards.is_false(inline).map_err(guard_error)? {
+                self.enqueue_contents(&position, inline, &mut pending)?;
+            }
         }
         Ok(())
     }

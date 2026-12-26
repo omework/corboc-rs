@@ -96,6 +96,43 @@ impl Builder {
                 scope_id: None,
                 span: node.span(),
             })),
+            "deref_expression" => {
+                // Both explicit forms use the ordinary call and member pipeline.
+                // Keep the star as the member's provenance to require a checked deref target.
+                let mut cursor = Cursor::new(node);
+                let star = cursor.expect("STAR")?;
+                let receiver = if cursor.take("LEFT_PARENT").is_some() {
+                    let inner = self.expression(cursor.expect("expression")?)?;
+                    cursor.expect("RIGHT_PARENT")?;
+                    inner
+                } else {
+                    self.expression(cursor.next()?)?
+                };
+                cursor.finish()?;
+                let member = Expression::FieldAccess(FieldAccessExpression {
+                    receiver: Box::new(receiver),
+                    field: Identifier {
+                        text: "deref".into(),
+                        syntax: star.clone(),
+                        span: star.span(),
+                        node_id: None,
+                        scope_id: None,
+                    },
+                    type_arguments: vec![],
+                    syntax: node.clone(),
+                    span: node.span(),
+                    node_id: None,
+                    scope_id: None,
+                });
+                Ok(Expression::Call(CallExpression {
+                    callee: Box::new(member),
+                    arguments: vec![],
+                    syntax: node.clone(),
+                    span: node.span(),
+                    node_id: None,
+                    scope_id: None,
+                }))
+            }
             "reference_expression" => self.reference(node),
             "place_expression" | "indexed_place_expression" | "assignment_target" => {
                 let place = self.place(node)?;
@@ -614,7 +651,11 @@ impl Builder {
     fn reference(&self, node: &cst::Node) -> Result<Expression> {
         let mut cursor = Cursor::new(node);
         let base = cursor.next()?;
-        let mut value = if base.production_name() == "SELF" {
+        let mut value = if base.production_name() == "LEFT_PARENT" {
+            let value = self.expression(cursor.expect("deref_expression")?)?;
+            cursor.expect("RIGHT_PARENT")?;
+            value
+        } else if base.production_name() == "SELF" {
             Expression::SelfValue(SelfExpression {
                 syntax: base.clone(),
                 node_id: None,

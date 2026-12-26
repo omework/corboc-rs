@@ -1,0 +1,80 @@
+--- src/net/http/body.crb
++++ src/net/http/body.crb
+@@ -27,64 +27,22 @@
+     return Result::Err(ParseError::UnexpectedEof);
+ }
+ 
+-// Keep both counters in the same scope for the entire section.
+-struct Section {
+-    at: usize;
+-    fields: usize;
+-    large: bool;
+-    full: bool;
+-    long_line: bool;
+-    truncated: bool;
+-    malformed: bool;
+-    ambiguous: bool;
+-
+-    new(start: read usize) {
+-        self.at = start;
+-        self.fields = 0;
+-        self.large = false;
+-        self.full = false;
+-        self.long_line = false;
+-        self.truncated = false;
+-        self.malformed = false;
+-        self.ambiguous = false;
++fn section(input: read [u8], start: read usize, rules: Framing) Result<usize,ParseError<()>> {
++    let at = start;
++    let fields: usize = 0;
++    loop {
++        let next = line_end(input,at,HEADER_LINE_MAX_SIZE)?;
++        if next-start > HEADERS_MAX_SIZE { return Result::Err(ParseError::HeadersTooLarge); }
++        let end = next-2;
++        if at == end { return Result::Ok(next); }
++        if fields == HEADER_COUNT_MAX { return Result::Err(ParseError::TooManyHeaders); }
++        if field_colon(input[at..end]) == 0 { return Result::Err(ParseError::InvalidHeader); }
++        if !rules.accept(input[at..end]) { return Result::Err(ParseError::InvalidFraming); }
++        at = next;
++        fields += 1;
+     }
+-
+-    fn advance(self, input: read [u8], start: read usize, rules: Framing) bool {
+-        let at = self.at;
+-        let limit = HEADER_LINE_MAX_SIZE;
+-        match line_end(input,at,limit) {
+-            Result::Ok(next) => {
+-                if next-start > HEADERS_MAX_SIZE { self.large = true; return false; }
+-                let end = next-2;
+-                self.at = next;
+-                if at == end { return false; }
+-                if self.fields == HEADER_COUNT_MAX { self.full = true; return false; }
+-                if field_colon(input[at..end]) == 0 { self.malformed = true; return false; }
+-                if !rules.accept(input[at..end]) { self.ambiguous = true; return false; }
+-                self.fields += 1;
+-                return true;
+-            },
+-            Result::Err(UnexpectedEof) => { self.truncated = true; },
+-            Result::Err(LineTooLong) => { self.long_line = true; },
+-            _ => { self.malformed = true; }
+-        }
+-        return false;
+-    }
+ }
+ 
+-fn section(input: read [u8], start: read usize, rules: Framing) Result<usize,ParseError<()>> {
+-    let cursor = Section::new(start);
+-    while cursor.advance(input,start,rules) {}
+-    if cursor.large { return Result::Err(ParseError::HeadersTooLarge); }
+-    if cursor.full { return Result::Err(ParseError::TooManyHeaders); }
+-    if cursor.long_line { return Result::Err(ParseError::LineTooLong); }
+-    if cursor.truncated { return Result::Err(ParseError::UnexpectedEof); }
+-    if cursor.malformed { return Result::Err(ParseError::InvalidHeader); }
+-    if cursor.ambiguous { return Result::Err(ParseError::InvalidFraming); }
+-    let stop = cursor.at;
+-    return Result::Ok(stop);
+-}
+-
+ struct BodyCursor {
+     position: usize;
+     remaining: u64;

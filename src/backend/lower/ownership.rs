@@ -36,8 +36,31 @@ impl Lowerer<'_> {
         let mut result = vec![];
         for (index, p) in code.parameters.iter().enumerate() {
             if let Some(shape) = ownership.shapes().get(p.ty) {
-                walk(shape, index, &mut vec![], &mut result, ownership.effects(),
-                    &ownership.body(key).expect("saved callable ownership").proof.entry.input_modes);
+                walk(
+                    shape,
+                    index,
+                    &mut vec![],
+                    &mut result,
+                    ownership.effects(),
+                    &ownership
+                        .body(key)
+                        .expect("saved callable ownership")
+                        .proof
+                        .entry
+                        .input_modes,
+                );
+            }
+        }
+        // The layout of the carrier ends at an address cell. Tracked external
+        // projections have their own bounded, non-inline component paths.
+        if let Some(body) = ownership.body(key) {
+            for input in body.proof.entry.origins.values() {
+                if input.path.contains(&Component::Target) {
+                    result.push(OwnershipInput {
+                        parameter: input.parameter,
+                        path: input.path.clone(),
+                    });
+                }
             }
         }
         result
